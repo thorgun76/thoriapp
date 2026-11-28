@@ -1771,3 +1771,17 @@ mod pruebas_comparabilidad_estructural {
         assert_eq!(mal.favor, None);
     }
 }
+
+/// Instrumentación experimental de la fase 5.4.3.B.1.b.
+///
+/// Vive en un módulo aparte para no mezclar la validación matemática del motor con las
+/// pruebas de comportamiento. Sólo se compila bajo `cfg(test)` y no altera la aplicación.
+#[cfg(test)]
+mod stats_b3;
+
+/// Infraestructura experimental reutilizable de la fase 5.4.3.B.1.a.
+///
+/// Armazón de celdas, semillas, resultados y reanudación. Bajo `cfg(test)` y sin
+/// experimentos dentro: los bloques B.2, B.3 y B.9 aportan sus celdas.
+#[cfg(test)]
+mod infra_experimental;

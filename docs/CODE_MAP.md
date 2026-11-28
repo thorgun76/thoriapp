@@ -315,7 +315,13 @@ validada** — ver `docs/ARCHITECTURE.md` §6.
   (`BenchmarksView` y `PruebasJuego`, esta última montada por `App.tsx`). Cualquier cambio de
   contrato afecta a las dos.
 - **Tests**: `stats.rs::tests` (incluye 5.4.2.D: contradictorios, parciales,
-  insuficientes, comparabilidad desconocida, ausencia y códigos) · `benchmarks.rs::pruebas_grupos_a` (entrada de la puerta:
+  insuficientes, comparabilidad desconocida, ausencia y códigos) · `stats/stats_b3.rs`
+  (validación matemática de 5.4.3.B.1.b: enumeración exacta del bootstrap, cuantiles
+  interpolados, asimetría de `pct_change`, convergencia Monte Carlo, respeto de `MIN_RUNS`;
+  y piloto de rendimiento `piloto_b1c`, **ignorado por defecto**) · `stats/infra_experimental.rs`
+  (armazón experimental 5.4.3.B.1.a: identidad de celda, semillas derivadas, resultados
+  versionados, reanudación y límites, recuperación de un último registro cortado con
+  evidencia en `<fichero>.danado`; **sin experimentos**, los aportan B.2/B.3/B.9) · `benchmarks.rs::pruebas_grupos_a` (entrada de la puerta:
   identidad, ids ambiguos/repetidos/solapados, grupos vacíos, incompatibilidad fuera de la
   primera posición) · `benchmarks.rs::pruebas_grupos_b` (comparabilidad, variable declarada,
   ausencia, serialización del error) · `hooks/useSeleccionDeGrupos.test.tsx` (selector:

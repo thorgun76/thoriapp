@@ -16,12 +16,152 @@ pendiente y la limitación de 5.3 (simultaneidad Heroic + Heronite) continúa ab
 | **5.1 — Almacenamiento e integridad** | **Cerrada** |
 | **5.2 — Instantáneas de configuración** | **Cerrada** (incluye metadatos de MangoHud) |
 | **5.3 — Captura temprana y evidencias de ejecución** | **Cerrada con limitación conocida.** El observador es **experimental y opcional, apagado por defecto**. Compatibilidad **individual validada en el equipo** en Steam, Heroic, Heronite y Lutris (Wine); simultaneidad validada en **Steam + Steam** (Palworld + Deskrawl) y **Lutris + Steam** (Starsector + Deskrawl). **Heroic + Heronite no garantizada** (ver «Limitación conocida»). |
-| 5.4 — Calidad de comparación | **En curso.** 5.4.0 (auditoría estadística) **cerrada**. 5.4.1 dividida en A/B/C; **bloque A cerrado**, **bloque B cerrado** (persistencia de evaluaciones); **C.1 cerrado** (motor puro desconectado de producción); **C.2 cerrado** (integración y persistencia atómica); **C.3 cerrada** (presentación y activación) dentro del alcance acordado, validada en el equipo con datos sintéticos. **5.4.2 (fiabilidad de la comparación de grupos) cerrada en A–E**, con validación visual en cuatro rondas sobre fixtures sintéticos. 5.4.3 sin empezar. |
+| 5.4 — Calidad de comparación | **En curso.** 5.4.0 (auditoría estadística) **cerrada**. 5.4.1 dividida en A/B/C; **bloque A cerrado**, **bloque B cerrado** (persistencia de evaluaciones); **C.1 cerrado** (motor puro desconectado de producción); **C.2 cerrado** (integración y persistencia atómica); **C.3 cerrada** (presentación y activación) dentro del alcance acordado, validada en el equipo con datos sintéticos. **5.4.2 (fiabilidad de la comparación de grupos) cerrada en A–E**, con validación visual en cuatro rondas sobre fixtures sintéticos. **5.4.3 en curso**: A (auditoría estadística) y B.1 (infraestructura experimental y validación matemática) **cerradas técnicamente**; **la metodología estadística aún no está validada** con experimentos masivos ni con juegos reales (B.2–B.4, C–F pendientes). |
 | 6 — Rediseño visual | Pendiente |
 | 7 — (reservada) | Pendiente |
 | **8 — Internacionalización (i18n)** | **Pendiente, no empezada.** Registrada en `docs/planificacion-fases.md`. |
 | **9 — Seguridad y hardening** | **Pendiente, no empezada.** Auditoría avanzada; **no** autoriza a posponer vulnerabilidades conocidas. |
 | **10 — Distribución pública** | **Pendiente, no empezada.** |
+
+## 5.4.3 — Validez estadística (**en curso: A y B.1 cerradas**)
+
+Objetivo: comprobar si las decisiones estadísticas de comparación de grupos y de benchmarks
+están justificadas, o si el motor decide con márgenes y umbrales que nadie ha validado.
+
+### 5.4.3.A — Auditoría estadística (**cerrada técnicamente**)
+
+Auditoría **de solo lectura**, sin cambios de código de producción. Produjo el inventario de
+hallazgos H1–H13 que guía los bloques siguientes. Los que quedan abiertos están registrados
+como hallazgos, **no** como defectos corregidos.
+
+| ID | Hallazgo | Gravedad |
+|---|---|---|
+| H1 | El intervalo de confianza **es** el veredicto, y `MIN_RUNS = 3` no tiene validación | Alta |
+| H2 | El 1 % low se declara elegible sin criterio de estabilidad | Alta |
+| H3 | No se comprueba el hardware en el veredicto individual | Alta |
+| H13 | `pct_change` es **asimétrica** (+100 % vs −50 %) mientras los márgenes son simétricos | Alta |
+| H4 | El margen individual usa ruido **intragrabación** como si fuera entregrabaciones | Media |
+| H5 | La frontera de 9500 muestras para el 1 % low no está justificada | Media |
+| H6 | `ApoyoDePercentil` no alimenta la elegibilidad | Media |
+| H10 | `low01Reliability` en TypeScript está **muerto**; 10000 frente a 9500 | Media |
+| H11a | La versión de metodología no cubre las reglas de decisión | Media |
+| H11b | El contrato IPC no está versionado | Media |
+| H8 | `total_frames` es un nombre engañoso | Baja |
+| H12 | `_summary.csv` frente a `avg_fps` | Baja |
+
+Hallazgos **retirados** tras revisión crítica: H7 y cuatro sub-afirmaciones de A.2. H13 se
+matizó: la asimetría es una propiedad matemática real, pero «ningún par de efectos es
+opuesto» era **falso** (±50 % sí lo son); lo que falta es **simetría general**, no que todo
+par carezca de opuesto. Una asimetría matemática **no** demuestra por sí sola que los
+márgenes actuales sean incorrectos: eso lo decide la evaluación experimental.
+
+### 5.4.3.B.1 — Infraestructura experimental y validación matemática (**cerrada técnicamente**)
+
+Sin cambios de producción salvo una corrección de compilación preexistente. **No** se han
+ejecutado experimentos masivos: la matriz de B1 **no se ha corrido**.
+
+**Qué se construyó** (`stats/stats_b3.rs`, `stats/infra_experimental.rs`, ambos
+`#[cfg(test)]`; `src-tauri` es un *crate* binario, así que `tests/`/`benches/` no pueden
+importar funciones privadas):
+
+- **Identidad de celda inequívoca**: `IdDeCelda` con clave=valor separada por `|`, con
+  escapes (`\\`, `\p`, `\e`) para que la codificación no colisione.
+- **Semillas reproducibles**: semilla maestra + derivación determinista por celda, con
+  **FNV-1a propio**. `DefaultHasher` **no** es estable entre ejecuciones y no sirve aquí.
+- **Resultados versionados** con dos constantes separadas (`VERSION_INFRAESTRUCTURA`,
+  `VERSION_METODOLOGIA_EXPERIMENTAL`): cambiar el formato no invalida resultados de otra
+  metodología. La reanudación **rechaza** configuración, metodología o versión incompatibles.
+- **Procedencia** registrada: commit, árbol sucio, huella del código y versión de `rustc`.
+  La huella **incluye los ficheros sin seguimiento**, así que no depende solo del commit.
+- **Límites** de celdas, de tiempo y de comparaciones. El de comparaciones se consulta
+  **dentro** de la celda (`Control::permitir`), y el resumen declara el exceso temporal.
+- **Resultados estructurados** en TSV, con marca de fin de registro y `sync_all` por celda:
+  los resultados parciales sobreviven a una interrupción.
+- **Reanudación** que no repite celdas completadas ni las duplica.
+
+**Validación matemática (B3) con oráculo independiente.** 12 pruebas comparan el motor de
+producción contra un enumerador exhaustivo del espacio completo, no contra una réplica de la
+misma fórmula. Resultados destacados:
+
+- Mediana bootstrap con n=3: exactamente **7/27, 13/27, 7/27**.
+- El intervalo de producción coincide con el oráculo exacto hasta **6 decimales**
+  (`bajo=0.000000 alto=13.793103`), con tolerancia del 5 % del **rango real** (≈0,69 puntos),
+  por debajo del hueco discreto más pequeño. La tolerancia se fijó sobre el soporte real
+  (0…13,79 %, 9 valores discretos), **no** sobre un ±250 supuesto.
+- Con dos grupos el soporte **colapsa a 7 valores, no 9**.
+- `percentile` interpola: P50 de [10, 20] = 15,0, que no es un valor observado.
+- Se respeta `MIN_RUNS`: n=1 y n=2 dan insuficiencia y **no** intervalo.
+
+**Interrupción externa.** `i17` lanza el binario de pruebas como proceso **hijo**, espera a
+que escriba ≥2 celdas, lo mata con `SIGKILL` y verifica que lo escrito sobrevive, que al
+relanzar solo se ejecuta lo que faltaba y que el total es el esperado: **ni pérdida ni
+duplicado**.
+
+**Recuperación del último registro incompleto.** Una escritura cortada deja la última línea
+sin marca de fin. Se elige **recuperación explícita** frente a escritura atómica por
+temporal+renombrado, porque el fichero es *append-only* y renombrar por celda reescribiría el
+fichero entero en cada adición. La recuperación es **de lectura** sobre el original:
+
+- Las celdas anteriores **siguen siendo válidas** y se conservan.
+- La celda a medio escribir **no** cuenta como completada.
+- El registro dañado se conserva como **evidencia** en `<fichero>.danado`, en modo *append*
+  (varias recuperaciones se acumulan en vez de sobrescribirse).
+- Un registro roto **en medio** del fichero sigue siendo **corrupción** y se rechaza
+  (`i18`): aceptarlo ocultaría pérdida de datos. Las comprobaciones de corrupción previas
+  **no** se han debilitado.
+- `asegurar_fin_de_linea` evita que un `append` se **pegue** a una última línea sin salto y
+  produzca una línea híbrida. Fue un defecto real encontrado por las pruebas, no previsto.
+
+**Ruta persistente verificada.** `THORIAPP_EXPERIMENTOS_DIR` se ejercitó con una tarea
+ficticia pequeña sobre el volumen de Docker (`/workspace/experimentos-persistentes-b1`),
+comprobando escritura, cierre, reapertura desde disco y reanudación. Control negativo: la
+misma prueba **falla** con `/tmp` y pasa con el volumen, así que valida la ruta en lugar de
+omitirse en silencio. Fuera del repositorio Git, fuera de los datos reales de Thoriapp y de
+`/tmp`.
+
+**Corrección preexistente de `engine.rs`.** `engine_es_conocido` estaba bajo
+`#[cfg(debug_assertions)]` pero la invocaba una prueba, así que `cargo test --release` **no
+compilaba** en `HEAD` limpio. Corrección mínima:
+`#[cfg(any(debug_assertions, test))]`. El bloque de aviso de producción sigue bajo
+`debug_assertions`, de modo que el comportamiento del binario no cambia; verificado además
+con `nm`, que **no encuentra** el símbolo en el binario release. Es deuda **preexistente e
+independiente de la metodología estadística**.
+
+**Piloto de coste (release real).** 350 comparaciones, 50 por tamaño (n = 3, 4, 5, 8, 10, 20,
+30), un trabajador: **0,433 s**, ≈808 comparaciones/s, y **≈13×** más rápido que debug
+(0,433 s frente a 5,637 s). Es una **aceleración observada**; no se ha aislado su causa, y
+atribuirla a la ordenación sería una hipótesis no verificada.
+
+**Estimación de coste:** **0,61 h** para la matriz básica de B1 (51 celdas por tamaño × 5000
+repeticiones sobre 7 tamaños). Es una **extrapolación** a partir de los microsegundos medidos
+por comparación, **no una duración medida**. B2, B8 y B9 **no** se extrapolan: sus celdas no
+están definidas y se desconoce cuánto cómputo reutilizan.
+
+**31 pruebas nuevas:** 12 de validación matemática (`stats_b3.rs`) y 19 de infraestructura
+(`infra_experimental.rs`, i01–i19 más un auxiliar ignorado).
+
+### Limitaciones de 5.4.3 (declaradas, no garantías)
+
+- **La metodología estadística no está validada.** B.1 solo construye el instrumento y
+  verifica su aritmética. No hay experimentos masivos ni validación con **juegos reales**.
+- Los hallazgos de 5.4.3.A siguen **abiertos**: no se ha cambiado ninguna fórmula, umbral,
+  criterio de elegibilidad ni veredicto.
+- B1 se estima a partir de mediciones puntuales en un contenedor, **un solo núcleo**. No hay
+  datos de escalado paralelo y la contribución de la distribución de los datos al coste no
+  se ha aislado.
+- El coste medido **no** representa el equipo del usuario: Docker no tiene acceso al hardware
+  del anfitrión.
+- `sync_all` más marca de fin **detectan** una escritura cortada; no la previenen. **No** se
+  promete nada ante cortes de energía: solo se ha ejercitado `SIGKILL` sobre el proceso, no
+  `SIGTERM` ni un corte del sistema.
+- Los **53 avisos de Clippy** con `--tests` son deuda preexistente **aceptada** en este
+  bloque: no se corrigieron y no bloquean, porque el CI usa `--bins`.
+- **Los criterios operativos de aceptación** de cada bloque experimental se fijarán **antes**
+  de ejecutarlo y no se ajustarán a posteriori. Para los veredictos de mejora o
+  empeoramiento, un efecto verdadero **exactamente igual al margen** pertenece a la frontera
+  que no justifica una conclusión estricta más allá del margen. Esa clasificación es
+  **independiente** de la cobertura del intervalo y de la tasa de falsos positivos bajo
+  igualdad: son cantidades distintas y no se sustituyen entre sí.
 
 ## 5.4.2 — Fiabilidad de la comparación de grupos (**cerrada A–E**)
 
@@ -184,9 +324,28 @@ estados nuevos): `participo`, `dentro_del_margen`, `favorece_candidata`,
   **+39, 0 eliminadas**, las 39 de `evaluacion::`. No se modificó ninguna prueba anterior.
 - `cargo clippy --locked --bins -- -D warnings`: **exit 0**.
 - `cargo clippy --locked --bins --tests`: **exit 0**, **0 avisos en `evaluacion.rs`**.
-  Quedan **42** avisos, todos de deuda previa (12 `evidencia_proceso.rs`, 8 `benchmarks.rs`,
-  6 `launch_command.rs`, 6 `hw.rs`, y el resto repartidos). Ninguno corresponde a
-  `combined_noise`. La deuda registrada **no se amplió**; no se añadió ningún `#[allow]`.
+  Quedan **53** avisos, todos de deuda previa acumulada (20 `benchmarks.rs`,
+  12 `evidencia_proceso.rs`, 6 `launch_command.rs`, 4 `profiles.rs`, 3 `hw.rs`, 2 `net.rs`,
+  2 `fixtures_procesos.rs` y 1 en `steam.rs`, `steam_launch.rs`, `sessions_service.rs` y
+  `proceso_linux.rs`). Ninguno corresponde a `combined_noise` ni a los módulos
+  experimentales de 5.4.3.B.1 (`stats/stats_b3.rs`, `stats/infra_experimental.rs`).
+  La deuda registrada **no se amplió**; no se añadió ningún `#[allow]` nuevo.
+
+#### 5.4.3.B.1 — deuda aceptada
+
+- **Los 53 avisos de Clippy sobre `--tests` son deuda técnica pendiente y aceptada.** El
+  CI compila con `--bins`, así que no bloquean; corregirlos no está autorizado. Al cerrar
+  B.1. se comprobó que los ficheros tocados por el bloque no aportan ninguno.
+- **Criterios de aceptación de bloques posteriores**: se fijan **antes** de ejecutar cada
+  bloque experimental, y no se ajustan a posteriori a los resultados observados. Para los
+  veredictos de mejora o empeoramiento, un efecto verdadero **exactamente igual al margen**
+  pertenece a la frontera que no justifica una conclusión estricta más allá del margen. Esa
+  clasificación es **independiente** de la cobertura del intervalo y de la tasa de falsos
+  positivos bajo igualdad: son cantidades distintas y no se sustituyen entre sí.
+- **Corrección de `engine.rs`** (`#[cfg(any(debug_assertions, test))]`): deuda preexistente
+  **independiente de la metodología estadística**. Sin ella `cargo test --release` no
+  compilaba. No altera el binario de producción: el bloque de aviso sigue bajo
+  `debug_assertions` y el símbolo no aparece en el binario release.
 - `npx tsc --noEmit`: exit 0. `npx vitest run`: **1058 aprobadas**, igual que en B.
 - `npm run build`: exit 0. `npm audit --omit=dev`: 0 vulnerabilidades.
 - `cargo audit --file Cargo.lock`: exit 0 con **3 avisos visibles**: `chrono`
@@ -2473,8 +2632,12 @@ tipada (C; C.2 implementado, C.3 pendiente).
 
 ## Pruebas
 
-- Rust: **1042** (1 ignorada a propósito: falla si GGG añade re-endpoint de consulta).
-- TypeScript: **1058**, en 76 ficheros.
+- Rust: **1198** superadas en `--bins` (debug y release), **3 ignoradas**: una falla si GGG
+  añade re-endpoint de consulta, y dos son del bloque 5.4.3.B.1 (el piloto de coste y el
+  proceso hijo que se deja matar, ambos `#[ignore]` para no entrar en la suite ni en CI).
+- TypeScript: **1253**, en 82 ficheros. (El recuento anterior, 1058 en 76, estaba
+  desactualizado por bloques previos; se corrige aquí al reejecutar la suite. No hay
+  cambios en `src/` en el bloque 5.4.3.B.1.)
 - `tsc --noEmit` limpio.
 - `cargo clippy --locked --bins -- -D warnings`: **sin avisos**. `save_benchmark` lleva un
   `#[allow(clippy::too_many_arguments)]` localizado porque su firma plana es el contrato IPC
@@ -2487,9 +2650,12 @@ tipada (C; C.2 implementado, C.3 pendiente).
 ### Avisos de Clippy en el código de pruebas (`--tests`)
 
 El CI ejecuta `cargo clippy --locked --bins -- -D warnings`, que **no analiza el código de
-pruebas**. Con `--tests` (o `--all-targets`) aparecen **40 avisos** en pruebas y fixtures,
-todos preexistentes: los ficheros afectados (`fixtures_procesos.rs`, `evidencia_proceso.rs`)
-están sin modificar respecto a los commits anteriores a esta entrega.
+pruebas**. Con `--tests` (o `--all-targets`) aparecen **53 avisos** en pruebas y fixtures,
+todos preexistentes: los ficheros afectados (`benchmarks.rs`, `evidencia_proceso.rs`,
+`launch_command.rs`, `profiles.rs`, `hw.rs`, `net.rs`, `fixtures_procesos.rs`, `steam.rs`,
+`steam_launch.rs`, `sessions_service.rs`, `proceso_linux.rs`) están sin modificar respecto a
+los commits anteriores a esta entrega. **Ninguno** procede de `stats/stats_b3.rs` ni de
+`stats/infra_experimental.rs`.
 
 Aclaración de la discrepancia 40/41: la ejecución imprime 41 líneas que empiezan por
 `error`, pero solo **40 son avisos**; la 41 es la línea de resumen

@@ -221,7 +221,14 @@ fn engine_params(name: &str) -> Option<Vec<String>> {
 /// Solo se usa en `get_engine_recommendations` para avisar en **debug** de motores
 /// sin rama, y en los tests: en release sobra, y sin el `cfg` el compilador avisa
 /// de funcion muerta (y `npm run lint:rust` compila con `-D warnings`).
-#[cfg(debug_assertions)]
+///
+/// El `test` del `cfg` es una corrección de deuda preexistente, independiente de la
+/// metodología estadística: sin él, `cargo test --release` no compilaba porque la prueba
+/// `ningun_motor_cae_en_el_brazo_comodin` llama a esta función y en un build de pruebas
+/// optimizado `debug_assertions` está apagado. Añadir `test` no cambia el binario de
+/// producción: en un build de release normal `cfg(test)` es falso y la función sigue sin
+/// existir.
+#[cfg(any(debug_assertions, test))]
 pub fn engine_es_conocido(name: &str) -> bool {
     engine_params(name).is_some()
 }
