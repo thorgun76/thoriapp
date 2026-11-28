@@ -242,16 +242,86 @@ validada** — ver `docs/ARCHITECTURE.md` §6.
 
 - **Rust**: `src-tauri/src/stats.rs` — `compare_groups`, `GroupComparison`, `Metric`,
   `MIN_RUNS`, `PERCENTILE_NOISE_FLOOR_PERCENT`. Único consumidor: `main.rs`.
-- **IPC**: `compare_benchmark_groups` (en `main.rs`, no en `benchmarks.rs`).
-- **Contrato TS**: `src/lib/types.ts::GroupComparison`.
+- **IPC**: `compare_benchmark_groups` (en `main.rs`, no en `benchmarks.rs`). Valida la
+  selección con `benchmarks::resolver_grupos_de_comparacion`: identificadores únicos
+  (`buscar_unico`), sin repetidos ni solapados entre grupos, y `mismo_juego` sobre **todas**
+  las parejas (internas de cada grupo y cruzadas). Una selección inválida devuelve
+  `FallaDeGrupo`, con discriminante tipado (5.4.2.A).
+- **Contrato TS**: `src/lib/types.ts::GroupComparison` (por métrica) y
+  `ResultadoDeGrupos` / `EvaluacionGlobal` (métricas + estado global).
+- **Evaluación del conjunto (5.4.2.D)**: `stats.rs::evaluar_conjunto` decide
+  `EstadoGlobal` — `favorable`, `desfavorable`, `mixto`, `parcial`, `no_concluyente`,
+  `datos_insuficientes`. Solo los dos primeros permiten ganadora (`permite_ganadora`). Un
+  mixto nunca la tiene; un parcial tampoco (se concluyó con parte); una métrica no
+  comparable **no** suma a favor. Las pérdidas (`concluyentes_en_contra`) se conservan
+  aunque el global no concluya. **No hay puntuaciones compuestas.**
+- **El 0,1 % low no decide** (`Metric::decide_ganadora`): se mide, se muestra y conserva sus
+  pérdidas, pero no entra en las listas que coronan; viaja en
+  `EvaluacionGlobal.sin_peso_en_el_conjunto` y la tarjeta explica por qué. Su elegibilidad
+  definitiva queda **pendiente de 5.4.3**; no se le transfieren umbrales individuales.
+- **Agrupación por juego**: `benchmarks_del_mismo_juego` (IPC) decide con `juego_coincide`
+  qué grabaciones forman el grupo de la más reciente. La interfaz **no** reimplementa la
+  identidad: `todasDelMismoJuego` se retiró por ser una segunda política más estricta
+  (partía «Deskrawl» / «Deskrawl: Idle ARPG» y descartaba pruebas sin AppID).
+- **Elección de juego para comparar**: `juegos_del_historial` (IPC) agrupa el historial en
+  juegos con la **misma** `juego_coincide`, de la actividad más reciente a la más antigua.
+  Alimenta el desplegable de `SelectorDeGrupos` en la pestaña general de Benchmarks; al
+  cambiar de juego se limpia selección y resultado. Solo se pinta si hay más de un juego.
+- **Pruebas permanentes de los fixtures** sobre
+  `tests/fixtures-validacion-grupos/benchmarks.json`:
+  - `pruebas_fixtures_validacion_visual`: recorre la lectura de producción (`trim_history`)
+    y falla si algún juego excede `MAX_BENCHMARKS_PER_GAME`, si una fecha es imposible o si
+    falta un grupo documentado.
+  - `pruebas_fixtures_estados_documentados`: reproduce `compare_benchmark_groups` **entera**,
+    `contextualizar_grupo` incluido, y fija el estado de cada escenario. Una prueba aparte
+    (`saltarse_la_contextualizacion_daria_un_estado_falso`) existe porque la versión
+    anterior se saltaba ese paso: las filas llegaban sin condiciones de comparabilidad, el
+    conjunto se daba por acreditado y BETA salía `Favorable` cuando la app decía `Parcial`.
+- **Cadena única (5.4.2.E)**: `benchmarks::comparar_grupos_contextualizados` — agrupa las tres
+  métricas, llama a `contextualizar_grupo` en cada fila y a `evaluar_conjunto`. La usan el
+  IPC `compare_benchmark_groups` y las pruebas de los fixtures, así que no hay dos versiones
+  de la secuencia. `benchmarks::columna` lee los valores por métrica en un solo sitio.
+  Una prueba que duplicara la cadena podía saltarse la contextualización; eso fue
+  exactamente el origen del falso `Favorable` de BETA.
+  - **Invariante de la lista de condiciones**: `la_contextualizacion_emite_las_cuatro_condiciones_una_vez`
+    (`pruebas_grupos_a`) comprueba que `contextualizar_grupo` emite las **cuatro** condiciones
+    **sin repetir ninguna**. Es la garantía del *constructor*.
+  - **Garantía defensiva del *validador***: `comparabilidad_global` exige cada condición de
+    `CONDICIONES_OBLIGATORIAS` exactamente una vez, sin sobrantes. Las pruebas directas viven
+    en `stats::pruebas_comparabilidad_estructural`: duplicadas, ausente-sustituida,
+    duplicada-de-más, las cuatro correctas, orden invertido, precedencia de `Incompatible` y
+    que una estructura incorrecta **no corone ganadora**. Cuatro copias de una condición
+    fallan las cuatro primeras.
+- **Presentación**: `GroupComparisonCard` pinta el código del conjunto y las métricas; el
+  intervalo es por métrica. `textoVeredicto` es la única redacción por métrica, y
+  `textoDescartes` dice **cuántas grabaciones se descartaron y por qué** usando
+  `presentadas`, `validas` y `exclusiones` del contrato Rust: «faltan datos» y «se
+  descartó un dato no válido» son cosas distintas. Devuelve **frases sueltas que se pintan a
+  la vista** bajo el veredicto de la fila. Antes viajaba solo en el `title` del `tr`, así que
+  el dato existía en el DOM pero no en pantalla: GAMMA parecía no informar del descarte. La
+  prueba lo exige **visible** (`getByText`), no como atributo, tras comprobarse que la
+  anterior leía `getAttribute('title')` y daba por buena una fila sin texto.
 - **Cliente**: `api.compareBenchmarkGroups`.
-- **Hook/UI**: `src/components/BenchmarksView.tsx::useGroupComparison` (partición por mitades
-  en el frontend) y `PruebasJuego.tsx` → `src/components/GroupComparisonCard.tsx`.
+- **Selección explícita (5.4.2.C)**: `src/hooks/useSeleccionDeGrupos.ts` — hook **único**
+  compartido por las dos superficies. Mantiene la selección en memoria, impide que una
+  grabación esté en los dos grupos (`sinSolapar`), descarta ids borrados (`idsVigentes`),
+  invalida el resultado al cambiar selección o historial y descarta respuestas tardías
+  (A→B→A) comparando la clave vigente. **No persiste nada.**
+  La partición automática por mitades se retiró: sin selección válida **no se llama** al
+  backend.
+- **Hook/UI**: `SelectorDeGrupos.tsx` (selector, usa «Prueba N») →
+  `GroupComparisonCard.tsx`, montado desde `BenchmarksView.tsx` y `PruebasJuego.tsx`.
 - **Puntos de entrada múltiples**: `GroupComparisonCard` se renderiza desde **dos** vistas
   (`BenchmarksView` y `PruebasJuego`, esta última montada por `App.tsx`). Cualquier cambio de
   contrato afecta a las dos.
-- **Tests**: `stats.rs::tests` · `components/GroupComparisonCard.test.tsx`,
-  `PruebasJuego.test.tsx`. **No hay test del comando IPC ni de `useGroupComparison`.**
+- **Tests**: `stats.rs::tests` (incluye 5.4.2.D: contradictorios, parciales,
+  insuficientes, comparabilidad desconocida, ausencia y códigos) · `benchmarks.rs::pruebas_grupos_a` (entrada de la puerta:
+  identidad, ids ambiguos/repetidos/solapados, grupos vacíos, incompatibilidad fuera de la
+  primera posición) · `benchmarks.rs::pruebas_grupos_b` (comparabilidad, variable declarada,
+  ausencia, serialización del error) · `hooks/useSeleccionDeGrupos.test.tsx` (selector:
+  duplicados, borrado de una seleccionada, cambio de juego, respuesta tardía A→B→A, error
+  tipado) · `components/GroupComparisonCard.test.tsx`, `PruebasJuego.test.tsx`.
+  **No hay test del comando IPC.**
 
 ---
 

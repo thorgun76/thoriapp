@@ -1,6 +1,6 @@
 mod anticheat;
-mod catalogo_lanzadores;
 mod benchmarks;
+mod catalogo_lanzadores;
 mod covers;
 mod cpu_rank;
 mod diagnostico_procesos;
@@ -11,12 +11,12 @@ mod evidencia_proceso;
 mod fixtures_procesos;
 mod gpu_rank;
 mod hw;
-mod launchers;
-mod mangohud;
 mod launch_command;
+mod launchers;
 mod log;
 mod log_watcher;
 mod log_watcher_state;
+mod mangohud;
 mod net;
 mod preflight;
 mod proceso_linux;
@@ -187,9 +187,8 @@ pub fn catalogo_efectivo(appid: u32, extras: &[String]) -> Vec<launch_command::D
         let valor = valor.trim();
         // Una recomendación vacía o repetida apuntaría a dos definiciones para el mismo
         // texto: el motor la marcaría ambigua y activar una apagaría la otra.
-        let es_valida = !valor.is_empty()
-            && valor != "%command%"
-            && !catalogo.iter().any(|d| d.valor == valor);
+        let es_valida =
+            !valor.is_empty() && valor != "%command%" && !catalogo.iter().any(|d| d.valor == valor);
         if !es_valida {
             continue;
         }
@@ -410,7 +409,10 @@ fn escape_launch_value(valor: String) -> Result<String, String> {
 /// Envoltorios conocidos por el sistema, para que el frontend no mantenga su propia copia.
 #[tauri::command]
 fn known_wrappers() -> Vec<String> {
-    preflight::KNOWN_WRAPPERS.iter().map(|w| w.to_string()).collect()
+    preflight::KNOWN_WRAPPERS
+        .iter()
+        .map(|w| w.to_string())
+        .collect()
 }
 
 /// Opciones de lanzamiento de Steam para el juego de una grabación.
@@ -424,9 +426,14 @@ async fn steam_launch_options_para_juego(
     game_name: Option<String>,
 ) -> Result<Option<steam_launch::OpcionesSteam>, String> {
     // Recorre bibliotecas y `localconfig.vdf` (megabytes): fuera del hilo de UI.
-    spawn_blocking(move || Ok(steam_launch::leer_opciones_juego(appid, game_name.as_deref())))
-        .await
-        .map_err(|e| e.to_string())?
+    spawn_blocking(move || {
+        Ok(steam_launch::leer_opciones_juego(
+            appid,
+            game_name.as_deref(),
+        ))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -454,10 +461,7 @@ fn host_matches(url: &str, allowed_host: &str) -> bool {
     };
 
     // El host termina en el primer `/`, `?` o `#`. Sin ninguno, es el host entero.
-    let host = rest
-        .split(['/', '?', '#'])
-        .next()
-        .unwrap_or("");
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
 
     // Se descartan credenciales (`user@host`) y puerto (`host:443`).
     let host = host.rsplit('@').next().unwrap_or(host);
@@ -497,7 +501,11 @@ fn open_url(url: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn detect_engine(appid: u32, game_name: String, install_path: Option<String>) -> Option<engine::GameEngine> {
+fn detect_engine(
+    appid: u32,
+    game_name: String,
+    install_path: Option<String>,
+) -> Option<engine::GameEngine> {
     // Primero por firma de disco (fiable); si no hay ruta, se intenta con el
     // nombre, que solo acierta en casos muy obvios.
     install_path
@@ -576,45 +584,25 @@ fn heronite_uninstalled_count() -> usize {
 fn compare_benchmark_groups(
     antes_ids: Vec<String>,
     despues_ids: Vec<String>,
-) -> Result<Vec<stats::GroupComparison>, String> {
+    variable: Option<benchmarks::VariableEvaluada>,
+) -> Result<stats::ResultadoDeGrupos, benchmarks::FallaDeGrupo> {
     let data = benchmarks::load_benchmarks_data();
-    let pick = |ids: &[String]| -> Result<Vec<benchmarks::Benchmark>, String> {
-        ids.iter()
-            .map(|id| {
-                data.benchmarks
-                    .iter()
-                    .find(|b| &b.id == id)
-                    .cloned()
-                    .ok_or_else(|| format!("Grabación no encontrada: {id}"))
-            })
-            .collect()
-    };
 
-    let antes = pick(&antes_ids)?;
-    let despues = pick(&despues_ids)?;
-    if antes.is_empty() || despues.is_empty() {
-        return Err("Elige al menos una grabación de cada lado.".to_string());
-    }
-    // Juegos distintos no se comparan: el número saldría, pero no significaría nada.
-    if antes[0].game_name != despues[0].game_name {
-        return Err(format!(
-            "Son juegos distintos ({} y {}): no se pueden comparar.",
-            antes[0].game_name, despues[0].game_name
-        ));
-    }
+    // 5.4.2.A: la resolución de identificadores y la identidad del juego son las mismas
+    // que en el resto del módulo (`buscar_unico`, `mismo_juego`), y se validan **todas**
+    // las parejas, no solo la primera de cada lado. Ninguna métrica cambia aquí.
+    // El error viaja **tipado** hasta el IPC: la interfaz discrimina por variante y nunca
+    // analiza el texto del mensaje.
+    let (antes, despues) =
+        benchmarks::resolver_grupos_de_comparacion(&data.benchmarks, &antes_ids, &despues_ids)?;
 
-    let avg_a: Vec<f64> = antes.iter().map(|b| b.avg_fps).collect();
-    let avg_d: Vec<f64> = despues.iter().map(|b| b.avg_fps).collect();
-    let low1_a: Vec<f64> = antes.iter().map(|b| b.fps_1_percent_low).collect();
-    let low1_d: Vec<f64> = despues.iter().map(|b| b.fps_1_percent_low).collect();
-    let low01_a: Vec<f64> = antes.iter().map(|b| b.fps_0_1_percent_low).collect();
-    let low01_d: Vec<f64> = despues.iter().map(|b| b.fps_0_1_percent_low).collect();
-
-    Ok(vec![
-        stats::compare_groups(&avg_a, &avg_d, stats::Metric::AvgFps),
-        stats::compare_groups(&low1_a, &low1_d, stats::Metric::Fps1PercentLow),
-        stats::compare_groups(&low01_a, &low01_d, stats::Metric::Fps01PercentLow),
-    ])
+    // 5.4.2.E: una sola cadena. Las tres métricas, la contextualización de cada fila y la
+    // evaluación del conjunto viven en `comparar_grupos_contextualizados`, que es la misma
+    // función que usan las pruebas de los fixtures. Tener dos copias de esta secuencia fue
+    // lo que dejó una prueba afirmando «favorable» mientras la app decía «parcial».
+    Ok(benchmarks::comparar_grupos_contextualizados(
+        &antes, &despues, variable,
+    ))
 }
 
 /// ¿Se está ejecutando como root?
@@ -684,10 +672,8 @@ fn tomar_cerrojo_de_instancia() -> Option<CerrojoDeInstancia> {
 #[cfg(unix)]
 extern "C" {
     #[link_name = "flock"]
-    fn libc_flock(fd: std::os::raw::c_int, operation: std::os::raw::c_int)
-        -> std::os::raw::c_int;
+    fn libc_flock(fd: std::os::raw::c_int, operation: std::os::raw::c_int) -> std::os::raw::c_int;
 }
-
 
 // ==================== SESIONES DE EJECUCIÓN (subfase 5.3) ====================
 //
@@ -734,7 +720,10 @@ async fn estado_observador() -> EstadoObservador {
         juegos,
         // Solo la ausencia de proceso *observado* permite afirmar que no corre.
         puede_afirmar_que_no_corre: false,
-        pasadas: s.estado().pasadas.load(std::sync::atomic::Ordering::Relaxed),
+        pasadas: s
+            .estado()
+            .pasadas
+            .load(std::sync::atomic::Ordering::Relaxed),
         coste_ms: s
             .estado()
             .ultima_medida
@@ -762,7 +751,9 @@ async fn listar_sesiones() -> Result<Vec<sessions::SesionDeEjecucion>, String> {
 /// prueba no se atribuyó, o la sesión se borró. La instantánea del benchmark basta para
 /// interpretarla en ambos casos.
 #[tauri::command]
-async fn sesion_de_benchmark(benchmark_id: String) -> Result<Option<sessions::SesionDeEjecucion>, String> {
+async fn sesion_de_benchmark(
+    benchmark_id: String,
+) -> Result<Option<sessions::SesionDeEjecucion>, String> {
     let s = sessions_service::servicio();
     let d = s.cargar()?;
     Ok(d.sesiones
@@ -892,6 +883,8 @@ fn main() {
             benchmarks::save_benchmark,
             benchmarks::load_benchmarks,
             benchmarks::load_benchmarks_for_game,
+            benchmarks::benchmarks_del_mismo_juego,
+            benchmarks::juegos_del_historial,
             benchmarks::is_log_already_saved,
             benchmarks::delete_benchmark,
             benchmarks::delete_benchmarks_for_game,
@@ -954,8 +947,12 @@ mod tests {
     fn el_chequeo_de_root_entiende_el_formato_de_proc() {
         // Formato real: "Uid:\t<real>\t<efectivo>\t<salvado>\t<fs>". Se usa el
         // primero, que es el del usuario real del proceso.
-        assert!(uid_is_root("Name:\tthoriapp\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0"));
-        assert!(!uid_is_root("Name:\tthoriapp\nUid:\t1000\t1000\t1000\t1000"));
+        assert!(uid_is_root(
+            "Name:\tthoriapp\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0"
+        ));
+        assert!(!uid_is_root(
+            "Name:\tthoriapp\nUid:\t1000\t1000\t1000\t1000"
+        ));
     }
 
     #[test]
@@ -1009,9 +1006,18 @@ mod tests {
 
     #[test]
     fn distingue_cada_dominio_de_la_lista() {
-        assert!(host_matches("https://www.protondb.com/app/440", "www.protondb.com"));
-        assert!(!host_matches("https://protondb.com/app/440", "www.protondb.com"));
-        assert!(host_matches("https://store.steampowered.com/app/440", "store.steampowered.com"));
+        assert!(host_matches(
+            "https://www.protondb.com/app/440",
+            "www.protondb.com"
+        ));
+        assert!(!host_matches(
+            "https://protondb.com/app/440",
+            "www.protondb.com"
+        ));
+        assert!(host_matches(
+            "https://store.steampowered.com/app/440",
+            "store.steampowered.com"
+        ));
     }
 
     #[test]
@@ -1066,7 +1072,11 @@ mod catalogo_efectivo_tests {
         let base = rules::for_appid(251570).params.len();
         assert_eq!(base, 6, "el perfil genérico debería tener 6 parámetros");
         // Solo entra la que no estaba: las otras dos se deduplican (bien).
-        assert_eq!(catalogo.len(), base + 1, "solo debería añadirse `RADV_PERFTEST=sam`");
+        assert_eq!(
+            catalogo.len(),
+            base + 1,
+            "solo debería añadirse `RADV_PERFTEST=sam`"
+        );
 
         let original = "PROTON_USE_NTSYNC=1 game-performance mangohud %command%";
         let analisis = launch_command::analizar(original, &catalogo);
@@ -1088,7 +1098,10 @@ mod catalogo_efectivo_tests {
             comando.contains("RADV_PERFTEST=sam"),
             "la recomendación debería estar en el comando: {comando}"
         );
-        assert!(comando.ends_with("%command%"), "nada detrás del marcador: {comando}");
+        assert!(
+            comando.ends_with("%command%"),
+            "nada detrás del marcador: {comando}"
+        );
         // El resto del comando importado se conserva intacto.
         assert!(comando.contains("PROTON_USE_NTSYNC=1"));
         assert!(comando.contains("game-performance"));
@@ -1109,7 +1122,11 @@ mod catalogo_efectivo_tests {
         let catalogo = catalogo_efectivo(0, &[]);
         // `mangohud` ya está en el perfil genérico, así que el catálogo lo tiene una sola
         // vez; el frontend lo habría contado dos (params + recomendación).
-        let real = catalogo.iter().find(|d| d.valor == "mangohud").unwrap().indice;
+        let real = catalogo
+            .iter()
+            .find(|d| d.valor == "mangohud")
+            .unwrap()
+            .indice;
 
         let analisis = launch_command::analizar("%command%", &catalogo);
         let cambios = vec![launch_command::Cambio {
@@ -1166,7 +1183,10 @@ mod catalogo_efectivo_tests {
             .expect("la recomendación debe estar en el mapa")
             .indice;
         assert_ne!(real, base + 2, "el cálculo a mano volvería a desviarse");
-        assert_eq!(real, base, "solo sobrevive un extra y va justo después del perfil");
+        assert_eq!(
+            real, base,
+            "solo sobrevive un extra y va justo después del perfil"
+        );
 
         // Y con ese índice, el estado se lee y se escribe de verdad.
         let analisis = launch_command::analizar("%command%", &catalogo);

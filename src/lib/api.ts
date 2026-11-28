@@ -13,6 +13,7 @@ import type {
   OpcionesSteam,
   AntiCheatReport,
   Benchmark,
+  JuegoDelHistorial,
   BenchmarkComparison,
   CommunityRecommendation,
   FinishedLog,
@@ -21,7 +22,7 @@ import type {
   GameEngine,
   GameInfo,
   GameRules,
-  GroupComparison,
+  ResultadoDeGrupos,
   Hardware,
   ImportPreview,
   Profile,
@@ -504,6 +505,27 @@ export const api = {
       appid: juego.appid,
       gameName: juego.gameName ?? null,
     }),
+
+  /**
+   * Grabaciones que Rust considera **del mismo juego** que la más reciente.
+   *
+   * La pestaña general enseña el historial de todos los juegos y hay que comparar dentro
+   * de uno. El grupo lo decide Rust con la regla única del módulo: deducirlo aquí sería
+   * una segunda política de identidad, y más estricta (partiría «Deskrawl» y
+   * «Deskrawl: Idle ARPG», o descartaría pruebas antiguas sin AppID).
+   */
+  benchmarksDelMismoJuego: (historial: Benchmark[]) =>
+    invoke<Benchmark[]>('benchmarks_del_mismo_juego', { historial }),
+
+  /**
+   * Juegos del historial, cada uno con sus grabaciones.
+   *
+   * Lo agrupa Rust con la **misma** regla de identidad del resto del módulo. Deducir aquí
+   * los juegos sería una segunda política, y más estricta: partiría «Deskrawl» y
+   * «Deskrawl: Idle ARPG», o dejaría fuera pruebas antiguas sin AppID.
+   */
+  juegosDelHistorial: (historial: Benchmark[]) =>
+    invoke<JuegoDelHistorial[]>('juegos_del_historial', { historial }),
   analyzeMangohudLog: (logPath: string, warmupSeconds: number) =>
     invoke<Benchmark>('analyze_mangohud_log_command', { logPath, warmupSeconds }),
   saveBenchmark: (p: SaveBenchmarkPayload) =>
@@ -603,11 +625,26 @@ export const api = {
   /** Deshace el último cambio de log_duration desde la copia .thoriapp.bak. */
   restoreMangohudConf: () => invoke<number>('restore_mangohud_conf'),
   /**
-   * Compara dos grupos de grabaciones. Devuelve una entrada por métrica
-   * (`avg_fps`, `fps1_percent_low`, `fps01_percent_low`).
+   * Compara dos grupos de grabaciones.
+   *
+   * Devuelve **las métricas y la evaluación del conjunto**: el estado global
+   * (`favorable`, `mixto`, `parcial`…) lo decide Rust y esta capa solo lo transporta.
+   * Reconstruirlo aquí a partir de los números sería duplicar la autoridad del veredicto.
+   *
+   * `variable` es la que **declara** el usuario. Sin declaración queda desconocida; no se
+   * infiere del comando ni del perfil. Rechaza con `FallaDeGrupo`, que trae el
+   * discriminante tipado (no hay que analizar el texto).
    */
-  compareBenchmarkGroups: (antesIds: string[], despuesIds: string[]) =>
-    invoke<GroupComparison[]>('compare_benchmark_groups', { antesIds, despuesIds }),
+  compareBenchmarkGroups: (
+    antesIds: string[],
+    despuesIds: string[],
+    variable?: { codigo: string } | null
+  ) =>
+    invoke<ResultadoDeGrupos>('compare_benchmark_groups', {
+      antesIds,
+      despuesIds,
+      variable: variable ?? null,
+    }),
   /** ¿Esta ruta de CSV ya está guardada en el historial? */
   isLogAlreadySaved: (logPath: string) =>
     invoke<boolean>('is_log_already_saved', { logPath }),

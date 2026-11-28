@@ -1,0 +1,2218 @@
+{
+  "version": 1,
+  "benchmarks": [
+    {
+      "id": "eps-0",
+      "profile_id": "",
+      "game_name": "SINTETICO EPSILON",
+      "appid": 900005,
+      "timestamp": "2026-11-01T09:00:00",
+      "duration_seconds": 60.0,
+      "avg_fps": 60.0,
+      "fps_1_percent_low": 50.0,
+      "fps_0_1_percent_low": 40.0,
+      "max_fps": 120.0,
+      "min_fps": 10.0,
+      "frame_time_avg": 16.6,
+      "frame_time_1_percent_high": 33.0,
+      "total_frames": 3600,
+      "notes": null,
+      "launch_command": "%command%",
+      "origen_comando": "instantanea",
+      "steam_command": null,
+      "number": 31,
+      "snapshot": null,
+      "sesion_id": null,
+      "spikes_per_min": null,
+      "pct_over_33ms": null,
+      "jitter_ms": null,
+      "worst_frame_ms": null,
+      "warmup_seconds": null,
+      "noise_percent": null,
+      "shader_stutter": null,
+      "log_path": "",
+      "sample_count": null
+    },
+    {
+      "id": "eps-3",
+      "profile_id": "",
+      "game_name": "SINTETICO EPSILON",
+      "appid": 900005,
+      "timestamp": "2026-11-01T09:30:00",
+      "duration_seconds": 60.0,
+      "avg_fps": 72.0,
+      "fps_1_percent_low": 62.0,
+      "fps_0_1_percent_low": 40.0,
+      "max_fps": 120.0,
+      "min_fps": 10.0,
+      "frame_time_avg": 16.6,
+      "frame_time_1_percent_high": 33.0,
+      "total_frames": 3600,
+      "notes": null,
+      "launch_command": "%command%",
+      "origen_comando": "instantanea",
+      "steam_command": null,
+      "number": 34,
+      "snapshot": null,
+      "sesion_id": null,
+      "spikes_per_min": null,
+      "pct_over_33ms": null,
+      "jitter_ms": null,
+      "worst_frame_ms": null,
+      "warmup_seconds": null,
+      "noise_percent": null,
+      "shader_stutter": null,
+      "log_path": "",
+      "sample_count": null
+    },
+    {
+      "id": "g1-ref-0",
+      "profile_id": "",
+      "game_name": "SINTETICO ALFA",
+      "appid": 900001,
+      "timestamp": "2026-11-01T10:00:00",
+      "duration_seconds": 60.0,
+      "avg_fps": 60.0,
+      "fps_1_percent_low": 50.0,
+      "fps_0_1_percent_low": 40.0,
+      "max_fps": 120.0,
+      "min_fps": 10.0,
+      "frame_time_avg": 16.6,
+      "frame_time_1_percent_high": 33.0,
+      "total_frames": 3600,
+      "notes": null,
+      "launch_command": "%command%",
+      "origen_comando": "instantanea",
+      "steam_command": null,
+      "number": 1,
+      "snapshot": {
+        "version": 2,
+        "identidad": {
+          "appid_real": 900001,
+          "appid_procedencia": "declarado_por_usuario",
+          "benchmark_id": "g1-ref-0",
+          "numero_prueba": 1,
+          "fecha": "2026-11-01T10:00:00"
+        },
+        "configuracion": {
+          "comando_confirmado": null,
+          "revision_motor": null,
+          "opciones_steam": null,
+          "perfil_id": null,
+          "perfil_nombre": null,
+          "cambios_sin_guardar": null,
+          "modo_proton": null,
+          "ejecucion_verificada": null
+        },
+        "entorno": {
+          "gpu": {
+            "valor": "No detectada",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "cpu": {
+            "valor": "AMD Ryzen 5 5600X 6-Core Processor",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "ram_gb": {
+            "valor": 31.258434,
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "kernel": {
+            "valor": "7.3.6-3-cachyos",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "driver": null,
+          "mesa": null,
+          "proton_seleccionado": null,
+          "build_id": null,
+          "log_interval_ms": null
+        },
+        "hardware_grabacion": {
+          "os": null,
+          "cpu": {
+            "valor": "AMD Ryzen 7 5800X",
+            "procedencia": "registrado_por_mangohud",
+            "capturado_en": null
+          },
+          "gpu": {
+            "valor": "AMD Radeon RX 6800",
+            "procedencia": "registrado_por_mangohud",
+            "capturado_en": null
+          },
+          "ram_kib": null,
+          "ram_gib": null,
+          "kernel": null,
+          "driver": null,
+          "cpuscheduler": null,
+          "intervalo_muestreo_ms": null
+        },
+        "resumen_mangohud": null,
+        "capturado_en": "2026-11-11 10:00:00",
+        "posterior_a_la_grabacion": true
+      },
+      "sesion_id": null,
+      "spikes_per_min": null,
+      "pct_over_33ms": null,
+      "jitter_ms": null,
+      "worst_frame_ms": null,
+      "warmup_seconds": null,
+      "noise_percent": 1.8,
+      "shader_stutter": null,
+      "log_path": "",
+      "sample_count": null,
+      "metodologia_calculo": "v2"
+    },
+    {
+      "id": "eps-1",
+      "profile_id": "",
+      "game_name": "SINTETICO EPSILON",
+      "appid": 900005,
+      "timestamp": "2026-11-02T09:00:00",
+      "duration_seconds": 60.0,
+      "avg_fps": 60.0,
+      "fps_1_percent_low": 50.0,
+      "fps_0_1_percent_low": 40.0,
+      "max_fps": 120.0,
+      "min_fps": 10.0,
+      "frame_time_avg": 16.6,
+      "frame_time_1_percent_high": 33.0,
+      "total_frames": 3600,
+      "notes": null,
+      "launch_command": "%command%",
+      "origen_comando": "instantanea",
+      "steam_command": null,
+      "number": 32,
+      "snapshot": null,
+      "sesion_id": null,
+      "spikes_per_min": null,
+      "pct_over_33ms": null,
+      "jitter_ms": null,
+      "worst_frame_ms": null,
+      "warmup_seconds": null,
+      "noise_percent": null,
+      "shader_stutter": null,
+      "log_path": "",
+      "sample_count": null
+    },
+    {
+      "id": "eps-4",
+      "profile_id": "",
+      "game_name": "SINTETICO EPSILON",
+      "appid": 900005,
+      "timestamp": "2026-11-02T09:30:00",
+      "duration_seconds": 60.0,
+      "avg_fps": 72.0,
+      "fps_1_percent_low": 62.0,
+      "fps_0_1_percent_low": 40.0,
+      "max_fps": 120.0,
+      "min_fps": 10.0,
+      "frame_time_avg": 16.6,
+      "frame_time_1_percent_high": 33.0,
+      "total_frames": 3600,
+      "notes": null,
+      "launch_command": "%command%",
+      "origen_comando": "instantanea",
+      "steam_command": null,
+      "number": 35,
+      "snapshot": null,
+      "sesion_id": null,
+      "spikes_per_min": null,
+      "pct_over_33ms": null,
+      "jitter_ms": null,
+      "worst_frame_ms": null,
+      "warmup_seconds": null,
+      "noise_percent": null,
+      "shader_stutter": null,
+      "log_path": "",
+      "sample_count": null
+    },
+    {
+      "id": "g1-ref-1",
+      "profile_id": "",
+      "game_name": "SINTETICO ALFA",
+      "appid": 900001,
+      "timestamp": "2026-11-02T10:00:00",
+      "duration_seconds": 60.0,
+      "avg_fps": 61.5,
+      "fps_1_percent_low": 50.0,
+      "fps_0_1_percent_low": 40.0,
+      "max_fps": 120.0,
+      "min_fps": 10.0,
+      "frame_time_avg": 16.6,
+      "frame_time_1_percent_high": 33.0,
+      "total_frames": 3600,
+      "notes": null,
+      "launch_command": "%command%",
+      "origen_comando": "instantanea",
+      "steam_command": null,
+      "number": 2,
+      "snapshot": {
+        "version": 2,
+        "identidad": {
+          "appid_real": 900001,
+          "appid_procedencia": "declarado_por_usuario",
+          "benchmark_id": "g1-ref-1",
+          "numero_prueba": 2,
+          "fecha": "2026-11-02T10:00:00"
+        },
+        "configuracion": {
+          "comando_confirmado": null,
+          "revision_motor": null,
+          "opciones_steam": null,
+          "perfil_id": null,
+          "perfil_nombre": null,
+          "cambios_sin_guardar": null,
+          "modo_proton": null,
+          "ejecucion_verificada": null
+        },
+        "entorno": {
+          "gpu": {
+            "valor": "No detectada",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "cpu": {
+            "valor": "AMD Ryzen 5 5600X 6-Core Processor",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "ram_gb": {
+            "valor": 31.258434,
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "kernel": {
+            "valor": "7.3.6-3-cachyos",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "driver": null,
+          "mesa": null,
+          "proton_seleccionado": null,
+          "build_id": null,
+          "log_interval_ms": null
+        },
+        "hardware_grabacion": {
+          "os": null,
+          "cpu": {
+            "valor": "AMD Ryzen 7 5800X",
+            "procedencia": "registrado_por_mangohud",
+            "capturado_en": null
+          },
+          "gpu": {
+            "valor": "AMD Radeon RX 6800",
+            "procedencia": "registrado_por_mangohud",
+            "capturado_en": null
+          },
+          "ram_kib": null,
+          "ram_gib": null,
+          "kernel": null,
+          "driver": null,
+          "cpuscheduler": null,
+          "intervalo_muestreo_ms": null
+        },
+        "resumen_mangohud": null,
+        "capturado_en": "2026-11-11 10:00:00",
+        "posterior_a_la_grabacion": true
+      },
+      "sesion_id": null,
+      "spikes_per_min": null,
+      "pct_over_33ms": null,
+      "jitter_ms": null,
+      "worst_frame_ms": null,
+      "warmup_seconds": null,
+      "noise_percent": 1.8,
+      "shader_stutter": null,
+      "log_path": "",
+      "sample_count": null,
+      "metodologia_calculo": "v2"
+    },
+    {
+      "id": "eps-2",
+      "profile_id": "",
+      "game_name": "SINTETICO EPSILON",
+      "appid": 900005,
+      "timestamp": "2026-11-03T09:00:00",
+      "duration_seconds": 60.0,
+      "avg_fps": 60.0,
+      "fps_1_percent_low": 50.0,
+      "fps_0_1_percent_low": 40.0,
+      "max_fps": 120.0,
+      "min_fps": 10.0,
+      "frame_time_avg": 16.6,
+      "frame_time_1_percent_high": 33.0,
+      "total_frames": 3600,
+      "notes": null,
+      "launch_command": "%command%",
+      "origen_comando": "instantanea",
+      "steam_command": null,
+      "number": 33,
+      "snapshot": null,
+      "sesion_id": null,
+      "spikes_per_min": null,
+      "pct_over_33ms": null,
+      "jitter_ms": null,
+      "worst_frame_ms": null,
+      "warmup_seconds": null,
+      "noise_percent": null,
+      "shader_stutter": null,
+      "log_path": "",
+      "sample_count": null
+    },
+    {
+      "id": "eps-5",
+      "profile_id": "",
+      "game_name": "SINTETICO EPSILON",
+      "appid": 900005,
+      "timestamp": "2026-11-03T09:30:00",
+      "duration_seconds": 60.0,
+      "avg_fps": 72.0,
+      "fps_1_percent_low": 62.0,
+      "fps_0_1_percent_low": 40.0,
+      "max_fps": 120.0,
+      "min_fps": 10.0,
+      "frame_time_avg": 16.6,
+      "frame_time_1_percent_high": 33.0,
+      "total_frames": 3600,
+      "notes": null,
+      "launch_command": "%command%",
+      "origen_comando": "instantanea",
+      "steam_command": null,
+      "number": 36,
+      "snapshot": null,
+      "sesion_id": null,
+      "spikes_per_min": null,
+      "pct_over_33ms": null,
+      "jitter_ms": null,
+      "worst_frame_ms": null,
+      "warmup_seconds": null,
+      "noise_percent": null,
+      "shader_stutter": null,
+      "log_path": "",
+      "sample_count": null
+    },
+    {
+      "id": "g1-ref-2",
+      "profile_id": "",
+      "game_name": "SINTETICO ALFA",
+      "appid": 900001,
+      "timestamp": "2026-11-03T10:00:00",
+      "duration_seconds": 60.0,
+      "avg_fps": 58.5,
+      "fps_1_percent_low": 50.0,
+      "fps_0_1_percent_low": 40.0,
+      "max_fps": 120.0,
+      "min_fps": 10.0,
+      "frame_time_avg": 16.6,
+      "frame_time_1_percent_high": 33.0,
+      "total_frames": 3600,
+      "notes": null,
+      "launch_command": "%command%",
+      "origen_comando": "instantanea",
+      "steam_command": null,
+      "number": 3,
+      "snapshot": {
+        "version": 2,
+        "identidad": {
+          "appid_real": 900001,
+          "appid_procedencia": "declarado_por_usuario",
+          "benchmark_id": "g1-ref-2",
+          "numero_prueba": 3,
+          "fecha": "2026-11-03T10:00:00"
+        },
+        "configuracion": {
+          "comando_confirmado": null,
+          "revision_motor": null,
+          "opciones_steam": null,
+          "perfil_id": null,
+          "perfil_nombre": null,
+          "cambios_sin_guardar": null,
+          "modo_proton": null,
+          "ejecucion_verificada": null
+        },
+        "entorno": {
+          "gpu": {
+            "valor": "No detectada",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "cpu": {
+            "valor": "AMD Ryzen 5 5600X 6-Core Processor",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "ram_gb": {
+            "valor": 31.258434,
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "kernel": {
+            "valor": "7.3.6-3-cachyos",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "driver": null,
+          "mesa": null,
+          "proton_seleccionado": null,
+          "build_id": null,
+          "log_interval_ms": null
+        },
+        "hardware_grabacion": {
+          "os": null,
+          "cpu": {
+            "valor": "AMD Ryzen 7 5800X",
+            "procedencia": "registrado_por_mangohud",
+            "capturado_en": null
+          },
+          "gpu": {
+            "valor": "AMD Radeon RX 6800",
+            "procedencia": "registrado_por_mangohud",
+            "capturado_en": null
+          },
+          "ram_kib": null,
+          "ram_gib": null,
+          "kernel": null,
+          "driver": null,
+          "cpuscheduler": null,
+          "intervalo_muestreo_ms": null
+        },
+        "resumen_mangohud": null,
+        "capturado_en": "2026-11-11 10:00:00",
+        "posterior_a_la_grabacion": true
+      },
+      "sesion_id": null,
+      "spikes_per_min": null,
+      "pct_over_33ms": null,
+      "jitter_ms": null,
+      "worst_frame_ms": null,
+      "warmup_seconds": null,
+      "noise_percent": 1.8,
+      "shader_stutter": null,
+      "log_path": "",
+      "sample_count": null,
+      "metodologia_calculo": "v2"
+    },
+    {
+      "id": "g1-cand-0",
+      "profile_id": "",
+      "game_name": "SINTETICO ALFA",
+      "appid": 900001,
+      "timestamp": "2026-11-04T10:00:00",
+      "duration_seconds": 60.0,
+      "avg_fps": 72.0,
+      "fps_1_percent_low": 44.0,
+      "fps_0_1_percent_low": 40.0,
+      "max_fps": 120.0,
+      "min_fps": 10.0,
+      "frame_time_avg": 16.6,
+      "frame_time_1_percent_high": 33.0,
+      "total_frames": 3600,
+      "notes": null,
+      "launch_command": "%command%",
+      "origen_comando": "instantanea",
+      "steam_command": null,
+      "number": 4,
+      "snapshot": {
+        "version": 2,
+        "identidad": {
+          "appid_real": 900001,
+          "appid_procedencia": "declarado_por_usuario",
+          "benchmark_id": "g1-cand-0",
+          "numero_prueba": 4,
+          "fecha": "2026-11-04T10:00:00"
+        },
+        "configuracion": {
+          "comando_confirmado": null,
+          "revision_motor": null,
+          "opciones_steam": null,
+          "perfil_id": null,
+          "perfil_nombre": null,
+          "cambios_sin_guardar": null,
+          "modo_proton": null,
+          "ejecucion_verificada": null
+        },
+        "entorno": {
+          "gpu": {
+            "valor": "No detectada",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "cpu": {
+            "valor": "AMD Ryzen 5 5600X 6-Core Processor",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "ram_gb": {
+            "valor": 31.258434,
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "kernel": {
+            "valor": "7.3.6-3-cachyos",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "driver": null,
+          "mesa": null,
+          "proton_seleccionado": null,
+          "build_id": null,
+          "log_interval_ms": null
+        },
+        "hardware_grabacion": {
+          "os": null,
+          "cpu": {
+            "valor": "AMD Ryzen 7 5800X",
+            "procedencia": "registrado_por_mangohud",
+            "capturado_en": null
+          },
+          "gpu": {
+            "valor": "AMD Radeon RX 6800",
+            "procedencia": "registrado_por_mangohud",
+            "capturado_en": null
+          },
+          "ram_kib": null,
+          "ram_gib": null,
+          "kernel": null,
+          "driver": null,
+          "cpuscheduler": null,
+          "intervalo_muestreo_ms": null
+        },
+        "resumen_mangohud": null,
+        "capturado_en": "2026-11-11 10:00:00",
+        "posterior_a_la_grabacion": true
+      },
+      "sesion_id": null,
+      "spikes_per_min": null,
+      "pct_over_33ms": null,
+      "jitter_ms": null,
+      "worst_frame_ms": null,
+      "warmup_seconds": null,
+      "noise_percent": 2.4,
+      "shader_stutter": null,
+      "log_path": "",
+      "sample_count": null,
+      "metodologia_calculo": "v2"
+    },
+    {
+      "id": "g1-cand-1",
+      "profile_id": "",
+      "game_name": "SINTETICO ALFA",
+      "appid": 900001,
+      "timestamp": "2026-11-05T10:00:00",
+      "duration_seconds": 60.0,
+      "avg_fps": 73.5,
+      "fps_1_percent_low": 44.0,
+      "fps_0_1_percent_low": 40.0,
+      "max_fps": 120.0,
+      "min_fps": 10.0,
+      "frame_time_avg": 16.6,
+      "frame_time_1_percent_high": 33.0,
+      "total_frames": 3600,
+      "notes": null,
+      "launch_command": "%command%",
+      "origen_comando": "instantanea",
+      "steam_command": null,
+      "number": 5,
+      "snapshot": {
+        "version": 2,
+        "identidad": {
+          "appid_real": 900001,
+          "appid_procedencia": "declarado_por_usuario",
+          "benchmark_id": "g1-cand-1",
+          "numero_prueba": 5,
+          "fecha": "2026-11-05T10:00:00"
+        },
+        "configuracion": {
+          "comando_confirmado": null,
+          "revision_motor": null,
+          "opciones_steam": null,
+          "perfil_id": null,
+          "perfil_nombre": null,
+          "cambios_sin_guardar": null,
+          "modo_proton": null,
+          "ejecucion_verificada": null
+        },
+        "entorno": {
+          "gpu": {
+            "valor": "No detectada",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "cpu": {
+            "valor": "AMD Ryzen 5 5600X 6-Core Processor",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "ram_gb": {
+            "valor": 31.258434,
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "kernel": {
+            "valor": "7.3.6-3-cachyos",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "driver": null,
+          "mesa": null,
+          "proton_seleccionado": null,
+          "build_id": null,
+          "log_interval_ms": null
+        },
+        "hardware_grabacion": {
+          "os": null,
+          "cpu": {
+            "valor": "AMD Ryzen 7 5800X",
+            "procedencia": "registrado_por_mangohud",
+            "capturado_en": null
+          },
+          "gpu": {
+            "valor": "AMD Radeon RX 6800",
+            "procedencia": "registrado_por_mangohud",
+            "capturado_en": null
+          },
+          "ram_kib": null,
+          "ram_gib": null,
+          "kernel": null,
+          "driver": null,
+          "cpuscheduler": null,
+          "intervalo_muestreo_ms": null
+        },
+        "resumen_mangohud": null,
+        "capturado_en": "2026-11-11 10:00:00",
+        "posterior_a_la_grabacion": true
+      },
+      "sesion_id": null,
+      "spikes_per_min": null,
+      "pct_over_33ms": null,
+      "jitter_ms": null,
+      "worst_frame_ms": null,
+      "warmup_seconds": null,
+      "noise_percent": 2.4,
+      "shader_stutter": null,
+      "log_path": "",
+      "sample_count": null,
+      "metodologia_calculo": "v2"
+    },
+    {
+      "id": "g1-cand-2",
+      "profile_id": "",
+      "game_name": "SINTETICO ALFA",
+      "appid": 900001,
+      "timestamp": "2026-11-06T10:00:00",
+      "duration_seconds": 60.0,
+      "avg_fps": 70.5,
+      "fps_1_percent_low": 44.0,
+      "fps_0_1_percent_low": 40.0,
+      "max_fps": 120.0,
+      "min_fps": 10.0,
+      "frame_time_avg": 16.6,
+      "frame_time_1_percent_high": 33.0,
+      "total_frames": 3600,
+      "notes": null,
+      "launch_command": "%command%",
+      "origen_comando": "instantanea",
+      "steam_command": null,
+      "number": 6,
+      "snapshot": {
+        "version": 2,
+        "identidad": {
+          "appid_real": 900001,
+          "appid_procedencia": "declarado_por_usuario",
+          "benchmark_id": "g1-cand-2",
+          "numero_prueba": 6,
+          "fecha": "2026-11-06T10:00:00"
+        },
+        "configuracion": {
+          "comando_confirmado": null,
+          "revision_motor": null,
+          "opciones_steam": null,
+          "perfil_id": null,
+          "perfil_nombre": null,
+          "cambios_sin_guardar": null,
+          "modo_proton": null,
+          "ejecucion_verificada": null
+        },
+        "entorno": {
+          "gpu": {
+            "valor": "No detectada",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "cpu": {
+            "valor": "AMD Ryzen 5 5600X 6-Core Processor",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "ram_gb": {
+            "valor": 31.258434,
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "kernel": {
+            "valor": "7.3.6-3-cachyos",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "driver": null,
+          "mesa": null,
+          "proton_seleccionado": null,
+          "build_id": null,
+          "log_interval_ms": null
+        },
+        "hardware_grabacion": {
+          "os": null,
+          "cpu": {
+            "valor": "AMD Ryzen 7 5800X",
+            "procedencia": "registrado_por_mangohud",
+            "capturado_en": null
+          },
+          "gpu": {
+            "valor": "AMD Radeon RX 6800",
+            "procedencia": "registrado_por_mangohud",
+            "capturado_en": null
+          },
+          "ram_kib": null,
+          "ram_gib": null,
+          "kernel": null,
+          "driver": null,
+          "cpuscheduler": null,
+          "intervalo_muestreo_ms": null
+        },
+        "resumen_mangohud": null,
+        "capturado_en": "2026-11-11 10:00:00",
+        "posterior_a_la_grabacion": true
+      },
+      "sesion_id": null,
+      "spikes_per_min": null,
+      "pct_over_33ms": null,
+      "jitter_ms": null,
+      "worst_frame_ms": null,
+      "warmup_seconds": null,
+      "noise_percent": 2.4,
+      "shader_stutter": null,
+      "log_path": "",
+      "sample_count": null,
+      "metodologia_calculo": "v2"
+    },
+    {
+      "id": "g2-ref-0",
+      "profile_id": "",
+      "game_name": "SINTETICO BETA",
+      "appid": 900002,
+      "timestamp": "2026-11-11T10:00:00",
+      "duration_seconds": 60.0,
+      "avg_fps": 60.0,
+      "fps_1_percent_low": 50.0,
+      "fps_0_1_percent_low": 40.0,
+      "max_fps": 120.0,
+      "min_fps": 10.0,
+      "frame_time_avg": 16.6,
+      "frame_time_1_percent_high": 33.0,
+      "total_frames": 3600,
+      "notes": null,
+      "launch_command": "%command%",
+      "origen_comando": "instantanea",
+      "steam_command": null,
+      "number": 11,
+      "snapshot": {
+        "version": 2,
+        "identidad": {
+          "appid_real": 900002,
+          "appid_procedencia": "declarado_por_usuario",
+          "benchmark_id": "g2-ref-0",
+          "numero_prueba": 11,
+          "fecha": "2026-11-11T10:00:00"
+        },
+        "configuracion": {
+          "comando_confirmado": null,
+          "revision_motor": null,
+          "opciones_steam": null,
+          "perfil_id": null,
+          "perfil_nombre": null,
+          "cambios_sin_guardar": null,
+          "modo_proton": null,
+          "ejecucion_verificada": null
+        },
+        "entorno": {
+          "gpu": {
+            "valor": "No detectada",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "cpu": {
+            "valor": "AMD Ryzen 5 5600X 6-Core Processor",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "ram_gb": {
+            "valor": 31.258434,
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "kernel": {
+            "valor": "7.3.6-3-cachyos",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "driver": null,
+          "mesa": null,
+          "proton_seleccionado": null,
+          "build_id": null,
+          "log_interval_ms": null
+        },
+        "hardware_grabacion": {
+          "os": null,
+          "cpu": {
+            "valor": "AMD Ryzen 7 5800X",
+            "procedencia": "registrado_por_mangohud",
+            "capturado_en": null
+          },
+          "gpu": {
+            "valor": "AMD Radeon RX 6800",
+            "procedencia": "registrado_por_mangohud",
+            "capturado_en": null
+          },
+          "ram_kib": null,
+          "ram_gib": null,
+          "kernel": null,
+          "driver": null,
+          "cpuscheduler": null,
+          "intervalo_muestreo_ms": null
+        },
+        "resumen_mangohud": null,
+        "capturado_en": "2026-11-11 10:00:00",
+        "posterior_a_la_grabacion": true
+      },
+      "sesion_id": null,
+      "spikes_per_min": null,
+      "pct_over_33ms": null,
+      "jitter_ms": null,
+      "worst_frame_ms": null,
+      "warmup_seconds": null,
+      "noise_percent": 1.5,
+      "shader_stutter": null,
+      "log_path": "",
+      "sample_count": null,
+      "metodologia_calculo": "v2"
+    },
+    {
+      "id": "g2-ref-1",
+      "profile_id": "",
+      "game_name": "SINTETICO BETA",
+      "appid": 900002,
+      "timestamp": "2026-11-12T10:00:00",
+      "duration_seconds": 60.0,
+      "avg_fps": 61.0,
+      "fps_1_percent_low": 50.0,
+      "fps_0_1_percent_low": 40.0,
+      "max_fps": 120.0,
+      "min_fps": 10.0,
+      "frame_time_avg": 16.6,
+      "frame_time_1_percent_high": 33.0,
+      "total_frames": 3600,
+      "notes": null,
+      "launch_command": "%command%",
+      "origen_comando": "instantanea",
+      "steam_command": null,
+      "number": 12,
+      "snapshot": {
+        "version": 2,
+        "identidad": {
+          "appid_real": 900002,
+          "appid_procedencia": "declarado_por_usuario",
+          "benchmark_id": "g2-ref-1",
+          "numero_prueba": 12,
+          "fecha": "2026-11-12T10:00:00"
+        },
+        "configuracion": {
+          "comando_confirmado": null,
+          "revision_motor": null,
+          "opciones_steam": null,
+          "perfil_id": null,
+          "perfil_nombre": null,
+          "cambios_sin_guardar": null,
+          "modo_proton": null,
+          "ejecucion_verificada": null
+        },
+        "entorno": {
+          "gpu": {
+            "valor": "No detectada",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "cpu": {
+            "valor": "AMD Ryzen 5 5600X 6-Core Processor",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "ram_gb": {
+            "valor": 31.258434,
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "kernel": {
+            "valor": "7.3.6-3-cachyos",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "driver": null,
+          "mesa": null,
+          "proton_seleccionado": null,
+          "build_id": null,
+          "log_interval_ms": null
+        },
+        "hardware_grabacion": {
+          "os": null,
+          "cpu": {
+            "valor": "AMD Ryzen 7 5800X",
+            "procedencia": "registrado_por_mangohud",
+            "capturado_en": null
+          },
+          "gpu": {
+            "valor": "AMD Radeon RX 6800",
+            "procedencia": "registrado_por_mangohud",
+            "capturado_en": null
+          },
+          "ram_kib": null,
+          "ram_gib": null,
+          "kernel": null,
+          "driver": null,
+          "cpuscheduler": null,
+          "intervalo_muestreo_ms": null
+        },
+        "resumen_mangohud": null,
+        "capturado_en": "2026-11-11 10:00:00",
+        "posterior_a_la_grabacion": true
+      },
+      "sesion_id": null,
+      "spikes_per_min": null,
+      "pct_over_33ms": null,
+      "jitter_ms": null,
+      "worst_frame_ms": null,
+      "warmup_seconds": null,
+      "noise_percent": 1.5,
+      "shader_stutter": null,
+      "log_path": "",
+      "sample_count": null,
+      "metodologia_calculo": "v2"
+    },
+    {
+      "id": "g2-ref-2",
+      "profile_id": "",
+      "game_name": "SINTETICO BETA",
+      "appid": 900002,
+      "timestamp": "2026-11-13T10:00:00",
+      "duration_seconds": 60.0,
+      "avg_fps": 59.0,
+      "fps_1_percent_low": 50.0,
+      "fps_0_1_percent_low": 40.0,
+      "max_fps": 120.0,
+      "min_fps": 10.0,
+      "frame_time_avg": 16.6,
+      "frame_time_1_percent_high": 33.0,
+      "total_frames": 3600,
+      "notes": null,
+      "launch_command": "%command%",
+      "origen_comando": "instantanea",
+      "steam_command": null,
+      "number": 13,
+      "snapshot": {
+        "version": 2,
+        "identidad": {
+          "appid_real": 900002,
+          "appid_procedencia": "declarado_por_usuario",
+          "benchmark_id": "g2-ref-2",
+          "numero_prueba": 13,
+          "fecha": "2026-11-13T10:00:00"
+        },
+        "configuracion": {
+          "comando_confirmado": null,
+          "revision_motor": null,
+          "opciones_steam": null,
+          "perfil_id": null,
+          "perfil_nombre": null,
+          "cambios_sin_guardar": null,
+          "modo_proton": null,
+          "ejecucion_verificada": null
+        },
+        "entorno": {
+          "gpu": {
+            "valor": "No detectada",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "cpu": {
+            "valor": "AMD Ryzen 5 5600X 6-Core Processor",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "ram_gb": {
+            "valor": 31.258434,
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "kernel": {
+            "valor": "7.3.6-3-cachyos",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "driver": null,
+          "mesa": null,
+          "proton_seleccionado": null,
+          "build_id": null,
+          "log_interval_ms": null
+        },
+        "hardware_grabacion": {
+          "os": null,
+          "cpu": {
+            "valor": "AMD Ryzen 7 5800X",
+            "procedencia": "registrado_por_mangohud",
+            "capturado_en": null
+          },
+          "gpu": {
+            "valor": "AMD Radeon RX 6800",
+            "procedencia": "registrado_por_mangohud",
+            "capturado_en": null
+          },
+          "ram_kib": null,
+          "ram_gib": null,
+          "kernel": null,
+          "driver": null,
+          "cpuscheduler": null,
+          "intervalo_muestreo_ms": null
+        },
+        "resumen_mangohud": null,
+        "capturado_en": "2026-11-11 10:00:00",
+        "posterior_a_la_grabacion": true
+      },
+      "sesion_id": null,
+      "spikes_per_min": null,
+      "pct_over_33ms": null,
+      "jitter_ms": null,
+      "worst_frame_ms": null,
+      "warmup_seconds": null,
+      "noise_percent": 1.5,
+      "shader_stutter": null,
+      "log_path": "",
+      "sample_count": null,
+      "metodologia_calculo": "v2"
+    },
+    {
+      "id": "g2-cand-0",
+      "profile_id": "",
+      "game_name": "SINTETICO BETA",
+      "appid": 900002,
+      "timestamp": "2026-11-14T10:00:00",
+      "duration_seconds": 60.0,
+      "avg_fps": 72.0,
+      "fps_1_percent_low": 60.0,
+      "fps_0_1_percent_low": 30.0,
+      "max_fps": 120.0,
+      "min_fps": 10.0,
+      "frame_time_avg": 16.6,
+      "frame_time_1_percent_high": 33.0,
+      "total_frames": 3600,
+      "notes": null,
+      "launch_command": "%command%",
+      "origen_comando": "instantanea",
+      "steam_command": null,
+      "number": 14,
+      "snapshot": {
+        "version": 2,
+        "identidad": {
+          "appid_real": 900002,
+          "appid_procedencia": "declarado_por_usuario",
+          "benchmark_id": "g2-cand-0",
+          "numero_prueba": 14,
+          "fecha": "2026-11-14T10:00:00"
+        },
+        "configuracion": {
+          "comando_confirmado": null,
+          "revision_motor": null,
+          "opciones_steam": null,
+          "perfil_id": null,
+          "perfil_nombre": null,
+          "cambios_sin_guardar": null,
+          "modo_proton": null,
+          "ejecucion_verificada": null
+        },
+        "entorno": {
+          "gpu": {
+            "valor": "No detectada",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "cpu": {
+            "valor": "AMD Ryzen 5 5600X 6-Core Processor",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "ram_gb": {
+            "valor": 31.258434,
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "kernel": {
+            "valor": "7.3.6-3-cachyos",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "driver": null,
+          "mesa": null,
+          "proton_seleccionado": null,
+          "build_id": null,
+          "log_interval_ms": null
+        },
+        "hardware_grabacion": {
+          "os": null,
+          "cpu": {
+            "valor": "AMD Ryzen 7 5800X",
+            "procedencia": "registrado_por_mangohud",
+            "capturado_en": null
+          },
+          "gpu": {
+            "valor": "AMD Radeon RX 6800",
+            "procedencia": "registrado_por_mangohud",
+            "capturado_en": null
+          },
+          "ram_kib": null,
+          "ram_gib": null,
+          "kernel": null,
+          "driver": null,
+          "cpuscheduler": null,
+          "intervalo_muestreo_ms": null
+        },
+        "resumen_mangohud": null,
+        "capturado_en": "2026-11-11 10:00:00",
+        "posterior_a_la_grabacion": true
+      },
+      "sesion_id": null,
+      "spikes_per_min": null,
+      "pct_over_33ms": null,
+      "jitter_ms": null,
+      "worst_frame_ms": null,
+      "warmup_seconds": null,
+      "noise_percent": 2.1,
+      "shader_stutter": null,
+      "log_path": "",
+      "sample_count": null,
+      "metodologia_calculo": "v2"
+    },
+    {
+      "id": "g2-cand-1",
+      "profile_id": "",
+      "game_name": "SINTETICO BETA",
+      "appid": 900002,
+      "timestamp": "2026-11-15T10:00:00",
+      "duration_seconds": 60.0,
+      "avg_fps": 73.0,
+      "fps_1_percent_low": 60.0,
+      "fps_0_1_percent_low": 30.0,
+      "max_fps": 120.0,
+      "min_fps": 10.0,
+      "frame_time_avg": 16.6,
+      "frame_time_1_percent_high": 33.0,
+      "total_frames": 3600,
+      "notes": null,
+      "launch_command": "%command%",
+      "origen_comando": "instantanea",
+      "steam_command": null,
+      "number": 15,
+      "snapshot": {
+        "version": 2,
+        "identidad": {
+          "appid_real": 900002,
+          "appid_procedencia": "declarado_por_usuario",
+          "benchmark_id": "g2-cand-1",
+          "numero_prueba": 15,
+          "fecha": "2026-11-15T10:00:00"
+        },
+        "configuracion": {
+          "comando_confirmado": null,
+          "revision_motor": null,
+          "opciones_steam": null,
+          "perfil_id": null,
+          "perfil_nombre": null,
+          "cambios_sin_guardar": null,
+          "modo_proton": null,
+          "ejecucion_verificada": null
+        },
+        "entorno": {
+          "gpu": {
+            "valor": "No detectada",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "cpu": {
+            "valor": "AMD Ryzen 5 5600X 6-Core Processor",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "ram_gb": {
+            "valor": 31.258434,
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "kernel": {
+            "valor": "7.3.6-3-cachyos",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "driver": null,
+          "mesa": null,
+          "proton_seleccionado": null,
+          "build_id": null,
+          "log_interval_ms": null
+        },
+        "hardware_grabacion": {
+          "os": null,
+          "cpu": {
+            "valor": "AMD Ryzen 7 5800X",
+            "procedencia": "registrado_por_mangohud",
+            "capturado_en": null
+          },
+          "gpu": {
+            "valor": "AMD Radeon RX 6800",
+            "procedencia": "registrado_por_mangohud",
+            "capturado_en": null
+          },
+          "ram_kib": null,
+          "ram_gib": null,
+          "kernel": null,
+          "driver": null,
+          "cpuscheduler": null,
+          "intervalo_muestreo_ms": null
+        },
+        "resumen_mangohud": null,
+        "capturado_en": "2026-11-11 10:00:00",
+        "posterior_a_la_grabacion": true
+      },
+      "sesion_id": null,
+      "spikes_per_min": null,
+      "pct_over_33ms": null,
+      "jitter_ms": null,
+      "worst_frame_ms": null,
+      "warmup_seconds": null,
+      "noise_percent": 2.1,
+      "shader_stutter": null,
+      "log_path": "",
+      "sample_count": null,
+      "metodologia_calculo": "v2"
+    },
+    {
+      "id": "g2-cand-2",
+      "profile_id": "",
+      "game_name": "SINTETICO BETA",
+      "appid": 900002,
+      "timestamp": "2026-11-16T10:00:00",
+      "duration_seconds": 60.0,
+      "avg_fps": 71.0,
+      "fps_1_percent_low": 60.0,
+      "fps_0_1_percent_low": 30.0,
+      "max_fps": 120.0,
+      "min_fps": 10.0,
+      "frame_time_avg": 16.6,
+      "frame_time_1_percent_high": 33.0,
+      "total_frames": 3600,
+      "notes": null,
+      "launch_command": "%command%",
+      "origen_comando": "instantanea",
+      "steam_command": null,
+      "number": 16,
+      "snapshot": {
+        "version": 2,
+        "identidad": {
+          "appid_real": 900002,
+          "appid_procedencia": "declarado_por_usuario",
+          "benchmark_id": "g2-cand-2",
+          "numero_prueba": 16,
+          "fecha": "2026-11-16T10:00:00"
+        },
+        "configuracion": {
+          "comando_confirmado": null,
+          "revision_motor": null,
+          "opciones_steam": null,
+          "perfil_id": null,
+          "perfil_nombre": null,
+          "cambios_sin_guardar": null,
+          "modo_proton": null,
+          "ejecucion_verificada": null
+        },
+        "entorno": {
+          "gpu": {
+            "valor": "No detectada",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "cpu": {
+            "valor": "AMD Ryzen 5 5600X 6-Core Processor",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "ram_gb": {
+            "valor": 31.258434,
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "kernel": {
+            "valor": "7.3.6-3-cachyos",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "driver": null,
+          "mesa": null,
+          "proton_seleccionado": null,
+          "build_id": null,
+          "log_interval_ms": null
+        },
+        "hardware_grabacion": {
+          "os": null,
+          "cpu": {
+            "valor": "AMD Ryzen 7 5800X",
+            "procedencia": "registrado_por_mangohud",
+            "capturado_en": null
+          },
+          "gpu": {
+            "valor": "AMD Radeon RX 6800",
+            "procedencia": "registrado_por_mangohud",
+            "capturado_en": null
+          },
+          "ram_kib": null,
+          "ram_gib": null,
+          "kernel": null,
+          "driver": null,
+          "cpuscheduler": null,
+          "intervalo_muestreo_ms": null
+        },
+        "resumen_mangohud": null,
+        "capturado_en": "2026-11-11 10:00:00",
+        "posterior_a_la_grabacion": true
+      },
+      "sesion_id": null,
+      "spikes_per_min": null,
+      "pct_over_33ms": null,
+      "jitter_ms": null,
+      "worst_frame_ms": null,
+      "warmup_seconds": null,
+      "noise_percent": 2.1,
+      "shader_stutter": null,
+      "log_path": "",
+      "sample_count": null,
+      "metodologia_calculo": "v2"
+    },
+    {
+      "id": "g3-ref-0",
+      "profile_id": "",
+      "game_name": "SINTETICO GAMMA",
+      "appid": 900003,
+      "timestamp": "2026-11-21T10:00:00",
+      "duration_seconds": 60.0,
+      "avg_fps": 60.0,
+      "fps_1_percent_low": 50.0,
+      "fps_0_1_percent_low": 40.0,
+      "max_fps": 120.0,
+      "min_fps": 10.0,
+      "frame_time_avg": 16.6,
+      "frame_time_1_percent_high": 33.0,
+      "total_frames": 3600,
+      "notes": null,
+      "launch_command": "%command%",
+      "origen_comando": "instantanea",
+      "steam_command": null,
+      "number": 21,
+      "snapshot": {
+        "version": 2,
+        "identidad": {
+          "appid_real": 900003,
+          "appid_procedencia": "declarado_por_usuario",
+          "benchmark_id": "g3-ref-0",
+          "numero_prueba": 21,
+          "fecha": "2026-11-21T10:00:00"
+        },
+        "configuracion": {
+          "comando_confirmado": null,
+          "revision_motor": null,
+          "opciones_steam": null,
+          "perfil_id": null,
+          "perfil_nombre": null,
+          "cambios_sin_guardar": null,
+          "modo_proton": null,
+          "ejecucion_verificada": null
+        },
+        "entorno": {
+          "gpu": {
+            "valor": "No detectada",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "cpu": {
+            "valor": "AMD Ryzen 5 5600X 6-Core Processor",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "ram_gb": {
+            "valor": 31.258434,
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "kernel": {
+            "valor": "7.3.6-3-cachyos",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "driver": null,
+          "mesa": null,
+          "proton_seleccionado": null,
+          "build_id": null,
+          "log_interval_ms": null
+        },
+        "hardware_grabacion": {
+          "os": null,
+          "cpu": {
+            "valor": "AMD Ryzen 7 5800X",
+            "procedencia": "registrado_por_mangohud",
+            "capturado_en": null
+          },
+          "gpu": {
+            "valor": "AMD Radeon RX 6800",
+            "procedencia": "registrado_por_mangohud",
+            "capturado_en": null
+          },
+          "ram_kib": null,
+          "ram_gib": null,
+          "kernel": null,
+          "driver": null,
+          "cpuscheduler": null,
+          "intervalo_muestreo_ms": null
+        },
+        "resumen_mangohud": null,
+        "capturado_en": "2026-11-11 10:00:00",
+        "posterior_a_la_grabacion": true
+      },
+      "sesion_id": null,
+      "spikes_per_min": null,
+      "pct_over_33ms": null,
+      "jitter_ms": null,
+      "worst_frame_ms": null,
+      "warmup_seconds": null,
+      "noise_percent": 1.2,
+      "shader_stutter": null,
+      "log_path": "",
+      "sample_count": null,
+      "metodologia_calculo": "v2"
+    },
+    {
+      "id": "g3-ref-1",
+      "profile_id": "",
+      "game_name": "SINTETICO GAMMA",
+      "appid": 900003,
+      "timestamp": "2026-11-22T10:00:00",
+      "duration_seconds": 60.0,
+      "avg_fps": 60.0,
+      "fps_1_percent_low": 50.0,
+      "fps_0_1_percent_low": 40.0,
+      "max_fps": 120.0,
+      "min_fps": 10.0,
+      "frame_time_avg": 16.6,
+      "frame_time_1_percent_high": 33.0,
+      "total_frames": 3600,
+      "notes": null,
+      "launch_command": "%command%",
+      "origen_comando": "instantanea",
+      "steam_command": null,
+      "number": 22,
+      "snapshot": {
+        "version": 2,
+        "identidad": {
+          "appid_real": 900003,
+          "appid_procedencia": "declarado_por_usuario",
+          "benchmark_id": "g3-ref-1",
+          "numero_prueba": 22,
+          "fecha": "2026-11-22T10:00:00"
+        },
+        "configuracion": {
+          "comando_confirmado": null,
+          "revision_motor": null,
+          "opciones_steam": null,
+          "perfil_id": null,
+          "perfil_nombre": null,
+          "cambios_sin_guardar": null,
+          "modo_proton": null,
+          "ejecucion_verificada": null
+        },
+        "entorno": {
+          "gpu": {
+            "valor": "No detectada",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "cpu": {
+            "valor": "AMD Ryzen 5 5600X 6-Core Processor",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "ram_gb": {
+            "valor": 31.258434,
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "kernel": {
+            "valor": "7.3.6-3-cachyos",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "driver": null,
+          "mesa": null,
+          "proton_seleccionado": null,
+          "build_id": null,
+          "log_interval_ms": null
+        },
+        "hardware_grabacion": {
+          "os": null,
+          "cpu": {
+            "valor": "AMD Ryzen 7 5800X",
+            "procedencia": "registrado_por_mangohud",
+            "capturado_en": null
+          },
+          "gpu": {
+            "valor": "AMD Radeon RX 6800",
+            "procedencia": "registrado_por_mangohud",
+            "capturado_en": null
+          },
+          "ram_kib": null,
+          "ram_gib": null,
+          "kernel": null,
+          "driver": null,
+          "cpuscheduler": null,
+          "intervalo_muestreo_ms": null
+        },
+        "resumen_mangohud": null,
+        "capturado_en": "2026-11-11 10:00:00",
+        "posterior_a_la_grabacion": true
+      },
+      "sesion_id": null,
+      "spikes_per_min": null,
+      "pct_over_33ms": null,
+      "jitter_ms": null,
+      "worst_frame_ms": null,
+      "warmup_seconds": null,
+      "noise_percent": 1.2,
+      "shader_stutter": null,
+      "log_path": "",
+      "sample_count": null,
+      "metodologia_calculo": "v2"
+    },
+    {
+      "id": "g3-ref-2",
+      "profile_id": "",
+      "game_name": "SINTETICO GAMMA",
+      "appid": 900003,
+      "timestamp": "2026-11-23T10:00:00",
+      "duration_seconds": 60.0,
+      "avg_fps": 60.0,
+      "fps_1_percent_low": 50.0,
+      "fps_0_1_percent_low": 40.0,
+      "max_fps": 120.0,
+      "min_fps": 10.0,
+      "frame_time_avg": 16.6,
+      "frame_time_1_percent_high": 33.0,
+      "total_frames": 3600,
+      "notes": null,
+      "launch_command": "%command%",
+      "origen_comando": "instantanea",
+      "steam_command": null,
+      "number": 23,
+      "snapshot": {
+        "version": 2,
+        "identidad": {
+          "appid_real": 900003,
+          "appid_procedencia": "declarado_por_usuario",
+          "benchmark_id": "g3-ref-2",
+          "numero_prueba": 23,
+          "fecha": "2026-11-23T10:00:00"
+        },
+        "configuracion": {
+          "comando_confirmado": null,
+          "revision_motor": null,
+          "opciones_steam": null,
+          "perfil_id": null,
+          "perfil_nombre": null,
+          "cambios_sin_guardar": null,
+          "modo_proton": null,
+          "ejecucion_verificada": null
+        },
+        "entorno": {
+          "gpu": {
+            "valor": "No detectada",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "cpu": {
+            "valor": "AMD Ryzen 5 5600X 6-Core Processor",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "ram_gb": {
+            "valor": 31.258434,
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "kernel": {
+            "valor": "7.3.6-3-cachyos",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "driver": null,
+          "mesa": null,
+          "proton_seleccionado": null,
+          "build_id": null,
+          "log_interval_ms": null
+        },
+        "hardware_grabacion": {
+          "os": null,
+          "cpu": {
+            "valor": "AMD Ryzen 7 5800X",
+            "procedencia": "registrado_por_mangohud",
+            "capturado_en": null
+          },
+          "gpu": {
+            "valor": "AMD Radeon RX 6800",
+            "procedencia": "registrado_por_mangohud",
+            "capturado_en": null
+          },
+          "ram_kib": null,
+          "ram_gib": null,
+          "kernel": null,
+          "driver": null,
+          "cpuscheduler": null,
+          "intervalo_muestreo_ms": null
+        },
+        "resumen_mangohud": null,
+        "capturado_en": "2026-11-11 10:00:00",
+        "posterior_a_la_grabacion": true
+      },
+      "sesion_id": null,
+      "spikes_per_min": null,
+      "pct_over_33ms": null,
+      "jitter_ms": null,
+      "worst_frame_ms": null,
+      "warmup_seconds": null,
+      "noise_percent": 1.2,
+      "shader_stutter": null,
+      "log_path": "",
+      "sample_count": null,
+      "metodologia_calculo": "v2"
+    },
+    {
+      "id": "g3-cand-0",
+      "profile_id": "",
+      "game_name": "SINTETICO GAMMA",
+      "appid": 900003,
+      "timestamp": "2026-11-24T10:00:00",
+      "duration_seconds": 60.0,
+      "avg_fps": 72.0,
+      "fps_1_percent_low": 0.0,
+      "fps_0_1_percent_low": 40.0,
+      "max_fps": 120.0,
+      "min_fps": 10.0,
+      "frame_time_avg": 16.6,
+      "frame_time_1_percent_high": 33.0,
+      "total_frames": 3600,
+      "notes": null,
+      "launch_command": "%command%",
+      "origen_comando": "instantanea",
+      "steam_command": null,
+      "number": 24,
+      "snapshot": {
+        "version": 2,
+        "identidad": {
+          "appid_real": 900003,
+          "appid_procedencia": "declarado_por_usuario",
+          "benchmark_id": "g3-cand-0",
+          "numero_prueba": 24,
+          "fecha": "2026-11-24T10:00:00"
+        },
+        "configuracion": {
+          "comando_confirmado": null,
+          "revision_motor": null,
+          "opciones_steam": null,
+          "perfil_id": null,
+          "perfil_nombre": null,
+          "cambios_sin_guardar": null,
+          "modo_proton": null,
+          "ejecucion_verificada": null
+        },
+        "entorno": {
+          "gpu": {
+            "valor": "No detectada",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "cpu": {
+            "valor": "AMD Ryzen 5 5600X 6-Core Processor",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "ram_gb": {
+            "valor": 31.258434,
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "kernel": {
+            "valor": "7.3.6-3-cachyos",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "driver": null,
+          "mesa": null,
+          "proton_seleccionado": null,
+          "build_id": null,
+          "log_interval_ms": null
+        },
+        "hardware_grabacion": {
+          "os": null,
+          "cpu": {
+            "valor": "AMD Ryzen 7 5800X",
+            "procedencia": "registrado_por_mangohud",
+            "capturado_en": null
+          },
+          "gpu": {
+            "valor": "AMD Radeon RX 6800",
+            "procedencia": "registrado_por_mangohud",
+            "capturado_en": null
+          },
+          "ram_kib": null,
+          "ram_gib": null,
+          "kernel": null,
+          "driver": null,
+          "cpuscheduler": null,
+          "intervalo_muestreo_ms": null
+        },
+        "resumen_mangohud": null,
+        "capturado_en": "2026-11-11 10:00:00",
+        "posterior_a_la_grabacion": true
+      },
+      "sesion_id": null,
+      "spikes_per_min": null,
+      "pct_over_33ms": null,
+      "jitter_ms": null,
+      "worst_frame_ms": null,
+      "warmup_seconds": null,
+      "noise_percent": null,
+      "shader_stutter": null,
+      "log_path": "",
+      "sample_count": null,
+      "metodologia_calculo": "v2"
+    },
+    {
+      "id": "g3-cand-1",
+      "profile_id": "",
+      "game_name": "SINTETICO GAMMA",
+      "appid": 900003,
+      "timestamp": "2026-11-25T10:00:00",
+      "duration_seconds": 60.0,
+      "avg_fps": 72.0,
+      "fps_1_percent_low": 50.0,
+      "fps_0_1_percent_low": 40.0,
+      "max_fps": 120.0,
+      "min_fps": 10.0,
+      "frame_time_avg": 16.6,
+      "frame_time_1_percent_high": 33.0,
+      "total_frames": 3600,
+      "notes": null,
+      "launch_command": "%command%",
+      "origen_comando": "instantanea",
+      "steam_command": null,
+      "number": 25,
+      "snapshot": {
+        "version": 2,
+        "identidad": {
+          "appid_real": 900003,
+          "appid_procedencia": "declarado_por_usuario",
+          "benchmark_id": "g3-cand-1",
+          "numero_prueba": 25,
+          "fecha": "2026-11-25T10:00:00"
+        },
+        "configuracion": {
+          "comando_confirmado": null,
+          "revision_motor": null,
+          "opciones_steam": null,
+          "perfil_id": null,
+          "perfil_nombre": null,
+          "cambios_sin_guardar": null,
+          "modo_proton": null,
+          "ejecucion_verificada": null
+        },
+        "entorno": {
+          "gpu": {
+            "valor": "No detectada",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "cpu": {
+            "valor": "AMD Ryzen 5 5600X 6-Core Processor",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "ram_gb": {
+            "valor": 31.258434,
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "kernel": {
+            "valor": "7.3.6-3-cachyos",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "driver": null,
+          "mesa": null,
+          "proton_seleccionado": null,
+          "build_id": null,
+          "log_interval_ms": null
+        },
+        "hardware_grabacion": {
+          "os": null,
+          "cpu": {
+            "valor": "AMD Ryzen 7 5800X",
+            "procedencia": "registrado_por_mangohud",
+            "capturado_en": null
+          },
+          "gpu": {
+            "valor": "AMD Radeon RX 6800",
+            "procedencia": "registrado_por_mangohud",
+            "capturado_en": null
+          },
+          "ram_kib": null,
+          "ram_gib": null,
+          "kernel": null,
+          "driver": null,
+          "cpuscheduler": null,
+          "intervalo_muestreo_ms": null
+        },
+        "resumen_mangohud": null,
+        "capturado_en": "2026-11-11 10:00:00",
+        "posterior_a_la_grabacion": true
+      },
+      "sesion_id": null,
+      "spikes_per_min": null,
+      "pct_over_33ms": null,
+      "jitter_ms": null,
+      "worst_frame_ms": null,
+      "warmup_seconds": null,
+      "noise_percent": 1.9,
+      "shader_stutter": null,
+      "log_path": "",
+      "sample_count": null,
+      "metodologia_calculo": "v2"
+    },
+    {
+      "id": "g3-cand-2",
+      "profile_id": "",
+      "game_name": "SINTETICO GAMMA",
+      "appid": 900003,
+      "timestamp": "2026-11-26T10:00:00",
+      "duration_seconds": 60.0,
+      "avg_fps": 72.0,
+      "fps_1_percent_low": 50.0,
+      "fps_0_1_percent_low": 40.0,
+      "max_fps": 120.0,
+      "min_fps": 10.0,
+      "frame_time_avg": 16.6,
+      "frame_time_1_percent_high": 33.0,
+      "total_frames": 3600,
+      "notes": null,
+      "launch_command": "%command%",
+      "origen_comando": "instantanea",
+      "steam_command": null,
+      "number": 26,
+      "snapshot": {
+        "version": 2,
+        "identidad": {
+          "appid_real": 900003,
+          "appid_procedencia": "declarado_por_usuario",
+          "benchmark_id": "g3-cand-2",
+          "numero_prueba": 26,
+          "fecha": "2026-11-26T10:00:00"
+        },
+        "configuracion": {
+          "comando_confirmado": null,
+          "revision_motor": null,
+          "opciones_steam": null,
+          "perfil_id": null,
+          "perfil_nombre": null,
+          "cambios_sin_guardar": null,
+          "modo_proton": null,
+          "ejecucion_verificada": null
+        },
+        "entorno": {
+          "gpu": {
+            "valor": "No detectada",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "cpu": {
+            "valor": "AMD Ryzen 5 5600X 6-Core Processor",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "ram_gb": {
+            "valor": 31.258434,
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "kernel": {
+            "valor": "7.3.6-3-cachyos",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "driver": null,
+          "mesa": null,
+          "proton_seleccionado": null,
+          "build_id": null,
+          "log_interval_ms": null
+        },
+        "hardware_grabacion": {
+          "os": null,
+          "cpu": {
+            "valor": "AMD Ryzen 7 5800X",
+            "procedencia": "registrado_por_mangohud",
+            "capturado_en": null
+          },
+          "gpu": {
+            "valor": "AMD Radeon RX 6800",
+            "procedencia": "registrado_por_mangohud",
+            "capturado_en": null
+          },
+          "ram_kib": null,
+          "ram_gib": null,
+          "kernel": null,
+          "driver": null,
+          "cpuscheduler": null,
+          "intervalo_muestreo_ms": null
+        },
+        "resumen_mangohud": null,
+        "capturado_en": "2026-11-11 10:00:00",
+        "posterior_a_la_grabacion": true
+      },
+      "sesion_id": null,
+      "spikes_per_min": null,
+      "pct_over_33ms": null,
+      "jitter_ms": null,
+      "worst_frame_ms": null,
+      "warmup_seconds": null,
+      "noise_percent": 1.9,
+      "shader_stutter": null,
+      "log_path": "",
+      "sample_count": null,
+      "metodologia_calculo": "v2"
+    },
+    {
+      "id": "delta-1",
+      "profile_id": "",
+      "game_name": "SINTETICO DELTA",
+      "appid": 900004,
+      "timestamp": "2026-11-27T10:00:00",
+      "duration_seconds": 60.0,
+      "avg_fps": 45.0,
+      "fps_1_percent_low": 38.0,
+      "fps_0_1_percent_low": 30.0,
+      "max_fps": 120.0,
+      "min_fps": 10.0,
+      "frame_time_avg": 16.6,
+      "frame_time_1_percent_high": 33.0,
+      "total_frames": 3600,
+      "notes": null,
+      "launch_command": "%command%",
+      "origen_comando": "instantanea",
+      "steam_command": null,
+      "number": 28,
+      "snapshot": {
+        "version": 2,
+        "identidad": {
+          "appid_real": 900004,
+          "appid_procedencia": "declarado_por_usuario",
+          "benchmark_id": "delta-1",
+          "numero_prueba": 28,
+          "fecha": "2026-11-27T10:00:00"
+        },
+        "configuracion": {
+          "comando_confirmado": null,
+          "revision_motor": null,
+          "opciones_steam": null,
+          "perfil_id": null,
+          "perfil_nombre": null,
+          "cambios_sin_guardar": null,
+          "modo_proton": null,
+          "ejecucion_verificada": null
+        },
+        "entorno": {
+          "gpu": {
+            "valor": "No detectada",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "cpu": {
+            "valor": "AMD Ryzen 5 5600X 6-Core Processor",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "ram_gb": {
+            "valor": 31.258434,
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "kernel": {
+            "valor": "7.3.6-3-cachyos",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "driver": null,
+          "mesa": null,
+          "proton_seleccionado": null,
+          "build_id": null,
+          "log_interval_ms": null
+        },
+        "hardware_grabacion": {
+          "os": null,
+          "cpu": {
+            "valor": "AMD Ryzen 7 5800X",
+            "procedencia": "registrado_por_mangohud",
+            "capturado_en": null
+          },
+          "gpu": {
+            "valor": "AMD Radeon RX 6800",
+            "procedencia": "registrado_por_mangohud",
+            "capturado_en": null
+          },
+          "ram_kib": null,
+          "ram_gib": null,
+          "kernel": null,
+          "driver": null,
+          "cpuscheduler": null,
+          "intervalo_muestreo_ms": null
+        },
+        "resumen_mangohud": null,
+        "capturado_en": "2026-11-11 10:00:00",
+        "posterior_a_la_grabacion": true
+      },
+      "sesion_id": null,
+      "spikes_per_min": null,
+      "pct_over_33ms": null,
+      "jitter_ms": null,
+      "worst_frame_ms": null,
+      "warmup_seconds": null,
+      "noise_percent": null,
+      "shader_stutter": null,
+      "log_path": "",
+      "sample_count": null,
+      "metodologia_calculo": "v2"
+    },
+    {
+      "id": "delta-0",
+      "profile_id": "",
+      "game_name": "SINTETICO DELTA",
+      "appid": 900004,
+      "timestamp": "2026-11-28T10:00:00",
+      "duration_seconds": 60.0,
+      "avg_fps": 45.0,
+      "fps_1_percent_low": 38.0,
+      "fps_0_1_percent_low": 30.0,
+      "max_fps": 120.0,
+      "min_fps": 10.0,
+      "frame_time_avg": 16.6,
+      "frame_time_1_percent_high": 33.0,
+      "total_frames": 3600,
+      "notes": null,
+      "launch_command": "%command%",
+      "origen_comando": "instantanea",
+      "steam_command": null,
+      "number": 27,
+      "snapshot": {
+        "version": 2,
+        "identidad": {
+          "appid_real": 900004,
+          "appid_procedencia": "declarado_por_usuario",
+          "benchmark_id": "delta-0",
+          "numero_prueba": 27,
+          "fecha": "2026-11-28T10:00:00"
+        },
+        "configuracion": {
+          "comando_confirmado": null,
+          "revision_motor": null,
+          "opciones_steam": null,
+          "perfil_id": null,
+          "perfil_nombre": null,
+          "cambios_sin_guardar": null,
+          "modo_proton": null,
+          "ejecucion_verificada": null
+        },
+        "entorno": {
+          "gpu": {
+            "valor": "No detectada",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "cpu": {
+            "valor": "AMD Ryzen 5 5600X 6-Core Processor",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "ram_gb": {
+            "valor": 31.258434,
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "kernel": {
+            "valor": "7.3.6-3-cachyos",
+            "procedencia": "detectado_en_sistema",
+            "capturado_en": "2026-11-11 10:00:00"
+          },
+          "driver": null,
+          "mesa": null,
+          "proton_seleccionado": null,
+          "build_id": null,
+          "log_interval_ms": null
+        },
+        "hardware_grabacion": {
+          "os": null,
+          "cpu": {
+            "valor": "AMD Ryzen 7 5800X",
+            "procedencia": "registrado_por_mangohud",
+            "capturado_en": null
+          },
+          "gpu": {
+            "valor": "AMD Radeon RX 6800",
+            "procedencia": "registrado_por_mangohud",
+            "capturado_en": null
+          },
+          "ram_kib": null,
+          "ram_gib": null,
+          "kernel": null,
+          "driver": null,
+          "cpuscheduler": null,
+          "intervalo_muestreo_ms": null
+        },
+        "resumen_mangohud": null,
+        "capturado_en": "2026-11-11 10:00:00",
+        "posterior_a_la_grabacion": true
+      },
+      "sesion_id": null,
+      "spikes_per_min": null,
+      "pct_over_33ms": null,
+      "jitter_ms": null,
+      "worst_frame_ms": null,
+      "warmup_seconds": null,
+      "noise_percent": null,
+      "shader_stutter": null,
+      "log_path": "",
+      "sample_count": null,
+      "metodologia_calculo": "v2"
+    }
+  ],
+  "counters": {}
+}

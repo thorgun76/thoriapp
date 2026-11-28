@@ -308,12 +308,23 @@ fn c2_el_orden_de_los_cerrojos_no_se_invierte() {
 fn c2_los_dos_cerrojos_se_toman_desde_un_unico_punto() {
     let fuente = include_str!("../benchmarks.rs");
     let inicio = fuente.find("fn adquirir_cerrojos(").expect("existe");
-    let cuerpo = &fuente[inicio..(inicio + 600).min(fuente.len())];
+    // Corte en límite de carácter: un byte a mitad de «ó» haría entrar en pánico al test
+    // por un motivo ajeno a lo que comprueba.
+    let mut fin = (inicio + 2000).min(fuente.len());
+    while fin < fuente.len() && !fuente.is_char_boundary(fin) {
+        fin += 1;
+    }
+    // Sin espacios: `rustfmt` parte «CERROJO\n .lock()» y lo que se comprueba es el
+    // orden en que se toman los cerrojos, no cómo quedó formateada la línea.
+    let compacto: String = fuente[inicio..fin]
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
 
-    let b = cuerpo
+    let b = compacto
         .find("CERROJO_BENCHMARKS.lock()")
         .expect("toma benchmarks");
-    let c = cuerpo
+    let c = compacto
         .find("CERROJO_COMPARACIONES.lock()")
         .expect("toma comparaciones");
     assert!(

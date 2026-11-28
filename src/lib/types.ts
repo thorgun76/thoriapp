@@ -325,6 +325,20 @@ export interface SnapshotConfig {
   posterior_a_la_grabacion: boolean;
 }
 
+/**
+ * Un juego del historial con sus grabaciones, tal como lo devuelve Rust.
+ *
+ * `appid` va aparte de `etiqueta` para poder identificar el juego sin depender del texto.
+ * No se reordena ni se refiltra: el grupo lo decide el backend con su regla única de
+ * identidad.
+ */
+export interface JuegoDelHistorial {
+  appid: number;
+  etiqueta: string;
+  /** De la grabación más reciente a la más antigua. */
+  benchmarks: Benchmark[];
+}
+
 export interface Benchmark {
   id: string;
   profile_id: string;
@@ -566,28 +580,183 @@ export interface BenchmarkComparison {
   comandos_iguales?: boolean | null;
 }
 
-/**
- * Comparación de **grupos** de grabaciones (varias por configuración).
+/* ───────────────────────── Comparación de grupos (5.4.2.B) ─────────────────────────
  *
- * La comparación de dos grabaciones sueltas no distingue una mejora real del ruido
- * del juego; con 3 o más por lado el backend da un intervalo de confianza.
+ * La comparación de dos grabaciones sueltas no distingue una mejora real del ruido del
+ * juego; con 3 o más por lado el backend da un intervalo.
+ *
+ * **Todo lo no calculable es `null`, nunca `0`.** Un cero en `mediana_referencia` no se
+ * puede distinguir de «la mediana de FPS es 0», así que la ausencia viaja como ausencia.
+ * Los enums son uniones cerradas: un valor desconocido no se degrada a un caso por defecto.
  */
-export interface GroupComparison {
-  /** `avg_fps` | `fps1_percent_low` | `fps01_percent_low`. */
-  metric: string;
-  antes_runs: number;
-  despues_runs: number;
-  antes_median: number;
-  despues_median: number;
-  change_percent: number;
-  ci_low_percent: number;
-  ci_high_percent: number;
-  /** Margen mínimo exigido a esta métrica (%), que crece con los percentiles. */
-  required_margin_percent: number;
-  /** `mejora` | `empeora` | `no_concluyente`. */
-  verdict: string;
-  conclusion: string;
+
+export type MetricaDeGrupo = 'avg_fps' | 'fps1_percent_low' | 'fps01_percent_low';
+
+export type VeredictoDeGrupo =
+  | 'mejora'
+  | 'empeora'
+  | 'no_concluyente'
+  | 'datos_insuficientes';
+
+/** Por qué una grabación no entró en el cálculo de una métrica. */
+export type MotivoDeExclusion = 'no_finito' | 'no_positivo';
+
+export interface ExclusionContada {
+  motivo: MotivoDeExclusion;
+  cuantas: number;
 }
+
+/** Recuento por lado y métrica: lo presentado, lo válido y lo excluido con su motivo. */
+export interface RecuentoDeGrabaciones {
+  presentadas: number;
+  validas: number;
+  exclusiones?: ExclusionContada[];
+}
+
+/**
+ * Comparabilidad en **tres** estados. `desconocido` no es `compatible`: que falte el dato
+ * no demuestra que las grabaciones sean del mismo montaje.
+ */
+export type EstadoDeComparabilidad = 'compatible' | 'incompatible' | 'desconocido';
+
+export type CondicionEvaluada =
+  | 'metodologia_de_calculo'
+  | 'comando_de_lanzamiento'
+  | 'hardware_declarado'
+  | 'esquema_de_instantanea';
+
+export interface CondicionDeComparabilidad {
+  condicion: CondicionEvaluada;
+  estado: EstadoDeComparabilidad;
+}
+
+/** Intervalo del bootstrap del cambio (%) — incertidumbre **condicionada a lo incluido**. */
+export interface RangoDeIncertidumbre {
+  bajo_percent: number;
+  alto_percent: number;
+}
+
+/** Dispersión entre grabaciones (%). Descriptiva: no decide el veredicto. */
+export interface VariabilidadEntreGrabaciones {
+  referencia_percent: number;
+  candidata_percent: number;
+}
+
+/**
+ * Los cuatro conceptos que **no** son lo mismo, separados a propósito:
+ *
+ * - `ruido_intragrabacion_*`: variación **dentro** de una grabación (entre muestras).
+ * - `variabilidad_entre_grabaciones_percent`: cuánto se separan las grabaciones entre sí.
+ * - `margen_practico_percent`: el umbral exigido; es una **decisión**, no una medición.
+ * - `incertidumbre_bootstrap_percent`: IC del estadístico **condicionado a las grabaciones
+ *   incluidas**. No demuestra reproducibilidad ni mide la dispersión entre partidas.
+ */
+export interface ConceptosDeVariacion {
+  ruido_intragrabacion_referencia_percent?: number | null;
+  ruido_intragrabacion_candidata_percent?: number | null;
+  margen_practico_percent: number;
+  incertidumbre_bootstrap_percent?: RangoDeIncertidumbre | null;
+  variabilidad_entre_grabaciones_percent?: VariabilidadEntreGrabaciones | null;
+}
+
+export interface GroupComparison {
+  /** Versión del contrato metodológico que produjo este resultado. */
+  version_metodologia: number;
+  metric: MetricaDeGrupo;
+  veredicto: VeredictoDeGrupo;
+  referencia: RecuentoDeGrabaciones;
+  candidata: RecuentoDeGrabaciones;
+  /** `null` = no hay grabaciones válidas: no se inventa cero. */
+  mediana_referencia?: number | null;
+  mediana_candidata?: number | null;
+  change_percent?: number | null;
+  variacion: ConceptosDeVariacion;
+  /** Vacío = no se evaluó ninguna condición, que **no** significa «compatible». */
+  comparabilidad?: CondicionDeComparabilidad[];
+  /** Variable declarada por el usuario. `null` = desconocida; nunca inferida. */
+  variable_evaluada?: string | null;
+}
+
+/**
+ * Qué se puede afirmar del **conjunto** de métricas.
+ *
+ * Unión cerrada, sin puntuaciones compuestas. `mixto`, `parcial` y `no_concluyente` son
+ * cosas distintas: la primera es contradicción, la segunda es haber decidido con parte,
+ * la tercera es no haber superado el margen. Ninguna es equivalencia.
+ */
+export type EstadoGlobalDeGrupo =
+  | 'favorable'
+  | 'desfavorable'
+  | 'mixto'
+  | 'parcial'
+  | 'no_concluyente'
+  | 'datos_insuficientes';
+
+/** Veredicto de una métrica reducido a códigos, con lo descartado y por qué. */
+export interface VeredictoDeMetrica {
+  metrica: MetricaDeGrupo;
+  veredicto: VeredictoDeGrupo;
+  /** Grabaciones descartadas en los dos lados para esta métrica. */
+  descartadas: number;
+  exclusiones: MotivoDeExclusion[];
+}
+
+/**
+ * Evaluación del conjunto, decidida en Rust.
+ *
+ * `favor` solo existe si hay ganadora: nunca se rellena con la métrica que más subió.
+ */
+export interface EvaluacionGlobal {
+  version_metodologia: number;
+  estado: EstadoGlobalDeGrupo;
+  codigo: string;
+  favor?: LadoDeGrupo | null;
+  concluyentes_a_favor: MetricaDeGrupo[];
+  /** Pérdidas observadas. Se conservan aunque el global no concluya. */
+  concluyentes_en_contra: MetricaDeGrupo[];
+  sin_datos_suficientes: MetricaDeGrupo[];
+  /**
+   * Métricas que se miden y se muestran pero **no deciden** el conjunto. Hoy: el 0,1 % low,
+   * cuya elegibilidad para decidir está pendiente (5.4.3). El backend no las cuenta ni a
+   * favor ni en contra; aquí solo se explica por qué.
+   */
+  sin_peso_en_el_conjunto: MetricaDeGrupo[];
+  no_comparables: MetricaDeGrupo[];
+  evaluadas: MetricaDeGrupo[];
+  comparabilidad: EstadoDeComparabilidad;
+  por_metrica: VeredictoDeMetrica[];
+}
+
+/** Lo que devuelve `compare_benchmark_groups`. */
+export interface ResultadoDeGrupos {
+  metricas: GroupComparison[];
+  evaluacion?: EvaluacionGlobal | null;
+}
+
+/** Lado de la comparación. */
+export type LadoDeGrupo = 'referencia' | 'candidata';
+
+/** Por qué la regla de identidad rechaza dos grabaciones. */
+export type CausaDeIdentidad = 'appid_incompleto' | 'appid_distinto' | 'nombre_distinto';
+
+/**
+ * Error **tipado** de la comparación de grupos, de extremo a extremo.
+ *
+ * Mismo patrón que `ErrorDeEvaluacion`: la interfaz discrimina por `tipo` y no analiza el
+ * texto de ningún mensaje. No es un formato en disco: no se persiste.
+ */
+export type FallaDeGrupo =
+  | { tipo: 'grupo_vacio'; lado: LadoDeGrupo }
+  | { tipo: 'no_encontrada'; id: string }
+  | { tipo: 'ambigua'; id: string }
+  | { tipo: 'repetida'; id: string; lado: LadoDeGrupo }
+  | { tipo: 'en_ambos_lados'; id: string }
+  | {
+      tipo: 'identidad_incompatible';
+      referencia: string;
+      candidata: string;
+      causa: CausaDeIdentidad;
+    };
 
 /** Datos de anti-cheat de un juego (fuente: AreWeAntiCheatYet). */
 export interface AntiCheatInfo {

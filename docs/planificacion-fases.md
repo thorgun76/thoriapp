@@ -5,8 +5,8 @@ historial de conversación. **Nada de lo de aquí está implementado salvo donde
 explícitamente.** Registrar una propuesta no es autorización para hacerla.
 
 Estado a fecha de este documento: subfases 1–5.1, 5.2 y 5.3 cerradas. **5.4 en curso**
-(5.4.0 y el bloque 5.4.1.A cerrados; bloques B y C pendientes). **Las fases 6 a 10 no están
-empezadas.**
+(5.4.0, 5.4.1 y **5.4.2 cerrada en A–E**; **5.4.3 sin empezar**). **Las fases 6 a 10 no
+están empezadas.**
 
 > **5.3 se cierra con una limitación conocida.** El observador es experimental y opcional,
 > apagado por defecto. Validado individualmente en Steam, Heroic, Heronite y Lutris, y en

@@ -62,6 +62,8 @@ de `generate_handler!` en `main.rs`, y un método en `src/lib/api.ts`.
 | `save_benchmark` | `saveBenchmark` |
 | `load_benchmarks` | `loadBenchmarks` |
 | `load_benchmarks_for_game` | `loadBenchmarksForGame` |
+| `benchmarks_del_mismo_juego` | `benchmarksDelMismoJuego` |
+| `juegos_del_historial` | `juegosDelHistorial` |
 | `is_log_already_saved` | `isLogAlreadySaved` |
 | `delete_benchmark` | `deleteBenchmark` |
 | `delete_benchmarks_for_game` | `deleteBenchmarksForGame` |

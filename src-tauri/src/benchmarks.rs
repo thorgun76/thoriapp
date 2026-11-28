@@ -6,6 +6,10 @@ use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+// 5.4.2.B: el contrato de grupos vive en `stats.rs`; aquí solo se rellena su contexto
+// (comparabilidad, variable declarada, ruido intragrabación). Ninguna fórmula se importa.
+use crate::stats;
+
 /// Origen del comando registrado en una grabación.
 ///
 /// `Instantanea` es el bueno (tomado al detectar la grabación). `ComandoActual` significa
@@ -372,7 +376,8 @@ pub struct Benchmark {
     /// consuma debe comprobar `duracion_medida` antes de tratarlo como una duración**. El
     /// cero ahí significa «no consta», no «cero segundos de grabación».
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub duracion_medida: Option<f64>,    /// Con qué metodología **de cálculo** se obtuvieron estos números.
+    pub duracion_medida: Option<f64>,
+    /// Con qué metodología **de cálculo** se obtuvieron estos números.
     ///
     /// `None` = grabación anterior a este campo: **no consta**, no se deduce `v1` ni se
     /// recalcula. Un cambio de metodología cambia los números, así que dos grabaciones
@@ -818,7 +823,9 @@ fn detectar_incidencias(filas: &[FilaLeida]) -> IncidenciasTemporales {
                     RelojDeFila::ColumnaAusente => inc.columna_elapsed_ausente += 1,
                     RelojDeFila::CeldaAusente => inc.celda_reloj_ausente += 1,
                     RelojDeFila::CeldaVacia => inc.celda_reloj_vacia += 1,
-                    RelojDeFila::Malformado | RelojDeFila::NoFinito => inc.celda_reloj_ilegible += 1,
+                    RelojDeFila::Malformado | RelojDeFila::NoFinito => {
+                        inc.celda_reloj_ilegible += 1
+                    }
                     RelojDeFila::Valor(_) => unreachable!("ya filtrado por reloj.valor()"),
                 }
             }
@@ -868,7 +875,10 @@ fn eje_de_confianza(filas: &[FilaLeida], columna_elapsed_presente: bool) -> Opti
     }
     let inicio = filas.first()?.reloj.valor()?;
     let fin = filas.last()?.reloj.valor()?;
-    Some(EjeTemporal { inicio_ns: inicio, fin_ns: fin })
+    Some(EjeTemporal {
+        inicio_ns: inicio,
+        fin_ns: fin,
+    })
 }
 
 /// Prepara las muestras según la metodología **v2** y calcula la contabilidad.
@@ -970,7 +980,10 @@ fn preparar_muestras(
         calentamiento_no_aplicado: motivo,
     };
     // El invariante se comprueba también en las pruebas con `cuadra()`, no solo aquí.
-    debug_assert!(contabilidad.cuadra(), "la contabilidad de muestras no cuadra");
+    debug_assert!(
+        contabilidad.cuadra(),
+        "la contabilidad de muestras no cuadra"
+    );
 
     MuestrasPreparadas {
         muestras,
@@ -1037,8 +1050,7 @@ pub struct ApoyoDeMetricas {
     pub frame_time_1_percent_high: Option<ApoyoDePercentil>,
 }
 
-impl ApoyoDeMetricas {
-}
+impl ApoyoDeMetricas {}
 
 /// Muestras incluidas en la media de cola `ft >= P99`.
 ///
@@ -1243,8 +1255,8 @@ fn noise_percent(fps: &[f64]) -> Option<f64> {
         return None;
     }
 
-    let var = means.iter().map(|m| (m - mean) * (m - mean)).sum::<f64>()
-        / (means.len() as f64 - 1.0);
+    let var =
+        means.iter().map(|m| (m - mean) * (m - mean)).sum::<f64>() / (means.len() as f64 - 1.0);
     let se = (var / means.len() as f64).sqrt();
 
     Some((1.96 * se / mean) * 100.0)
@@ -1279,11 +1291,7 @@ pub(crate) fn combined_noise(a: Option<f64>, b: Option<f64>) -> f64 {
 ///
 /// La diezma es uniforme para que el gráfico siga cubriendo toda la grabación: cortar el
 /// final mostraría solo el principio y el usuario creería que ahí acaba su partida.
-fn serie_temporal(
-    samples: &[Sample],
-    max: usize,
-    con_tiempos: bool,
-) -> Option<MuestrasTemporales> {
+fn serie_temporal(samples: &[Sample], max: usize, con_tiempos: bool) -> Option<MuestrasTemporales> {
     if samples.is_empty() {
         return None;
     }
@@ -1318,9 +1326,16 @@ fn serie_temporal(
 
     // Si los tiempos no quedaron alineados con los frametimes, se descartan: un eje X
     // de longitud distinta al eje Y es un gráfico mal dibujado.
-    let elapsed_s = if elapsed_s.len() == frame_time_ms.len() { elapsed_s } else { Vec::new() };
+    let elapsed_s = if elapsed_s.len() == frame_time_ms.len() {
+        elapsed_s
+    } else {
+        Vec::new()
+    };
 
-    Some(MuestrasTemporales { frame_time_ms, elapsed_s })
+    Some(MuestrasTemporales {
+        frame_time_ms,
+        elapsed_s,
+    })
 }
 
 fn compute_stutter(frame_times: &[f64], duration_seconds: f64) -> StutterStats {
@@ -1477,7 +1492,10 @@ pub enum ErrorDatos {
     /// El archivo existe y no se puede leer (permisos, E/S, enlace roto).
     Ilegible(String),
     /// El archivo existe y se leyó, pero no es el JSON esperado.
-    Corrupto { detalle: String, copia: Option<PathBuf> },
+    Corrupto {
+        detalle: String,
+        copia: Option<PathBuf>,
+    },
     /// El archivo es de una versión de Thoriapp más nueva.
     VersionFutura { encontrada: u32, soportada: u32 },
 }
@@ -1487,9 +1505,9 @@ impl ErrorDatos {
     /// «¿he perdido mis pruebas?».
     pub fn mensaje(&self, que: &str) -> String {
         match self {
-            ErrorDatos::Ilegible(e) => format!(
-                "No se pudo leer {que} ({e}). No se ha modificado nada en disco."
-            ),
+            ErrorDatos::Ilegible(e) => {
+                format!("No se pudo leer {que} ({e}). No se ha modificado nada en disco.")
+            }
             ErrorDatos::Corrupto { detalle, copia } => format!(
                 "{que} está dañado ({detalle}). No se ha modificado nada en disco.{}",
                 match copia {
@@ -1497,7 +1515,10 @@ impl ErrorDatos {
                     None => String::new(),
                 }
             ),
-            ErrorDatos::VersionFutura { encontrada, soportada } => format!(
+            ErrorDatos::VersionFutura {
+                encontrada,
+                soportada,
+            } => format!(
                 "{que} es de una versión más nueva de Thoriapp (formato {encontrada}; esta \
                  versión entiende hasta el {soportada}). Actualiza Thoriapp para poder abrirlo. \
                  No se ha modificado nada en disco.",
@@ -1572,7 +1593,10 @@ impl ErrorDeEvaluacion {
 /// `rename` puede llegar al disco antes que los datos y quedar un archivo vacío con nombre
 /// bueno.
 pub(crate) fn escribir_atomico(path: &Path, content: &str) -> std::io::Result<()> {
-    let mut tmp_name = path.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+    let mut tmp_name = path
+        .file_name()
+        .map(|n| n.to_os_string())
+        .unwrap_or_default();
     tmp_name.push(".tmp");
     let tmp = path.with_file_name(tmp_name);
 
@@ -1633,7 +1657,10 @@ pub(crate) fn copiar_danado(path: &Path, sufijo: &str, contenido: &str) -> Optio
             return fs::write(&copia, contenido).ok().map(|_| copia);
         }
         // Idéntica a la que ya hay: no se duplica ni se pisa.
-        if fs::read_to_string(&copia).map(|c| c == contenido).unwrap_or(false) {
+        if fs::read_to_string(&copia)
+            .map(|c| c == contenido)
+            .unwrap_or(false)
+        {
             return Some(copia);
         }
     }
@@ -1676,12 +1703,11 @@ pub(crate) fn leer_datos<T>(
         });
     }
 
-    let crudo: serde_json::Value = serde_json::from_str(&content).map_err(|e| {
-        ErrorDatos::Corrupto {
+    let crudo: serde_json::Value =
+        serde_json::from_str(&content).map_err(|e| ErrorDatos::Corrupto {
             detalle: e.to_string(),
             copia: copiar_danado(path, "corrupt", &content),
-        }
-    })?;
+        })?;
 
     if let Some(v) = version_de(&crudo) {
         if v > version_soportada {
@@ -1941,12 +1967,8 @@ fn extract_game_name_from_file(file_path: &Path) -> String {
     }
 
     // PASO 4: Limpiar separadores finales y espacios extra
-    name = name
-        .trim_end_matches(['_', '-', ' '])
-        .to_string();
-    name = name
-        .trim_start_matches(['_', '-', ' '])
-        .to_string();
+    name = name.trim_end_matches(['_', '-', ' ']).to_string();
+    name = name.trim_start_matches(['_', '-', ' ']).to_string();
 
     // PASO 5: Si quedó vacío, usar el nombre original del archivo
     if name.is_empty() {
@@ -2142,10 +2164,7 @@ pub fn analyze_mangohud_log(log_path: &str, warmup_seconds: f64) -> Result<Bench
     );
     if let Some(motivo) = contabilidad.calentamiento_no_aplicado {
         if motivo != MotivoSinCalentamiento::NoSolicitado {
-            println!(
-                "[Benchmark] Calentamiento no aplicado: {:?}",
-                motivo
-            );
+            println!("[Benchmark] Calentamiento no aplicado: {:?}", motivo);
         }
     }
     println!(
@@ -2165,7 +2184,11 @@ pub fn analyze_mangohud_log(log_path: &str, warmup_seconds: f64) -> Result<Bench
     println!(
         "[Benchmark] Duración real de la grabación: {:.1} s{}",
         duration_seconds,
-        if con_tiempos { "" } else { " (sin eje temporal fiable)" }
+        if con_tiempos {
+            ""
+        } else {
+            " (sin eje temporal fiable)"
+        }
     );
 
     // La ventana inicial se guarda con las muestras completas antes del calentamiento: es
@@ -2215,7 +2238,10 @@ pub fn analyze_mangohud_log(log_path: &str, warmup_seconds: f64) -> Result<Bench
                 MIN_SAMPLES
             )
         };
-        return Err(format!("No hay muestras suficientes para analizar. {}", causa));
+        return Err(format!(
+            "No hay muestras suficientes para analizar. {}",
+            causa
+        ));
     }
 
     let fps_values: Vec<f64> = samples.iter().map(|s| s.fps).collect();
@@ -2289,7 +2315,9 @@ pub fn analyze_mangohud_log(log_path: &str, warmup_seconds: f64) -> Result<Bench
     let noise = noise_percent(&fps_values);
     let shader = shader_stutter(&early_frames, &steady_frames, SHADER_WINDOW_SECONDS);
 
-    let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S%.3f").to_string();
+    let now = chrono::Local::now()
+        .format("%Y-%m-%d %H:%M:%S%.3f")
+        .to_string();
 
     println!("[Benchmark] ✅ Análisis completado:");
     println!("[Benchmark]    Juego: {}", game_name);
@@ -2441,6 +2469,80 @@ fn juego_coincide(b: &Benchmark, appid: u32, game_name: &str) -> bool {
     coinciden_por_identidad(appid, game_name, b.appid, &b.game_name, false)
 }
 
+/// Grabaciones del historial que pertenecen al **mismo juego** que la más reciente.
+///
+/// Existe para que la interfaz no tenga que decidir la identidad por su cuenta. Sin juego
+/// abierto la pestaña enseña el historial de todos los juegos y hay que comparar solo
+/// dentro de uno; si React dedujera el grupo (por AppID o por nombre) estaría aplicando
+/// una **segunda** política de identidad, más estricta que `coinciden_por_identidad`, y
+/// excluiría grabaciones válidas: el mismo juego escrito con y sin subtítulo
+/// («Deskrawl» / «Deskrawl: Idle ARPG»), o una prueba antigua sin AppID junto a una nueva
+/// con él.
+///
+/// Se toma como referencia la grabación **más reciente** y se aplica la misma regla que
+/// usa `load_benchmarks_for_game` (`estricto = false`), que es la del listado. Devuelve
+/// `Vec<Benchmark>` filtrado; si el historial está vacío, vacío.
+#[tauri::command]
+pub fn benchmarks_del_mismo_juego(historial: Vec<Benchmark>) -> Vec<Benchmark> {
+    let Some(ultima) = historial
+        .iter()
+        .max_by(|a, b| a.timestamp.cmp(&b.timestamp).then(a.id.cmp(&b.id)))
+    else {
+        return Vec::new();
+    };
+    let (appid, nombre) = (ultima.appid, ultima.game_name.clone());
+    historial
+        .into_iter()
+        .filter(|b| juego_coincide(b, appid, &nombre))
+        .collect()
+}
+
+/// Un juego del historial y las grabaciones que le pertenecen.
+///
+/// `etiqueta` es el nombre que la interfaz puede enseñar en un desplegable; `appid` va
+/// aparte para que el frontend pueda distinguir el juego y no confíe solo en el texto.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JuegoDelHistorial {
+    pub appid: u32,
+    pub etiqueta: String,
+    /// Grabaciones del juego, de la **más reciente** a la más antigua.
+    pub benchmarks: Vec<Benchmark>,
+}
+
+/// Agrupa el historial por juego para poder elegir uno.
+///
+/// Existe por el mismo motivo que [`benchmarks_del_mismo_juego`]: la interfaz debe poder
+/// ofrecer «qué juegos hay» sin reimplementar `coinciden_por_identidad`. Aquí se reutiliza
+/// literalmente esa regla, tomando cada grabación aún no asignada como semilla del grupo
+/// siguiente, de modo que un juego escrito con y sin subtítulo, o una prueba antigua sin
+/// AppID, caen en el grupo de su juego y no en uno aparte.
+///
+/// Los juegos se devuelven en el orden en que aparecen al recorrer el historial de la
+/// grabación **más reciente** a la más antigua: el primero es el juego con actividad más
+/// reciente, que es el que tiene sentido preseleccionar.
+#[tauri::command]
+pub fn juegos_del_historial(historial: Vec<Benchmark>) -> Vec<JuegoDelHistorial> {
+    let mut ordenado: Vec<Benchmark> = historial;
+    ordenado.sort_by(|a, b| b.timestamp.cmp(&a.timestamp).then(b.id.cmp(&a.id)));
+
+    let mut grupos: Vec<JuegoDelHistorial> = Vec::new();
+    'siguiente: for b in ordenado {
+        for g in grupos.iter_mut() {
+            if juego_coincide(&b, g.appid, &g.etiqueta) {
+                g.benchmarks.push(b.clone());
+                continue 'siguiente;
+            }
+        }
+        grupos.push(JuegoDelHistorial {
+            appid: b.appid,
+            etiqueta: b.game_name.clone(),
+            benchmarks: vec![b],
+        });
+    }
+    grupos
+}
+
 /// Asigna a `benchmark` el siguiente número de su juego y avanza el contador.
 ///
 /// El número sale del **contador persistente**, no del historial conservado: borrar una
@@ -2526,9 +2628,10 @@ fn construir_snapshot(
         } else {
             None
         },
-        opciones_steam: contexto.opciones_steam.as_ref().map(|o| {
-            ConProcedencia::nuevo(o.clone(), Procedencia::LeidoDeSteam)
-        }),
+        opciones_steam: contexto
+            .opciones_steam
+            .as_ref()
+            .map(|o| ConProcedencia::nuevo(o.clone(), Procedencia::LeidoDeSteam)),
         perfil_id: if si_del_juego(contexto.perfil_id.is_some()) {
             contexto.perfil_id.clone()
         } else {
@@ -2537,9 +2640,8 @@ fn construir_snapshot(
         perfil_nombre: contexto.perfil_nombre.as_ref().and_then(|n| {
             // El nombre se guarda copiado: renombrar el perfil después no lo cambia. Y solo
             // si el perfil es del juego de la prueba.
-            si_del_juego(true).then(|| {
-                ConProcedencia::nuevo(n.clone(), Procedencia::ConfiguradoEnThoriapp)
-            })
+            si_del_juego(true)
+                .then(|| ConProcedencia::nuevo(n.clone(), Procedencia::ConfiguradoEnThoriapp))
         }),
         cambios_sin_guardar: if si_del_juego(true) {
             contexto.cambios_sin_guardar
@@ -2547,8 +2649,7 @@ fn construir_snapshot(
             None
         },
         modo_proton: contexto.modo_proton.and_then(|p| {
-            si_del_juego(true)
-                .then(|| ConProcedencia::nuevo(p, Procedencia::ConfiguradoEnThoriapp))
+            si_del_juego(true).then(|| ConProcedencia::nuevo(p, Procedencia::ConfiguradoEnThoriapp))
         }),
         // Deliberadamente `None`: ver el docstring de `ConfigInstantanea`.
         ejecucion_verificada: None,
@@ -2658,10 +2759,7 @@ fn resolver_appid(
 /// Devuelve `None` si el archivo no se puede leer o no trae cabecera de sistema: en ese
 /// caso las condiciones de la grabación quedan **desconocidas**, y así se dice, en vez de
 /// rellenarlas con el equipo detectado ahora (que puede ser otro).
-fn leer_hardware_de_la_grabacion(
-    log_path: &str,
-    ahora: &str,
-) -> Option<HardwareDeLaGrabacion> {
+fn leer_hardware_de_la_grabacion(log_path: &str, ahora: &str) -> Option<HardwareDeLaGrabacion> {
     if log_path.trim().is_empty() {
         return None;
     }
@@ -2672,28 +2770,25 @@ fn leer_hardware_de_la_grabacion(
         return None;
     }
 
-    let registrado = |v: String| {
-        ConProcedencia::nuevo(v, Procedencia::RegistradoPorMangohud).con_fecha(ahora)
-    };
-    let registrado_num = |v: f64| {
-        ConProcedencia::nuevo(v, Procedencia::RegistradoPorMangohud).con_fecha(ahora)
-    };
+    let registrado =
+        |v: String| ConProcedencia::nuevo(v, Procedencia::RegistradoPorMangohud).con_fecha(ahora);
+    let registrado_num =
+        |v: f64| ConProcedencia::nuevo(v, Procedencia::RegistradoPorMangohud).con_fecha(ahora);
 
     // Intervalo de muestreo: medido sobre el propio CSV, no supuesto.
-    let intervalo = crate::mangohud::Serie::desde_csv(&contenido)
-        .and_then(|s| s.intervalo_ms());
+    let intervalo = crate::mangohud::Serie::desde_csv(&contenido).and_then(|s| s.intervalo_ms());
 
     Some(HardwareDeLaGrabacion {
         os: meta.os.map(registrado),
         cpu: meta.cpu.map(registrado),
         gpu: meta.gpu.map(registrado),
         // Se conserva el crudo (KiB) junto a la conversión: el crudo es la prueba de unidad.
-        ram_kib: meta.ram_kib.map(|v| {
-            ConProcedencia::nuevo(v, Procedencia::RegistradoPorMangohud).con_fecha(ahora)
-        }),
-        ram_gib: meta.ram_gib.map(|v| {
-            ConProcedencia::nuevo(v, Procedencia::RegistradoPorMangohud).con_fecha(ahora)
-        }),
+        ram_kib: meta
+            .ram_kib
+            .map(|v| ConProcedencia::nuevo(v, Procedencia::RegistradoPorMangohud).con_fecha(ahora)),
+        ram_gib: meta
+            .ram_gib
+            .map(|v| ConProcedencia::nuevo(v, Procedencia::RegistradoPorMangohud).con_fecha(ahora)),
         kernel: meta.kernel.map(registrado),
         driver: meta.driver.map(registrado),
         cpuscheduler: meta.cpuscheduler.map(registrado),
@@ -2729,15 +2824,15 @@ fn leer_resumen_de_la_grabacion(log_path: &str, ahora: &str) -> Option<ResumenOr
 fn leer_entorno(appid: u32, ahora: &str) -> EntornoInstantanea {
     let hw = crate::hw::detect();
     let texto = |v: &str| (!v.trim().is_empty()).then(|| v.trim().to_string());
-    let detectado = |v: String| {
-        ConProcedencia::nuevo(v, Procedencia::DetectadoEnSistema).con_fecha(ahora)
-    };
+    let detectado =
+        |v: String| ConProcedencia::nuevo(v, Procedencia::DetectadoEnSistema).con_fecha(ahora);
 
     EntornoInstantanea {
         gpu: texto(&hw.gpu).map(detectado),
         cpu: texto(&hw.cpu).map(detectado),
-        ram_gb: (hw.ram_gb > 0.0)
-            .then(|| ConProcedencia::nuevo(hw.ram_gb, Procedencia::DetectadoEnSistema).con_fecha(ahora)),
+        ram_gb: (hw.ram_gb > 0.0).then(|| {
+            ConProcedencia::nuevo(hw.ram_gb, Procedencia::DetectadoEnSistema).con_fecha(ahora)
+        }),
         kernel: texto(&hw.kernel).map(detectado),
         // `Hardware` no detecta la versión del driver propietario: queda desconocida en
         // lugar de deducirse del nombre de la GPU.
@@ -2845,7 +2940,10 @@ pub fn benchmark_exists_for_path(data: &BenchmarksData, log_path: &str) -> bool 
 /// ¿Esta ruta ya está guardada? Lo consulta el vigilante antes de analizar siquiera.
 #[tauri::command]
 pub fn is_log_already_saved(log_path: String) -> Result<bool, String> {
-    Ok(benchmark_exists_for_path(&load_benchmarks_data(), &log_path))
+    Ok(benchmark_exists_for_path(
+        &load_benchmarks_data(),
+        &log_path,
+    ))
 }
 
 // La firma es plana a propósito: es el contrato que invoca el frontend (una
@@ -2890,13 +2988,12 @@ pub fn save_benchmark(
     // El origen solo se actualiza cuando el comando **sí** se actualizó. Si el guardado
     // vino sin comando y se conservó el anterior, el origen tiene que seguir describiendo
     // a ese comando, no a este guardado.
-    benchmark.origen_comando = if benchmark.launch_command != comando_previo
-        || comando_previo.is_empty()
-    {
-        origen_comando.unwrap_or(OrigenComando::Desconocido)
-    } else {
-        benchmark.origen_comando
-    };
+    benchmark.origen_comando =
+        if benchmark.launch_command != comando_previo || comando_previo.is_empty() {
+            origen_comando.unwrap_or(OrigenComando::Desconocido)
+        } else {
+            benchmark.origen_comando
+        };
     benchmark.notes = notes;
 
     // Número de presentación («Prueba N»), asignado una sola vez y para siempre. Va aquí,
@@ -2972,7 +3069,8 @@ fn atribuir_a_sesion(benchmark: &Benchmark) -> Option<String> {
     if ruta_csv.is_empty() {
         return None;
     }
-    let ventana = crate::sessions_service::ventana_de_csv(ruta_csv, benchmark.duracion_en_segundos());
+    let ventana =
+        crate::sessions_service::ventana_de_csv(ruta_csv, benchmark.duracion_en_segundos());
     ventana.inicio.as_ref()?;
     let (id, _asociacion) = crate::sessions_service::servicio().asociar_grabacion(
         benchmark.appid,
@@ -3048,7 +3146,9 @@ fn ayuda_ultimo_comando(
         .filter(|b| {
             (appid != 0 && b.appid == appid)
                 || game_name
-                    .map(|n| !n.trim().is_empty() && norm_game_name(n) == norm_game_name(&b.game_name))
+                    .map(|n| {
+                        !n.trim().is_empty() && norm_game_name(n) == norm_game_name(&b.game_name)
+                    })
                     .unwrap_or(false)
         })
         .collect();
@@ -3133,7 +3233,9 @@ fn purgar_comparaciones_por_benchmarks(ids_borrados: &[String]) -> Result<usize,
     if ids_borrados.is_empty() {
         return Ok(0);
     }
-    let _turno = CERROJO_COMPARACIONES.lock().unwrap_or_else(|e| e.into_inner());
+    let _turno = CERROJO_COMPARACIONES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     // Si el archivo no se puede leer, no se vacía a ciegas: se deja como está y se avisa.
     let mut data = load_saved_data_para_editar()?;
     let antes = data.comparisons.len();
@@ -3231,6 +3333,403 @@ pub fn mismo_juego(a: &Benchmark, b: &Benchmark) -> bool {
     coinciden_por_identidad(a.appid, &a.game_name, b.appid, &b.game_name, true)
 }
 
+// ---------------------------------------------------------------------------------------
+// 5.4.2.B — Comparabilidad de un grupo ya validado
+// ---------------------------------------------------------------------------------------
+//
+// 5.4.2.A decidió **qué** grabaciones entran. Esto decide **qué se puede afirmar** de
+// ellas: si son del mismo montaje y con la misma metodología, y si el usuario declaró qué
+// estaba probando. No cambia ninguna fórmula: rellena el contexto que `stats::compare_groups`
+// no puede ver porque solo recibe números.
+
+/// Rellena el contexto de un resultado de grupo ya calculado.
+///
+/// Cada condición se evalúa por separado y con **tres** resultados. La regla común es que
+/// la falta de información produce `Desconocido`, nunca `Compatible`: no saber si dos
+/// grabaciones son del mismo montaje no es saber que lo son.
+///
+/// `hardware_declarado` compara lo que el CSV escribió. **No** identifica el equipo físico:
+/// dos máquinas distintas con la misma CPU y GPU se declaran igual, así que coincidir
+/// `Compatible` aquí solo significa «no hay discrepancia declarada».
+/// Los valores de una métrica en un grupo de grabaciones.
+///
+/// Vive aquí para no repetir el `match` de tres brazos en el IPC y en las pruebas, que es
+/// como las dos versiones acaban leyendo campos distintos.
+pub fn columna(grupo: &[Benchmark], metric: stats::Metric) -> Vec<f64> {
+    grupo
+        .iter()
+        .map(|b| match metric {
+            stats::Metric::AvgFps => b.avg_fps,
+            stats::Metric::Fps1PercentLow => b.fps_1_percent_low,
+            stats::Metric::Fps01PercentLow => b.fps_0_1_percent_low,
+        })
+        .collect()
+}
+
+/// Compara dos grupos **ya resueltos** y los deja listos para el IPC.
+///
+/// Encapsula la secuencia completa —las tres métricas, la contextualización de cada fila y
+/// la evaluación del conjunto— para que no exista una segunda versión de la cadena. Las
+/// pruebas de los fixtures usan **esta** función: si mañana cambia el orden, cambian las
+/// dos a la vez. Duplicarla fue justo lo que hizo que una prueba antigua diera `Favorable`
+/// donde la aplicación daba `Parcial`, porque se saltaba la contextualización.
+///
+/// No decide nada: `compare_groups` calcula, `contextualizar_grupo` rellena qué se puede
+/// afirmar y `evaluar_conjunto` agrega. Aquí solo se llama a las tres en el orden correcto.
+pub fn comparar_grupos_contextualizados(
+    antes: &[Benchmark],
+    despues: &[Benchmark],
+    variable: Option<VariableEvaluada>,
+) -> stats::ResultadoDeGrupos {
+    // Las tres métricas y en este orden: es el contrato que el IPC devuelve.
+    let mut filas = [
+        stats::Metric::AvgFps,
+        stats::Metric::Fps1PercentLow,
+        stats::Metric::Fps01PercentLow,
+    ]
+    .into_iter()
+    .map(|m| stats::compare_groups(&columna(antes, m), &columna(despues, m), m))
+    .collect::<Vec<_>>();
+
+    for fila in filas.iter_mut() {
+        contextualizar_grupo(fila, antes, despues, variable.clone());
+    }
+
+    stats::ResultadoDeGrupos {
+        evaluacion: Some(stats::evaluar_conjunto(&filas)),
+        metricas: filas,
+    }
+}
+
+pub fn contextualizar_grupo(
+    resultado: &mut stats::GroupComparison,
+    referencias: &[Benchmark],
+    candidatas: &[Benchmark],
+    variable: Option<VariableEvaluada>,
+) {
+    resultado.version_metodologia = stats::VERSION_METODOLOGIA_GRUPO;
+
+    // La variable es la **declarada**. Sin declaración queda desconocida: no se deduce del
+    // comando, del perfil ni de nada que «parezca» lo que se estaba probando.
+    resultado.variable_evaluada = variable.map(|v| v.codigo);
+
+    // Ruido **intragrabación**: ya calculado por grabación, aquí solo se resume con la
+    // mediana de las que lo declaran. `None` si ninguna lo hizo: no consta no es cero.
+    let mediana_de_ruido = |grupo: &[Benchmark]| -> Option<f64> {
+        let declarados: Vec<f64> = grupo
+            .iter()
+            .filter_map(|b| b.noise_percent)
+            .filter(|n| n.is_finite() && *n >= 0.0)
+            .collect();
+        stats::median(&declarados)
+    };
+    resultado.variacion.ruido_intragrabacion_referencia_percent = mediana_de_ruido(referencias);
+    resultado.variacion.ruido_intragrabacion_candidata_percent = mediana_de_ruido(candidatas);
+
+    let todas: Vec<&Benchmark> = referencias.iter().chain(candidatas.iter()).collect();
+    let mut condiciones = Vec::new();
+
+    // 1. Metodología de cálculo: solo «todas declaran v2» la establece.
+    condiciones.push(stats::CondicionDeComparabilidad {
+        condicion: stats::CondicionEvaluada::MetodologiaDeCalculo,
+        estado: if todas
+            .iter()
+            .all(|b| matches!(b.metodologia_calculo, Some(MetodologiaCalculo::V2)))
+        {
+            stats::EstadoDeComparabilidad::Compatible
+        } else {
+            // Dos metodologías desconocidas no son equivalentes.
+            stats::EstadoDeComparabilidad::Desconocido
+        },
+    });
+
+    // 2. Comando registrado. Se compara texto completo; distinto es incompatible, y
+    //    ignorado en cualquiera de los dos no permite afirmar nada.
+    let comandos: Vec<&str> = todas.iter().map(|b| b.launch_command.as_str()).collect();
+    condiciones.push(stats::CondicionDeComparabilidad {
+        condicion: stats::CondicionEvaluada::ComandoDeLanzamiento,
+        estado: if comandos.iter().any(|c| c.trim().is_empty()) {
+            stats::EstadoDeComparabilidad::Desconocido
+        } else if comandos.windows(2).all(|w| w[0] == w[1]) {
+            stats::EstadoDeComparabilidad::Compatible
+        } else {
+            stats::EstadoDeComparabilidad::Incompatible
+        },
+    });
+
+    // 3. Hardware **declarado**. Una discrepancia demuestra que no es el mismo montaje;
+    //    la coincidencia solo dice que el CSV no distingue. Sin dato, desconocido.
+    let hardware: Vec<Option<&HardwareDeLaGrabacion>> = todas
+        .iter()
+        .map(|b| {
+            b.snapshot
+                .as_ref()
+                .and_then(|s| s.hardware_grabacion.as_ref())
+        })
+        .collect();
+    let huella = |h: &HardwareDeLaGrabacion| -> (String, String) {
+        let texto = |c: &Option<ConProcedencia<String>>| {
+            c.as_ref()
+                .map(|v| v.valor.trim().to_lowercase())
+                .unwrap_or_default()
+        };
+        (texto(&h.cpu), texto(&h.gpu))
+    };
+    condiciones.push(stats::CondicionDeComparabilidad {
+        condicion: stats::CondicionEvaluada::HardwareDeclarado,
+        estado: if hardware.iter().any(|h| h.is_none()) {
+            stats::EstadoDeComparabilidad::Desconocido
+        } else if hardware
+            .iter()
+            .filter_map(|h| *h)
+            .map(huella)
+            .collect::<Vec<_>>()
+            .windows(2)
+            .all(|w| w[0] == w[1])
+        {
+            stats::EstadoDeComparabilidad::Compatible
+        } else {
+            stats::EstadoDeComparabilidad::Incompatible
+        },
+    });
+
+    // 4. Esquema de instantánea: versiones distintas no son comparables entre sí.
+    let versiones: Vec<Option<u32>> = todas
+        .iter()
+        .map(|b| b.snapshot.as_ref().map(|s| s.version))
+        .collect();
+    condiciones.push(stats::CondicionDeComparabilidad {
+        condicion: stats::CondicionEvaluada::EsquemaDeInstantanea,
+        estado: if versiones.iter().any(|v| v.is_none()) {
+            stats::EstadoDeComparabilidad::Desconocido
+        } else if versiones.windows(2).all(|w| w[0] == w[1]) {
+            stats::EstadoDeComparabilidad::Compatible
+        } else {
+            stats::EstadoDeComparabilidad::Incompatible
+        },
+    });
+
+    resultado.comparabilidad = condiciones;
+}
+
+// ---------------------------------------------------------------------------------------
+// 5.4.2.A — Entrada de la comparación de grupos
+// ---------------------------------------------------------------------------------------
+//
+// La comparación de grupos es la **segunda** ruta que compara grabaciones, y era la única
+// que no pasaba por las reglas ya establecidas: resolvía los identificadores con `find`
+// (primera coincidencia, la ambigüedad que C.2 consideró inaceptable) y decidía el juego
+// comparando `game_name` crudo de la **primera** grabación de cada lado. Aquí se reutilizan
+// `buscar_unico` y `mismo_juego` tal cual: no hay una tercera forma de resolverse ni una
+// política de identidad nueva.
+
+/// Por qué una selección de grupos no se puede comparar.
+///
+/// El **discriminante** es el dato: el texto solo acompaña. Un grupo vacío, un
+/// identificador ambiguo y dos grabaciones de equipos… de juegos distintos son situaciones
+/// distintas y el consumidor las distingue por variante, no leyendo la frase.
+/// El error cruza el IPC **etiquetado** (`tipo`), igual que `ErrorDeEvaluacion`: la
+/// interfaz discrimina por variante tipada y no analiza el texto del mensaje. Los nombres
+/// van en `snake_case` para que TypeScript sea una unión cerrada.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "tipo", rename_all = "snake_case")]
+pub enum FallaDeGrupo {
+    /// Uno de los dos lados no tiene ninguna grabación seleccionada.
+    GrupoVacio { lado: LadoDeGrupo },
+    /// El identificador no corresponde a ninguna grabación del historial.
+    NoEncontrada { id: String },
+    /// El identificador corresponde a más de una grabación.
+    Ambigua { id: String },
+    /// El mismo identificador aparece más de una vez en la selección.
+    Repetida { id: String, lado: LadoDeGrupo },
+    /// El mismo identificador aparece en los dos lados: no pueden ser referencia y candidata.
+    EnAmbosLados { id: String },
+    /// Dos grabaciones seleccionadas no son del mismo juego según la regla de identidad.
+    IdentidadIncompatible {
+        referencia: String,
+        candidata: String,
+        causa: CausaDeIdentidad,
+    },
+}
+
+/// Qué lado de la comparación es.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LadoDeGrupo {
+    Referencia,
+    Candidata,
+}
+
+/// Por qué la regla de identidad rechaza dos grabaciones.
+///
+/// **No** es una política nueva: son las dos ramas que `coinciden_por_identidad` ya
+/// distingue cuando no puede afirmar equivalencia. Se separan porque el mensaje honesto es
+/// distinto: «no sé» (falta el AppID en uno) no es «no» (AppIDs distintos). Los dos AppID
+/// ausentes **no** son este caso: ahí la regla cae al nombre, como siempre.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CausaDeIdentidad {
+    /// Un lado tiene AppID y el otro no: no hay evidencia para afirmar nada.
+    AppIDIncompleto,
+    /// Los dos tienen AppID y son distintos: son juegos distintos, escriban lo que escriban.
+    AppIDDistinto,
+    /// Sin AppID en ninguno: los nombres normalizados no se reconocen como el mismo juego.
+    NombreDistinto,
+}
+
+impl FallaDeGrupo {
+    /// Texto para el usuario. No interviene en la clasificación.
+    pub fn mensaje(&self) -> String {
+        match self {
+            FallaDeGrupo::GrupoVacio { lado } => match lado {
+                LadoDeGrupo::Referencia => {
+                    "Elige al menos una grabación de referencia.".to_string()
+                }
+                LadoDeGrupo::Candidata => "Elige al menos una grabación candidata.".to_string(),
+            },
+            FallaDeGrupo::NoEncontrada { id } => format!("Grabación no encontrada: {id}"),
+            FallaDeGrupo::Ambigua { id } => format!(
+                "El identificador «{id}» corresponde a más de una grabación: no se puede saber \
+                 cuál comparar."
+            ),
+            FallaDeGrupo::Repetida { id, .. } => {
+                format!("La grabación «{id}» está elegida más de una vez en el mismo grupo.")
+            }
+            FallaDeGrupo::EnAmbosLados { id } => format!(
+                "La grabación «{id}» está en los dos grupos: no puede ser referencia y candidata \
+                 a la vez."
+            ),
+            FallaDeGrupo::IdentidadIncompatible {
+                referencia,
+                candidata,
+                causa,
+            } => match causa {
+                CausaDeIdentidad::AppIDIncompleto => format!(
+                    "No se puede afirmar que {referencia} y {candidata} sean el mismo juego: una \
+                     de las dos no tiene AppID registrado."
+                ),
+                CausaDeIdentidad::AppIDDistinto => format!(
+                    "Son juegos distintos ({referencia} y {candidata}): no se pueden comparar."
+                ),
+                CausaDeIdentidad::NombreDistinto => format!(
+                    "Son juegos distintos ({referencia} y {candidata}): no se pueden comparar."
+                ),
+            },
+        }
+    }
+}
+
+impl std::fmt::Display for FallaDeGrupo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.mensaje())
+    }
+}
+
+/// Por qué `mismo_juego` dijo que no, sin volver a decidir la identidad.
+///
+/// El llamador **solo** entra aquí cuando `mismo_juego` ya respondió `false`; esta función
+/// interpreta la rama, no la sustituye. Si dijera `true` en una pareja que la regla rechaza,
+/// sería un segundo criterio de identidad encubierto: por eso el llamador no la usa para
+/// aceptar.
+fn causa_de_identidad(a: &Benchmark, b: &Benchmark) -> CausaDeIdentidad {
+    match (a.appid, b.appid) {
+        (x, y) if x != 0 && y != 0 && x != y => CausaDeIdentidad::AppIDDistinto,
+        (x, y) if (x == 0) != (y == 0) => CausaDeIdentidad::AppIDIncompleto,
+        _ => CausaDeIdentidad::NombreDistinto,
+    }
+}
+
+/// Resuelve y valida la selección de una comparación de grupos.
+///
+/// Devuelve las grabaciones **en el orden en que las pidió el usuario**, o la primera
+/// falla. Comprueba, en este orden:
+///
+/// 1. Que ninguno de los dos lados esté vacío.
+/// 2. Que cada identificador corresponda a **exactamente una** grabación (`buscar_unico`).
+/// 3. Que ningún identificador se repita dentro de un lado ni aparezca en los dos: un id
+///    repetido inflaría el grupo con la misma medición contada dos veces.
+/// 4. Que **todas** las parejas posibles entre los dos lados sean del mismo juego según
+///    `mismo_juego`. Antes solo se miraba la primera de cada lado, así que una grabación
+///    de otro juego podía colarse en cualquier otra posición y promediarse en silencio.
+///
+/// El cuarto punto incluye las parejas **internas** de cada grupo si hay más de una
+/// grabación de juegos distintos mezclada: se valida cada grupo contra su propia primera
+/// grabación. Sin eso, un grupo con dos juegos promediaría dos juegos entre sí.
+pub fn resolver_grupos_de_comparacion(
+    historial: &[Benchmark],
+    referencia_ids: &[String],
+    candidata_ids: &[String],
+) -> Result<(Vec<Benchmark>, Vec<Benchmark>), FallaDeGrupo> {
+    let mut lados: [(&[String], LadoDeGrupo); 2] = [
+        (referencia_ids, LadoDeGrupo::Referencia),
+        (candidata_ids, LadoDeGrupo::Candidata),
+    ];
+
+    // 1. Grupos vacíos.
+    for (ids, lado) in lados.iter() {
+        if ids.is_empty() {
+            return Err(FallaDeGrupo::GrupoVacio { lado: *lado });
+        }
+    }
+
+    // 2 y 3. Resolución inequívoca y sin identificadores repetidos dentro del lado.
+    let mut resueltos: Vec<Vec<Benchmark>> = Vec::with_capacity(2);
+    for (ids, lado) in lados.iter_mut() {
+        let mut vistos: Vec<&str> = Vec::with_capacity(ids.len());
+        let mut grupo: Vec<Benchmark> = Vec::with_capacity(ids.len());
+        for id in ids.iter() {
+            if vistos.contains(&id.as_str()) {
+                return Err(FallaDeGrupo::Repetida {
+                    id: id.clone(),
+                    lado: *lado,
+                });
+            }
+            vistos.push(id.as_str());
+            let b = buscar_unico(historial, id, "Grabación").map_err(|falla| match falla {
+                FallaDeBusqueda::NoEncontrada { .. } => {
+                    FallaDeGrupo::NoEncontrada { id: id.clone() }
+                }
+                FallaDeBusqueda::Ambigua { .. } => FallaDeGrupo::Ambigua { id: id.clone() },
+            })?;
+            grupo.push(b.clone());
+        }
+        resueltos.push(grupo);
+    }
+    let candidatas = resueltos.pop().expect("se construyeron dos lados");
+    let referencias = resueltos.pop().expect("se construyeron dos lados");
+
+    // 3 (bis). Un identificador en los dos lados.
+    for r in referencias.iter() {
+        if candidatas.iter().any(|c| c.id == r.id) {
+            return Err(FallaDeGrupo::EnAmbosLados { id: r.id.clone() });
+        }
+    }
+
+    // 4. Identidad, en las parejas internas de cada lado y en todas las cruzadas.
+    let comprobar = |a: &Benchmark, b: &Benchmark| -> Result<(), FallaDeGrupo> {
+        if mismo_juego(a, b) {
+            return Ok(());
+        }
+        Err(FallaDeGrupo::IdentidadIncompatible {
+            referencia: a.game_name.clone(),
+            candidata: b.game_name.clone(),
+            causa: causa_de_identidad(a, b),
+        })
+    };
+    for grupo in [&referencias, &candidatas] {
+        for otro in grupo.iter().skip(1) {
+            comprobar(&grupo[0], otro)?;
+        }
+    }
+    for r in referencias.iter() {
+        for c in candidatas.iter() {
+            comprobar(r, c)?;
+        }
+    }
+
+    Ok((referencias, candidatas))
+}
+
 /// La regla, en crudo. `Benchmark` no implementa `Default`, así que el historial no puede
 /// construir uno de mentira para reutilizarla: comparte esta en su lugar.
 /// `estricto` separa los dos usos legítimos, que **no** son el mismo:
@@ -3270,7 +3769,6 @@ fn coinciden_por_identidad(
     // Solo aquí, en la caída por nombre: con AppID en las dos partes ya se decidió arriba.
     es_el_mismo_con_subtitulo(&na, &nb) || es_el_mismo_con_subtitulo(&nb, &na)
 }
-
 
 /// Construye la comparación a partir de una lista de grabaciones **ya leída**.
 ///
@@ -3485,10 +3983,7 @@ pub fn analyze_mangohud_log_command(
     log_path: String,
     warmup_seconds: Option<f64>,
 ) -> Result<Benchmark, String> {
-    analyze_mangohud_log(
-        &log_path,
-        warmup_seconds.unwrap_or(DEFAULT_WARMUP_SECONDS),
-    )
+    analyze_mangohud_log(&log_path, warmup_seconds.unwrap_or(DEFAULT_WARMUP_SECONDS))
 }
 
 /// Lee el valor de una clave de MangoHud.conf (`clave=valor` o `clave = valor`).
@@ -3745,8 +4240,8 @@ pub fn set_mangohud_log_duration(seconds: u32) -> Result<u32, String> {
         }
         ensure_regular_file(&path)?;
 
-        let content = fs::read_to_string(&path)
-            .map_err(|e| format!("No se pudo leer {:?}: {}", path, e))?;
+        let content =
+            fs::read_to_string(&path).map_err(|e| format!("No se pudo leer {:?}: {}", path, e))?;
 
         // Copia de seguridad (solo la primera vez).
         let backup = backup_path(&path);
@@ -4132,8 +4627,7 @@ impl EvaluacionPersistida {
     /// La referencia y la candidata deben ser exactamente los dos benchmarks que la
     /// comparación embute. Si no cuadra, la evaluación no describe a esta comparación.
     pub fn corresponde_a(&self, comparacion: &BenchmarkComparison) -> bool {
-        self.referencia.id == comparacion.baseline.id
-            && self.candidata.id == comparacion.test.id
+        self.referencia.id == comparacion.baseline.id && self.candidata.id == comparacion.test.id
     }
 }
 
@@ -4202,7 +4696,10 @@ fn interpretar_fichero_de_comparaciones(
         copia: None,
     })?;
 
-    let version = objeto.get("version").and_then(|x| x.as_u64()).map(|x| x as u32);
+    let version = objeto
+        .get("version")
+        .and_then(|x| x.as_u64())
+        .map(|x| x as u32);
 
     let lista = objeto
         .get("comparisons")
@@ -4288,7 +4785,6 @@ fn load_saved_data_para_editar() -> Result<SavedComparisonsData, String> {
     try_load_saved_data().map_err(|e| e.mensaje("Tus pruebas guardadas"))
 }
 
-
 /// Construye el JSON que se va a escribir.
 ///
 /// Regla: **ningún registro que ya estaba se reconstruye**. Si el id estaba en disco, se
@@ -4319,7 +4815,10 @@ fn construir_json_de_comparaciones(
     }
 
     let mut raiz = data.crudo_raiz.clone();
-    raiz.insert("version".to_string(), serde_json::json!(version_a_escribir(data)));
+    raiz.insert(
+        "version".to_string(),
+        serde_json::json!(version_a_escribir(data)),
+    );
     raiz.insert("comparisons".to_string(), serde_json::Value::Array(lista));
     Ok(serde_json::Value::Object(raiz))
 }
@@ -4346,8 +4845,8 @@ fn save_saved_data(data: &SavedComparisonsData) -> Result<(), String> {
 /// La escritura de verdad, sobre una ruta concreta (ver `try_load_saved_data_de`).
 fn save_saved_data_en(ruta: &Path, data: &SavedComparisonsData) -> Result<(), String> {
     let json = construir_json_de_comparaciones(data)?;
-    let content = serde_json::to_string_pretty(&json)
-        .map_err(|e| format!("Error al serializar: {}", e))?;
+    let content =
+        serde_json::to_string_pretty(&json).map_err(|e| format!("Error al serializar: {}", e))?;
     escribir_atomico(ruta, &content).map_err(|e| {
         format!(
             "No se pudieron guardar las pruebas ({}). Las que ya tenías siguen intactas.",
@@ -4380,7 +4879,9 @@ pub(crate) fn adquirir_cerrojos() -> (
     std::sync::MutexGuard<'static, ()>,
 ) {
     let benchmarks = CERROJO_BENCHMARKS.lock().unwrap_or_else(|e| e.into_inner());
-    let comparaciones = CERROJO_COMPARACIONES.lock().unwrap_or_else(|e| e.into_inner());
+    let comparaciones = CERROJO_COMPARACIONES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     (benchmarks, comparaciones)
 }
 
@@ -4399,9 +4900,7 @@ pub(crate) fn evaluar_comparacion(
     // El instante de registro es **este** (`evaluada_en`): el momento en que se guarda la
     // comparación. No es la fecha de las pruebas (cada una tiene la suya) ni la de la
     // vista previa, y no forma parte de la igualdad de significado.
-    ev.evaluada_en = chrono::Local::now()
-        .format("%Y-%m-%d %H:%M:%S")
-        .to_string();
+    ev.evaluada_en = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
     // Los identificadores salen de la comparación evaluada, no de lo que diga el llamador.
     ev.referencia = IdDeBenchmark {
         id: comparacion.baseline.id.clone(),
@@ -4434,14 +4933,23 @@ fn comprobar_coherencia(
             | crate::evaluacion::codigos::CONFIANZA_INSUFICIENTE
     );
     if !confianza_valida {
-        return Err(format!("Confianza fuera de vocabulario: {}", ev.confianza.0));
+        return Err(format!(
+            "Confianza fuera de vocabulario: {}",
+            ev.confianza.0
+        ));
     }
 
     // Métricas: una preferencia establecida exige un motivo de preferencia concordante, y
     // una preferencia sin establecer no puede llevar motivos que la afirmen.
     for m in &ev.metricas {
-        let favor_candidata = m.motivos.iter().any(|c| c.0 == crate::evaluacion::codigos::FAVORECE_CANDIDATA);
-        let favor_referencia = m.motivos.iter().any(|c| c.0 == crate::evaluacion::codigos::FAVORECE_REFERENCIA);
+        let favor_candidata = m
+            .motivos
+            .iter()
+            .any(|c| c.0 == crate::evaluacion::codigos::FAVORECE_CANDIDATA);
+        let favor_referencia = m
+            .motivos
+            .iter()
+            .any(|c| c.0 == crate::evaluacion::codigos::FAVORECE_REFERENCIA);
         match m.preferencia {
             PreferenciaDeMetrica::FavorDeCandidata => {
                 if !favor_candidata || favor_referencia {
@@ -4466,11 +4974,10 @@ fn comprobar_coherencia(
 
     // Compatibilidad: si no está establecida, ninguna métrica puede preferir.
     if ev.condiciones.compatibilidad_metodologica != CompatibilidadMetodologica::Establecida
-        && ev
-            .metricas
-            .iter()
-            .any(|m| m.preferencia == PreferenciaDeMetrica::FavorDeCandidata
-                || m.preferencia == PreferenciaDeMetrica::FavorDeReferencia)
+        && ev.metricas.iter().any(|m| {
+            m.preferencia == PreferenciaDeMetrica::FavorDeCandidata
+                || m.preferencia == PreferenciaDeMetrica::FavorDeReferencia
+        })
     {
         return Err(
             "Sin compatibilidad establecida no puede haber preferencia por métrica.".to_string(),
@@ -4555,12 +5062,7 @@ pub fn compare_benchmarks_evaluada(
     test_id: String,
     variable: Option<VariableEvaluada>,
 ) -> Result<crate::evaluacion::ConfirmacionDeVistaPrevia, ErrorDeEvaluacion> {
-    vista_previa_evaluada(
-        &get_benchmarks_file(),
-        &baseline_id,
-        &test_id,
-        variable,
-    )
+    vista_previa_evaluada(&get_benchmarks_file(), &baseline_id, &test_id, variable)
 }
 
 /// Resuelve un identificador a la grabación **inequívoca** que designa, con su error
@@ -4753,14 +5255,19 @@ pub fn load_comparisons() -> Result<Vec<ComparacionLeida>, String> {
                     // un solo sitio: qué se puede afirmar de una evaluación guardada es
                     // dominio, no presentación.
                     let estado = match c.estado_de_la_evaluacion() {
-                        EstadoDeLaEvaluacion::NoRegistrada => EstadoDeLaEvaluacionLeida::NoRegistrada,
+                        EstadoDeLaEvaluacion::NoRegistrada => {
+                            EstadoDeLaEvaluacionLeida::NoRegistrada
+                        }
                         EstadoDeLaEvaluacion::Soportada(_) => EstadoDeLaEvaluacionLeida::Soportada,
                         EstadoDeLaEvaluacion::NoSoportada(_) => {
                             EstadoDeLaEvaluacionLeida::NoSoportada
                         }
                         EstadoDeLaEvaluacion::Malformada => EstadoDeLaEvaluacionLeida::Malformada,
                     };
-                    ComparacionLeida { guardada: c, estado_de_la_evaluacion: estado }
+                    ComparacionLeida {
+                        guardada: c,
+                        estado_de_la_evaluacion: estado,
+                    }
                 })
                 .collect()
         })
@@ -4769,7 +5276,9 @@ pub fn load_comparisons() -> Result<Vec<ComparacionLeida>, String> {
 
 #[tauri::command]
 pub fn delete_comparison(comparison_id: String) -> Result<(), String> {
-    let _turno = CERROJO_COMPARACIONES.lock().unwrap_or_else(|e| e.into_inner());
+    let _turno = CERROJO_COMPARACIONES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let mut data = load_saved_data_para_editar()?;
     data.comparisons.retain(|c| c.id != comparison_id);
     save_saved_data(&data)
@@ -4777,7 +5286,9 @@ pub fn delete_comparison(comparison_id: String) -> Result<(), String> {
 
 #[tauri::command]
 pub fn delete_all_comparisons() -> Result<(), String> {
-    let _turno = CERROJO_COMPARACIONES.lock().unwrap_or_else(|e| e.into_inner());
+    let _turno = CERROJO_COMPARACIONES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     // Borrar todo también es destructivo: si no se puede leer lo que hay, no se vacía a
     // ciegas (un archivo ilegible podría ser uno perfectamente válido con otro formato).
     let mut data = load_saved_data_para_editar()?;
@@ -4815,11 +5326,8 @@ mod tests {
     }
 
     pub(crate) fn tmp_dir(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "thoriapp-test-{}-{}",
-            name,
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("thoriapp-test-{}-{}", name, std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
@@ -4846,7 +5354,10 @@ mod tests {
         std::os::unix::fs::symlink(&target, &link).unwrap();
 
         let err = ensure_regular_file(&link).unwrap_err();
-        assert!(err.contains("enlace simbólico"), "mensaje inesperado: {err}");
+        assert!(
+            err.contains("enlace simbólico"),
+            "mensaje inesperado: {err}"
+        );
 
         // El archivo real sí se acepta.
         assert!(ensure_regular_file(&target).is_ok());
@@ -4962,7 +5473,11 @@ mod tests {
     // ── Serie temporal ──────────────────────────────────────────────────────
 
     fn muestra_con_tiempo(fps: f64, ft: f64, ns: f64) -> Sample {
-        Sample { fps, frame_time: ft, elapsed_ns: Some(ns) }
+        Sample {
+            fps,
+            frame_time: ft,
+            elapsed_ns: Some(ns),
+        }
     }
 
     #[test]
@@ -4981,8 +5496,13 @@ mod tests {
 
     #[test]
     fn serie_temporal_sin_columna_elapsed_no_inventa_tiempos() {
-        let samples: Vec<Sample> =
-            (0..5).map(|i| Sample { fps: 60.0, frame_time: 16.0 + i as f64, elapsed_ns: None }).collect();
+        let samples: Vec<Sample> = (0..5)
+            .map(|i| Sample {
+                fps: 60.0,
+                frame_time: 16.0 + i as f64,
+                elapsed_ns: None,
+            })
+            .collect();
         let serie = serie_temporal(&samples, 4000, false).expect("debería haber serie");
         assert_eq!(serie.frame_time_ms.len(), 5);
         // Sin tiempos reales, el eje X queda vacío: el frontend dibuja por índice.
@@ -5009,9 +5529,21 @@ mod tests {
     #[test]
     fn serie_temporal_no_produce_nan_con_frametimes_corruptos() {
         let samples = vec![
-            Sample { fps: 60.0, frame_time: f64::NAN, elapsed_ns: Some(0.0) },
-            Sample { fps: 60.0, frame_time: -5.0, elapsed_ns: Some(1e8) },
-            Sample { fps: 60.0, frame_time: 16.0, elapsed_ns: Some(2e8) },
+            Sample {
+                fps: 60.0,
+                frame_time: f64::NAN,
+                elapsed_ns: Some(0.0),
+            },
+            Sample {
+                fps: 60.0,
+                frame_time: -5.0,
+                elapsed_ns: Some(1e8),
+            },
+            Sample {
+                fps: 60.0,
+                frame_time: 16.0,
+                elapsed_ns: Some(2e8),
+            },
         ];
         let serie = serie_temporal(&samples, 4000, true).unwrap();
         assert!(serie.frame_time_ms.iter().all(|v| v.is_finite()));
@@ -5080,7 +5612,10 @@ mod tests {
         let mut b = bench(1, "J");
         b.sample_count = Some(600);
         let json = serde_json::to_string(&b).unwrap();
-        assert!(!json.contains("muestras_temporales"), "no debería serializarse: {json}");
+        assert!(
+            !json.contains("muestras_temporales"),
+            "no debería serializarse: {json}"
+        );
         assert!(json.contains("\"sample_count\":600"));
     }
 
@@ -5253,7 +5788,10 @@ mod tests {
         // `Some("")` = se leyó y Steam no tenía opciones: se lanzó sin argumentos.
         // Es información real, así que gana a la lectura vieja.
         let viejo = Some("mangohud %command%".to_string());
-        assert_eq!(steam_a_guardar(viejo.as_ref(), Some(String::new())), Some(String::new()));
+        assert_eq!(
+            steam_a_guardar(viejo.as_ref(), Some(String::new())),
+            Some(String::new())
+        );
     }
 
     #[test]
@@ -5303,12 +5841,14 @@ mod tests {
         assert_eq!(comando_a_guardar("", ""), "");
     }
 
-    const COMANDO_PALWORLD: &str =
-        "mesa_glthread=true game-performance mangohud %command%";
+    const COMANDO_PALWORLD: &str = "mesa_glthread=true game-performance mangohud %command%";
 
     #[test]
     fn comandos_identicos_son_iguales() {
-        assert_eq!(comandos_iguales(COMANDO_PALWORLD, COMANDO_PALWORLD), Some(true));
+        assert_eq!(
+            comandos_iguales(COMANDO_PALWORLD, COMANDO_PALWORLD),
+            Some(true)
+        );
         assert_eq!(comandos_iguales("%command%", "%command%"), Some(true));
     }
 
@@ -5396,7 +5936,11 @@ mod tests {
     }
 
     fn sample(fps: f64, ft: f64) -> Sample {
-        Sample { fps, frame_time: ft, elapsed_ns: None }
+        Sample {
+            fps,
+            frame_time: ft,
+            elapsed_ns: None,
+        }
     }
 
     fn con_ruta(log_path: &str) -> crate::benchmarks::BenchmarksData {
@@ -5510,7 +6054,10 @@ mod tests {
         assert_eq!(preparadas.contabilidad.muestras_analizadas, 400);
         assert!(preparadas.contabilidad.cuadra());
         // La caída sigue entera en las muestras analizadas.
-        assert_eq!(preparadas.muestras.iter().filter(|s| s.fps == 20.0).count(), 200);
+        assert_eq!(
+            preparadas.muestras.iter().filter(|s| s.fps == 20.0).count(),
+            200
+        );
     }
 
     #[test]
@@ -5525,7 +6072,10 @@ mod tests {
         // 500 filas, 100 de calentamiento -> 400 analizadas; las 200 lentas siguen ahí
         // porque el calentamiento corta por delante, no por valor.
         assert_eq!(preparadas.contabilidad.muestras_analizadas, 400);
-        assert_eq!(preparadas.muestras.iter().filter(|s| s.fps == 45.0).count(), 200);
+        assert_eq!(
+            preparadas.muestras.iter().filter(|s| s.fps == 45.0).count(),
+            200
+        );
         let media = preparadas.muestras.iter().map(|s| s.fps).sum::<f64>() / 400.0;
         // Las 300 a 60 y las 200 a 45 son **antes** del calentamiento. Tras descartar
         // las 100 primeras quedan 200 a 60 y 200 a 45: (200·60 + 200·45)/400 = 52,5.
@@ -5752,10 +6302,14 @@ mod tests {
 
     fn evaluacion_de(id_ref: &str, id_cand: &str) -> EvaluacionPersistida {
         EvaluacionPersistida {
-            metodologia_interpretacion: VersionDeInterpretacion("v1" .to_string()),
+            metodologia_interpretacion: VersionDeInterpretacion("v1".to_string()),
             evaluada_en: "2026-01-02 11:00:00".to_string(),
-            referencia: IdDeBenchmark { id: id_ref.to_string() },
-            candidata: IdDeBenchmark { id: id_cand.to_string() },
+            referencia: IdDeBenchmark {
+                id: id_ref.to_string(),
+            },
+            candidata: IdDeBenchmark {
+                id: id_cand.to_string(),
+            },
             estado: CodigoDeEvaluacion(CodigoDeEvaluacion::MEJORA.to_string()),
             confianza: CodigoDeEvaluacion("observada".to_string()),
             metricas: vec![EvaluacionDeMetrica {
@@ -5807,13 +6361,17 @@ mod tests {
             ),
         );
         let antes = fs::read(&ruta).expect("leer bytes");
-        let mtime_antes = fs::metadata(&ruta).and_then(|m| m.modified()).expect("mtime");
+        let mtime_antes = fs::metadata(&ruta)
+            .and_then(|m| m.modified())
+            .expect("mtime");
 
         std::thread::sleep(std::time::Duration::from_millis(10));
         let _ = try_load_saved_data_de(&ruta).expect("lectura");
 
         let despues = fs::read(&ruta).expect("leer bytes");
-        let mtime_despues = fs::metadata(&ruta).and_then(|m| m.modified()).expect("mtime");
+        let mtime_despues = fs::metadata(&ruta)
+            .and_then(|m| m.modified())
+            .expect("mtime");
         assert_eq!(antes, despues, "leer no puede cambiar los bytes");
         assert_eq!(mtime_antes, mtime_despues, "leer no puede tocar el mtime");
     }
@@ -5863,12 +6421,14 @@ mod tests {
 
         let escrito: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&ruta).unwrap()).unwrap();
-        assert_eq!(escrito["campo_futuro_raiz"]["anidado"][2], 3, "raíz conservada");
+        assert_eq!(
+            escrito["campo_futuro_raiz"]["anidado"][2], 3,
+            "raíz conservada"
+        );
         assert_eq!(escrito["comparisons"].as_array().unwrap().len(), 1);
         assert_eq!(escrito["comparisons"][0]["id"], "c2");
         assert_eq!(
-            escrito["comparisons"][0]["comparison"]["campo_futuro_profundo"]["nivel"]["mas"],
-            true,
+            escrito["comparisons"][0]["comparison"]["campo_futuro_profundo"]["nivel"]["mas"], true,
             "campo anidado de un registro no afectado"
         );
         assert!(
@@ -5884,12 +6444,19 @@ mod tests {
         let c = comparacion("c1", "b1", "t1");
         escribir(
             &ruta,
-            &format!(r#"{{"version":1,"comparisons":[{}]}}"#, serde_json::to_string(&c).unwrap()),
+            &format!(
+                r#"{{"version":1,"comparisons":[{}]}}"#,
+                serde_json::to_string(&c).unwrap()
+            ),
         );
 
         let datos = try_load_saved_data_de(&ruta).expect("lectura");
         assert_eq!(datos.version, Some(1));
-        assert_eq!(version_a_escribir(&datos), 1, "sin evaluaciones sigue siendo v1");
+        assert_eq!(
+            version_a_escribir(&datos),
+            1,
+            "sin evaluaciones sigue siendo v1"
+        );
     }
 
     #[test]
@@ -5922,7 +6489,10 @@ mod tests {
         c.evaluacion = Some(evaluacion_de("b1", "t1"));
         escribir(
             &ruta,
-            &format!(r#"{{"version":2,"comparisons":[{}]}}"#, serde_json::to_string(&c).unwrap()),
+            &format!(
+                r#"{{"version":2,"comparisons":[{}]}}"#,
+                serde_json::to_string(&c).unwrap()
+            ),
         );
 
         let mut datos = try_load_saved_data_de(&ruta).expect("lectura");
@@ -5952,7 +6522,10 @@ mod tests {
 
         let err = try_load_saved_data_de(&ruta).expect_err("debe rechazar v3");
         match err {
-            ErrorDatos::VersionFutura { encontrada, soportada } => {
+            ErrorDatos::VersionFutura {
+                encontrada,
+                soportada,
+            } => {
                 assert_eq!(encontrada, 3);
                 assert_eq!(soportada, COMPARISONS_SCHEMA_VERSION);
             }
@@ -5984,7 +6557,10 @@ mod tests {
     fn ausente_no_es_lo_mismo_que_datos_insuficientes() {
         let mut sin = comparacion("c1", "b1", "t1");
         sin.evaluacion = None;
-        assert_eq!(sin.estado_de_la_evaluacion(), EstadoDeLaEvaluacion::NoRegistrada);
+        assert_eq!(
+            sin.estado_de_la_evaluacion(),
+            EstadoDeLaEvaluacion::NoRegistrada
+        );
 
         let mut con = comparacion("c2", "b2", "t2");
         let mut ev = evaluacion_de("b2", "t2");
@@ -6002,14 +6578,19 @@ mod tests {
     fn una_evaluacion_con_codigos_desconocidos_se_conserva_sin_reinterpretar() {
         let mut c = comparacion("c1", "b1", "t1");
         let mut ev = evaluacion_de("b1", "t1");
-        ev.metodologia_interpretacion = VersionDeInterpretacion("v9" .to_string());
+        ev.metodologia_interpretacion = VersionDeInterpretacion("v9".to_string());
         c.evaluacion = Some(ev);
 
         // Se conserva íntegra en disco.
         let json = serde_json::to_string(&c).unwrap();
         let vuelta: SavedComparison = serde_json::from_str(&json).unwrap();
         assert_eq!(
-            vuelta.evaluacion.as_ref().unwrap().metodologia_interpretacion.0,
+            vuelta
+                .evaluacion
+                .as_ref()
+                .unwrap()
+                .metodologia_interpretacion
+                .0,
             "v9"
         );
         // Y no se presenta como si se entendiera.
@@ -6034,8 +6615,8 @@ mod tests {
     fn los_estados_y_versiones_desconocidos_no_se_convierten_en_conocidos() {
         assert!(!CodigoDeEvaluacion("estado_del_futuro".to_string()).es_conocido());
         assert!(CodigoDeEvaluacion(CodigoDeEvaluacion::MEJORA.to_string()).es_conocido());
-        assert!(!VersionDeInterpretacion("v9" .to_string()).es_soportada());
-        assert!(VersionDeInterpretacion("v1" .to_string()).es_soportada());
+        assert!(!VersionDeInterpretacion("v9".to_string()).es_soportada());
+        assert!(VersionDeInterpretacion("v1".to_string()).es_soportada());
     }
 
     #[test]
@@ -6045,7 +6626,10 @@ mod tests {
         let c1 = comparacion("c1", "b1", "t1");
         escribir(
             &ruta,
-            &format!(r#"{{"version":1,"comparisons":[{}]}}"#, serde_json::to_string(&c1).unwrap()),
+            &format!(
+                r#"{{"version":1,"comparisons":[{}]}}"#,
+                serde_json::to_string(&c1).unwrap()
+            ),
         );
 
         let mut datos = try_load_saved_data_de(&ruta).expect("lectura");
@@ -6065,7 +6649,9 @@ mod tests {
         // convierte la evaluación en no soportada.
         let mut c = comparacion("c1", "b1", "t1");
         let mut ev = evaluacion_de("b1", "t1");
-        ev.motivos = vec![CodigoDeEvaluacion("motivo_de_una_version_futura".to_string())];
+        ev.motivos = vec![CodigoDeEvaluacion(
+            "motivo_de_una_version_futura".to_string(),
+        )];
         c.evaluacion = Some(ev);
         assert!(matches!(
             c.estado_de_la_evaluacion(),
@@ -6104,10 +6690,14 @@ mod tests {
         let escrito: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&ruta).unwrap()).unwrap();
         let r = &escrito["comparisons"][0];
-        assert_eq!(r["evaluacion"]["futuro_en_evaluacion"]["x"][1]["y"], 2,
-            "campo futuro dentro de la evaluación");
-        assert_eq!(r["comparison"]["baseline"]["campo_futuro"]["lista"][0]["hondo"], true,
-            "campo futuro con array y objeto anidados, dentro del benchmark");
+        assert_eq!(
+            r["evaluacion"]["futuro_en_evaluacion"]["x"][1]["y"], 2,
+            "campo futuro dentro de la evaluación"
+        );
+        assert_eq!(
+            r["comparison"]["baseline"]["campo_futuro"]["lista"][0]["hondo"], true,
+            "campo futuro con array y objeto anidados, dentro del benchmark"
+        );
     }
 
     /// Una evaluación malformada no es «no registrada» ni convierte el archivo en corrupto:
@@ -6152,8 +6742,7 @@ mod tests {
         let escrito: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&ruta).unwrap()).unwrap();
         assert_eq!(
-            escrito["comparisons"][0]["evaluacion"]["condiciones"],
-            "esto no es un objeto",
+            escrito["comparisons"][0]["evaluacion"]["condiciones"], "esto no es un objeto",
             "la evaluación ilegible no se descarta ni se reescribe"
         );
     }
@@ -6216,7 +6805,10 @@ mod tests {
         let ruta = dir.join("saved_comparisons.json");
         let c = comparacion("c1", "b1", "t1");
         let original = serde_json::to_string_pretty(&c).unwrap();
-        escribir(&ruta, &format!(r#"{{"version":1,"comparisons":[{original}]}}"#));
+        escribir(
+            &ruta,
+            &format!(r#"{{"version":1,"comparisons":[{original}]}}"#),
+        );
 
         let datos = try_load_saved_data_de(&ruta).expect("lectura");
         let json = construir_json_de_comparaciones(&datos).expect("json");
@@ -6283,9 +6875,15 @@ mod tests {
         );
         let b = analyze_mangohud_log(&ruta, 10.0).expect("análisis");
         let medida = b.duracion_medida.expect("duración medida");
-        assert!((b.duration_seconds - medida).abs() < 1e-12, "legado y medido deben coincidir");
+        assert!(
+            (b.duration_seconds - medida).abs() < 1e-12,
+            "legado y medido deben coincidir"
+        );
         assert!(b.duration_seconds > 0.0);
-        assert_eq!(b.duracion(), DuracionDeLaGrabacion::Medida { segundos: medida });
+        assert_eq!(
+            b.duracion(),
+            DuracionDeLaGrabacion::Medida { segundos: medida }
+        );
     }
 
     #[test]
@@ -6317,13 +6915,19 @@ mod tests {
         b.metodologia_calculo = None;
         b.duration_seconds = 59.7;
         b.duracion_medida = None;
-        assert_eq!(b.duracion(), DuracionDeLaGrabacion::Historica { segundos: 59.7 });
+        assert_eq!(
+            b.duracion(),
+            DuracionDeLaGrabacion::Historica { segundos: 59.7 }
+        );
         assert_eq!(b.duracion_en_segundos(), Some(59.7));
 
         // 2. v2 con duración medida.
         b.metodologia_calculo = Some(MetodologiaCalculo::V2);
         b.duracion_medida = Some(59.85);
-        assert_eq!(b.duracion(), DuracionDeLaGrabacion::Medida { segundos: 59.85 });
+        assert_eq!(
+            b.duracion(),
+            DuracionDeLaGrabacion::Medida { segundos: 59.85 }
+        );
         assert_eq!(b.duracion_en_segundos(), Some(59.85));
 
         // 3. v2 sin duración medible: desconocida, **nunca** se cae al cero de
@@ -6446,11 +7050,11 @@ mod tests {
         for i in 0..100u64 {
             csv.push_str(&format!("60.0,16.6,10,{}\n", (i + 1) * 1_000_000));
         }
-        csv.push_str("60.0,16.6,10,\n");          // celda vacía
-        csv.push_str("60.0,16.6,10,   \n");       // celda en blanco
+        csv.push_str("60.0,16.6,10,\n"); // celda vacía
+        csv.push_str("60.0,16.6,10,   \n"); // celda en blanco
         csv.push_str("60.0,16.6,10,no-numero\n"); // malformado
-        csv.push_str("60.0,16.6,10,NaN\n");       // no finito
-        csv.push_str("60.0,16.6,10\n");           // fila corta: celda ausente
+        csv.push_str("60.0,16.6,10,NaN\n"); // no finito
+        csv.push_str("60.0,16.6,10\n"); // fila corta: celda ausente
 
         let dir = std::env::temp_dir().join("thoriapp_541a_desglose");
         let _ = fs::remove_dir_all(&dir);
@@ -6459,7 +7063,11 @@ mod tests {
         fs::write(&ruta, csv).expect("escribir");
 
         let b = analyze_mangohud_log(&ruta.to_string_lossy(), 0.0).expect("análisis");
-        let inc = &b.contabilidad_muestras.as_ref().expect("contabilidad").incidencias;
+        let inc = &b
+            .contabilidad_muestras
+            .as_ref()
+            .expect("contabilidad")
+            .incidencias;
         assert_eq!(inc.reloj_incompleto, 5);
         assert_eq!(inc.celda_reloj_vacia, 2, "vacía y en blanco");
         assert_eq!(inc.celda_reloj_ilegible, 2, "texto y NaN");
@@ -6483,12 +7091,19 @@ mod tests {
         fs::write(&ruta, csv).expect("escribir");
 
         let b = analyze_mangohud_log(&ruta.to_string_lossy(), 0.0).expect("análisis");
-        let inc = &b.contabilidad_muestras.as_ref().expect("contabilidad").incidencias;
+        let inc = &b
+            .contabilidad_muestras
+            .as_ref()
+            .expect("contabilidad")
+            .incidencias;
         assert_eq!(inc.columna_elapsed_ausente, 100);
         assert_eq!(inc.reloj_incompleto, 100);
         assert!(inc.desglose_de_reloj_cuadra());
         // Y la serie temporal no inventa un eje en segundos.
-        assert!(b.muestras_temporales.as_ref().is_none_or(|m| m.elapsed_s.is_empty()));
+        assert!(b
+            .muestras_temporales
+            .as_ref()
+            .is_none_or(|m| m.elapsed_s.is_empty()));
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -6593,7 +7208,11 @@ mod tests {
     fn apoyo_de_percentil_con_pocas_muestras_declara_cola_menor_que_uno() {
         let valores: Vec<f64> = (0..500).map(|i| i as f64).collect();
         let apoyo = apoyo_de_percentil(&valores, 99.9);
-        assert!(apoyo.cola_nominal < 1.0, "cola nominal: {}", apoyo.cola_nominal);
+        assert!(
+            apoyo.cola_nominal < 1.0,
+            "cola nominal: {}",
+            apoyo.cola_nominal
+        );
     }
 
     #[test]
@@ -6855,7 +7474,8 @@ mod tests {
         d.benchmarks.push(bench(0, "Hollow Knight"));
         d.benchmarks.push(bench(0, "Celeste"));
 
-        d.benchmarks.retain(|b| !juego_coincide(b, 0, "hollow knight"));
+        d.benchmarks
+            .retain(|b| !juego_coincide(b, 0, "hollow knight"));
 
         assert_eq!(d.benchmarks.len(), 1);
         assert_eq!(d.benchmarks[0].game_name, "Celeste");
@@ -6867,7 +7487,8 @@ mod tests {
         d.benchmarks.push(bench(440, "TF2"));
 
         let antes = d.benchmarks.len();
-        d.benchmarks.retain(|b| !juego_coincide(b, 999, "Otro Juego"));
+        d.benchmarks
+            .retain(|b| !juego_coincide(b, 999, "Otro Juego"));
 
         assert_eq!(d.benchmarks.len(), antes);
     }
@@ -6923,7 +7544,10 @@ mod tests {
 
         assert_eq!(guardar(&mut d, 440, "TF2", 3), 1);
         // Y las viejas siguen sin número: no se les asigna uno retroactivo.
-        assert_eq!(d.benchmarks.iter().filter(|b| b.number.is_none()).count(), 2);
+        assert_eq!(
+            d.benchmarks.iter().filter(|b| b.number.is_none()).count(),
+            2
+        );
     }
 
     #[test]
@@ -7004,7 +7628,10 @@ mod tests {
         list.extend((1..=3).map(|d| bench_at(730, "CS2", d)));
 
         trim_history(&mut list);
-        assert_eq!(list.iter().filter(|b| b.appid == 440).count(), MAX_BENCHMARKS_PER_GAME);
+        assert_eq!(
+            list.iter().filter(|b| b.appid == 440).count(),
+            MAX_BENCHMARKS_PER_GAME
+        );
         assert_eq!(list.iter().filter(|b| b.appid == 730).count(), 3);
     }
 
@@ -7086,7 +7713,11 @@ mod tests {
     fn sample_window_sin_reloj_no_inventa_nada() {
         // Log antiguo sin columna `elapsed`: imposible saber dónde está el corte.
         let samples: Vec<Sample> = (0..600)
-            .map(|_| Sample { fps: 60.0, frame_time: 16.0, elapsed_ns: None })
+            .map(|_| Sample {
+                fps: 60.0,
+                frame_time: 16.0,
+                elapsed_ns: None,
+            })
             .collect();
         let (early, steady) = sample_window(&samples, 10.0);
         assert!(early.is_empty());
@@ -7209,7 +7840,10 @@ mod tests {
 
     #[test]
     fn norm_game_name_ignora_mayusculas_y_espacios() {
-        assert_eq!(norm_game_name("  Hollow Knight  "), norm_game_name("hollow knight"));
+        assert_eq!(
+            norm_game_name("  Hollow Knight  "),
+            norm_game_name("hollow knight")
+        );
     }
 
     #[test]
@@ -7334,7 +7968,10 @@ mod tests {
         let path = dir.join("benchmarks.json");
 
         let leido = leer_bench(&path).expect("no debe fallar");
-        assert!(leido.is_none(), "no existe el archivo: no hay datos, sin error");
+        assert!(
+            leido.is_none(),
+            "no existe el archivo: no hay datos, sin error"
+        );
 
         // Y el estado por defecto que se usa al escribir tampoco inventa nada.
         let d = try_load_benchmarks_data_en(&path).unwrap();
@@ -7359,7 +7996,10 @@ mod tests {
         fs::write(&path, historial_antiguo_json()).unwrap();
 
         let d = leer_bench(&path).unwrap().expect("hay archivo");
-        assert!(d.version.is_none(), "un archivo antiguo no se reescribe al leer");
+        assert!(
+            d.version.is_none(),
+            "un archivo antiguo no se reescribe al leer"
+        );
         assert_eq!(d.benchmarks.len(), 1);
         assert_eq!(d.benchmarks[0].game_name, "Palworld");
         assert_eq!(d.counters.get("appid:1623730"), Some(&1));
@@ -7370,7 +8010,11 @@ mod tests {
     fn s51_archivo_con_version_actual_se_lee() {
         let dir = tmp_dir("s51-version-actual");
         let path = dir.join("benchmarks.json");
-        let json = historial_antiguo_json().replacen('{', &format!("{{\"version\":{},", BENCHMARKS_SCHEMA_VERSION), 1);
+        let json = historial_antiguo_json().replacen(
+            '{',
+            &format!("{{\"version\":{},", BENCHMARKS_SCHEMA_VERSION),
+            1,
+        );
         fs::write(&path, json).unwrap();
 
         let d = leer_bench(&path).unwrap().unwrap();
@@ -7383,20 +8027,34 @@ mod tests {
     fn s51_version_futura_se_rechaza_sin_tocar_el_archivo() {
         let dir = tmp_dir("s51-version-futura");
         let path = dir.join("benchmarks.json");
-        let json = historial_antiguo_json().replacen('{', &format!("{{\"version\":{},", BENCHMARKS_SCHEMA_VERSION + 1), 1);
+        let json = historial_antiguo_json().replacen(
+            '{',
+            &format!("{{\"version\":{},", BENCHMARKS_SCHEMA_VERSION + 1),
+            1,
+        );
         fs::write(&path, &json).unwrap();
 
         let err = leer_bench(&path).expect_err("debe rechazarse");
         match err {
-            ErrorDatos::VersionFutura { encontrada, soportada } => {
+            ErrorDatos::VersionFutura {
+                encontrada,
+                soportada,
+            } => {
                 assert_eq!(encontrada, BENCHMARKS_SCHEMA_VERSION + 1);
                 assert_eq!(soportada, BENCHMARKS_SCHEMA_VERSION);
             }
             otro => panic!("error equivocado: {otro:?}"),
         }
-        assert_eq!(fs::read_to_string(&path).unwrap(), json, "el archivo queda intacto");
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            json,
+            "el archivo queda intacto"
+        );
         let msg = leer_bench(&path).unwrap_err().mensaje("El historial");
-        assert!(msg.contains("más nueva"), "el mensaje debe explicar el motivo: {msg}");
+        assert!(
+            msg.contains("más nueva"),
+            "el mensaje debe explicar el motivo: {msg}"
+        );
         assert!(msg.contains("No se ha modificado nada"), "{msg}");
     }
 
@@ -7410,7 +8068,10 @@ mod tests {
         let err = leer_bench(&path).expect_err("debe fallar");
         assert!(matches!(err, ErrorDatos::Corrupto { .. }));
         // Se conserva una copia: el original nunca se pierde por leer mal.
-        assert!(dir.join("benchmarks.json.corrupt.bak").exists(), "copia de seguridad");
+        assert!(
+            dir.join("benchmarks.json.corrupt.bak").exists(),
+            "copia de seguridad"
+        );
     }
 
     /// Un archivo vacío es lo que deja un `fs::write` interrumpido: no es «no hay
@@ -7448,7 +8109,10 @@ mod tests {
         fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
 
         let err = leer_bench(&path).expect_err("debe fallar");
-        assert!(matches!(err, ErrorDatos::Ilegible(_)), "error equivocado: {err:?}");
+        assert!(
+            matches!(err, ErrorDatos::Ilegible(_)),
+            "error equivocado: {err:?}"
+        );
 
         fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).ok();
     }
@@ -7479,7 +8143,10 @@ mod tests {
         escribir_atomico(&path, "nuevo").unwrap();
 
         assert_eq!(fs::read_to_string(&path).unwrap(), "nuevo");
-        assert!(!dir.join("benchmarks.json.tmp").exists(), "no quedan temporales");
+        assert!(
+            !dir.join("benchmarks.json.tmp").exists(),
+            "no quedan temporales"
+        );
     }
 
     /// 8 y 10. Un guardado real conserva benchmarks históricos y contadores, y sella
@@ -7495,8 +8162,11 @@ mod tests {
         d.counters.insert("appid:1623730".to_string(), 2);
 
         // Se escribe con la misma función que las rutas reales.
-        escribir_atomico(&path, &serde_json::to_string(&con_la_version(d.clone())).unwrap())
-            .unwrap();
+        escribir_atomico(
+            &path,
+            &serde_json::to_string(&con_la_version(d.clone())).unwrap(),
+        )
+        .unwrap();
 
         let releido = leer_bench(&path).unwrap().unwrap();
         assert_eq!(releido.version, Some(BENCHMARKS_SCHEMA_VERSION));
@@ -7527,8 +8197,8 @@ mod tests {
             "pub fn delete_benchmarks_for_game(",
             "pub fn delete_all_benchmarks(",
         ] {
-            let inicio = fuente.find(funcion).unwrap_or_else(|| panic!("falta {funcion}"));
-            let cuerpo = &fuente[inicio..(inicio + 2000).min(fuente.len())];
+            let inicio = inicio_de_definicion(fuente, funcion);
+            let cuerpo = ventana(fuente, inicio, 2000);
             assert!(
                 cuerpo.contains("load_benchmarks_data_para_editar()?"),
                 "{funcion} debe abortar si no puede leer el historial"
@@ -7539,8 +8209,11 @@ mod tests {
             );
         }
 
-        for funcion in ["pub fn delete_comparison(", "pub fn delete_all_comparisons("] {
-            let inicio = fuente.find(funcion).unwrap_or_else(|| panic!("falta {funcion}"));
+        for funcion in [
+            "pub fn delete_comparison(",
+            "pub fn delete_all_comparisons(",
+        ] {
+            let inicio = inicio_de_definicion(fuente, funcion);
             let cuerpo = &fuente[inicio..(inicio + 1200).min(fuente.len())];
             assert!(
                 cuerpo.contains("load_saved_data_para_editar()?"),
@@ -7556,13 +8229,19 @@ mod tests {
 
         // `load_benchmarks`, `load_benchmarks_for_game` y `load_comparisons` usan la
         // variante que propaga el error en vez de tragárselo.
-        for funcion in ["pub fn load_benchmarks()", "pub fn load_benchmarks_for_game(", "pub fn load_comparisons()"] {
-            let inicio = fuente.find(funcion).unwrap_or_else(|| panic!("falta {funcion}"));
+        for funcion in [
+            "pub fn load_benchmarks()",
+            "pub fn load_benchmarks_for_game(",
+            "pub fn load_comparisons()",
+        ] {
+            let inicio = inicio_de_definicion(fuente, funcion);
             // Ventana amplia: la función creció al clasificar la evaluación, y lo que se
             // comprueba (que propaga el error) sigue existiendo dentro de ella.
-            let cuerpo = &fuente[inicio..(inicio + 2000).min(fuente.len())];
+            let cuerpo = ventana(fuente, inicio, 2000);
             assert!(
-                cuerpo.contains("cargar_benchmarks()?") || cuerpo.contains(".map_err(|e| e.mensaje("),
+                // `cuerpo` viene sin espacios: los patrones también.
+                cuerpo.contains("cargar_benchmarks()?")
+                    || cuerpo.contains(".map_err(|e|e.mensaje("),
                 "{funcion} debe propagar el error de lectura"
             );
         }
@@ -7637,8 +8316,15 @@ mod tests {
         .unwrap();
 
         assert_eq!(leidas.comparisons.len(), 1);
-        assert_eq!(leidas.comparisons[0].comparison.baseline.id, "1623730-Palworld");
-        assert!(leer_bench(&bench_path).unwrap().unwrap().benchmarks.is_empty());
+        assert_eq!(
+            leidas.comparisons[0].comparison.baseline.id,
+            "1623730-Palworld"
+        );
+        assert!(leer_bench(&bench_path)
+            .unwrap()
+            .unwrap()
+            .benchmarks
+            .is_empty());
     }
 
     /// 11. Operaciones concurrentes: el cerrojo existe y las cuatro rutas lo usan.
@@ -7654,8 +8340,8 @@ mod tests {
             "pub fn delete_benchmarks_for_game(",
             "pub fn delete_all_benchmarks(",
         ] {
-            let inicio = fuente.find(funcion).unwrap();
-            let cuerpo = &fuente[inicio..(inicio + 2000).min(fuente.len())];
+            let inicio = inicio_de_definicion(fuente, funcion);
+            let cuerpo = ventana(fuente, inicio, 2000);
             assert!(
                 cuerpo.contains("CERROJO_BENCHMARKS.lock()"),
                 "{funcion} debe serializarse con el cerrojo"
@@ -7681,13 +8367,67 @@ mod tests {
         assert_eq!(contador.load(std::sync::atomic::Ordering::SeqCst), 20);
     }
 
+    /// Busca la **definición** de `funcion`, no su mención en un literal de otra prueba.
+    ///
+    /// `fuente.find("pub fn x(")` devuelve la primera aparición, que con el tiempo puede
+    /// acabar siendo el `"pub fn x("` de la lista de este mismo módulo: entonces la ventana
+    /// miraba la prueba en vez del código y el aserto fallaba sin que el código cambiara.
+    /// Se exige que la aparición empiece una línea, que es como se escribe una definición.
+    fn inicio_de_definicion(fuente: &str, funcion: &str) -> usize {
+        let mut desde = 0;
+        while let Some(i) = fuente[desde..].find(funcion) {
+            let abs = desde + i;
+            if abs == 0 || fuente.as_bytes()[abs - 1] == b'\n' {
+                return abs;
+            }
+            desde = abs + 1;
+        }
+        panic!("falta la definición de {funcion}");
+    }
+
+    /// Recorta `n` bytes desde `inicio` **sin** partir un carácter UTF-8.
+    ///
+    /// Las pruebas de abajo inspeccionan el texto fuente con una ventana de bytes. Con
+    /// comentarios en castellano, un corte a mitad de «ó» hace que el propio test entre en
+    /// pánico por un motivo que no tiene nada que ver con lo que comprueba. Se retrocede al
+    /// límite de carácter; la ventana sigue siendo amplia y el aserto, el mismo.
+    fn ventana(fuente: &str, inicio: usize, bytes: usize) -> String {
+        let mut fin = (inicio + bytes).min(fuente.len());
+        while fin < fuente.len() && !fuente.is_char_boundary(fin) {
+            fin += 1;
+        }
+        // Nunca más allá del cierre de la función: si la ventana invade la siguiente, un
+        // aserto puede quedar satisfecho por el **vecino** y no comprobar lo que dice.
+        // Es justo lo que ocultó que `delete_comparison` había perdido su cerrojo.
+        if let Some(limite) = fuente[inicio..fin].find("\n}") {
+            fin = inicio + limite + 1;
+        }
+        // `rustfmt` parte `CERROJO.lock()` en varias líneas según el ancho de la línea, así
+        // que se comparan los fragmentos con los espacios normalizados: lo que se comprueba
+        // es **que se toma el cerrojo**, no cómo lo dejó formateado la herramienta.
+        normalizar(&fuente[inicio..fin])
+    }
+
+    /// Espacios normalizados **y** espacios alrededor de los signos de puntuación que usa
+    /// `rustfmt` para partir líneas. Así «CERROJO\n  .lock()» y «CERROJO.lock()» comparan
+    /// igual, que es lo que el aserto quiere decir: se toma el cerrojo, no se escribe así.
+    fn normalizar(texto: &str) -> String {
+        let compacto: String = texto.chars().filter(|c| !c.is_whitespace()).collect();
+        compacto
+    }
+
     /// Las comparaciones guardadas tienen su propio cerrojo y su propio esquema.
     #[test]
     fn s51_las_comparaciones_tienen_cerrojo_y_esquema_propios() {
         let fuente = include_str!("benchmarks.rs");
-        for funcion in ["pub fn delete_comparison(", "pub fn delete_all_comparisons("] {
-            let inicio = fuente.find(funcion).unwrap();
-            let cuerpo = &fuente[inicio..(inicio + 1200).min(fuente.len())];
+        for funcion in [
+            "pub fn delete_comparison(",
+            "pub fn delete_all_comparisons(",
+        ] {
+            let inicio = inicio_de_definicion(fuente, funcion);
+            // La ventana se corta en el cierre de la propia función: el aserto debe
+            // satisfacerlo **esta** función, no la de al lado.
+            let cuerpo = ventana(fuente, inicio, 2000);
             assert!(
                 cuerpo.contains("CERROJO_COMPARACIONES.lock()"),
                 "{funcion} debe usar su cerrojo"
@@ -7725,7 +8465,9 @@ mod tests {
             let ruta = ruta.clone();
             handles.push(std::thread::spawn(move || {
                 // Mismo cerrojo que `save_comparison`: todo el ciclo leer-modificar-escribir.
-                let _t = CERROJO_COMPARACIONES.lock().unwrap_or_else(|e| e.into_inner());
+                let _t = CERROJO_COMPARACIONES
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
                 let mut d = try_load_saved_data_de(&ruta).expect("lectura");
                 let mut c = comparacion(&format!("conc-{i}"), &format!("b{i}"), &format!("t{i}"));
                 c.evaluacion = Some(evaluacion_de(&format!("b{i}"), &format!("t{i}")));
@@ -7744,7 +8486,10 @@ mod tests {
             "sin cerrojo se perderían actualizaciones: cada hilo relee y reescribe el archivo"
         );
         // Y ninguna se ha quedado sin su evaluación por una escritura pisada.
-        assert!(final_data.comparisons.iter().all(|c| c.evaluacion.is_some()));
+        assert!(final_data
+            .comparisons
+            .iter()
+            .all(|c| c.evaluacion.is_some()));
         // El primero en escribir forzó v2, y ya no baja.
         assert_eq!(final_data.version, Some(2));
     }
@@ -7803,7 +8548,11 @@ mod tests {
         );
 
         // Ningún identificador repetido (lo que produciría dos «Prueba 5» iguales).
-        let mut ids: Vec<&str> = final_data.benchmarks.iter().map(|b| b.id.as_str()).collect();
+        let mut ids: Vec<&str> = final_data
+            .benchmarks
+            .iter()
+            .map(|b| b.id.as_str())
+            .collect();
         ids.sort();
         let antes = ids.len();
         ids.dedup();
@@ -7836,8 +8585,14 @@ mod tests {
         let fuente = include_str!("benchmarks.rs");
         let inicio = fuente.find("fn escribir_atomico(").unwrap();
         let cuerpo = &fuente[inicio..(inicio + 900).min(fuente.len())];
-        assert!(cuerpo.contains("sync_dir(path)"), "falta el fsync del directorio");
-        assert!(cuerpo.contains("sync_all"), "el contenido debe sincronizarse antes del rename");
+        assert!(
+            cuerpo.contains("sync_dir(path)"),
+            "falta el fsync del directorio"
+        );
+        assert!(
+            cuerpo.contains("sync_all"),
+            "el contenido debe sincronizarse antes del rename"
+        );
 
         let inicio = fuente.find("fn sync_dir(").unwrap();
         let cuerpo = &fuente[inicio..(inicio + 400).min(fuente.len())];
@@ -7860,7 +8615,9 @@ mod tests {
         let path = dir.join("benchmarks.json");
 
         let primera = copiar_danado(&path, "corrupt", "primera version rota").unwrap();
-        assert!(primera.to_string_lossy().ends_with("benchmarks.json.corrupt.bak"));
+        assert!(primera
+            .to_string_lossy()
+            .ends_with("benchmarks.json.corrupt.bak"));
 
         // Mismo contenido otra vez (la UI reintenta en bucle): no se duplica.
         let otra = copiar_danado(&path, "corrupt", "primera version rota").unwrap();
@@ -7869,8 +8626,14 @@ mod tests {
         // Contenido distinto: se guarda aparte, sin tocar la primera.
         let segunda = copiar_danado(&path, "corrupt", "segunda version rota").unwrap();
         assert_ne!(segunda, primera);
-        assert_eq!(fs::read_to_string(&primera).unwrap(), "primera version rota");
-        assert_eq!(fs::read_to_string(&segunda).unwrap(), "segunda version rota");
+        assert_eq!(
+            fs::read_to_string(&primera).unwrap(),
+            "primera version rota"
+        );
+        assert_eq!(
+            fs::read_to_string(&segunda).unwrap(),
+            "segunda version rota"
+        );
 
         // Con muchas copias distintas se rota, no se crece sin límite.
         for i in 0..10 {
@@ -7938,13 +8701,18 @@ mod tests {
             "fn s51_concurrencia_real_no_pierde_ni_duplica_benchmarks",
             "fn s51_la_copia_de_un_archivo_danado_no_pisa_la_anterior",
         ] {
-            let i = tests.find(funcion).unwrap_or_else(|| panic!("falta {funcion}"));
+            let i = tests
+                .find(funcion)
+                .unwrap_or_else(|| panic!("falta {funcion}"));
             let cuerpo = &tests[i..(i + 2500).min(tests.len())];
             assert!(
                 !cuerpo.contains("get_benchmarks_file()"),
                 "{funcion} usaría la ruta real del usuario"
             );
-            assert!(cuerpo.contains("tmp_dir("), "{funcion} debe usar un directorio temporal");
+            assert!(
+                cuerpo.contains("tmp_dir("),
+                "{funcion} debe usar un directorio temporal"
+            );
         }
     }
 
@@ -7987,7 +8755,11 @@ mod tests {
             "total_frames":600,"notes":null}],"counters":{}}"#;
 
         let d: BenchmarksData = serde_json::from_str(json).expect("los antiguos deben cargar");
-        assert_eq!(d.benchmarks.len(), 1, "no se pierde ningún benchmark antiguo");
+        assert_eq!(
+            d.benchmarks.len(),
+            1,
+            "no se pierde ningún benchmark antiguo"
+        );
         assert!(
             d.benchmarks[0].snapshot.is_none(),
             "sin instantánea: None, no una instantánea inventada"
@@ -8008,7 +8780,11 @@ mod tests {
         assert_eq!(snap.identidad.numero_prueba, Some(3));
         assert_eq!(snap.identidad.fecha, "2026-11-24 19:20:05");
         assert_eq!(
-            snap.configuracion.comando_confirmado.as_ref().unwrap().valor,
+            snap.configuracion
+                .comando_confirmado
+                .as_ref()
+                .unwrap()
+                .valor,
             "mangohud %command%"
         );
         assert_eq!(snap.configuracion.revision_motor, Some(7));
@@ -8019,11 +8795,19 @@ mod tests {
         );
         // El comando viene del motor, no de un ajuste reconstruido.
         assert_eq!(
-            snap.configuracion.comando_confirmado.as_ref().unwrap().procedencia,
+            snap.configuracion
+                .comando_confirmado
+                .as_ref()
+                .unwrap()
+                .procedencia,
             Procedencia::MotorRust
         );
         assert_eq!(
-            snap.configuracion.opciones_steam.as_ref().unwrap().procedencia,
+            snap.configuracion
+                .opciones_steam
+                .as_ref()
+                .unwrap()
+                .procedencia,
             Procedencia::LeidoDeSteam
         );
         assert!(snap.posterior_a_la_grabacion, "se captura al guardar");
@@ -8060,7 +8844,11 @@ mod tests {
         let snap = snapshot_de(1623730, &ctx);
 
         assert_eq!(
-            snap.configuracion.comando_confirmado.as_ref().unwrap().valor,
+            snap.configuracion
+                .comando_confirmado
+                .as_ref()
+                .unwrap()
+                .valor,
             complejo,
             "espacios dobles, comillas y orden deben sobrevivir tal cual"
         );
@@ -8071,7 +8859,13 @@ mod tests {
     fn s52_la_instantanea_no_depende_del_perfil_actual() {
         let ctx = contexto_de(1623730);
         let snap = snapshot_de(1623730, &ctx);
-        let nombre_original = snap.configuracion.perfil_nombre.clone().unwrap().valor.clone();
+        let nombre_original = snap
+            .configuracion
+            .perfil_nombre
+            .clone()
+            .unwrap()
+            .valor
+            .clone();
         let comando_original = snap
             .configuracion
             .comando_confirmado
@@ -8136,10 +8930,7 @@ mod tests {
         };
         let snap = snapshot_de(1623730, &ctx);
 
-        assert_eq!(
-            snap.configuracion.modo_proton.as_ref().unwrap().valor,
-            true
-        );
+        assert_eq!(snap.configuracion.modo_proton.as_ref().unwrap().valor, true);
         assert_eq!(
             snap.configuracion.modo_proton.as_ref().unwrap().procedencia,
             Procedencia::ConfiguradoEnThoriapp,
@@ -8187,7 +8978,12 @@ mod tests {
     fn s52_sin_contexto_no_se_inventa_la_configuracion() {
         let mut b = bench(1623730, "Palworld");
         b.number = Some(1);
-        let snap = construir_snapshot(&b, &ContextoDeCaptura::default(), None, "2026-11-24 20:00:00");
+        let snap = construir_snapshot(
+            &b,
+            &ContextoDeCaptura::default(),
+            None,
+            "2026-11-24 20:00:00",
+        );
 
         assert!(snap.configuracion.comando_confirmado.is_none());
         assert!(snap.configuracion.revision_motor.is_none());
@@ -8237,7 +9033,10 @@ mod tests {
 
         // Y `construir_snapshot` solo se llama al guardar, no al leer.
         let llamadas = seccion.matches("construir_snapshot(").count();
-        assert_eq!(llamadas, 2, "una es la definición y otra el guardado; ninguna al leer");
+        assert_eq!(
+            llamadas, 2,
+            "una es la definición y otra el guardado; ninguna al leer"
+        );
 
         // Un archivo con instantánea se devuelve tal cual, con sus huecos.
         let mut b = bench(1623730, "Palworld");
@@ -8251,7 +9050,13 @@ mod tests {
         let json = serde_json::to_string(&b).unwrap();
         let leido: Benchmark = serde_json::from_str(&json).unwrap();
         assert!(
-            leido.snapshot.as_ref().unwrap().configuracion.comando_confirmado.is_none(),
+            leido
+                .snapshot
+                .as_ref()
+                .unwrap()
+                .configuracion
+                .comando_confirmado
+                .is_none(),
             "el hueco sigue siendo hueco después de guardar y releer"
         );
     }
@@ -8321,12 +9126,18 @@ mod tests {
         assert!(leida.comparison.baseline.snapshot.is_some());
         assert!(leida.comparison.test.snapshot.is_some());
         assert_eq!(
-            leida.comparison.test.snapshot.as_ref().unwrap().identidad.numero_prueba,
+            leida
+                .comparison
+                .test
+                .snapshot
+                .as_ref()
+                .unwrap()
+                .identidad
+                .numero_prueba,
             Some(4)
         );
         assert_ne!(
-            leida.comparison.baseline.snapshot,
-            leida.comparison.test.snapshot,
+            leida.comparison.baseline.snapshot, leida.comparison.test.snapshot,
             "cada prueba conserva SU instantánea, no la de la otra"
         );
     }
@@ -8351,7 +9162,11 @@ mod tests {
         let snap = releido.benchmarks[0].snapshot.as_ref().unwrap();
         assert_eq!(snap.configuracion.perfil_id.as_deref(), Some("perfil-1"));
         assert_eq!(
-            snap.configuracion.comando_confirmado.as_ref().unwrap().valor,
+            snap.configuracion
+                .comando_confirmado
+                .as_ref()
+                .unwrap()
+                .valor,
             "mangohud %command%"
         );
         assert_eq!(snap.identidad.numero_prueba, Some(1));
@@ -8367,7 +9182,10 @@ mod tests {
         // El CSV no trae AppID: el contexto es el que declara ser del juego de la prueba.
         let snap = construir_snapshot(&b, &contexto_de(1623730), None, "2026-11-24 19:25:00");
 
-        let grabacion = snap.hardware_grabacion.as_ref().expect("hardware de la grabación");
+        let grabacion = snap
+            .hardware_grabacion
+            .as_ref()
+            .expect("hardware de la grabación");
         let cpu = grabacion.cpu.as_ref().expect("cpu");
         assert_eq!(cpu.valor, "AMD Ryzen 5 5600X 6-Core Processor");
         assert_eq!(cpu.procedencia, Procedencia::RegistradoPorMangohud);
@@ -8469,8 +9287,14 @@ mod tests {
 
         // Bloque histórico: lo que MangoHud escribió en el CSV.
         let hw = snap.hardware_grabacion.as_ref().expect("hardware del CSV");
-        assert_eq!(hw.gpu.as_ref().unwrap().valor, "AMD Radeon RX 6600 (RADV NAVI23)");
-        assert_eq!(hw.gpu.as_ref().unwrap().procedencia, Procedencia::RegistradoPorMangohud);
+        assert_eq!(
+            hw.gpu.as_ref().unwrap().valor,
+            "AMD Radeon RX 6600 (RADV NAVI23)"
+        );
+        assert_eq!(
+            hw.gpu.as_ref().unwrap().procedencia,
+            Procedencia::RegistradoPorMangohud
+        );
         assert_eq!(hw.ram_kib.as_ref().unwrap().valor, 32_777_068);
         // El driver no viene en el CSV: queda vacío, no se deduce «RADV».
         assert!(hw.driver.is_none());
@@ -8489,7 +9313,10 @@ mod tests {
 
         // Y las métricas de Thoriapp siguen siendo las suyas.
         assert!((b.avg_fps - analisis.avg_fps).abs() < 1e-9);
-        assert_ne!(Some(b.avg_fps.round()), resumen.valor("Average FPS").map(|v| v.round()));
+        assert_ne!(
+            Some(b.avg_fps.round()),
+            resumen.valor("Average FPS").map(|v| v.round())
+        );
     }
 
     /// 18. Un CSV sin cabecera de sistema no produce hardware de la grabación, aunque el
@@ -8989,7 +9816,10 @@ mod pruebas_aislamiento {
         assert!(!mismo_juego(deskrawl, palworld));
         assert!(!mismo_juego(deskrawl, antigua));
         // Dos del mismo juego sí, que es lo que hace útil la comprobación.
-        assert!(mismo_juego(deskrawl, h.iter().find(|x| x.id == "d2").unwrap()));
+        assert!(mismo_juego(
+            deskrawl,
+            h.iter().find(|x| x.id == "d2").unwrap()
+        ));
     }
 
     /// 4. La comparación **automática** (la de las dos últimas) usa la misma regla.
@@ -8998,8 +9828,7 @@ mod pruebas_aislamiento {
         let h = historial_mixto();
         let del_juego = ids_del_historial(&h, PALWORLD, "Palworld");
         // Se toman las dos últimas **de ese juego**, nunca las dos últimas del archivo.
-        let mut suyas: Vec<&Benchmark> =
-            h.iter().filter(|x| del_juego.contains(&x.id)).collect();
+        let mut suyas: Vec<&Benchmark> = h.iter().filter(|x| del_juego.contains(&x.id)).collect();
         suyas.sort_by(|a, b| a.timestamp.cmp(&b.timestamp));
         let ultimas = &suyas[suyas.len() - 2..];
         assert!(mismo_juego(ultimas[0], ultimas[1]));
@@ -9061,7 +9890,10 @@ mod pruebas_aislamiento {
             };
             let visto = ids_del_historial(&data.benchmarks, appid, nombre);
             let a_borrar = ids_a_borrar_del_juego(&data, appid, nombre);
-            assert_eq!(visto, a_borrar, "el alcance de borrado no coincide con el de la vista");
+            assert_eq!(
+                visto, a_borrar,
+                "el alcance de borrado no coincide con el de la vista"
+            );
         }
     }
 
@@ -9315,7 +10147,11 @@ mod pruebas_v2_csv_reales {
         cerca(b.fps_0_1_percent_low, 37.1773, "fps_0_1_percent_low");
         cerca(b.max_fps, 103.7825, "max_fps");
         cerca(b.min_fps, 39.3372, "min_fps");
-        cerca(b.frame_time_1_percent_high, 19.9119, "frame_time_1_percent_high");
+        cerca(
+            b.frame_time_1_percent_high,
+            19.9119,
+            "frame_time_1_percent_high",
+        );
         cerca(b.noise_percent.expect("ruido"), 0.2276, "noise_percent");
         cerca(b.duracion_medida.expect("duración"), 59.8517, "duración");
         assert_eq!(b.total_frames, 499);
@@ -9327,7 +10163,11 @@ mod pruebas_v2_csv_reales {
         cerca(b.avg_fps, 66.2282, "avg_fps");
         cerca(b.fps_1_percent_low, 41.3128, "fps_1_percent_low");
         cerca(b.fps_0_1_percent_low, 18.2874, "fps_0_1_percent_low");
-        cerca(b.frame_time_1_percent_high, 38.4127, "frame_time_1_percent_high");
+        cerca(
+            b.frame_time_1_percent_high,
+            38.4127,
+            "frame_time_1_percent_high",
+        );
         cerca(b.noise_percent.expect("ruido"), 8.8420, "noise_percent");
         cerca(b.duracion_medida.expect("duración"), 59.7554, "duración");
         assert_eq!(b.total_frames, 498);
@@ -9359,7 +10199,11 @@ mod pruebas_v2_csv_reales {
         let p1 = apoyo.fps_1_percent_low.expect("apoyo 1% low");
         assert_eq!(p1.muestras, b.total_frames as u32);
         // La cola nominal del 1 % sobre ~500 muestras ronda las 5 muestras.
-        assert!((p1.cola_nominal - 4.98).abs() < 0.02, "cola {}", p1.cola_nominal);
+        assert!(
+            (p1.cola_nominal - 4.98).abs() < 0.02,
+            "cola {}",
+            p1.cola_nominal
+        );
 
         // El 0,1 % sobre menos de 1000 muestras declara una cola menor que una muestra.
         let p01 = apoyo.fps_0_1_percent_low.expect("apoyo 0,1% low");
@@ -9369,7 +10213,9 @@ mod pruebas_v2_csv_reales {
         // La media de cola declara cuántas muestras entraron de verdad (el ~1 %, no todas).
         // Sobre las 498 muestras analizadas tras el calentamiento entran 5 (1,004 %).
         // Ojo: contarlas sobre las 598 filas del CSV da 6; el n que manda es el analizado.
-        let media = apoyo.frame_time_1_percent_high.expect("apoyo media de cola");
+        let media = apoyo
+            .frame_time_1_percent_high
+            .expect("apoyo media de cola");
         let incluidas = media.muestras_en_la_media.expect("muestras en la media");
         assert_eq!(incluidas, 5, "en el 24-11 (n=498) entran 5 muestras");
     }
@@ -9428,7 +10274,9 @@ mod pruebas_v2_compatibilidad {
         fs::write(&ruta, HISTORICO).expect("escribir");
 
         let antes_bytes = fs::read(&ruta).expect("leer");
-        let antes_mtime: SystemTime = fs::metadata(&ruta).and_then(|m| m.modified()).expect("mtime");
+        let antes_mtime: SystemTime = fs::metadata(&ruta)
+            .and_then(|m| m.modified())
+            .expect("mtime");
 
         // Se lee como hace la app al abrir el histórico.
         let leido: BenchmarksData =
@@ -9438,7 +10286,9 @@ mod pruebas_v2_compatibilidad {
 
         // Leer no escribe: ni bytes ni mtime cambian.
         let despues_bytes = fs::read(&ruta).expect("leer");
-        let despues_mtime: SystemTime = fs::metadata(&ruta).and_then(|m| m.modified()).expect("mtime");
+        let despues_mtime: SystemTime = fs::metadata(&ruta)
+            .and_then(|m| m.modified())
+            .expect("mtime");
         assert_eq!(antes_bytes, despues_bytes, "los bytes no deben cambiar");
         assert_eq!(antes_mtime, despues_mtime, "el mtime no debe cambiar");
 
@@ -9555,7 +10405,10 @@ mod pruebas_c2_guardado {
 
         // 3. La confirmación vuelve idéntica en significado (aun sin `PartialEq` en el
         //    contrato deserializado, la comprobación es la del guardado).
-        assert_eq!(vuelta.comparacion.baseline.id, vista.comparacion.baseline.id);
+        assert_eq!(
+            vuelta.comparacion.baseline.id,
+            vista.comparacion.baseline.id
+        );
         assert_eq!(vuelta.comparacion.test.id, vista.comparacion.test.id);
         assert_eq!(vuelta.evaluacion.estado, vista.evaluacion.estado);
 
@@ -9618,10 +10471,7 @@ mod pruebas_c2_guardado {
         let guardada = guardar_comparacion_evaluada(&ruta_bench, &ruta_cmp, &vuelta, None)
             .expect("debe guardar tras el viaje");
         assert!(guardada.evaluacion.is_some());
-        assert_eq!(
-            contar_comparaciones_para_c2(&ruta_cmp).expect("contar"),
-            1
-        );
+        assert_eq!(contar_comparaciones_para_c2(&ruta_cmp).expect("contar"), 1);
     }
 
     /// Los valores **normales** del contrato sobreviven al viaje por Node.
@@ -9633,13 +10483,13 @@ mod pruebas_c2_guardado {
     #[test]
     fn c2_transporte_conserva_valores_normales() {
         let valores: [f64; 7] = [
-            0.0,          // cero real (no ausencia)
-            59.94,        // FPS de una pantalla
-            143.98,       // FPS medido
-            0.1 + 0.2,    // el binario que más se cita
-            12.3456789,   // porcentaje con muchos decimales
-            2.5,          // frame time
-            144000.0,     // total_frames real, como f64
+            0.0,        // cero real (no ausencia)
+            59.94,      // FPS de una pantalla
+            143.98,     // FPS medido
+            0.1 + 0.2,  // el binario que más se cita
+            12.3456789, // porcentaje con muchos decimales
+            2.5,        // frame time
+            144000.0,   // total_frames real, como f64
         ];
 
         let json = serde_json::to_string(&valores).expect("serializar");
@@ -9743,8 +10593,8 @@ mod pruebas_c2_guardado {
         let (ruta_bench, ruta_cmp) = escenario_c2("c2-recalculo");
 
         // La vista previa real, y luego se altera un campo de la grabación candidata.
-        let mut confirmacion = vista_previa_evaluada(&ruta_bench, "b_a", "b_b", None)
-            .expect("vista previa");
+        let mut confirmacion =
+            vista_previa_evaluada(&ruta_bench, "b_a", "b_b", None).expect("vista previa");
         confirmacion.comparacion.test.avg_fps = 9999.0;
 
         // El guardado recalcula desde el archivo y detecta el cambio.
@@ -9752,7 +10602,9 @@ mod pruebas_c2_guardado {
             .expect_err("debe rechazar entradas cambiadas");
         assert_eq!(
             err,
-            ErrorDeEvaluacion::ConfirmacionRechazada { motivo: "entradas_cambiadas".into() },
+            ErrorDeEvaluacion::ConfirmacionRechazada {
+                motivo: "entradas_cambiadas".into()
+            },
             "el motivo viaja como código, no como frase: {err:?}"
         );
 
@@ -9776,7 +10628,10 @@ mod pruebas_c2_guardado {
             .condiciones
             .margen_porcentaje
             .expect("el margen aplicado debe constar");
-        assert!(margen >= crate::evaluacion::MIN_TIE_PERCENT, "margen {margen}");
+        assert!(
+            margen >= crate::evaluacion::MIN_TIE_PERCENT,
+            "margen {margen}"
+        );
         // Y coincide con el que la vista previa había aplicado.
         assert_eq!(
             ev.condiciones.margen_porcentaje,
@@ -9799,8 +10654,8 @@ mod pruebas_c2_guardado {
         // La vista previa sella un instante (es una evaluación completa)...
         assert!(!vista.evaluacion.evaluada_en.is_empty());
 
-        let guardada = guardar_comparacion_evaluada(&ruta_bench, &ruta_cmp, &vista, None)
-            .expect("guardar");
+        let guardada =
+            guardar_comparacion_evaluada(&ruta_bench, &ruta_cmp, &vista, None).expect("guardar");
         let ev = guardada.evaluacion.expect("con evaluación");
 
         // ...y el guardado sella el suyo, que es el del registro.
@@ -9824,8 +10679,8 @@ mod pruebas_c2_guardado {
     fn c2_la_confirmacion_valida_se_guarda_con_su_evaluacion() {
         let (ruta_bench, ruta_cmp) = escenario_c2("c2-guarda");
         // La confirmación sale de la función **real** de vista previa, no se compone a mano.
-        let confirmacion = vista_previa_evaluada(&ruta_bench, "b_a", "b_b", None)
-            .expect("vista previa");
+        let confirmacion =
+            vista_previa_evaluada(&ruta_bench, "b_a", "b_b", None).expect("vista previa");
 
         let guardada = guardar_comparacion_evaluada(&ruta_bench, &ruta_cmp, &confirmacion, None)
             .expect("debe guardar");
@@ -9846,17 +10701,13 @@ mod pruebas_c2_guardado {
     fn c2_una_confirmacion_obsoleta_no_escribe_nada() {
         let (ruta_bench, ruta_cmp) = escenario_c2("c2-obsoleta");
         // La confirmación sale de la función **real** de vista previa, no se compone a mano.
-        let confirmacion = vista_previa_evaluada(&ruta_bench, "b_a", "b_b", None)
-            .expect("vista previa");
+        let confirmacion =
+            vista_previa_evaluada(&ruta_bench, "b_a", "b_b", None).expect("vista previa");
 
         // El archivo cambia entre la vista previa y el guardado: desaparece la candidata.
         let mut historial = leer_bench(&ruta_bench).unwrap().unwrap();
         historial.benchmarks.retain(|b| b.id != "b_b");
-        escribir_atomico(
-            &ruta_bench,
-            &serde_json::to_string(&historial).unwrap(),
-        )
-        .unwrap();
+        escribir_atomico(&ruta_bench, &serde_json::to_string(&historial).unwrap()).unwrap();
 
         let err = guardar_comparacion_evaluada(&ruta_bench, &ruta_cmp, &confirmacion, None)
             .expect_err("debe rechazar");
@@ -9889,7 +10740,9 @@ mod pruebas_c2_guardado {
 
         let contenido_bench = std::fs::read(&ruta_bench).expect("leer bench");
         let contenido_cmp = std::fs::read(&ruta_cmp).expect("leer cmp");
-        let mtime_bench = std::fs::metadata(&ruta_bench).and_then(|m| m.modified()).ok();
+        let mtime_bench = std::fs::metadata(&ruta_bench)
+            .and_then(|m| m.modified())
+            .ok();
         let mtime_cmp = std::fs::metadata(&ruta_cmp).and_then(|m| m.modified()).ok();
 
         // Se deja pasar algo de tiempo para que un rewrite cambie el mtime de verdad.
@@ -9901,7 +10754,9 @@ mod pruebas_c2_guardado {
         assert_eq!(std::fs::read(&ruta_bench).expect("releer"), contenido_bench);
         assert_eq!(std::fs::read(&ruta_cmp).expect("releer"), contenido_cmp);
         assert_eq!(
-            std::fs::metadata(&ruta_bench).and_then(|m| m.modified()).ok(),
+            std::fs::metadata(&ruta_bench)
+                .and_then(|m| m.modified())
+                .ok(),
             mtime_bench,
             "un rechazo no puede reescribir el historial"
         );
@@ -9917,8 +10772,8 @@ mod pruebas_c2_guardado {
     fn c2_cambio_de_entradas_rechaza_y_no_escribe() {
         let (ruta_bench, ruta_cmp) = escenario_c2("c2-entradas");
         // La confirmación sale de la función **real** de vista previa, no se compone a mano.
-        let confirmacion = vista_previa_evaluada(&ruta_bench, "b_a", "b_b", None)
-            .expect("vista previa");
+        let confirmacion =
+            vista_previa_evaluada(&ruta_bench, "b_a", "b_b", None).expect("vista previa");
 
         let mut historial = leer_bench(&ruta_bench).unwrap().unwrap();
         for b in &mut historial.benchmarks {
@@ -9932,18 +10787,23 @@ mod pruebas_c2_guardado {
             .expect_err("debe rechazar");
         assert_eq!(
             err,
-            ErrorDeEvaluacion::ConfirmacionRechazada { motivo: "entradas_cambiadas".into() },
+            ErrorDeEvaluacion::ConfirmacionRechazada {
+                motivo: "entradas_cambiadas".into()
+            },
             "{err:?}"
         );
-        assert!(try_load_saved_data_de(&ruta_cmp).unwrap().comparisons.is_empty());
+        assert!(try_load_saved_data_de(&ruta_cmp)
+            .unwrap()
+            .comparisons
+            .is_empty());
     }
 
     /// Lo que se persiste son los objetos de Rust, no los que envía el llamador.
     #[test]
     fn c2_no_se_persiste_lo_que_diga_el_llamador() {
         let (ruta_bench, ruta_cmp) = escenario_c2("c2-manipulada");
-        let mut confirmacion = vista_previa_evaluada(&ruta_bench, "b_a", "b_b", None)
-            .expect("vista previa");
+        let mut confirmacion =
+            vista_previa_evaluada(&ruta_bench, "b_a", "b_b", None).expect("vista previa");
         // El llamador "cambia" el veredicto en su copia.
         confirmacion.evaluacion.estado = CodigoDeEvaluacion("mejora".to_string());
         confirmacion.evaluacion.metricas.clear();
@@ -9952,10 +10812,15 @@ mod pruebas_c2_guardado {
             .expect_err("no corresponde");
         assert_eq!(
             err,
-            ErrorDeEvaluacion::ConfirmacionRechazada { motivo: "significado_cambiado".into() },
+            ErrorDeEvaluacion::ConfirmacionRechazada {
+                motivo: "significado_cambiado".into()
+            },
             "{err:?}"
         );
-        assert!(try_load_saved_data_de(&ruta_cmp).unwrap().comparisons.is_empty());
+        assert!(try_load_saved_data_de(&ruta_cmp)
+            .unwrap()
+            .comparisons
+            .is_empty());
     }
 
     /// La evaluación guardada se puede releer idéntica, y no se recalcula.
@@ -9963,8 +10828,8 @@ mod pruebas_c2_guardado {
     fn c2_la_evaluacion_guardada_se_relee_sin_tocarla() {
         let (ruta_bench, ruta_cmp) = escenario_c2("c2-relee");
         // La confirmación sale de la función **real** de vista previa, no se compone a mano.
-        let confirmacion = vista_previa_evaluada(&ruta_bench, "b_a", "b_b", None)
-            .expect("vista previa");
+        let confirmacion =
+            vista_previa_evaluada(&ruta_bench, "b_a", "b_b", None).expect("vista previa");
         let guardada = guardar_comparacion_evaluada(&ruta_bench, &ruta_cmp, &confirmacion, None)
             .expect("guardar");
         let ev = guardada.evaluacion.clone().expect("con evaluación");
@@ -9984,8 +10849,8 @@ mod pruebas_c2_guardado {
     fn c2_no_se_guarda_dos_veces_la_misma_comparacion() {
         let (ruta_bench, ruta_cmp) = escenario_c2("c2-duplicada");
         // La confirmación sale de la función **real** de vista previa, no se compone a mano.
-        let confirmacion = vista_previa_evaluada(&ruta_bench, "b_a", "b_b", None)
-            .expect("vista previa");
+        let confirmacion =
+            vista_previa_evaluada(&ruta_bench, "b_a", "b_b", None).expect("vista previa");
         guardar_comparacion_evaluada(&ruta_bench, &ruta_cmp, &confirmacion, None).expect("1ª");
 
         let err = guardar_comparacion_evaluada(&ruta_bench, &ruta_cmp, &confirmacion, None)
@@ -9994,7 +10859,10 @@ mod pruebas_c2_guardado {
             matches!(err, ErrorDeEvaluacion::ComparacionYaExistente { .. }),
             "un duplicado del mismo par es un tipo propio, no un rechazo de confirmación: {err:?}"
         );
-        assert_eq!(try_load_saved_data_de(&ruta_cmp).unwrap().comparisons.len(), 1);
+        assert_eq!(
+            try_load_saved_data_de(&ruta_cmp).unwrap().comparisons.len(),
+            1
+        );
     }
 
     /// La comparación y su evaluación se escriben **juntas**: no existe el estado
@@ -10003,8 +10871,8 @@ mod pruebas_c2_guardado {
     fn c2_comparacion_y_evaluacion_se_escriben_juntas() {
         let (ruta_bench, ruta_cmp) = escenario_c2("c2-atomico");
         // La confirmación sale de la función **real** de vista previa, no se compone a mano.
-        let confirmacion = vista_previa_evaluada(&ruta_bench, "b_a", "b_b", None)
-            .expect("vista previa");
+        let confirmacion =
+            vista_previa_evaluada(&ruta_bench, "b_a", "b_b", None).expect("vista previa");
         guardar_comparacion_evaluada(&ruta_bench, &ruta_cmp, &confirmacion, None).expect("guardar");
 
         let datos = try_load_saved_data_de(&ruta_cmp).unwrap();
@@ -10120,23 +10988,47 @@ mod pruebas_c3_activacion {
     /// pudo escribir» sin analizar textos.
     #[test]
     fn c3_errores_ipc_se_serializan_con_su_discriminante() {
-        let rechazo = ErrorDeEvaluacion::rechazo(crate::evaluacion::MotivoDeRechazo::SignificadoCambiado);
+        let rechazo =
+            ErrorDeEvaluacion::rechazo(crate::evaluacion::MotivoDeRechazo::SignificadoCambiado);
         let json = serde_json::to_value(&rechazo).expect("serializar");
         assert_eq!(json["tipo"], "confirmacion_rechazada");
         assert_eq!(json["motivo"], "significado_cambiado");
 
-        let amb = ErrorDeEvaluacion::IdentificadorAmbiguo { mensaje: "x".into() };
-        assert_eq!(serde_json::to_value(&amb).unwrap()["tipo"], "identificador_ambiguo");
+        let amb = ErrorDeEvaluacion::IdentificadorAmbiguo {
+            mensaje: "x".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(&amb).unwrap()["tipo"],
+            "identificador_ambiguo"
+        );
 
-        let ya = ErrorDeEvaluacion::ComparacionYaExistente { comparacion_id: "cmp_1".into() };
+        let ya = ErrorDeEvaluacion::ComparacionYaExistente {
+            comparacion_id: "cmp_1".into(),
+        };
         let ya_json = serde_json::to_value(&ya).unwrap();
         assert_eq!(ya_json["tipo"], "comparacion_ya_existente");
         assert_eq!(ya_json["comparacion_id"], "cmp_1");
 
         for (e, esperado) in [
-            (ErrorDeEvaluacion::GrabacionInexistente { mensaje: "x".into() }, "grabacion_inexistente"),
-            (ErrorDeEvaluacion::LecturaFallida { archivo: "a".into(), mensaje: "x".into() }, "lectura_fallida"),
-            (ErrorDeEvaluacion::EscrituraFallida { mensaje: "x".into() }, "escritura_fallida"),
+            (
+                ErrorDeEvaluacion::GrabacionInexistente {
+                    mensaje: "x".into(),
+                },
+                "grabacion_inexistente",
+            ),
+            (
+                ErrorDeEvaluacion::LecturaFallida {
+                    archivo: "a".into(),
+                    mensaje: "x".into(),
+                },
+                "lectura_fallida",
+            ),
+            (
+                ErrorDeEvaluacion::EscrituraFallida {
+                    mensaje: "x".into(),
+                },
+                "escritura_fallida",
+            ),
         ] {
             assert_eq!(serde_json::to_value(&e).unwrap()["tipo"], esperado);
         }
@@ -10179,8 +11071,7 @@ mod pruebas_c3_activacion {
 
         let ambiguo = buscar_unico(&[base.clone(), otra_contenido], "dup", "Benchmark base")
             .expect_err("dos copias distintas son ambiguas");
-        let ausente = buscar_unico(&[base], "fantasma", "Benchmark base")
-            .expect_err("no existe");
+        let ausente = buscar_unico(&[base], "fantasma", "Benchmark base").expect_err("no existe");
 
         // El texto actual, por si cambia:
         assert!(ambiguous_texto(&ambiguo));
@@ -10189,8 +11080,12 @@ mod pruebas_c3_activacion {
         assert!(matches!(ausente, F::NoEncontrada { .. }));
 
         // Sustituir el mensaje por basura no cambia la variante ni su clasificación.
-        let ambiguo_basura = F::Ambigua { mensaje: "zzz".into() };
-        let ausente_basura = F::NoEncontrada { mensaje: "grabaciones (las copias".into() };
+        let ambiguo_basura = F::Ambigua {
+            mensaje: "zzz".into(),
+        };
+        let ausente_basura = F::NoEncontrada {
+            mensaje: "grabaciones (las copias".into(),
+        };
         assert!(matches!(ambiguo_basura, F::Ambigua { .. }));
         assert!(matches!(ausente_basura, F::NoEncontrada { .. }));
 
@@ -10226,9 +11121,12 @@ mod pruebas_c3_activacion {
         let (ruta_bench, _ruta_cmp) = escenario_c2("c3-ambiguo");
 
         // Inexistente.
-        let err = vista_previa_evaluada(&ruta_bench, "no_existe", "b_b", None)
-            .expect_err("no existe");
-        assert!(matches!(err, ErrorDeEvaluacion::GrabacionInexistente { .. }), "{err:?}");
+        let err =
+            vista_previa_evaluada(&ruta_bench, "no_existe", "b_b", None).expect_err("no existe");
+        assert!(
+            matches!(err, ErrorDeEvaluacion::GrabacionInexistente { .. }),
+            "{err:?}"
+        );
 
         // Ambiguo: se duplica la grabación base con el mismo id y contenido distinto.
         let mut historial = super::tests::leer_bench(&ruta_bench).unwrap().unwrap();
@@ -10237,9 +11135,11 @@ mod pruebas_c3_activacion {
         historial.benchmarks.push(copia);
         escribir_atomico(&ruta_bench, &serde_json::to_string(&historial).unwrap()).unwrap();
 
-        let err = vista_previa_evaluada(&ruta_bench, "b_a", "b_b", None)
-            .expect_err("ambiguo");
-        assert!(matches!(err, ErrorDeEvaluacion::IdentificadorAmbiguo { .. }), "{err:?}");
+        let err = vista_previa_evaluada(&ruta_bench, "b_a", "b_b", None).expect_err("ambiguo");
+        assert!(
+            matches!(err, ErrorDeEvaluacion::IdentificadorAmbiguo { .. }),
+            "{err:?}"
+        );
 
         // Y la otra grabación (sin duplicar) sigue siendo resoluble.
         let ok = vista_previa_evaluada(&ruta_bench, "b_b", "b_b", None).expect("b_b es único");
@@ -10265,15 +11165,22 @@ mod pruebas_c3_activacion {
             &ruta_bench,
             &ruta_cmp,
             &confirmacion,
-            Some(VariableEvaluada { codigo: "variable_y".to_string() }),
+            Some(VariableEvaluada {
+                codigo: "variable_y".to_string(),
+            }),
         )
         .expect_err("variable distinta");
         assert_eq!(
             err,
-            ErrorDeEvaluacion::ConfirmacionRechazada { motivo: "significado_cambiado".into() },
+            ErrorDeEvaluacion::ConfirmacionRechazada {
+                motivo: "significado_cambiado".into()
+            },
             "{err:?}"
         );
-        assert!(try_load_saved_data_de(&ruta_cmp).unwrap().comparisons.is_empty());
+        assert!(try_load_saved_data_de(&ruta_cmp)
+            .unwrap()
+            .comparisons
+            .is_empty());
 
         // Con la misma declaración sí se guarda, y queda registrada.
         let guardada =
@@ -10291,8 +11198,7 @@ mod pruebas_c3_activacion {
     #[test]
     fn c3_sin_variable_declarada_queda_sin_variable() {
         let (ruta_bench, ruta_cmp) = escenario_c2("c3-sin-variable");
-        let confirmacion =
-            vista_previa_evaluada(&ruta_bench, "b_a", "b_b", None).expect("vista");
+        let confirmacion = vista_previa_evaluada(&ruta_bench, "b_a", "b_b", None).expect("vista");
         let guardada = guardar_comparacion_evaluada(&ruta_bench, &ruta_cmp, &confirmacion, None)
             .expect("guardar");
         let ev = guardada.evaluacion.expect("evaluación");
@@ -10304,10 +11210,9 @@ mod pruebas_c3_activacion {
     #[test]
     fn c3_el_duplicado_devuelve_el_id_del_registro_existente() {
         let (ruta_bench, ruta_cmp) = escenario_c2("c3-duplicado-id");
-        let confirmacion =
-            vista_previa_evaluada(&ruta_bench, "b_a", "b_b", None).expect("vista");
-        let primera = guardar_comparacion_evaluada(&ruta_bench, &ruta_cmp, &confirmacion, None)
-            .expect("1ª");
+        let confirmacion = vista_previa_evaluada(&ruta_bench, "b_a", "b_b", None).expect("vista");
+        let primera =
+            guardar_comparacion_evaluada(&ruta_bench, &ruta_cmp, &confirmacion, None).expect("1ª");
 
         let err = guardar_comparacion_evaluada(&ruta_bench, &ruta_cmp, &confirmacion, None)
             .expect_err("2ª");
@@ -10317,7 +11222,10 @@ mod pruebas_c3_activacion {
             }
             otro => panic!("se esperaba duplicado, llegó {otro:?}"),
         }
-        assert_eq!(try_load_saved_data_de(&ruta_cmp).unwrap().comparisons.len(), 1);
+        assert_eq!(
+            try_load_saved_data_de(&ruta_cmp).unwrap().comparisons.len(),
+            1
+        );
     }
 
     /// Una confirmación rechazada por **obsolescencia** exige repetir la vista previa: el
@@ -10325,8 +11233,7 @@ mod pruebas_c3_activacion {
     #[test]
     fn c3_confirmacion_obsoleta_no_escribe_y_lo_dice() {
         let (ruta_bench, ruta_cmp) = escenario_c2("c3-obsoleta-activada");
-        let confirmacion =
-            vista_previa_evaluada(&ruta_bench, "b_a", "b_b", None).expect("vista");
+        let confirmacion = vista_previa_evaluada(&ruta_bench, "b_a", "b_b", None).expect("vista");
 
         // La candidata cambia de medición entre la vista previa y el guardado.
         let mut historial = super::tests::leer_bench(&ruta_bench).unwrap().unwrap();
@@ -10343,7 +11250,10 @@ mod pruebas_c3_activacion {
             matches!(err, ErrorDeEvaluacion::ConfirmacionRechazada { ref motivo } if motivo == "entradas_cambiadas"),
             "{err:?}"
         );
-        assert!(try_load_saved_data_de(&ruta_cmp).unwrap().comparisons.is_empty());
+        assert!(try_load_saved_data_de(&ruta_cmp)
+            .unwrap()
+            .comparisons
+            .is_empty());
     }
 
     /// **No queda ninguna ruta de guardado sin evaluación**: ni el comando antiguo existe,
@@ -10366,7 +11276,10 @@ mod pruebas_c3_activacion {
             !fuente.contains(&retirado_compare),
             "compare_benchmarks debe estar retirado: era una ruta alternativa sin evaluación"
         );
-        assert!(fuente.contains(&activo_save), "la ruta evaluada tiene que existir");
+        assert!(
+            fuente.contains(&activo_save),
+            "la ruta evaluada tiene que existir"
+        );
         assert!(
             fuente.contains(&activo_compare),
             "la vista previa evaluada es el único camino a la comparación individual"
@@ -10374,11 +11287,13 @@ mod pruebas_c3_activacion {
 
         // Y lo que escribe la ruta nueva lleva siempre evaluación.
         let (ruta_bench, ruta_cmp) = escenario_c2("c3-siempre-con-evaluacion");
-        let confirmacion =
-            vista_previa_evaluada(&ruta_bench, "b_a", "b_b", None).expect("vista");
+        let confirmacion = vista_previa_evaluada(&ruta_bench, "b_a", "b_b", None).expect("vista");
         let guardada = guardar_comparacion_evaluada(&ruta_bench, &ruta_cmp, &confirmacion, None)
             .expect("guardar");
-        assert!(guardada.evaluacion.is_some(), "toda comparación nueva lleva su evaluación");
+        assert!(
+            guardada.evaluacion.is_some(),
+            "toda comparación nueva lleva su evaluación"
+        );
     }
 
     /// El comando IPC de vista previa devuelve la comparación **dentro** de la confirmación:
@@ -10398,12 +11313,14 @@ mod pruebas_c3_activacion {
     #[test]
     fn c3_el_guardado_no_duplica_al_repetirse() {
         let (ruta_bench, ruta_cmp) = escenario_c2("c3-idempotente");
-        let confirmacion =
-            vista_previa_evaluada(&ruta_bench, "b_a", "b_b", None).expect("vista");
+        let confirmacion = vista_previa_evaluada(&ruta_bench, "b_a", "b_b", None).expect("vista");
         for _ in 0..3 {
             let _ = guardar_comparacion_evaluada(&ruta_bench, &ruta_cmp, &confirmacion, None);
         }
-        assert_eq!(try_load_saved_data_de(&ruta_cmp).unwrap().comparisons.len(), 1);
+        assert_eq!(
+            try_load_saved_data_de(&ruta_cmp).unwrap().comparisons.len(),
+            1
+        );
     }
 }
 
@@ -10418,52 +11335,53 @@ mod pruebas_c3_20_recorrido {
     use super::*;
     use crate::evaluacion::ConfirmacionDeVistaPrevia;
 
-// ────────────── 2 y 3. Recorridos: SIN_CAMBIO y los cinco escenarios ──────────────
+    // ────────────── 2 y 3. Recorridos: SIN_CAMBIO y los cinco escenarios ──────────────
 
-/// Los cinco escenarios sintéticos del paquete de validación.
-const ESCENARIOS: &[&str] = &[
-    "COMPLETA_MEJORA",
-    "COMPLETA_EMPEORA",
-    "PARCIAL_PERDIDA",
-    "MIXTO",
-    "SIN_CAMBIO",
-];
+    /// Los cinco escenarios sintéticos del paquete de validación.
+    const ESCENARIOS: &[&str] = &[
+        "COMPLETA_MEJORA",
+        "COMPLETA_EMPEORA",
+        "PARCIAL_PERDIDA",
+        "MIXTO",
+        "SIN_CAMBIO",
+    ];
 
-/// Ruta del paquete de validación, si está montado.
-///
-/// Las pruebas de recorrido **necesitan los fixtures reales** (el valor de frontera sale de
-/// un frame time concreto). Si el paquete no está, se avisa y se omite: no se inventan datos
-/// para simular un escenario que no se está probando.
-fn ruta_fixtures() -> Option<std::path::PathBuf> {
-    let ruta = std::path::Path::new("/workspace/validacion-c3/fixtures/benchmarks.json");
-    if ruta.exists() {
-        Some(ruta.to_path_buf())
-    } else {
-        eprintln!(
-            "AVISO: {} no está disponible; se omiten las pruebas de recorrido de C3-20",
-            ruta.display()
-        );
-        None
+    /// Ruta del paquete de validación, si está montado.
+    ///
+    /// Las pruebas de recorrido **necesitan los fixtures reales** (el valor de frontera sale de
+    /// un frame time concreto). Si el paquete no está, se avisa y se omite: no se inventan datos
+    /// para simular un escenario que no se está probando.
+    fn ruta_fixtures() -> Option<std::path::PathBuf> {
+        let ruta = std::path::Path::new("/workspace/validacion-c3/fixtures/benchmarks.json");
+        if ruta.exists() {
+            Some(ruta.to_path_buf())
+        } else {
+            eprintln!(
+                "AVISO: {} no está disponible; se omiten las pruebas de recorrido de C3-20",
+                ruta.display()
+            );
+            None
+        }
     }
-}
 
-/// Directorio temporal propio de la prueba, borrado al salir.
-fn directorio_temporal(nombre: &str) -> std::path::PathBuf {
-    let base = std::env::temp_dir().join(format!("thoriapp-c3-20-{nombre}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&base);
-    std::fs::create_dir_all(&base).expect("crear el directorio temporal");
-    base
-}
+    /// Directorio temporal propio de la prueba, borrado al salir.
+    fn directorio_temporal(nombre: &str) -> std::path::PathBuf {
+        let base =
+            std::env::temp_dir().join(format!("thoriapp-c3-20-{nombre}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).expect("crear el directorio temporal");
+        base
+    }
 
-/// Ejecuta el viaje real de ida y vuelta por **Node**, que es el eslabón del IPC.
-///
-/// Rust -> JSON -> `JSON.parse` -> `JSON.stringify` -> Rust. Node se usa de verdad, no
-/// simulado: es la única forma de comprobar que JavaScript no altera la representación.
-fn viaje_por_node(json: &str) -> Option<String> {
-    use std::io::Write;
-    use std::process::{Command, Stdio};
+    /// Ejecuta el viaje real de ida y vuelta por **Node**, que es el eslabón del IPC.
+    ///
+    /// Rust -> JSON -> `JSON.parse` -> `JSON.stringify` -> Rust. Node se usa de verdad, no
+    /// simulado: es la única forma de comprobar que JavaScript no altera la representación.
+    fn viaje_por_node(json: &str) -> Option<String> {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
 
-    let mut hijo = Command::new("node")
+        let mut hijo = Command::new("node")
         .arg("-e")
         .arg("let d='';process.stdin.on('data',c=>d+=c).on('end',()=>process.stdout.write(JSON.stringify(JSON.parse(d))))")
         .stdin(Stdio::piped())
@@ -10472,221 +11390,216 @@ fn viaje_por_node(json: &str) -> Option<String> {
         .spawn()
         .ok()?;
 
-    hijo.stdin
-        .as_mut()
-        .expect("stdin")
-        .write_all(json.as_bytes())
-        .expect("escribir el JSON en Node");
-    let salida = hijo.wait_with_output().expect("esperar a Node");
-    if !salida.status.success() {
-        eprintln!(
-            "AVISO: Node falló ({}); se omite el viaje por Node",
-            String::from_utf8_lossy(&salida.stderr)
-        );
-        return None;
+        hijo.stdin
+            .as_mut()
+            .expect("stdin")
+            .write_all(json.as_bytes())
+            .expect("escribir el JSON en Node");
+        let salida = hijo.wait_with_output().expect("esperar a Node");
+        if !salida.status.success() {
+            eprintln!(
+                "AVISO: Node falló ({}); se omite el viaje por Node",
+                String::from_utf8_lossy(&salida.stderr)
+            );
+            return None;
+        }
+        String::from_utf8(salida.stdout).ok()
     }
-    String::from_utf8(salida.stdout).ok()
-}
 
-/// Carga los fixtures y devuelve `(A, B)` del escenario pedido.
-fn par_del_escenario(
-    ruta: &std::path::Path,
-    escenario: &str,
-) -> Option<(Benchmark, Benchmark)> {
-    let texto = std::fs::read_to_string(ruta).expect("leer los fixtures");
-    let data: BenchmarksData =
-        serde_json::from_str(&texto).expect("deserializar los fixtures");
+    /// Carga los fixtures y devuelve `(A, B)` del escenario pedido.
+    fn par_del_escenario(
+        ruta: &std::path::Path,
+        escenario: &str,
+    ) -> Option<(Benchmark, Benchmark)> {
+        let texto = std::fs::read_to_string(ruta).expect("leer los fixtures");
+        let data: BenchmarksData = serde_json::from_str(&texto).expect("deserializar los fixtures");
 
-    let id_a = format!("SINT-{escenario}-A");
-    let id_b = format!("SINT-{escenario}-B");
-    let a = data.benchmarks.iter().find(|b| b.id == id_a)?.clone();
-    let b = data.benchmarks.iter().find(|b| b.id == id_b)?.clone();
-    Some((a, b))
-}
+        let id_a = format!("SINT-{escenario}-A");
+        let id_b = format!("SINT-{escenario}-B");
+        let a = data.benchmarks.iter().find(|b| b.id == id_a)?.clone();
+        let b = data.benchmarks.iter().find(|b| b.id == id_b)?.clone();
+        Some((a, b))
+    }
 
-/// **Recorrido completo de un escenario** hasta la persistencia y la relectura.
-///
-/// Reproduce el camino real y comprueba que la evaluación guardada conserva su significado
-/// y sus valores:
-///
-/// 1. vista previa real (`vista_previa_evaluada` sobre un fichero escrito desde el fixture);
-/// 2. serialización a JSON;
-/// 3. viaje por **Node** (`JSON.parse` + `JSON.stringify`);
-/// 4. deserialización en Rust;
-/// 5. confirmación y guardado (`guardar_comparacion_evaluada`, que recalcula);
-/// 6. relectura del fichero de comparaciones.
-fn recorrido_completo(escenario: &str) {
-    let Some(fixtures) = ruta_fixtures() else {
-        return;
-    };
-    let Some((a, b)) = par_del_escenario(&fixtures, escenario) else {
-        eprintln!("AVISO: faltan las grabaciones de {escenario}; se omite");
-        return;
-    };
-    let original = a.clone();
-    let original_b = b.clone();
-
-    let dir = directorio_temporal(&escenario.to_lowercase());
-    let ruta_benchmarks = dir.join("benchmarks.json");
-    let ruta_comparaciones = dir.join("saved_comparisons.json");
-
-    // El fichero se escribe con el historial mínimo: las dos grabaciones del escenario.
-    let historial = BenchmarksData {
-        version: Some(BENCHMARKS_SCHEMA_VERSION),
-        benchmarks: vec![a, b],
-        counters: std::collections::HashMap::new(),
-    };
-    std::fs::write(
-        &ruta_benchmarks,
-        serde_json::to_string(&historial).expect("serializar el historial"),
-    )
-    .expect("escribir el historial");
-    std::fs::write(&ruta_comparaciones, r#"{"version":2,"comparisons":[]}"#)
-        .expect("escribir las comparaciones");
-
-    let id_a = format!("SINT-{escenario}-A");
-    let id_b = format!("SINT-{escenario}-B");
-
-    // 1. Vista previa real.
-    let vista = vista_previa_evaluada(&ruta_benchmarks, &id_a, &id_b, None)
-        .unwrap_or_else(|e| panic!("{escenario}: la vista previa falló: {e:?}"));
-
-    // 2 y 3. Serialización y viaje por Node, si está disponible.
-    let json = serde_json::to_string(&vista).expect("serializar la vista previa");
-    let procesado = viaje_por_node(&json).unwrap_or_else(|| json.clone());
-
-    // 4. Deserialización en Rust.
-    let devuelta: ConfirmacionDeVistaPrevia =
-        serde_json::from_str(&procesado).expect("deserializar la confirmación del viaje");
-
-    // El número tiene que haber sobrevivido al viaje **bit a bit**.
-    assert_eq!(
-        devuelta.comparacion.frame_time_change_percent.to_bits(),
-        vista.comparacion.frame_time_change_percent.to_bits(),
-        "{escenario}: frame_time_change_percent cambió al cruzar el IPC \
-         (0x{:016x} -> 0x{:016x})",
-        vista.comparacion.frame_time_change_percent.to_bits(),
-        devuelta.comparacion.frame_time_change_percent.to_bits()
-    );
-
-    // 5. Confirmación y guardado: aquí se recalcula y se compara con `mismos_f64`.
-    let guardada = guardar_comparacion_evaluada(
-        &ruta_benchmarks,
-        &ruta_comparaciones,
-        &devuelta,
-        None,
-    )
-    .unwrap_or_else(|e| {
-        panic!("{escenario}: el guardado se rechazó: {e:?}");
-    });
-
-    // El significado guardado es el de la vista previa.
-    let evaluacion_guardada = guardada.evaluacion.clone().expect("con evaluación");
-    assert_eq!(
-        evaluacion_guardada.estado, vista.evaluacion.estado,
-        "{escenario}: el estado guardado difiere del confirmado"
-    );
-    assert_eq!(
-        evaluacion_guardada.confianza, vista.evaluacion.confianza,
-        "{escenario}: la confianza guardada difiere de la confirmada"
-    );
-
-    // 6. Relectura desde disco: lo persistido conserva el significado y los valores.
-    let texto = std::fs::read_to_string(&ruta_comparaciones).expect("releer las comparaciones");
-    let releidas: std::collections::HashMap<String, serde_json::Value> = {
-        let data: serde_json::Value = serde_json::from_str(&texto).expect("parsear lo persistido");
-        data["comparisons"]
-            .as_array()
-            .expect("lista de comparaciones")
-            .iter()
-            .map(|c| (c["id"].as_str().unwrap_or_default().to_string(), c.clone()))
-            .collect()
-    };
-    let persistida = releidas
-        .get(&guardada.id)
-        .unwrap_or_else(|| panic!("{escenario}: la comparación no está en el fichero"));
-
-    assert_eq!(
-        persistida["evaluacion"]["estado"], vista.evaluacion.estado.0,
-        "{escenario}: el estado persistido no es el confirmado"
-    );
-    assert_eq!(
-        persistida["evaluacion"]["confianza"], vista.evaluacion.confianza.0,
-        "{escenario}: la confianza persistida no es la confirmada"
-    );
-
-    // Las grabaciones del historial **no** se han tocado: guardar no reescribe entradas.
-    let tras = std::fs::read_to_string(&ruta_benchmarks).expect("releer el historial");
-    let tras_data: BenchmarksData =
-        serde_json::from_str(&tras).expect("deserializar el historial");
-    let tras_a = tras_data
-        .benchmarks
-        .iter()
-        .find(|x| x.id == id_a)
-        .expect("A sigue ahí");
-    let tras_b = tras_data
-        .benchmarks
-        .iter()
-        .find(|x| x.id == id_b)
-        .expect("B sigue ahí");
-    assert_eq!(
-        tras_a.frame_time_avg.to_bits(),
-        original.frame_time_avg.to_bits(),
-        "{escenario}: A se modificó"
-    );
-    assert_eq!(
-        tras_b.frame_time_avg.to_bits(),
-        original_b.frame_time_avg.to_bits(),
-        "{escenario}: B se modificó"
-    );
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// **SIN_CAMBIO**: el escenario que fallaba en la validación real.
-///
-/// Es el caso concreto de C3-20: `frame_time_change_percent = -1.4778325123152847`.
-#[test]
-fn c3_20_sin_cambio_llega_a_persistencia_tras_el_viaje() {
-    recorrido_completo("SIN_CAMBIO");
-}
-
-/// Los **cinco** escenarios del paquete, uno por uno, para que el informe diga cuál falla.
-#[test]
-fn c3_20_completa_mejora_llega_a_persistencia() {
-    recorrido_completo("COMPLETA_MEJORA");
-}
-
-#[test]
-fn c3_20_completa_empeora_llega_a_persistencia() {
-    recorrido_completo("COMPLETA_EMPEORA");
-}
-
-#[test]
-fn c3_20_parcial_perdida_llega_a_persistencia() {
-    recorrido_completo("PARCIAL_PERDIDA");
-}
-
-#[test]
-fn c3_20_mixto_llega_a_persistencia() {
-    recorrido_completo("MIXTO");
-}
-
-/// La tabla se recorre entera: si se añade un escenario y no se le da prueba propia, esto
-/// lo delata (el recorrido deja de cubrirse solo).
-#[test]
-fn c3_20_todos_los_escenarios_declarados_tienen_recorrido() {
-    for escenario in ESCENARIOS {
+    /// **Recorrido completo de un escenario** hasta la persistencia y la relectura.
+    ///
+    /// Reproduce el camino real y comprueba que la evaluación guardada conserva su significado
+    /// y sus valores:
+    ///
+    /// 1. vista previa real (`vista_previa_evaluada` sobre un fichero escrito desde el fixture);
+    /// 2. serialización a JSON;
+    /// 3. viaje por **Node** (`JSON.parse` + `JSON.stringify`);
+    /// 4. deserialización en Rust;
+    /// 5. confirmación y guardado (`guardar_comparacion_evaluada`, que recalcula);
+    /// 6. relectura del fichero de comparaciones.
+    fn recorrido_completo(escenario: &str) {
         let Some(fixtures) = ruta_fixtures() else {
             return;
         };
-        assert!(
-            par_del_escenario(&fixtures, escenario).is_some(),
-            "el escenario {escenario} está en la tabla pero no en los fixtures"
-        );
-    }
-}
+        let Some((a, b)) = par_del_escenario(&fixtures, escenario) else {
+            eprintln!("AVISO: faltan las grabaciones de {escenario}; se omite");
+            return;
+        };
+        let original = a.clone();
+        let original_b = b.clone();
 
+        let dir = directorio_temporal(&escenario.to_lowercase());
+        let ruta_benchmarks = dir.join("benchmarks.json");
+        let ruta_comparaciones = dir.join("saved_comparisons.json");
+
+        // El fichero se escribe con el historial mínimo: las dos grabaciones del escenario.
+        let historial = BenchmarksData {
+            version: Some(BENCHMARKS_SCHEMA_VERSION),
+            benchmarks: vec![a, b],
+            counters: std::collections::HashMap::new(),
+        };
+        std::fs::write(
+            &ruta_benchmarks,
+            serde_json::to_string(&historial).expect("serializar el historial"),
+        )
+        .expect("escribir el historial");
+        std::fs::write(&ruta_comparaciones, r#"{"version":2,"comparisons":[]}"#)
+            .expect("escribir las comparaciones");
+
+        let id_a = format!("SINT-{escenario}-A");
+        let id_b = format!("SINT-{escenario}-B");
+
+        // 1. Vista previa real.
+        let vista = vista_previa_evaluada(&ruta_benchmarks, &id_a, &id_b, None)
+            .unwrap_or_else(|e| panic!("{escenario}: la vista previa falló: {e:?}"));
+
+        // 2 y 3. Serialización y viaje por Node, si está disponible.
+        let json = serde_json::to_string(&vista).expect("serializar la vista previa");
+        let procesado = viaje_por_node(&json).unwrap_or_else(|| json.clone());
+
+        // 4. Deserialización en Rust.
+        let devuelta: ConfirmacionDeVistaPrevia =
+            serde_json::from_str(&procesado).expect("deserializar la confirmación del viaje");
+
+        // El número tiene que haber sobrevivido al viaje **bit a bit**.
+        assert_eq!(
+            devuelta.comparacion.frame_time_change_percent.to_bits(),
+            vista.comparacion.frame_time_change_percent.to_bits(),
+            "{escenario}: frame_time_change_percent cambió al cruzar el IPC \
+         (0x{:016x} -> 0x{:016x})",
+            vista.comparacion.frame_time_change_percent.to_bits(),
+            devuelta.comparacion.frame_time_change_percent.to_bits()
+        );
+
+        // 5. Confirmación y guardado: aquí se recalcula y se compara con `mismos_f64`.
+        let guardada =
+            guardar_comparacion_evaluada(&ruta_benchmarks, &ruta_comparaciones, &devuelta, None)
+                .unwrap_or_else(|e| {
+                    panic!("{escenario}: el guardado se rechazó: {e:?}");
+                });
+
+        // El significado guardado es el de la vista previa.
+        let evaluacion_guardada = guardada.evaluacion.clone().expect("con evaluación");
+        assert_eq!(
+            evaluacion_guardada.estado, vista.evaluacion.estado,
+            "{escenario}: el estado guardado difiere del confirmado"
+        );
+        assert_eq!(
+            evaluacion_guardada.confianza, vista.evaluacion.confianza,
+            "{escenario}: la confianza guardada difiere de la confirmada"
+        );
+
+        // 6. Relectura desde disco: lo persistido conserva el significado y los valores.
+        let texto = std::fs::read_to_string(&ruta_comparaciones).expect("releer las comparaciones");
+        let releidas: std::collections::HashMap<String, serde_json::Value> = {
+            let data: serde_json::Value =
+                serde_json::from_str(&texto).expect("parsear lo persistido");
+            data["comparisons"]
+                .as_array()
+                .expect("lista de comparaciones")
+                .iter()
+                .map(|c| (c["id"].as_str().unwrap_or_default().to_string(), c.clone()))
+                .collect()
+        };
+        let persistida = releidas
+            .get(&guardada.id)
+            .unwrap_or_else(|| panic!("{escenario}: la comparación no está en el fichero"));
+
+        assert_eq!(
+            persistida["evaluacion"]["estado"], vista.evaluacion.estado.0,
+            "{escenario}: el estado persistido no es el confirmado"
+        );
+        assert_eq!(
+            persistida["evaluacion"]["confianza"], vista.evaluacion.confianza.0,
+            "{escenario}: la confianza persistida no es la confirmada"
+        );
+
+        // Las grabaciones del historial **no** se han tocado: guardar no reescribe entradas.
+        let tras = std::fs::read_to_string(&ruta_benchmarks).expect("releer el historial");
+        let tras_data: BenchmarksData =
+            serde_json::from_str(&tras).expect("deserializar el historial");
+        let tras_a = tras_data
+            .benchmarks
+            .iter()
+            .find(|x| x.id == id_a)
+            .expect("A sigue ahí");
+        let tras_b = tras_data
+            .benchmarks
+            .iter()
+            .find(|x| x.id == id_b)
+            .expect("B sigue ahí");
+        assert_eq!(
+            tras_a.frame_time_avg.to_bits(),
+            original.frame_time_avg.to_bits(),
+            "{escenario}: A se modificó"
+        );
+        assert_eq!(
+            tras_b.frame_time_avg.to_bits(),
+            original_b.frame_time_avg.to_bits(),
+            "{escenario}: B se modificó"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// **SIN_CAMBIO**: el escenario que fallaba en la validación real.
+    ///
+    /// Es el caso concreto de C3-20: `frame_time_change_percent = -1.4778325123152847`.
+    #[test]
+    fn c3_20_sin_cambio_llega_a_persistencia_tras_el_viaje() {
+        recorrido_completo("SIN_CAMBIO");
+    }
+
+    /// Los **cinco** escenarios del paquete, uno por uno, para que el informe diga cuál falla.
+    #[test]
+    fn c3_20_completa_mejora_llega_a_persistencia() {
+        recorrido_completo("COMPLETA_MEJORA");
+    }
+
+    #[test]
+    fn c3_20_completa_empeora_llega_a_persistencia() {
+        recorrido_completo("COMPLETA_EMPEORA");
+    }
+
+    #[test]
+    fn c3_20_parcial_perdida_llega_a_persistencia() {
+        recorrido_completo("PARCIAL_PERDIDA");
+    }
+
+    #[test]
+    fn c3_20_mixto_llega_a_persistencia() {
+        recorrido_completo("MIXTO");
+    }
+
+    /// La tabla se recorre entera: si se añade un escenario y no se le da prueba propia, esto
+    /// lo delata (el recorrido deja de cubrirse solo).
+    #[test]
+    fn c3_20_todos_los_escenarios_declarados_tienen_recorrido() {
+        for escenario in ESCENARIOS {
+            let Some(fixtures) = ruta_fixtures() else {
+                return;
+            };
+            assert!(
+                par_del_escenario(&fixtures, escenario).is_some(),
+                "el escenario {escenario} está en la tabla pero no en los fixtures"
+            );
+        }
+    }
 }
 
 /// Compatibilidad histórica de **C3-20**: activar `float_roundtrip` cambia el parser de
@@ -10764,7 +11677,8 @@ mod pruebas_c3_20_historico {
     /// evaluación: metodología desconocida, evaluación con forma inválida, y sin evaluación.
     #[test]
     fn c3_20_las_evaluaciones_historicas_se_siguen_clasificando() {
-        let ruta_fixture = std::path::Path::new("/workspace/validacion-c3/fixtures/saved_comparisons.json");
+        let ruta_fixture =
+            std::path::Path::new("/workspace/validacion-c3/fixtures/saved_comparisons.json");
         if !ruta_fixture.exists() {
             eprintln!("AVISO: sin fixtures; se omite");
             return;
@@ -10837,9 +11751,12 @@ mod pruebas_c3_20_historico {
     /// Un guardado nuevo no toca el `mtime` ni el contenido de `benchmarks.json`.
     #[test]
     fn c3_20_guardar_no_reescribe_el_historial() {
-        let Some(fixtures) = std::path::Path::new("/workspace/validacion-c3/fixtures/benchmarks.json")
-            .exists()
-            .then(|| std::path::PathBuf::from("/workspace/validacion-c3/fixtures/benchmarks.json"))
+        let Some(fixtures) =
+            std::path::Path::new("/workspace/validacion-c3/fixtures/benchmarks.json")
+                .exists()
+                .then(|| {
+                    std::path::PathBuf::from("/workspace/validacion-c3/fixtures/benchmarks.json")
+                })
         else {
             eprintln!("AVISO: sin fixtures; se omite");
             return;
@@ -10856,7 +11773,11 @@ mod pruebas_c3_20_historico {
             .filter(|b| b.game_name.contains("SIN_CAMBIO"))
             .map(|b| b.id.clone())
             .collect();
-        assert_eq!(ids.len(), 2, "el fixture tiene que traer el par de SIN_CAMBIO");
+        assert_eq!(
+            ids.len(),
+            2,
+            "el fixture tiene que traer el par de SIN_CAMBIO"
+        );
 
         let historial = BenchmarksData {
             version: Some(BENCHMARKS_SCHEMA_VERSION),
@@ -10891,5 +11812,1416 @@ mod pruebas_c3_20_historico {
             "guardar una comparación no puede cambiar el historial"
         );
         let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+/// 5.4.2.A — Entrada de la comparación de grupos.
+///
+/// Estas pruebas fijan **contratos de la puerta**, no fórmulas: qué selecciones se aceptan y
+/// con qué discriminante se rechazan las demás. Las tres rutas que comparan grabaciones
+/// (grupos, individual evaluada, historial de un juego) deben seguir resolviendo por las
+/// mismas funciones; aquí se demuestra que la de grupos no acepta nada que las otras dos
+/// rechazarían.
+#[cfg(test)]
+mod pruebas_grupos_a {
+    use super::*;
+    use crate::benchmarks::tests::bench;
+
+    fn ids(bs: &[&Benchmark]) -> Vec<String> {
+        bs.iter().map(|b| b.id.clone()).collect()
+    }
+
+    /// Grabación del mismo juego con un identificador **distinto**.
+    ///
+    /// El auxiliar `bench` deriva el id de `(appid, nombre)`, así que dos grabaciones del
+    /// mismo juego salen con el mismo id y la puerta las rechaza por ambiguas — lo que es
+    /// correcto, pero no es lo que estas pruebas quieren medir. Aquí se separan como lo
+    /// haría `save_benchmark` en la vida real: ids distintos, mismo juego.
+    fn bench_con_id(appid: u32, nombre: &str, id: &str) -> Benchmark {
+        let mut b = bench(appid, nombre);
+        b.id = id.to_string();
+        b
+    }
+
+    /// Grupo de referencia y candidatas de un solo juego, con ids únicos.
+    fn seleccion_valida() -> (Vec<Benchmark>, Vec<String>, Vec<String>) {
+        let historial = vec![
+            bench_con_id(1623730, "Palworld", "r1"),
+            bench_con_id(1623730, "Palworld", "r2"),
+            bench_con_id(1623730, "Palworld", "c1"),
+            bench_con_id(1623730, "Palworld", "c2"),
+        ];
+        let antes = ids(&[&historial[0], &historial[1]]);
+        let despues = ids(&[&historial[2], &historial[3]]);
+        (historial, antes, despues)
+    }
+
+    #[test]
+    fn la_seleccion_valida_se_acepta_en_el_orden_pedido() {
+        let (historial, antes, despues) = seleccion_valida();
+        let (r, c) = resolver_grupos_de_comparacion(&historial, &antes, &despues)
+            .expect("mismo juego con AppID común debe aceptarse");
+        assert_eq!(ids_iter(&r), antes);
+        assert_eq!(ids_iter(&c), despues);
+    }
+
+    fn ids_iter(bs: &[Benchmark]) -> Vec<String> {
+        bs.iter().map(|b| b.id.clone()).collect()
+    }
+
+    #[test]
+    fn un_grupo_vacio_se_rechaza_diciendo_que_lado() {
+        let (historial, antes, _) = seleccion_valida();
+        let falla = resolver_grupos_de_comparacion(&historial, &antes, &[]).unwrap_err();
+        assert_eq!(
+            falla,
+            FallaDeGrupo::GrupoVacio {
+                lado: LadoDeGrupo::Candidata
+            }
+        );
+        let falla = resolver_grupos_de_comparacion(&historial, &[], &antes).unwrap_err();
+        assert_eq!(
+            falla,
+            FallaDeGrupo::GrupoVacio {
+                lado: LadoDeGrupo::Referencia
+            }
+        );
+    }
+
+    #[test]
+    fn un_identificador_inexistente_se_rechaza() {
+        let (historial, mut antes, despues) = seleccion_valida();
+        antes[0] = "no-existe".to_string();
+        let falla = resolver_grupos_de_comparacion(&historial, &antes, &despues).unwrap_err();
+        assert_eq!(
+            falla,
+            FallaDeGrupo::NoEncontrada {
+                id: "no-existe".to_string()
+            }
+        );
+    }
+
+    /// Dos grabaciones con el **mismo id** (posible: `save_benchmark` no comprueba unicidad)
+    /// no eligen una al azar: la selección es ambigua y se dice.
+    #[test]
+    fn un_identificador_ambiguo_se_rechaza_en_vez_de_tomar_la_primera() {
+        let a = bench(1623730, "Palworld");
+        let mut b = bench(1623730, "Palworld");
+        b.avg_fps = 99.0; // contenido distinto: no son copias idénticas
+        assert_eq!(a.id, b.id, "mismo id, contenido distinto");
+        let c = bench_con_id(1623730, "Palworld", "otra");
+        let historial = vec![a, b, c];
+        let antes = vec![historial[0].id.clone()];
+        let despues = vec![historial[2].id.clone()];
+        let falla = resolver_grupos_de_comparacion(&historial, &antes, &despues).unwrap_err();
+        assert_eq!(
+            falla,
+            FallaDeGrupo::Ambigua {
+                id: historial[0].id.clone()
+            }
+        );
+    }
+
+    #[test]
+    fn un_identificador_repetido_dentro_de_un_grupo_se_rechaza() {
+        let (historial, mut antes, despues) = seleccion_valida();
+        let repetido = antes[0].clone();
+        antes.push(repetido.clone());
+        let falla = resolver_grupos_de_comparacion(&historial, &antes, &despues).unwrap_err();
+        assert_eq!(
+            falla,
+            FallaDeGrupo::Repetida {
+                id: repetido,
+                lado: LadoDeGrupo::Referencia
+            }
+        );
+    }
+
+    #[test]
+    fn un_identificador_en_los_dos_grupos_se_rechaza() {
+        let (historial, antes, mut despues) = seleccion_valida();
+        despues.push(antes[0].clone());
+        let falla = resolver_grupos_de_comparacion(&historial, &antes, &despues).unwrap_err();
+        assert_eq!(
+            falla,
+            FallaDeGrupo::EnAmbosLados {
+                id: antes[0].clone()
+            }
+        );
+    }
+
+    /// **El caso que la ruta antigua no veía**: la primera grabación de cada lado coincide,
+    /// pero una grabación de otro juego está en tercera posición. Con `[0] != [0]` la
+    /// comparación se aceptaba y se promediaban dos juegos.
+    #[test]
+    fn una_incompatibilidad_oculta_fuera_de_la_primera_posicion_se_detecta() {
+        let r1 = bench_con_id(1623730, "Palworld", "r1");
+        let c1 = bench_con_id(1623730, "Palworld", "c1");
+        let intruso = bench_con_id(2420510, "Hades II", "c2");
+        let historial = vec![r1, c1, intruso.clone()];
+        let antes = vec![historial[0].id.clone()];
+        let despues = vec![historial[1].id.clone(), historial[2].id.clone()];
+        let falla = resolver_grupos_de_comparacion(&historial, &antes, &despues).unwrap_err();
+        assert_eq!(
+            falla,
+            FallaDeGrupo::IdentidadIncompatible {
+                referencia: "Palworld".to_string(),
+                candidata: "Hades II".to_string(),
+                causa: CausaDeIdentidad::AppIDDistinto,
+            }
+        );
+    }
+
+    /// La misma trampa **dentro** de un solo grupo: la primera grabación es del juego, la
+    /// segunda de otro. Sin validar las parejas internas, el grupo promediaría dos juegos.
+    #[test]
+    fn una_incompatibilidad_dentro_del_mismo_grupo_se_detecta() {
+        let r1 = bench_con_id(1623730, "Palworld", "r1");
+        let intruso = bench_con_id(2420510, "Hades II", "r2");
+        let c1 = bench_con_id(1623730, "Palworld", "c1");
+        let historial = vec![r1, intruso, c1];
+        let antes = vec![historial[0].id.clone(), historial[1].id.clone()];
+        let despues = vec![historial[2].id.clone()];
+        let falla = resolver_grupos_de_comparacion(&historial, &antes, &despues).unwrap_err();
+        assert!(matches!(
+            falla,
+            FallaDeGrupo::IdentidadIncompatible {
+                causa: CausaDeIdentidad::AppIDDistinto,
+                ..
+            }
+        ));
+    }
+
+    /// Deskrawl: mismo AppID, nombre con y sin subtítulo. La regla estricta **acepta**,
+    /// porque con AppID en las dos partes manda el AppID.
+    #[test]
+    fn el_mismo_juego_con_subtitulo_y_appid_comun_se_acepta() {
+        let r = bench_con_id(2910520, "Deskrawl", "r1");
+        let c = bench_con_id(2910520, "Deskrawl: Idle ARPG", "c1");
+        let historial = vec![r, c];
+        let antes = vec![historial[0].id.clone()];
+        let despues = vec![historial[1].id.clone()];
+        assert!(resolver_grupos_de_comparacion(&historial, &antes, &despues).is_ok());
+    }
+
+    /// Sin AppID en **ninguna** de las dos: la regla cae al nombre, como siempre, y el
+    /// subtítulo basta. Es el caso real de usuario (todas las grabaciones con `appid: 0`).
+    #[test]
+    fn sin_appid_en_ninguna_el_subtitulo_sigue_bastando() {
+        let r = bench_con_id(0, "Deskrawl", "r1");
+        let c = bench_con_id(0, "Deskrawl: Idle ARPG", "c1");
+        let historial = vec![r, c];
+        let antes = vec![historial[0].id.clone()];
+        let despues = vec![historial[1].id.clone()];
+        assert!(resolver_grupos_de_comparacion(&historial, &antes, &despues).is_ok());
+    }
+
+    /// AppID en **una sola**: no hay evidencia para afirmar nada. Se distingue de los dos
+    /// ausentes, que sí se aceptan por nombre.
+    #[test]
+    fn appid_en_uno_solo_se_rechaza_por_evidencia_incompleta() {
+        let r = bench_con_id(0, "Deskrawl", "r1");
+        let c = bench_con_id(2910520, "Deskrawl", "c1");
+        let historial = vec![r, c];
+        let antes = vec![historial[0].id.clone()];
+        let despues = vec![historial[1].id.clone()];
+        let falla = resolver_grupos_de_comparacion(&historial, &antes, &despues).unwrap_err();
+        assert_eq!(
+            falla,
+            FallaDeGrupo::IdentidadIncompatible {
+                referencia: "Deskrawl".to_string(),
+                candidata: "Deskrawl".to_string(),
+                causa: CausaDeIdentidad::AppIDIncompleto,
+            }
+        );
+    }
+
+    /// Mismo nombre, AppID distinto: son juegos distintos. La ruta antigua los aceptaba
+    /// porque comparaba la cadena del nombre.
+    #[test]
+    fn mismo_nombre_con_appid_distinto_se_rechaza() {
+        let r = bench_con_id(111, "Palworld", "r1");
+        let c = bench_con_id(222, "Palworld", "c1");
+        let historial = vec![r, c];
+        let antes = vec![historial[0].id.clone()];
+        let despues = vec![historial[1].id.clone()];
+        let falla = resolver_grupos_de_comparacion(&historial, &antes, &despues).unwrap_err();
+        assert_eq!(
+            falla,
+            FallaDeGrupo::IdentidadIncompatible {
+                referencia: "Palworld".to_string(),
+                candidata: "Palworld".to_string(),
+                causa: CausaDeIdentidad::AppIDDistinto,
+            }
+        );
+    }
+
+    /// Sin AppID en ninguna y nombres que no se reconocen como el mismo juego.
+    #[test]
+    fn sin_appid_y_nombres_distintos_se_rechaza() {
+        let r = bench_con_id(0, "Palworld", "r1");
+        let c = bench_con_id(0, "Hades II", "c1");
+        let historial = vec![r, c];
+        let antes = vec![historial[0].id.clone()];
+        let despues = vec![historial[1].id.clone()];
+        let falla = resolver_grupos_de_comparacion(&historial, &antes, &despues).unwrap_err();
+        assert_eq!(
+            falla,
+            FallaDeGrupo::IdentidadIncompatible {
+                referencia: "Palworld".to_string(),
+                candidata: "Hades II".to_string(),
+                causa: CausaDeIdentidad::NombreDistinto,
+            }
+        );
+    }
+
+    /// La causa declarada **nunca** contradice a la regla: si `mismo_juego` acepta, no hay
+    /// causa, y si rechaza, la causa calculada es una de las tres ramas cerradas.
+    #[test]
+    fn la_causa_no_contradice_a_la_regla_unica() {
+        let a = bench(0, "Deskrawl");
+        let b = bench(2910520, "Deskrawl");
+        assert!(!mismo_juego(&a, &b));
+        assert_eq!(
+            causa_de_identidad(&a, &b),
+            CausaDeIdentidad::AppIDIncompleto
+        );
+
+        let c = bench(0, "Deskrawl: Idle ARPG");
+        assert!(mismo_juego(&a, &c));
+    }
+
+    // --- Las otras dos rutas conservan su comportamiento -------------------------------
+
+    /// La **ruta individual evaluada** sigue resolviendo por `buscar_unico`: un id ambiguo
+    /// produce `Ambigua`, no la primera coincidencia.
+    #[test]
+    fn la_ruta_individual_conserva_buscar_unico() {
+        let a = bench(1623730, "Palworld");
+        let mut b = bench(1623730, "Palworld");
+        b.avg_fps = 99.0;
+        let historial = vec![a, b];
+        assert_eq!(historial[0].id, historial[1].id);
+        let id = historial[0].id.clone();
+        let falla = buscar_unico(&historial, &id, "Grabación").unwrap_err();
+        assert!(matches!(falla, FallaDeBusqueda::Ambigua { .. }));
+    }
+
+    /// El **historial de un juego** usa la regla **no estricta**: una grabación antigua sin
+    /// AppID se sigue agrupando por nombre. Si 5.4.2.A hubiera endurecido la regla global
+    /// en vez de solo la puerta de grupos, esta prueba fallaría.
+    #[test]
+    fn el_historial_conserva_la_regla_no_estricta() {
+        let historica = bench(0, "Deskrawl");
+        let actual = bench(2910520, "Deskrawl");
+        let misma_clave_por_nombre =
+            coinciden_por_identidad(0, &historica.game_name, 0, &actual.game_name, false);
+        assert!(
+            misma_clave_por_nombre,
+            "el historial debe seguir agrupando por nombre cuando falta el AppID"
+        );
+        // Y la regla estricta, en cambio, no puede afirmarlo.
+        assert!(!mismo_juego(&historica, &actual));
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// 5.4.2.B — Comparabilidad, variable declarada y ausencia (pruebas)
+// ---------------------------------------------------------------------------------------
+//
+// La aritmética vive en `stats.rs` y allí se prueba. Aquí se prueba **lo que Rust decide
+// sobre esas cifras**: qué condiciones son compatibles, cuándo el estado es desconocido y
+// que la variable evaluada nunca se inventa.
+
+#[cfg(test)]
+mod pruebas_grupos_b {
+    use super::*;
+    use crate::benchmarks::tests::bench;
+
+    fn grabacion(id: &str) -> Benchmark {
+        let mut b = bench(1623730, "Palworld");
+        b.id = id.to_string();
+        b
+    }
+
+    /// Grabación con el contexto que sí puede afirmarse: metodología v2, comando fijo y
+    /// una instantánea con hardware declarado.
+    /// La contextualización real emite **las cuatro** condiciones, cada una una sola vez.
+    ///
+    /// `comparabilidad_global` exige lista completa, y «completa» se comprueba por longitud:
+    /// cuatro copias de la misma condición pasarían el corte. Lo que impide ese caso no es
+    /// el tipo, sino que `contextualizar_grupo` empuja literales fijos. Esta prueba fija esa
+    /// garantía para que un cambio futuro en la construcción no la rompa en silencio.
+    #[test]
+    fn la_contextualizacion_emite_las_cuatro_condiciones_una_vez() {
+        let a = grabacion_completa("a");
+        let b = grabacion_completa("b");
+        let mut r = stats::compare_groups(
+            &[60.0, 61.0, 62.0],
+            &[70.0, 71.0, 72.0],
+            stats::Metric::AvgFps,
+        );
+        contextualizar_grupo(&mut r, &[a], &[b], None);
+
+        let mut vistas: Vec<_> = r.comparabilidad.iter().map(|c| c.condicion).collect();
+        let total = vistas.len();
+        vistas.sort_by_key(|c| format!("{c:?}"));
+        vistas.dedup();
+        assert_eq!(
+            total,
+            stats::CONDICIONES_DE_COMPARABILIDAD,
+            "sobran o faltan condiciones"
+        );
+        assert_eq!(
+            vistas.len(),
+            stats::CONDICIONES_DE_COMPARABILIDAD,
+            "hay condiciones repetidas: la longitud no probaría que están todas"
+        );
+        assert_eq!(
+            r.comparabilidad_global(),
+            stats::EstadoDeComparabilidad::Compatible
+        );
+    }
+
+    fn grabacion_completa(id: &str) -> Benchmark {
+        let mut b = grabacion(id);
+        b.metodologia_calculo = Some(MetodologiaCalculo::V2);
+        b.launch_command = "palworld %command%".to_string();
+        // La instantánea se construye con la ruta real de producción, no con un JSON a
+        // mano: así estas pruebas no dependen de campos que el formato pida y yo olvide.
+        let mut s = construir_snapshot(
+            &b,
+            &ContextoDeCaptura {
+                corresponde_al_juego: true,
+                ..Default::default()
+            },
+            None,
+            "2026-11-24 19:25:00",
+        );
+        s.version = 2;
+        s.hardware_grabacion = Some(HardwareDeLaGrabacion {
+            os: None,
+            cpu: Some(ConProcedencia {
+                valor: "Ryzen 5 5600".into(),
+                procedencia: Procedencia::DeclaradoPorUsuario,
+                capturado_en: None,
+            }),
+            gpu: Some(ConProcedencia {
+                valor: "RX 6700 XT".into(),
+                procedencia: Procedencia::DeclaradoPorUsuario,
+                capturado_en: None,
+            }),
+            ..Default::default()
+        });
+        b.snapshot = Some(s);
+        b
+    }
+
+    fn resultado() -> stats::GroupComparison {
+        stats::compare_groups(
+            &[60.0, 61.0, 62.0],
+            &[70.0, 71.0, 72.0],
+            stats::Metric::AvgFps,
+        )
+    }
+
+    #[test]
+    fn el_contexto_completo_y_coincidente_es_compatible() {
+        let antes = vec![grabacion_completa("r1"), grabacion_completa("r2")];
+        let despues = vec![grabacion_completa("c1"), grabacion_completa("c2")];
+        let mut r = resultado();
+        contextualizar_grupo(&mut r, &antes, &despues, None);
+
+        assert_eq!(r.comparabilidad.len(), 4);
+        for c in &r.comparabilidad {
+            assert_eq!(
+                c.estado,
+                stats::EstadoDeComparabilidad::Compatible,
+                "condición {:?} debería ser compatible",
+                c.condicion
+            );
+        }
+        assert_eq!(
+            r.comparabilidad_global(),
+            stats::EstadoDeComparabilidad::Compatible
+        );
+    }
+
+    /// Sin instantánea no consta el hardware: **desconocido**, no compatible.
+    #[test]
+    fn la_falta_de_hardware_declarado_es_desconocida_y_no_compatible() {
+        let antes = vec![grabacion("r1")];
+        let despues = vec![grabacion("c1")];
+        let mut r = resultado();
+        contextualizar_grupo(&mut r, &antes, &despues, None);
+
+        let hardware = r
+            .comparabilidad
+            .iter()
+            .find(|c| c.condicion == stats::CondicionEvaluada::HardwareDeclarado)
+            .expect("la condición de hardware se evalúa siempre");
+        assert_eq!(
+            hardware.estado,
+            stats::EstadoDeComparabilidad::Desconocido,
+            "no saber el equipo no es saber que es el mismo"
+        );
+        assert_eq!(
+            r.comparabilidad_global(),
+            stats::EstadoDeComparabilidad::Desconocido
+        );
+    }
+
+    #[test]
+    fn comandos_distintos_son_incompatibles() {
+        let mut a = grabacion_completa("r1");
+        let mut b = grabacion_completa("c1");
+        a.launch_command = "palworld %command%".into();
+        b.launch_command = "palworld -dx12 %command%".into();
+        let mut r = resultado();
+        contextualizar_grupo(&mut r, &[a], &[b], None);
+
+        let comando = r
+            .comparabilidad
+            .iter()
+            .find(|c| c.condicion == stats::CondicionEvaluada::ComandoDeLanzamiento)
+            .unwrap();
+        assert_eq!(comando.estado, stats::EstadoDeComparabilidad::Incompatible);
+        assert_eq!(
+            r.comparabilidad_global(),
+            stats::EstadoDeComparabilidad::Incompatible
+        );
+    }
+
+    #[test]
+    fn un_comando_vacio_deja_la_condicion_desconocida() {
+        let mut a = grabacion_completa("r1");
+        a.launch_command = String::new();
+        let mut r = resultado();
+        contextualizar_grupo(&mut r, &[a], &[grabacion_completa("c1")], None);
+
+        let comando = r
+            .comparabilidad
+            .iter()
+            .find(|c| c.condicion == stats::CondicionEvaluada::ComandoDeLanzamiento)
+            .unwrap();
+        assert_eq!(comando.estado, stats::EstadoDeComparabilidad::Desconocido);
+    }
+
+    /// Dos equipos distintos con la **misma** CPU y GPU declaradas: coinciden, pero eso no
+    /// demuestra identidad física. Se documenta como «sin discrepancia declarada».
+    #[test]
+    fn el_hardware_declarado_coincidente_no_demuestra_identidad_fisica() {
+        let mut a = grabacion_completa("r1");
+        let b = grabacion_completa("c1");
+        a.snapshot.as_mut().unwrap().identidad = b.snapshot.as_ref().unwrap().identidad.clone();
+        let mut r = resultado();
+        contextualizar_grupo(&mut r, &[a], &[b], None);
+
+        let hardware = r
+            .comparabilidad
+            .iter()
+            .find(|c| c.condicion == stats::CondicionEvaluada::HardwareDeclarado)
+            .unwrap();
+        // El estado habla de lo **declarado**; no existe ninguna condición que afirme que
+        // sea el mismo equipo físico, y el contrato no la finge.
+        assert_eq!(hardware.estado, stats::EstadoDeComparabilidad::Compatible);
+    }
+
+    #[test]
+    fn esquemas_de_instantanea_distintos_son_incompatibles() {
+        let mut a = grabacion_completa("r1");
+        let mut b = grabacion_completa("c1");
+        a.snapshot.as_mut().unwrap().version = 2;
+        b.snapshot.as_mut().unwrap().version = 3;
+        let mut r = resultado();
+        contextualizar_grupo(&mut r, &[a], &[b], None);
+
+        let esquema = r
+            .comparabilidad
+            .iter()
+            .find(|c| c.condicion == stats::CondicionEvaluada::EsquemaDeInstantanea)
+            .unwrap();
+        assert_eq!(esquema.estado, stats::EstadoDeComparabilidad::Incompatible);
+    }
+
+    #[test]
+    fn la_metodologia_desconocida_no_se_da_por_buena() {
+        let mut a = grabacion_completa("r1");
+        a.metodologia_calculo = None;
+        let mut r = resultado();
+        contextualizar_grupo(&mut r, &[a], &[grabacion_completa("c1")], None);
+
+        let m = r
+            .comparabilidad
+            .iter()
+            .find(|c| c.condicion == stats::CondicionEvaluada::MetodologiaDeCalculo)
+            .unwrap();
+        assert_eq!(m.estado, stats::EstadoDeComparabilidad::Desconocido);
+    }
+
+    // --- Variable evaluada: declarada o desconocida, nunca inferida -------------------
+
+    #[test]
+    fn sin_declaracion_la_variable_es_desconocida() {
+        let mut r = resultado();
+        contextualizar_grupo(
+            &mut r,
+            &[grabacion_completa("r1")],
+            &[grabacion_completa("c1")],
+            None,
+        );
+        assert_eq!(
+            r.variable_evaluada, None,
+            "no se deduce del comando ni del perfil"
+        );
+    }
+
+    #[test]
+    fn la_variable_declarada_se_conserva_tal_cual() {
+        let mut r = resultado();
+        contextualizar_grupo(
+            &mut r,
+            &[grabacion_completa("r1")],
+            &[grabacion_completa("c1")],
+            Some(VariableEvaluada {
+                codigo: "fsr".to_string(),
+            }),
+        );
+        assert_eq!(r.variable_evaluada.as_deref(), Some("fsr"));
+    }
+
+    // --- Ruido intragrabación: ausencia frente a cero ---------------------------------
+
+    #[test]
+    fn el_ruido_intragrabacion_es_la_mediana_de_lo_declarado() {
+        let mut a = grabacion_completa("r1");
+        let mut b = grabacion_completa("r2");
+        a.noise_percent = Some(2.0);
+        b.noise_percent = Some(4.0);
+        let mut r = resultado();
+        contextualizar_grupo(&mut r, &[a, b], &[grabacion_completa("c1")], None);
+
+        assert_eq!(
+            r.variacion.ruido_intragrabacion_referencia_percent,
+            Some(3.0)
+        );
+        // La candidata no declara ruido: ausencia, no un 0 %.
+        assert_eq!(r.variacion.ruido_intragrabacion_candidata_percent, None);
+    }
+
+    #[test]
+    fn un_ruido_no_finito_no_se_cuela_como_cero() {
+        let mut a = grabacion_completa("r1");
+        a.noise_percent = Some(f64::NAN);
+        let mut r = resultado();
+        contextualizar_grupo(&mut r, &[a], &[grabacion_completa("c1")], None);
+        assert_eq!(r.variacion.ruido_intragrabacion_referencia_percent, None);
+    }
+
+    // --- El error tipado cruza el IPC con su discriminante ----------------------------
+
+    #[test]
+    fn el_error_de_grupo_se_serializa_etiquetado() {
+        let falla = FallaDeGrupo::Ambigua {
+            id: "x1".to_string(),
+        };
+        let json = serde_json::to_value(&falla).unwrap();
+        assert_eq!(json["tipo"], "ambigua");
+        assert_eq!(json["id"], "x1");
+
+        let vacio = FallaDeGrupo::GrupoVacio {
+            lado: LadoDeGrupo::Candidata,
+        };
+        let json = serde_json::to_value(&vacio).unwrap();
+        assert_eq!(json["tipo"], "grupo_vacio");
+        assert_eq!(json["lado"], "candidata");
+    }
+
+    #[test]
+    fn el_error_de_grupo_sobrevive_a_ida_y_vuelta() {
+        for falla in [
+            FallaDeGrupo::NoEncontrada {
+                id: "a".to_string(),
+            },
+            FallaDeGrupo::Repetida {
+                id: "b".to_string(),
+                lado: LadoDeGrupo::Referencia,
+            },
+            FallaDeGrupo::EnAmbosLados {
+                id: "c".to_string(),
+            },
+        ] {
+            let json = serde_json::to_string(&falla).unwrap();
+            let vuelta: FallaDeGrupo = serde_json::from_str(&json).unwrap();
+            assert_eq!(vuelta, falla);
+        }
+    }
+
+    /// Un discriminante que el frontend no conoce **no** se degrada a una variante por
+    /// defecto: se rechaza. Es lo que hace fiable la unión cerrada de TypeScript.
+    #[test]
+    fn un_error_desconocido_no_se_degrada() {
+        let malo = serde_json::json!({ "tipo": "algo_nuevo", "id": "z" });
+        assert!(serde_json::from_value::<FallaDeGrupo>(malo).is_err());
+    }
+}
+
+/// Contrato IPC de los rechazos de grupo (5.4.2.E).
+///
+/// La unión `FallaDeGrupo` de `src/lib/types.ts` se escribió a mano, así que puede
+/// desincronizarse del enum. Esto fija los `tipo` que React compara: si alguien renombra
+/// una variante, aquí se ve.
+#[cfg(test)]
+mod pruebas_contrato_rechazos {
+    use super::*;
+
+    fn tipo(f: &FallaDeGrupo) -> String {
+        let v = serde_json::to_value(f).expect("serializa");
+        v.get("tipo")
+            .and_then(|t| t.as_str())
+            .expect("lleva la etiqueta tipo")
+            .to_string()
+    }
+
+    #[test]
+    fn los_seis_rechazos_llegan_con_el_tipo_que_lee_react() {
+        let casos = vec![
+            (
+                FallaDeGrupo::GrupoVacio {
+                    lado: LadoDeGrupo::Referencia,
+                },
+                "grupo_vacio",
+            ),
+            (
+                FallaDeGrupo::NoEncontrada { id: "x".into() },
+                "no_encontrada",
+            ),
+            (FallaDeGrupo::Ambigua { id: "x".into() }, "ambigua"),
+            (
+                FallaDeGrupo::Repetida {
+                    id: "x".into(),
+                    lado: LadoDeGrupo::Candidata,
+                },
+                "repetida",
+            ),
+            (
+                FallaDeGrupo::EnAmbosLados { id: "x".into() },
+                "en_ambos_lados",
+            ),
+            (
+                FallaDeGrupo::IdentidadIncompatible {
+                    referencia: "Palworld".into(),
+                    candidata: "7 Days to Die".into(),
+                    causa: CausaDeIdentidad::AppIDDistinto,
+                },
+                "identidad_incompatible",
+            ),
+        ];
+        for (falla, esperado) in casos {
+            assert_eq!(tipo(&falla), esperado, "{falla:?}");
+        }
+    }
+
+    /// El rechazo por juego distinto lleva los dos nombres y la causa, que es lo que el
+    /// selector necesita para explicarlo sin interpretar el mensaje.
+    #[test]
+    fn el_rechazo_por_juego_distinto_nombra_los_dos_juegos() {
+        let mut a = crate::benchmarks::tests::bench(1623730, "Palworld");
+        a.id = "a".into();
+        let mut b = crate::benchmarks::tests::bench(251570, "7 Days to Die");
+        b.id = "b".into();
+        let historial = vec![a, b];
+        let err = resolver_grupos_de_comparacion(&historial, &["a".into()], &["b".into()])
+            .expect_err("juegos distintos");
+        let v = serde_json::to_value(&err).expect("serializa");
+        assert_eq!(v["tipo"], "identidad_incompatible");
+        assert_eq!(v["referencia"], "Palworld");
+        assert_eq!(v["candidata"], "7 Days to Die");
+        assert!(v["causa"].is_string(), "la causa viaja como código");
+    }
+}
+
+/// Agrupación por juego que consume la interfaz (5.4.2.E).
+///
+/// La interfaz ya **no** deduce la identidad: pide el grupo a Rust. Estas pruebas fijan
+/// que la agrupación es la regla única del módulo y no una más estricta.
+#[cfg(test)]
+mod pruebas_agrupacion_por_juego {
+    use super::*;
+
+    fn grabacion(id: &str, appid: u32, nombre: &str, ts: &str) -> Benchmark {
+        let mut b = crate::benchmarks::tests::bench(appid, nombre);
+        b.id = id.to_string();
+        b.timestamp = ts.to_string();
+        b
+    }
+
+    #[test]
+    fn juegos_del_historial_separa_por_juego_y_ordena_por_actividad_reciente() {
+        // Cuatro juegos, con la actividad más reciente en ZETA pese a ir primero en la
+        // lista: el orden de salida no puede depender del orden de entrada.
+        let historial = vec![
+            grabacion("a1", 111, "ALFA", "2026-11-01T10:00:00"),
+            grabacion("z1", 444, "ZETA", "2026-11-09T10:00:00"),
+            grabacion("b1", 222, "BETA", "2026-11-05T10:00:00"),
+            grabacion("a2", 111, "ALFA", "2026-11-02T10:00:00"),
+            grabacion("z2", 444, "ZETA", "2026-11-08T10:00:00"),
+        ];
+        let juegos = juegos_del_historial(historial);
+        let etiquetas: Vec<&str> = juegos.iter().map(|j| j.etiqueta.as_str()).collect();
+        assert_eq!(etiquetas, vec!["ZETA", "BETA", "ALFA"]);
+        // Dentro de cada juego, de la más reciente a la más antigua.
+        assert_eq!(juegos[0].benchmarks[0].id, "z1");
+        assert_eq!(juegos[0].benchmarks[1].id, "z2");
+        assert_eq!(juegos[2].benchmarks[0].id, "a2");
+    }
+
+    #[test]
+    fn juegos_del_historial_usa_la_regla_unica_de_identidad() {
+        // Una prueba antigua sin AppID cae en el grupo del juego con AppID: es la misma
+        // regla laxa que usa el listado, no una segunda política.
+        let historial = vec![
+            grabacion("vieja", 0, "Deskrawl", "2026-11-01T10:00:00"),
+            grabacion(
+                "nueva",
+                900001,
+                "Deskrawl: Idle ARPG",
+                "2026-11-05T10:00:00",
+            ),
+            grabacion("otro", 900002, "Otra Cosa", "2026-11-03T10:00:00"),
+        ];
+        let juegos = juegos_del_historial(historial);
+        assert_eq!(
+            juegos.len(),
+            2,
+            "{:?}",
+            juegos.iter().map(|j| &j.etiqueta).collect::<Vec<_>>()
+        );
+        assert_eq!(juegos[0].benchmarks.len(), 2);
+    }
+
+    #[test]
+    fn agrupa_solo_el_juego_de_la_mas_reciente() {
+        let historial = vec![
+            grabacion("p1", 1623730, "Palworld", "2026-11-01T10:00:00"),
+            grabacion("d1", 251570, "7 Days to Die", "2026-11-02T10:00:00"),
+            grabacion("d2", 251570, "7 Days to Die", "2026-11-03T10:00:00"),
+        ];
+        let grupo = benchmarks_del_mismo_juego(historial);
+        let ids: Vec<&str> = grupo.iter().map(|b| b.id.as_str()).collect();
+        assert_eq!(ids, vec!["d1", "d2"], "solo el juego de la más reciente");
+    }
+
+    /// El mismo juego con y sin subtítulo **sí** se agrupa. Una reimplementación en React
+    /// que comparase nombres normalizados lo partiría en dos y escondería la mitad.
+    #[test]
+    fn el_nombre_con_subtitulo_sigue_siendo_el_mismo_juego() {
+        let historial = vec![
+            grabacion("a", 0, "Deskrawl", "2026-11-01T10:00:00"),
+            grabacion("b", 0, "Deskrawl: Idle ARPG", "2026-11-02T10:00:00"),
+        ];
+        let grupo = benchmarks_del_mismo_juego(historial);
+        assert_eq!(grupo.len(), 2, "no se descarta la del nombre corto");
+    }
+
+    /// Una prueba antigua **sin** AppID junto a una nueva **con** él: la regla del listado
+    /// (`estricto = false`) las considera del mismo juego si el nombre coincide. Excluirlas
+    /// sería aplicar en React una política más dura que la de Rust.
+    #[test]
+    fn una_grabacion_sin_appid_no_se_descarta_frente_a_una_que_lo_tiene() {
+        let historial = vec![
+            grabacion("vieja", 0, "Palworld", "2026-11-01T10:00:00"),
+            grabacion("nueva", 1623730, "Palworld", "2026-11-02T10:00:00"),
+        ];
+        let grupo = benchmarks_del_mismo_juego(historial);
+        assert_eq!(grupo.len(), 2);
+    }
+
+    #[test]
+    fn sin_historial_devuelve_vacio() {
+        assert!(benchmarks_del_mismo_juego(Vec::new()).is_empty());
+    }
+}
+
+/// La agrupación del **historial** y la elegibilidad para **comparar** no son el mismo
+/// criterio (5.4.2.E).
+///
+/// `benchmarks_del_mismo_juego` usa `juego_coincide` (`estricto = false`): una prueba
+/// antigua sin AppID junto a una nueva con él **pertenece** al historial del juego, y
+/// ocultarla escondería pruebas reales del usuario.
+///
+/// Compararlas, en cambio, exige `mismo_juego` (`estricto = true`): con AppID en un lado y
+/// ninguno en el otro no hay evidencia de que sean el mismo juego. Esa pareja se ofrece en
+/// el historial y **se rechaza** al comparar, con `IdentidadIncompleta`.
+#[cfg(test)]
+mod pruebas_historial_frente_a_elegibilidad {
+    use super::*;
+
+    fn con(id: &str, appid: u32, nombre: &str, ts: &str) -> Benchmark {
+        let mut b = crate::benchmarks::tests::bench(appid, nombre);
+        b.id = id.to_string();
+        b.timestamp = ts.to_string();
+        b
+    }
+
+    #[test]
+    fn la_misma_pareja_se_agrupa_en_el_historial_y_se_rechaza_al_comparar() {
+        let historial = vec![
+            con("vieja", 0, "SINTETICO ALFA", "2026-11-01T10:00:00"),
+            con("nueva", 900001, "SINTETICO ALFA", "2026-11-02T10:00:00"),
+        ];
+
+        // 1. Pertenencia al historial: **sí** entran las dos.
+        let grupo = benchmarks_del_mismo_juego(historial.clone());
+        assert_eq!(grupo.len(), 2, "la prueba sin AppID pertenece al historial");
+
+        // 2. Elegibilidad para comparar: **no**, falta evidencia de identidad.
+        let err = resolver_grupos_de_comparacion(
+            &historial,
+            &["vieja".to_string()],
+            &["nueva".to_string()],
+        )
+        .expect_err("comparar exige identidad estricta");
+        match err {
+            FallaDeGrupo::IdentidadIncompatible { causa, .. } => {
+                assert_eq!(causa, CausaDeIdentidad::AppIDIncompleto);
+            }
+            otro => panic!("se esperaba identidad incompleta, llegó {otro:?}"),
+        }
+    }
+
+    /// Dos juegos distintos: ni pertenecen al mismo historial ni se pueden comparar.
+    #[test]
+    fn otro_juego_queda_fuera_de_las_dos_cosas() {
+        let historial = vec![
+            con("alfa", 900001, "SINTETICO ALFA", "2026-11-01T10:00:00"),
+            con("beta", 900002, "SINTETICO BETA", "2026-11-02T10:00:00"),
+        ];
+        let grupo = benchmarks_del_mismo_juego(historial.clone());
+        assert_eq!(grupo.len(), 1, "solo el juego de la más reciente");
+        assert_eq!(grupo[0].id, "beta");
+
+        assert!(resolver_grupos_de_comparacion(
+            &historial,
+            &["alfa".to_string()],
+            &["beta".to_string()],
+        )
+        .is_err());
+    }
+}
+
+/// Los fixtures de la validación visual sobreviven a la **lectura de producción**.
+///
+/// Prueba permanente. No llama al motor estadístico por su cuenta: reproduce la cadena
+/// real de `load_benchmarks` (deserializar → `trim_history`) y comprueba que (a) ningún
+/// juego pasa de `MAX_BENCHMARKS_PER_GAME`, así que el recorte no se lleva nada, y (b) los
+/// grupos documentados siguen formándose **después** del recorte.
+///
+/// El defecto que esta prueba fija: los fixtures anteriores tenían 18 grabaciones en un
+/// juego y fechas imposibles (`2026-11-52`). La aplicación recortaba a 10 y el juego
+/// «más reciente» según el texto dejaba de ser el esperado, así que el guion describía
+/// una pantalla que no era la que se veía.
+#[cfg(test)]
+mod pruebas_fixtures_validacion_visual {
+    use super::*;
+
+    fn fixtures() -> BenchmarksData {
+        let ruta = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../tests/fixtures-validacion-grupos/benchmarks.json"
+        );
+        let texto = std::fs::read_to_string(ruta).expect("el fixture debe existir");
+        serde_json::from_str(&texto).expect("el fixture debe deserializar")
+    }
+
+    /// Replica el recorte que aplica `load_benchmarks` al leer.
+    fn leer_como_produccion() -> Vec<Benchmark> {
+        let mut list = fixtures().benchmarks;
+        trim_history(&mut list);
+        list
+    }
+
+    #[test]
+    fn timestamps_del_fixture_son_fechas_reales() {
+        // El recorte ordena por texto ISO: una fecha imposible como `2026-11-52` ordena
+        // después de cualquier fecha real y cambia qué grabación es «la más reciente».
+        for b in fixtures().benchmarks {
+            let mut p = b.timestamp.split(['T', ' ']);
+            let fecha = p.next().expect("fecha");
+            let dias = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+            let mut d = fecha.split('-');
+            let anyo: u32 = d.next().expect("año").parse().expect("año numérico");
+            let mes: u32 = d.next().expect("mes").parse().expect("mes numérico");
+            let dia: u32 = d.next().expect("día").parse().expect("día numérico");
+            assert!(
+                (1..=12).contains(&mes),
+                "mes imposible en {}: {fecha}",
+                b.id
+            );
+            let bisiesto = anyo % 4 == 0 && (anyo % 100 != 0 || anyo % 400 == 0);
+            let tope = if mes == 2 && bisiesto {
+                29
+            } else {
+                dias[mes as usize - 1]
+            };
+            assert!(
+                (1..=tope).contains(&dia),
+                "día imposible en {}: {fecha}",
+                b.id
+            );
+        }
+    }
+
+    #[test]
+    fn ningun_juego_supera_el_limite_asi_que_el_recorte_no_borra_nada() {
+        let todos = fixtures().benchmarks.len();
+        let leidos = leer_como_produccion().len();
+        assert_eq!(
+            todos, leidos,
+            "el recorte se llevó grabaciones: los fixtures no caben en MAX_BENCHMARKS_PER_GAME"
+        );
+        let mut por_juego: HashMap<String, usize> = HashMap::new();
+        for b in leer_como_produccion() {
+            *por_juego.entry(game_key(&b)).or_insert(0) += 1;
+        }
+        for (juego, n) in por_juego {
+            assert!(
+                n <= MAX_BENCHMARKS_PER_GAME,
+                "{juego} tiene {n} grabaciones"
+            );
+        }
+    }
+
+    #[test]
+    fn tras_el_recorte_los_juegos_y_sus_grupos_siguen_intactos() {
+        let leidos = leer_como_produccion();
+        let juegos = juegos_del_historial(leidos.clone());
+        let etiquetas: Vec<&str> = juegos.iter().map(|j| j.etiqueta.as_str()).collect();
+        for esperado in [
+            "SINTETICO ALFA",
+            "SINTETICO BETA",
+            "SINTETICO GAMMA",
+            "SINTETICO DELTA",
+            "SINTETICO EPSILON",
+        ] {
+            assert!(
+                etiquetas.contains(&esperado),
+                "falta {esperado} en {etiquetas:?}"
+            );
+        }
+        // El juego con actividad más reciente es DELTA (dos grabaciones, es el escenario
+        // de datos insuficientes): el orden lo decide la fecha, no la posición.
+        assert_eq!(etiquetas[0], "SINTETICO DELTA", "{etiquetas:?}");
+    }
+
+    /// Cada escenario documentado tiene sus seis grabaciones (o dos) tras el recorte.
+    #[test]
+    fn los_grupos_documentados_existen_con_sus_seis_grabaciones() {
+        let leidos = leer_como_produccion();
+        let contar = |prefijo: &str| leidos.iter().filter(|b| b.id.starts_with(prefijo)).count();
+        for prefijo in ["g1-", "g2-", "g3-"] {
+            assert_eq!(
+                contar(prefijo),
+                6,
+                "el grupo {prefijo} debe tener 6 grabaciones"
+            );
+            assert_eq!(contar(&format!("{prefijo}ref-")), 3);
+            assert_eq!(contar(&format!("{prefijo}cand-")), 3);
+        }
+        assert_eq!(contar("delta-"), 2, "DELTA es el escenario 1 vs 1");
+        assert_eq!(contar("eps-"), 6, "EPSILON son 6, todas sin metodología");
+    }
+
+    /// EPSILON no declara metodología: es el escenario de comparabilidad desconocida.
+    #[test]
+    fn epsilon_no_declara_metodologia_y_los_demas_si() {
+        let leidos = leer_como_produccion();
+        for b in &leidos {
+            if b.game_name == "SINTETICO EPSILON" {
+                assert!(
+                    b.metodologia_calculo.is_none(),
+                    "{} debería no declararla",
+                    b.id
+                );
+            } else {
+                assert!(
+                    b.metodologia_calculo.is_some(),
+                    "{} debería declararla",
+                    b.id
+                );
+            }
+        }
+    }
+}
+
+/// Los fixtures producen los estados que documenta el guion visual, calculados por la
+/// **misma cadena que el comando IPC de producción**.
+///
+/// La versión anterior de estas pruebas llamaba a `compare_groups` y a `evaluar_conjunto`
+/// **sin `contextualizar_grupo`**. Las filas llegaban con la comparabilidad vacía, así que
+/// el conjunto se daba por acreditado y BETA salía `Favorable`. En la aplicación real
+/// (`compare_benchmark_groups` en `main.rs`) ese paso existe y BETA salía `Parcial`: la
+/// prueba reproducía una evaluación que la aplicación nunca construye.
+///
+/// Para que no vuelva a pasar, aquí se reproduce `comparar_grupos_de_fixture`, que recorre
+/// exactamente la misma secuencia que el comando IPC, y una prueba comprueba que el atajo
+/// sin contextualizar **no** coincide con la producción.
+#[cfg(test)]
+mod pruebas_fixtures_estados_documentados {
+    use super::*;
+    use crate::stats::{EstadoDeComparabilidad, EstadoGlobal, Metric, Veredicto};
+
+    fn leer() -> Vec<Benchmark> {
+        let ruta = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../tests/fixtures-validacion-grupos/benchmarks.json"
+        );
+        let texto = std::fs::read_to_string(ruta).expect("el fixture debe existir");
+        let data: BenchmarksData = serde_json::from_str(&texto).expect("debe deserializar");
+        let mut list = data.benchmarks;
+        trim_history(&mut list);
+        list
+    }
+
+    fn ids(historial: &[Benchmark], prefijo: &str) -> Vec<String> {
+        historial
+            .iter()
+            .filter(|b| b.id.starts_with(prefijo))
+            .map(|b| b.id.clone())
+            .collect()
+    }
+
+    /// Identificadores que empiezan por `prefijo`, ordenados. El fixture está ordenado por
+    /// fecha, no por id, así que no se pueden tomar posiciones contiguas.
+    fn seleccion(historial: &[Benchmark], prefijo: &str) -> Vec<String> {
+        let mut v: Vec<String> = historial
+            .iter()
+            .filter(|b| b.id.starts_with(prefijo))
+            .map(|b| b.id.clone())
+            .collect();
+        v.sort();
+        assert!(!v.is_empty(), "no hay grabaciones con prefijo {prefijo}");
+        v
+    }
+
+    fn valor(b: &Benchmark, m: Metric) -> f64 {
+        match m {
+            Metric::AvgFps => b.avg_fps,
+            Metric::Fps1PercentLow => b.fps_1_percent_low,
+            Metric::Fps01PercentLow => b.fps_0_1_percent_low,
+        }
+    }
+
+    /// La misma cadena que el IPC: resuelve y delega en la función de producción.
+    ///
+    /// Ya no reescribe la secuencia. Duplicarla fue lo que hizo que una versión anterior
+    /// de estas pruebas se saltara `contextualizar_grupo` y afirmara `Favorable` donde la
+    /// aplicación decía `Parcial`.
+    fn comparar_como_produccion(
+        historial: &[Benchmark],
+        refs: &[String],
+        cands: &[String],
+    ) -> stats::ResultadoDeGrupos {
+        let (antes, despues) =
+            resolver_grupos_de_comparacion(historial, refs, cands).expect("identidad válida");
+        comparar_grupos_contextualizados(&antes, &despues, None)
+    }
+
+    fn estado(historial: &[Benchmark], pre_ref: &str, pre_cand: &str) -> EstadoGlobal {
+        let r = comparar_como_produccion(
+            historial,
+            &ids(historial, pre_ref),
+            &ids(historial, pre_cand),
+        );
+        r.evaluacion.expect("hay evaluación").estado
+    }
+
+    // ── BETA: el defecto que apareció en CachyOS ───────────────────────────────────
+
+    #[test]
+    fn beta_es_favorable_aunque_el_cero_uno_empeore() {
+        let h = leer();
+        let r = comparar_como_produccion(&h, &ids(&h, "g2-ref-"), &ids(&h, "g2-cand-"));
+
+        // Veredictos: los tres que vio el usuario en CachyOS, 60→72, 50→60 y 40→30.
+        let v: Vec<_> = r.metricas.iter().map(|m| m.veredicto).collect();
+        assert_eq!(
+            v,
+            vec![Veredicto::Mejora, Veredicto::Mejora, Veredicto::Empeora],
+            "los veredictos por métrica son los que vio el usuario"
+        );
+        assert_eq!(r.metricas[0].change_percent.unwrap(), 20.0);
+        assert_eq!(r.metricas[2].change_percent.unwrap(), -25.0);
+
+        let e = r.evaluacion.expect("hay evaluación");
+        // Las dos métricas que deciden concluyen a favor; la pérdida del 0,1 % se conserva.
+        assert_eq!(e.concluyentes_a_favor.len(), 2);
+        assert_eq!(e.sin_peso_en_el_conjunto, vec!["fps01_percent_low"]);
+        assert_eq!(e.comparabilidad, EstadoDeComparabilidad::Compatible);
+        assert_eq!(e.estado, EstadoGlobal::Favorable);
+        assert_eq!(e.favor.as_deref(), Some("candidata"));
+    }
+
+    /// Regresión del defecto visto en CachyOS: **sin** instantánea, la misma selección de
+    /// BETA cae a `Parcial` porque hardware y esquema quedan desconocidos. La prueba fija
+    /// que el fixture **no** puede volver a quedarse sin instantánea, que es lo que hacía
+    /// que el escenario «favorable» saliera parcial en la aplicación.
+    #[test]
+    fn beta_sin_instantanea_caeria_a_parcial() {
+        let h = leer();
+        let mut sin_snapshot = h.clone();
+        for b in sin_snapshot.iter_mut().filter(|b| b.id.starts_with("g2-")) {
+            b.snapshot = None;
+        }
+        let r = comparar_como_produccion(&sin_snapshot, &ids(&h, "g2-ref-"), &ids(&h, "g2-cand-"));
+        let e = r.evaluacion.expect("hay evaluación");
+        // Los veredictos no cambian: solo la acreditación.
+        assert_eq!(e.concluyentes_a_favor.len(), 2);
+        assert_eq!(e.comparabilidad, EstadoDeComparabilidad::Desconocido);
+        assert_eq!(e.estado, EstadoGlobal::Parcial);
+        assert_eq!(e.favor, None);
+        // Y con el fixture real (con instantánea) no ocurre: es el defecto corregido.
+        let real = comparar_como_produccion(&h, &ids(&h, "g2-ref-"), &ids(&h, "g2-cand-"));
+        assert_eq!(real.evaluacion.unwrap().estado, EstadoGlobal::Favorable);
+    }
+
+    /// El fixture debe acreditar hardware y esquema: si falta la instantánea, esas dos
+    /// condiciones quedan desconocidas y el conjunto nunca puede ser `Favorable`.
+    #[test]
+    fn beta_acredita_todas_las_condiciones_de_comparabilidad() {
+        let h = leer();
+        let r = comparar_como_produccion(&h, &ids(&h, "g2-ref-"), &ids(&h, "g2-cand-"));
+        let condiciones = &r.metricas[0].comparabilidad;
+        assert_eq!(condiciones.len(), 4, "se evalúan las cuatro condiciones");
+        for c in condiciones {
+            assert_eq!(
+                c.estado,
+                EstadoDeComparabilidad::Compatible,
+                "BETA debe acreditar {:?}; si no, el escenario no es el documentado",
+                c.condicion
+            );
+        }
+        assert_eq!(r.evaluacion.unwrap().estado, EstadoGlobal::Favorable);
+    }
+
+    /// La prueba que faltaba: un atajo que se salte `contextualizar_grupo` da un estado
+    /// **distinto** del de producción. Si alguien vuelve a escribirlo así, esto falla.
+    #[test]
+    fn saltarse_la_contextualizacion_daria_un_estado_falso() {
+        let h = leer();
+        // Se usa EPSILON porque su comparabilidad es `Desconocido`: en BETA el atajo y la
+        // producción coinciden por casualidad (ambos `Compatible`) y no probaría nada.
+        let refs = seleccion(&h, "eps-")[..3].to_vec();
+        let cands = seleccion(&h, "eps-")[3..].to_vec();
+        let (antes, despues) =
+            resolver_grupos_de_comparacion(&h, &refs, &cands).expect("mismo juego");
+
+        // Atajo: sin contextualizar (lo que hacía la prueba anterior sobre EPSILON).
+        let sin_contexto: Vec<_> = [Metric::AvgFps, Metric::Fps1PercentLow]
+            .into_iter()
+            .map(|m| {
+                let a: Vec<f64> = antes.iter().map(|b| valor(b, m)).collect();
+                let d: Vec<f64> = despues.iter().map(|b| valor(b, m)).collect();
+                stats::compare_groups(&a, &d, m)
+            })
+            .collect();
+        assert!(sin_contexto.iter().all(|f| f.comparabilidad.is_empty()));
+
+        // Producción: con contextualizar.
+        let produccion = comparar_como_produccion(&h, &refs, &cands);
+
+        assert!(!produccion.metricas[0].comparabilidad.is_empty());
+        // El atajo **ya no** se cree compatible: sin condiciones no se acredita nada, que
+        // es exactamente lo que antes dejaba colar un «favorable» sin contextualizar. Esta
+        // prueba documentaba el defecto; ahora fija que la defensa es común.
+        assert_eq!(
+            stats::evaluar_conjunto(&sin_contexto).comparabilidad,
+            EstadoDeComparabilidad::Desconocido,
+            "sin condiciones no se acredita comparabilidad, aunque el atajo lo intente"
+        );
+        assert_eq!(
+            produccion.evaluacion.unwrap().comparabilidad,
+            EstadoDeComparabilidad::Desconocido,
+            "la producción sí detecta que la comparabilidad no está acreditada"
+        );
+    }
+
+    // ── EPSILON: mejoras concluyentes, comparabilidad desconocida ──────────────────
+
+    #[test]
+    fn epsilon_mejora_con_claridad_pero_no_corona_ganadora() {
+        let h = leer();
+        let r = comparar_como_produccion(
+            &h,
+            &seleccion(&h, "eps-")[..3].to_vec(),
+            &seleccion(&h, "eps-")[3..].to_vec(),
+        );
+        // Las dos métricas que deciden concluyen a favor, con margen amplio.
+        assert_eq!(r.metricas[0].veredicto, Veredicto::Mejora);
+        assert_eq!(r.metricas[1].veredicto, Veredicto::Mejora);
+        assert!(r.metricas[0].change_percent.unwrap() >= 19.0);
+
+        let e = r.evaluacion.unwrap();
+        assert_eq!(e.concluyentes_a_favor.len(), 2, "hay mejoras concluyentes");
+        assert_eq!(e.comparabilidad, EstadoDeComparabilidad::Desconocido);
+        assert_eq!(
+            e.estado,
+            EstadoGlobal::Parcial,
+            "la comparabilidad desconocida impide la victoria pese a la mejora"
+        );
+        assert!(e.favor.is_none(), "no se corona ganadora");
+    }
+
+    /// EPSILON frente a un gemelo idéntico **con** metodología acreditada: solo la
+    /// comparabilidad los separa. Es lo que demuestra que es ella quien bloquea.
+    #[test]
+    fn epsilon_y_su_gemelo_acreditado_solo_difieren_en_comparabilidad() {
+        let h = leer();
+        let sin_acreditar = comparar_como_produccion(
+            &h,
+            &seleccion(&h, "eps-")[..3].to_vec(),
+            &seleccion(&h, "eps-")[3..].to_vec(),
+        )
+        .evaluacion
+        .unwrap();
+
+        // Gemelo: las mismas grabaciones acreditando todo lo que a EPSILON le falta
+        // (metodología declarada e instantánea). Lo único que cambia es la acreditación.
+        let mut gemelo = h.clone();
+        let mut con_snapshot = {
+            let g2 = h.iter().find(|b| b.id == "g2-ref-0").expect("existe");
+            g2.snapshot.clone().expect("BETA tiene instantánea")
+        };
+        for b in gemelo.iter_mut().filter(|b| b.id.starts_with("eps-")) {
+            b.metodologia_calculo = Some(MetodologiaCalculo::V2);
+            con_snapshot.identidad.benchmark_id = b.id.clone();
+            b.snapshot = Some(con_snapshot.clone());
+        }
+        let acreditado = comparar_como_produccion(
+            &gemelo,
+            &seleccion(&gemelo, "eps-")[..3].to_vec(),
+            &seleccion(&gemelo, "eps-")[3..].to_vec(),
+        )
+        .evaluacion
+        .unwrap();
+
+        // Mismos veredictos...
+        assert_eq!(
+            sin_acreditar.concluyentes_a_favor,
+            acreditado.concluyentes_a_favor
+        );
+        // ...distinta comparabilidad y, por tanto, distinto estado.
+        assert_eq!(
+            sin_acreditar.comparabilidad,
+            EstadoDeComparabilidad::Desconocido
+        );
+        assert_eq!(
+            acreditado.comparabilidad,
+            EstadoDeComparabilidad::Compatible
+        );
+        assert_eq!(sin_acreditar.estado, EstadoGlobal::Parcial);
+        assert_eq!(acreditado.estado, EstadoGlobal::Favorable);
+    }
+
+    // ── Resto de escenarios ────────────────────────────────────────────────────────
+
+    #[test]
+    fn alfa_produce_mixto_con_el_cero_uno_no_concluyente() {
+        let h = leer();
+        let r = comparar_como_produccion(&h, &ids(&h, "g1-ref-"), &ids(&h, "g1-cand-"));
+        assert_eq!(r.metricas[0].veredicto, Veredicto::Mejora);
+        assert_eq!(r.metricas[1].veredicto, Veredicto::Empeora);
+        // 40 → 40: cambio 0, no concluyente. NO empeora, como decía el guion.
+        assert_eq!(r.metricas[2].change_percent.unwrap(), 0.0);
+        assert_eq!(r.metricas[2].veredicto, Veredicto::NoConcluyente);
+        assert_eq!(r.evaluacion.unwrap().estado, EstadoGlobal::Mixto);
+    }
+
+    #[test]
+    fn gamma_produce_parcial_por_una_grabacion_descartada() {
+        let h = leer();
+        let r = comparar_como_produccion(&h, &ids(&h, "g3-ref-"), &ids(&h, "g3-cand-"));
+        let uno = &r.metricas[1];
+        // Una candidata con 1 % low = 0 no es positiva: se descarta y quedan 2 válidas,
+        // por debajo de MIN_RUNS. Es «faltan grabaciones», no «sin cambios».
+        assert_eq!(uno.veredicto, Veredicto::DatosInsuficientes);
+        assert_eq!(uno.candidata.validas, 2);
+        assert_eq!(uno.candidata.descartadas(), 1);
+        // El motivo es un dato del contrato, no una conjetura de la interfaz.
+        assert_eq!(uno.candidata.exclusiones.len(), 1);
+        assert_eq!(uno.candidata.exclusiones[0].cuantas, 1);
+        assert!(uno.variacion.incertidumbre_bootstrap_percent.is_none());
+        assert_eq!(r.evaluacion.unwrap().estado, EstadoGlobal::Parcial);
+    }
+
+    #[test]
+    fn delta_produce_datos_insuficientes() {
+        let h = leer();
+        let r = comparar_como_produccion(
+            &h,
+            &vec!["delta-0".to_string()],
+            &vec!["delta-1".to_string()],
+        );
+        assert!(r
+            .metricas
+            .iter()
+            .all(|m| m.veredicto == Veredicto::DatosInsuficientes));
+        assert_eq!(
+            r.evaluacion.unwrap().estado,
+            EstadoGlobal::DatosInsuficientes
+        );
+    }
+
+    #[test]
+    fn juegos_distintos_se_rechazan_por_identidad() {
+        let h = leer();
+        let e = resolver_grupos_de_comparacion(&h, &ids(&h, "g1-ref-"), &ids(&h, "g3-ref-"));
+        assert!(matches!(e, Err(FallaDeGrupo::IdentidadIncompatible { .. })));
+    }
+
+    // ── Los cuatro conceptos de variación ──────────────────────────────────────────
+
+    #[test]
+    fn alfa_presenta_ruido_y_variacion_entre_grabaciones() {
+        let h = leer();
+        let r = comparar_como_produccion(&h, &ids(&h, "g1-ref-"), &ids(&h, "g1-cand-"));
+        let v = &r.metricas[0].variacion;
+        // Cuatro conceptos independientes, todos presentes y distinguibles.
+        assert!(v.margen_practico_percent > 0.0, "margen exigido");
+        assert!(
+            v.ruido_intragrabacion_referencia_percent.is_some(),
+            "ruido intragrabación"
+        );
+        let entre = v
+            .variabilidad_entre_grabaciones_percent
+            .as_ref()
+            .expect("variación entre grabaciones");
+        assert!(
+            entre.referencia_percent > 0.0,
+            "la variación entre grabaciones no es cero"
+        );
+        assert!(
+            v.incertidumbre_bootstrap_percent.is_some(),
+            "intervalo bootstrap"
+        );
+        // No son el mismo número por casualidad.
+        assert_ne!(
+            v.ruido_intragrabacion_referencia_percent,
+            Some(v.margen_practico_percent)
+        );
+    }
+
+    #[test]
+    fn gamma_conserva_el_caso_con_informacion_ausente() {
+        let h = leer();
+        let r = comparar_como_produccion(&h, &ids(&h, "g3-ref-"), &ids(&h, "g3-cand-"));
+        let v = &r.metricas[1].variacion;
+        // Ruido ausente en la candidata: una de sus grabaciones no lo declara.
+        assert!(v.ruido_intragrabacion_candidata_percent.is_some());
+        let hay_ausente = r
+            .metricas
+            .iter()
+            .any(|m| m.variacion.incertidumbre_bootstrap_percent.is_none());
+        assert!(hay_ausente, "el guion necesita un caso con «—»");
     }
 }

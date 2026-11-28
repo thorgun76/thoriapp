@@ -49,17 +49,18 @@ function bench(
 
 const grupo = (): GroupComparison[] => [
   {
+    version_metodologia: 1,
     metric: 'avg_fps',
-    antes_runs: 2,
-    despues_runs: 2,
-    antes_median: 55,
-    despues_median: 60,
+    veredicto: 'mejora',
+    referencia: { presentadas: 2, validas: 2 },
+    candidata: { presentadas: 2, validas: 2 },
+    mediana_referencia: 55,
+    mediana_candidata: 60,
     change_percent: 9,
-    ci_low_percent: 2,
-    ci_high_percent: 16,
-    required_margin_percent: 3,
-    verdict: 'mejora',
-    conclusion: 'mejora',
+    variacion: {
+      margen_practico_percent: 3,
+      incertidumbre_bootstrap_percent: { bajo_percent: 2, alto_percent: 16 },
+    },
   },
 ];
 
@@ -82,7 +83,24 @@ beforeEach(() => {
   loadBenchmarksForGame.mockReset().mockResolvedValue([]);
   deleteBenchmark.mockReset().mockResolvedValue(undefined);
   deleteBenchmarksForGame.mockReset().mockResolvedValue(0);
-  compareBenchmarkGroups.mockReset().mockResolvedValue(grupo());
+  // El IPC devuelve el sobre `{ metricas, evaluacion }`: el estado global lo decide Rust.
+  compareBenchmarkGroups.mockReset().mockResolvedValue({
+    metricas: grupo(),
+    evaluacion: {
+      version_metodologia: 1,
+      estado: 'favorable',
+      codigo: 'favorable',
+      favor: 'candidata',
+      concluyentes_a_favor: ['avg_fps'],
+      concluyentes_en_contra: [],
+      sin_datos_suficientes: [],
+      no_comparables: [],
+      sin_peso_en_el_conjunto: [],
+      evaluadas: ['avg_fps'],
+      comparabilidad: 'compatible',
+      por_metrica: [],
+    },
+  });
 });
 
 afterEach(cleanup);
@@ -128,8 +146,10 @@ describe('PruebasJuego (historial del juego abierto)', () => {
   it('enseña el ranking del juego cuando ya hay grabaciones', async () => {
     loadBenchmarksForGame.mockResolvedValue([bench('a', 1), bench('b', 2, { low1: 70 })]);
     renderVista();
-    expect(await screen.findByText(/Cuál va mejor de tus 2 grabaciones/)).toBeTruthy();
-    expect(screen.getByText(/Prueba 2/)).toBeTruthy();
+    const ranking = await screen.findByText(/Cuál va mejor de tus 2 grabaciones/);
+    // Dentro del ranking: el selector de grupos también nombra las pruebas.
+    const tarjeta = ranking.closest('article')!;
+    expect(within(tarjeta).getByText(/Prueba 2/)).toBeTruthy();
   });
 
   it('ordena por 1 % low y no por FPS medios', async () => {
@@ -139,9 +159,10 @@ describe('PruebasJuego (historial del juego abierto)', () => {
     ]);
     renderVista();
 
-    await screen.findByText(/Cuál va mejor/);
+    const ranking = await screen.findByText(/Cuál va mejor/);
     // El nombre de la prueba va dentro de la misma línea que la marca «Mejor · ».
-    const filas = screen.getAllByText(/Prueba \d$/).map((n) => n.textContent);
+    const tarjeta = ranking.closest('article')!;
+    const filas = within(tarjeta).getAllByText(/Prueba \d$/).map((n) => n.textContent);
     expect(filas).toEqual(['Mejor · Prueba 2', 'Prueba 1']);
   });
 
@@ -193,14 +214,16 @@ describe('PruebasJuego (historial del juego abierto)', () => {
     expect(await screen.findByText(/como máximo 10 pruebas por juego/)).toBeTruthy();
   });
 
-  it('compara los grupos solo con dos grabaciones o más', async () => {
+  it('con una sola grabación no se compara nada ni se ofrece el selector', async () => {
     loadBenchmarksForGame.mockResolvedValue([bench('a', 1)]);
     renderVista();
     await screen.findByText('Tu única grabación de este juego');
+    // 5.4.2.C: tampoco con varias se compara solo; aquí ni siquiera hay con qué.
     expect(compareBenchmarkGroups).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Comparar grupos de pruebas/i)).toBeNull();
   });
 
-  it('muestra si el cambio es real cuando hay varias grabaciones', async () => {
+  it('no compara por su cuenta aunque haya varias grabaciones', async () => {
     loadBenchmarksForGame.mockResolvedValue([
       bench('a', 1),
       bench('b', 2, { low1: 70 }),
@@ -208,7 +231,48 @@ describe('PruebasJuego (historial del juego abierto)', () => {
       bench('d', 4, { low1: 65 }),
     ]);
     renderVista();
-    expect(await screen.findByText(/El cambio es real o es ruido/i)).toBeTruthy();
+    // El selector aparece, pero **sin selección no se pide comparación**: el reparto
+    // automático por mitades se retiró en 5.4.2.C.
+    expect(await screen.findByText(/Comparar grupos de pruebas/i)).toBeTruthy();
+    expect(compareBenchmarkGroups).not.toHaveBeenCalled();
+  });
+
+  it('al marcar referencia y candidata compara exactamente lo seleccionado', async () => {
+    loadBenchmarksForGame.mockResolvedValue([
+      bench('a', 1),
+      bench('b', 2, { low1: 70 }),
+    ]);
+    renderVista();
+    await screen.findByText(/Comparar grupos de pruebas/i);
+
+    // Se marcan a mano: «a» como referencia y «b» como candidata.
+    fireEvent.click(screen.getByLabelText('Prueba 1 como referencia'));
+    fireEvent.click(screen.getByLabelText('Prueba 2 como candidata'));
+
+    await waitFor(() =>
+      expect(compareBenchmarkGroups).toHaveBeenCalledWith(['a'], ['b'])
+    );
+    // «Mejora» aparece también en la tabla del selector: se busca el titular de la tarjeta.
+    await waitFor(() =>
+      expect(screen.getAllByText(/Mejora/).length).toBeGreaterThan(0)
+    );
+  });
+
+  it('una prueba marcada en un lado se mueve al marcarla en el otro', async () => {
+    loadBenchmarksForGame.mockResolvedValue([bench('a', 1), bench('b', 2)]);
+    renderVista();
+    await screen.findByText(/Comparar grupos de pruebas/i);
+
+    fireEvent.click(screen.getByLabelText('Prueba 1 como referencia'));
+    fireEvent.click(screen.getByLabelText('Prueba 1 como candidata'));
+
+    // Nunca queda en los dos grupos: la referencia se queda vacía.
+    expect(screen.getByLabelText('Prueba 1 como referencia').getAttribute('aria-pressed')).toBe(
+      'false'
+    );
+    expect(screen.getByLabelText('Prueba 1 como candidata').getAttribute('aria-pressed')).toBe(
+      'true'
+    );
   });
 
   it('«medir» lleva a la pestaña de benchmarks en vez de duplicar el formulario', async () => {

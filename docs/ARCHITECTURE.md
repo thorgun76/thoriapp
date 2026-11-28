@@ -8,6 +8,7 @@ Para *dónde* está cada cosa se consulta `docs/CODE_MAP.md`. Para el estado de 
 
 ---
 
+
 ## 1. Las tres capas
 
 ```
@@ -49,11 +50,13 @@ toda la superficie pública hacia la interfaz son los comandos.
 ### Intención arquitectónica, no garantía
 
 - **«React no decide»** se cumple en el *cálculo*, pero **no en la formación de grupos de
-  comparación**: la partición en «antes/después» se hace en `BenchmarksView.tsx` por índice.
-  Es una decisión de dominio tomada en la interfaz. Está pendiente (fase 5.4.2).
-- **«No dupliques lógica»** se cumple en casi todo, con una excepción abierta: la regla de
-  identidad de juego existe dos veces — `coinciden_por_identidad` en `benchmarks.rs` y una
-  comparación de `game_name` crudo en el comando `compare_benchmark_groups`. Divergen.
+  comparación**: la partición en «antes/después» se hace por índice en `BenchmarksView.tsx`
+  y en `PruebasJuego.tsx`. Es una decisión de dominio tomada en la interfaz. Está pendiente
+  (fase 5.4.2, subfase C).
+- **«No dupliques lógica»** se cumple: la regla de identidad de juego es única
+  (`coinciden_por_identidad` en `benchmarks.rs`). Hasta 5.4.2.A el comando
+  `compare_benchmark_groups` comparaba `game_name` crudo — una segunda regla que divergía;
+  ya resuelve con `mismo_juego` y `buscar_unico`, como el resto del módulo.
 
 ---
 
@@ -104,8 +107,11 @@ Comparación individual:
   → save_comparison_evaluada   → Rust recalcula, comprueba y escribe saved_comparisons.json
 
 Comparación de grupos:
-  compare_benchmark_groups → stats::compare_groups (bootstrap de medianas)
-  → GroupComparisonCard. NO se persiste. Ver §6.
+  selección explícita (useSeleccionDeGrupos) → compare_benchmark_groups
+  → resolver_grupos_de_comparacion (5.4.2.A: identidad y validación)
+  → stats::compare_groups (bootstrap de medianas) → contextualizar_grupo (5.4.2.B)
+  → stats::evaluar_conjunto (5.4.2.D: estado global por códigos; el 0,1 % low no decide)
+  → SelectorDeGrupos / GroupComparisonCard. NO se persiste (ni la selección). Ver §6.
 ```
 
 ---
@@ -124,6 +130,7 @@ puede re-derivar el dato.
 | Identidad de juego | `coinciden_por_identidad` (`benchmarks.rs`) | — | Sí |
 | Evaluación de una comparación | `evaluacion.rs` | `saved_comparisons.json` | Sí |
 | Estadística de grupos | `stats.rs` | **no se persiste** | Sí |
+| Comparabilidad de un grupo | `contextualizar_grupo` (`benchmarks.rs`) + `comparabilidad_global` (`stats.rs`) | — | Sí |
 | Identidad y topología de sesión | `sessions.rs`, `proc` real | `sessions.json` | Sí |
 | Hardware de la grabación | `mangohud.rs` (transcribe el CSV) | `benchmarks.json` | Sí |
 | Hardware actual | `hw.rs` (`detect()`) | memoria | Sí |
@@ -132,6 +139,33 @@ puede re-derivar el dato.
 **Dos bloques de hardware independientes, a propósito.** `hardware_grabacion` (lo que escribió
 MangoHud) y `entorno` (lo detectado al analizar) no se rellenan mutuamente. Si difieren, la
 interfaz avisa y no corrige nada.
+
+**Comparabilidad: la ausencia de evidencia no acredita.** `comparabilidad_global` exige la
+lista **completa** de las cuatro condiciones (`CONDICIONES_DE_COMPARABILIDAD`). Una lista
+vacía o corta significa que `contextualizar_grupo` no se ejecutó o no terminó, y devuelve
+`Desconocido`, nunca `Compatible`. Solo una condición `Incompatible` manda antes: ya hay
+evidencia suficiente para negar la comparación aunque falten las demás. Sin esto, una fila
+sin contextualizar se daba por acreditada y podía coronar ganadora global; era una convención
+de llamadas y no una garantía del tipo.
+
+**La completitud se comprueba por conjunto, no por longitud.** `comparabilidad_global` exige
+que **cada** condición de `CONDICIONES_OBLIGATORIAS` aparezca **exactamente una vez** y en
+estado compatible, y que la lista no tenga ninguna condición de más. Contar elementos no
+bastaba: cuatro copias de `MetodologiaDeCalculo` tienen la longitud correcta y no dicen nada
+de las otras tres. La garantía vive en la función que decide, no en quien la llama; una lista
+vacía, incompleta, duplicada o con una condición sobrante no acredita.
+
+La precedencia se mantiene: una `Incompatible` explícita manda **antes** de mirar la forma de
+la lista, porque ya hay evidencia para negar la comparación. Hay dos garantías, y no sobra:
+
+1. **Defensiva**, en `comparabilidad_global`: valida el conjunto de condiciones.
+2. **Constructiva**, `la_contextualizacion_emite_las_cuatro_condiciones_una_vez` en
+   `benchmarks.rs`: fija que `contextualizar_grupo`, único sitio que asigna `comparabilidad`,
+   emite las cuatro una sola vez.
+
+**Una sola cadena.** `benchmarks::comparar_grupos_contextualizados` reúne las tres métricas,
+la contextualización y la evaluación global. La llaman el IPC y las pruebas: la secuencia no
+se escribe dos veces, así que no puede haber una versión que se salte un paso.
 
 **Procedencia.** Todo dato relevante viaja como `ConProcedencia<T>` + `Procedencia`: se sabe
 si es declarado, inferido, observado o desconocido. Un hueco se queda en «no consta»; nunca se
@@ -176,13 +210,13 @@ sobre el mismo `config_dir` no están coordinadas — deuda de fase 9.
 1. **React no recalcula umbrales, márgenes ni veredictos.** El modelo único de presentación es
    `presentacionEvaluacion.ts`; `quienFavorece` sale de `estado`, nunca de una comparación de
    números hecha en la interfaz.
-2. **Rust no formatea para la interfaz**, con dos excepciones ya decididas y con deuda
-   registrada: `BenchmarkComparison.conclusion` y `GroupComparison.conclusion` son texto ya
-   redactado en español. Impide traducir (fase 8) y no es el patrón del resto de contratos,
-   que usa códigos semánticos.
-3. **Lo ausente no se convierte en cero ni en valor por defecto.** Donde el contrato lo
-   incumple se señala; un ejemplo abierto es `stats.rs`, que devuelve mediana `0.0` para un
-   grupo vacío.
+2. **Rust no formatea para la interfaz**, con una excepción con deuda registrada:
+   `BenchmarkComparison.conclusion` sigue siendo texto redactado en español. La comparación
+   de **grupos** ya no la tiene: desde 5.4.2.B/D emite códigos semánticos
+   (`Veredicto`, `EstadoGlobal`, `Metric::codigo`) y la redacción vive en el frontend.
+3. **Lo ausente no se convierte en cero ni en valor por defecto.** Desde 5.4.2.B la
+   comparación de grupos cumple esto con `Option`: mediana, cambio e intervalo viajan como
+   ausencia y se serializan omitiendo la clave.
 4. **Errores de lectura se clasifican en Rust** (`ErrorDatos`, `EstadoDeLaEvaluacionLeida`) y
    viajan ya clasificados; el frontend no distingue «no hay» de «no se pudo leer» adivinando.
 5. **La persistencia no se reconstruye desde el estado actual.** Un snapshot histórico es

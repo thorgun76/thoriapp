@@ -1,6 +1,12 @@
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import type { RecordedSetup, Benchmark, BenchmarkComparison, GroupComparison } from '../lib/types';
+import type {
+  RecordedSetup,
+  Benchmark,
+  BenchmarkComparison,
+  GroupComparison,
+  JuegoDelHistorial,
+} from '../lib/types';
 import { api } from '../lib/api';
 import type { EvaluacionPersistida } from '../lib/api';
 import { useMangoHud } from '../hooks/useMangoHud';
@@ -26,6 +32,8 @@ import {
   type Tono,
 } from '../lib/presentacionEvaluacion';
 import { GroupComparisonCard } from './GroupComparisonCard';
+import { SelectorDeGrupos } from './SelectorDeGrupos';
+import { useSeleccionDeGrupos } from '../hooks/useSeleccionDeGrupos';
 import { Toggle } from './Toggle';
 import { openExternal } from '../lib/links';
 import { sufijoOrigen, textoComando } from '../lib/pruebaLabel';
@@ -812,50 +820,6 @@ export function ComparisonResultCard({
 }
 
 /**
- * Compara el historial del juego en dos mitades: las grabaciones antiguas contra las
- * recientes.
- *
- * La pantalla ya compara automáticamente las dos últimas, pero dos grabaciones no
- * distinguen una mejora real del ruido. Esto usa todas las del historial: si hay 6, se
- * compara la mitad vieja contra la mitad nueva, que es el reparto más honesto sin
- * que el usuario tenga que marcar nada. Con menos de `MIN_RUNS` por lado, el backend
- * responde que no se puede concluir, y eso también se enseña.
- */
-function useGroupComparison(
-  benchmarks: Benchmark[]
-): GroupComparison[] | null {
-  const [rows, setRows] = useState<GroupComparison[] | null>(null);
-
-  useEffect(() => {
-    if (benchmarks.length < 2) {
-      setRows(null);
-      return;
-    }
-    // `benchmarks` llega de la más antigua a la más reciente.
-    const half = Math.floor(benchmarks.length / 2);
-    const antes = benchmarks.slice(0, half).map((b) => b.id);
-    const despues = benchmarks.slice(half).map((b) => b.id);
-
-    let cancelled = false;
-    (async () => {
-      try {
-        const result = await api.compareBenchmarkGroups(antes, despues);
-        if (!cancelled) setRows(result);
-      } catch {
-        // Comparar grupos es una ayuda: si falla (grabaciones borradas a mano, por
-        // ejemplo) no se rompe la pantalla, simplemente no se muestra.
-        if (!cancelled) setRows(null);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [benchmarks]);
-
-  return rows;
-}
-
-/**
  * ¿El grupo dice que no hay diferencia demostrable?
  *
  * Sin datos de grupo (menos de dos grabaciones) no se avisa: no hay nada que
@@ -884,11 +848,12 @@ type EstadoDeEvidencia =
 
 function estadoDeEvidencia(rows?: GroupComparison[] | null): EstadoDeEvidencia {
   if (!rows || rows.length === 0) return { tipo: 'sin_evidencia_que_mostrar' };
-  if (rows.some((r) => r.verdict === 'mejora' || r.verdict === 'empeora')) {
+  if (rows.some((r) => r.veredicto === 'mejora' || r.veredicto === 'empeora')) {
     return { tipo: 'hay_veredicto' };
   }
   // Ninguna métrica llegó a veredicto: ¿es por falta de repeticiones o por margen?
-  const sinRepeticiones = rows.some((r) => r.antes_runs < 2 || r.despues_runs < 2);
+  // El umbral lo decide Rust (`datos_insuficientes`); aquí no se re-deriva.
+  const sinRepeticiones = rows.some((r) => r.veredicto === 'datos_insuficientes');
   return sinRepeticiones ? { tipo: 'sin_repeticiones' } : { tipo: 'no_concluyente' };
 }
 
@@ -1023,9 +988,71 @@ export function BenchmarksView({
     shown.map((b) => (b.appid ? `appid:${b.appid}` : `nombre:${b.game_name.trim().toLowerCase()}`))
   ).size;
 
-  // Se compara siempre la más reciente contra la siguiente más antigua del mismo juego.
-  const antesId = shown[1]?.id;
-  const despuesId = shown[0]?.id;
+  /**
+   * Grabaciones de **un solo juego** para las comparaciones.
+   *
+   * Sin juego abierto la pestaña enseña el historial de todos los juegos, y ahí `shown[0]`
+   * y `shown[1]` podían ser de juegos distintos: peor aún, la del selector de grupos. Rust
+   * rechaza esas parejas (`mismo_juego`), pero ofrecer una selección que solo puede acabar
+   * en error es una trampa.
+   *
+   * El grupo lo **decide Rust** (`benchmarks_del_mismo_juego`), no esta vista: deducirlo
+   * aquí sería una segunda política de identidad y, además, más estricta que la del
+   * backend, así que escondería grabaciones válidas. Con juego abierto el historial ya
+   * viene filtrado y el grupo es él mismo.
+   */
+  // Grupo por juego pedido a Rust. Sin juego abierto el historial mezcla juegos; con juego
+  // abierto ya viene filtrado y no hace falta preguntar.
+  const [grupoDelJuego, setGrupoDelJuego] = useState<Benchmark[]>([]);
+
+  // Juegos del historial, agrupados por Rust con la **misma** regla de identidad que el
+  // resto del módulo. Sin juego abierto el historial mezcla juegos y hay que poder elegir
+  // uno; deducir aquí los grupos sería una segunda política de identidad.
+  const [juegos, setJuegos] = useState<JuegoDelHistorial[]>([]);
+
+  useEffect(() => {
+    if (currentAppid || currentGameName) {
+      setGrupoDelJuego([]);
+      setJuegos([]);
+      return;
+    }
+    let vigente = true;
+    // Las dos consultas son la misma pregunta a Rust («¿qué juegos hay?») vista de dos
+    // formas. Si la agrupación falla, ambas caen al historial completo: el selector de
+    // grupos sigue validando la identidad al comparar, así que no se mezclan juegos.
+    Promise.all([
+      api.benchmarksDelMismoJuego(benchmarks).catch(() => [] as Benchmark[]),
+      api.juegosDelHistorial(benchmarks).catch(() => [] as JuegoDelHistorial[]),
+    ]).then(([grupo, lista]) => {
+      if (!vigente) return;
+      setGrupoDelJuego(grupo);
+      setJuegos(lista);
+    });
+    return () => {
+      vigente = false;
+    };
+  }, [benchmarks, currentAppid, currentGameName]);
+
+  // Juego elegido a mano en la tarjeta de comparación. `null` = el que propone el backend
+  // (el de actividad más reciente). Se identifica por AppID **y** etiqueta: un AppID 0 no
+  // basta para distinguir dos juegos que solo constan por nombre.
+  const [juegoElegido, setJuegoElegido] = useState<string | null>(null);
+  const claveJuego = (j: { appid: number; etiqueta: string }) => `${j.appid}\u0000${j.etiqueta}`;
+
+  const juegoSeleccionado =
+    (juegos.length
+      ? (juegos.find((j) => claveJuego(j) === juegoElegido) ?? juegos[0])
+      : null) || null;
+
+  const delMismoJuego = juegoSeleccionado
+    ? juegoSeleccionado.benchmarks
+    : grupoDelJuego.length
+      ? grupoDelJuego
+      : shown;
+
+  // Se compara siempre la más reciente contra la siguiente más antigua **del mismo juego**.
+  const antesId = delMismoJuego[1]?.id;
+  const despuesId = delMismoJuego[0]?.id;
 
   const {
     comparison,
@@ -1046,8 +1073,18 @@ export function BenchmarksView({
     guardadoPerdido: guardadoPerdidoComparacion,
   });
 
-  // La comparación de dos grabaciones es una pista; el grupo dice si es real.
-  const groupRows = useGroupComparison(benchmarks);
+  // La comparación de dos grabaciones es una pista; el grupo dice si es real. La
+  // selección es explícita: la pantalla no reparte el historial por su cuenta.
+  const seleccionDeGrupos = useSeleccionDeGrupos(benchmarks);
+  const groupRows =
+    seleccionDeGrupos.estado.tipo === 'resultado'
+      ? seleccionDeGrupos.estado.filas
+      : null;
+  // Estado global del conjunto, decidido en Rust. Sin él la tarjeta no pinta veredicto.
+  const evaluacionDeGrupo =
+    seleccionDeGrupos.estado.tipo === 'resultado'
+      ? seleccionDeGrupos.estado.evaluacion
+      : null;
 
   // Recogida automática: el usuario graba con Shift+F2 dentro del juego y la app se
   // encarga de analizar y guardar lo que aparece. Se recuerda entre sesiones.
@@ -1655,9 +1692,35 @@ export function BenchmarksView({
         </article>
       )}
 
-      {/* ¿La diferencia es real? Necesita varias grabaciones por lado. */}
-      {groupRows && groupRows.some((r) => r.antes_runs + r.despues_runs > 0) && (
-        <GroupComparisonCard rows={groupRows} />
+      {/* ¿La diferencia es real? La selección de grupos es explícita: el usuario marca
+          referencia y candidata, y sin selección en los dos lados no se compara nada. */}
+      {delMismoJuego.length >= 2 && (
+        <SelectorDeGrupos
+          benchmarks={delMismoJuego}
+          resultado={seleccionDeGrupos}
+          descripcion="Marca qué pruebas son la referencia y cuáles la candidata. La app no divide el historial por su cuenta."
+          juegos={
+            juegos.length > 1
+              ? juegos.map((j) => ({
+                  clave: `${j.appid}\u0000${j.etiqueta}`,
+                  etiqueta: j.etiqueta,
+                  grabaciones: j.benchmarks.length,
+                }))
+              : undefined
+          }
+          juegoElegido={juegoSeleccionado ? claveJuego(juegoSeleccionado) : undefined}
+          onElegirJuego={(clave) => {
+            if (clave === juegoElegido) return;
+            // Cambiar de juego invalida todo lo anterior: la selección, el resultado y
+            // los errores pertenecían a las grabaciones del juego anterior.
+            seleccionDeGrupos.limpiar();
+            setJuegoElegido(clave);
+          }}
+        />
+      )}
+      {groupRows &&
+        groupRows.some((r) => r.referencia.validas + r.candidata.validas > 0) && (
+        <GroupComparisonCard rows={groupRows} evaluacion={evaluacionDeGrupo} />
       )}
 
       {/* Resultado de la comparación. Se pinta **con** su evaluación: si no hay

@@ -16,12 +16,95 @@ pendiente y la limitación de 5.3 (simultaneidad Heroic + Heronite) continúa ab
 | **5.1 — Almacenamiento e integridad** | **Cerrada** |
 | **5.2 — Instantáneas de configuración** | **Cerrada** (incluye metadatos de MangoHud) |
 | **5.3 — Captura temprana y evidencias de ejecución** | **Cerrada con limitación conocida.** El observador es **experimental y opcional, apagado por defecto**. Compatibilidad **individual validada en el equipo** en Steam, Heroic, Heronite y Lutris (Wine); simultaneidad validada en **Steam + Steam** (Palworld + Deskrawl) y **Lutris + Steam** (Starsector + Deskrawl). **Heroic + Heronite no garantizada** (ver «Limitación conocida»). |
-| 5.4 — Calidad de comparación | **En curso.** 5.4.0 (auditoría estadística) **cerrada**. 5.4.1 dividida en A/B/C; **bloque A cerrado**, **bloque B cerrado** (persistencia de evaluaciones); **C.1 cerrado** (motor puro desconectado de producción); **C.2 cerrado** (integración y persistencia atómica); **C.3 cerrada** (presentación y activación) dentro del alcance acordado, validada en el equipo con datos sintéticos. |
+| 5.4 — Calidad de comparación | **En curso.** 5.4.0 (auditoría estadística) **cerrada**. 5.4.1 dividida en A/B/C; **bloque A cerrado**, **bloque B cerrado** (persistencia de evaluaciones); **C.1 cerrado** (motor puro desconectado de producción); **C.2 cerrado** (integración y persistencia atómica); **C.3 cerrada** (presentación y activación) dentro del alcance acordado, validada en el equipo con datos sintéticos. **5.4.2 (fiabilidad de la comparación de grupos) cerrada en A–E**, con validación visual en cuatro rondas sobre fixtures sintéticos. 5.4.3 sin empezar. |
 | 6 — Rediseño visual | Pendiente |
 | 7 — (reservada) | Pendiente |
 | **8 — Internacionalización (i18n)** | **Pendiente, no empezada.** Registrada en `docs/planificacion-fases.md`. |
 | **9 — Seguridad y hardening** | **Pendiente, no empezada.** Auditoría avanzada; **no** autoriza a posponer vulnerabilidades conocidas. |
 | **10 — Distribución pública** | **Pendiente, no empezada.** |
+
+## 5.4.2 — Fiabilidad de la comparación de grupos (**cerrada A–E**)
+
+Comparar grupos de grabaciones, no dos partidas sueltas. Cuatro subfases aprobadas y una
+validación visual en cuatro rondas sobre la aplicación real de producción.
+
+### Qué se decidió
+
+- **A — Entrada de la comparación.** Resolución inequívoca de identificadores (`buscar_unico`)
+  e identidad de juego reutilizada (`mismo_juego`), validando **todas** las parejas. Los fallos
+  viajan **tipados** (`FallaDeGrupo`), no como texto que el frontend analice.
+- **B — Contrato.** La ausencia se representa con `None`/`null`, nunca con un cero ficticio.
+  La comparabilidad tiene **tres** estados: desconocido no es compatible. Se separan el ruido
+  intragrabación, la variabilidad entre grabaciones, el margen práctico y la incertidumbre del
+  bootstrap: son cuatro cosas distintas y se presentan por separado.
+- **C — Selección.** Un único hook compartido (`useSeleccionDeGrupos`), selección explícita y
+  descarte de respuestas obsoletas con una `generacion` monótona, que distingue **A→B→A** (la
+  clave por sí sola no lo hace). Sin persistencia.
+- **D — Veredicto.** Rust decide elegibilidad, suficiencia, comparabilidad y estado global;
+  React presenta códigos. Hay favorable, desfavorable, mixto, parcial, no concluyente e
+  insuficiente. No hay ganadora con comparabilidad desconocida o incompatible, y las pérdidas
+  observadas se conservan siempre.
+- **E — Validación integral.** Comprobación visual, integridad de los datos reales y cierre.
+
+### Defectos encontrados y corregidos
+
+| Defecto | Causa raíz | Corrección |
+|---|---|---|
+| BETA salía parcial | Fixture sin `snapshot`: hardware y esquema quedaban desconocidos. Declarar la metodología **no basta** | Instantánea en el fixture |
+| La prueba de BETA no lo detectaba | Reproducía la secuencia **sin `contextualizar_grupo`**, paso que el IPC sí da | Cadena única `comparar_grupos_contextualizados` |
+| Comparabilidad vacía se acreditaba | `comparabilidad_global` devolvía `Compatible` con lista vacía; una prueba lo fijaba como garantía | Lista incompleta ⇒ `Desconocido`; `Incompatible` sigue mandando |
+| Cuatro condiciones duplicadas acreditaban | La completitud se medía **por longitud**: cuatro copias de una condición pasaban el corte | `comparabilidad_global` exige cada condición obligatoria **exactamente una vez**, sin sobrantes. No alcanzable por el constructor, pero la garantía pasa a vivir en quien decide |
+| El selector ofrecía un solo juego | Fechas imposibles en los fixtures y **ninguna forma de cambiar de juego** | `juegos_del_historial` + desplegable |
+| GAMMA no mostraba el descarte | El texto solo viajaba en el `title` de la fila: estaba en el DOM, no en pantalla | Se pinta a la vista bajo el veredicto |
+| La prueba del descarte era vacua | Leía `getAttribute('title')`, no la visibilidad | Exige texto visible, con el JSON real del motor |
+
+### Evidencia
+
+- **Observada** (CachyOS, cuatro rondas, entornos aislados): ALFA mixto; BETA favorable con la
+  pérdida visible; GAMMA con el descarte y el motivo a la vista; DELTA insuficiente; EPSILON
+  parcial sin ganadora; selector y limpieza al cambiar de juego. Integridad de las tres
+  carpetas reales idéntica en las cuatro rondas, con cero escrituras vigiladas.
+- **Automatizada** (Docker): **2420 pruebas superadas** — 1167 Rust (1 ignorada) y 1253 de
+  frontend. Duplicar una condición de comparabilidad hace fallar la prueba del constructor
+  **y** cuatro de las directas; volver a la comprobación por longitud las rompe igual;
+  retirar la defensa de la lista incompleta rompe 4; retirar el renderizado visible rompe 2.
+- **El endurecimiento final se validó con pruebas automatizadas, no con una quinta ronda
+  visual.** No cambia ningún resultado observable: los cinco escenarios sintéticos conservan
+  sus estados (12/12 de `pruebas_fixtures_estados_documentados`) y la interfaz no se tocó.
+- **Inferencia**: ninguna que sostenga un estado. Lo que no se comprobó en pantalla está
+  marcado como tal en `docs/validacion-visual-grupos.md`.
+
+### Limitaciones que se conservan
+
+- La validación visual usa **fixtures sintéticos** en la app real: **no** es validación con
+  videojuegos reales.
+- La vigilancia no es recursiva, no identifica PID y comprueba instancias en un momento dado.
+  **No** se afirma aislamiento absoluto.
+- `cargo fmt --check` no está limpio por deuda **preexistente**: 24 archivos ajenos a esta
+  fase. Verificado por **contenido**, no por cantidad de diferencias: en cada uno,
+  `rustfmt` sobre la versión de `8883220` ya difiere de esa versión, así que el desajuste es
+  anterior. `stats.rs` —el único que esta fase modificó— queda **sin diferencias**. No se
+  reformateó código ajeno para taparlo.
+- `sessions_service.rs` reaparece modificado por reflujo de `rustfmt` tras ejecutar la
+  comprobación. Se demuestra que es cosmético (aplicar `rustfmt` a la versión de `HEAD`
+  reproduce el árbol actual byte a byte) y se restaura a `HEAD`. **No forma parte del
+  commit.**
+- Tres avisos de `cargo audit` (`chrono`, `proc-macro-error`, `glib`) están permitidos y son
+  anteriores a esta fase.
+
+### Deuda reservada para 5.4.3
+
+Validación estadística adicional; criterios de elegibilidad de percentiles (incluido si el
+0,1 % low debe condicionar la elegibilidad, hoy decidido como «no decide»); justificación
+empírica de márgenes y umbrales; limitaciones metodológicas de la comparación de grupos.
+
+### Deuda reservada para fase 6 (UX/UI)
+
+Contraste del desplegable de juegos; «Antes/Después» → «Referencia/Candidata»; separar Cambio
+y Veredicto; columnas comprimidas; saltos de línea entre cifra y «%»; mejorar el recuento y
+los motivos de descarte; separar la comparación individual de la de grupos; jerarquía de los
+cuatro conceptos; redacción de mensajes técnicos; artefactos gráficos en capturas largas
+(sin causa demostrada).
 
 ## 5.4.1.C.1 — motor de interpretación (**cerrado**)
 

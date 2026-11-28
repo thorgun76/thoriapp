@@ -9,6 +9,17 @@ vi.mock('../lib/api', () => ({
     getMangohudLogDuration: vi.fn().mockResolvedValue(60),
     loadBenchmarks: vi.fn().mockResolvedValue([]),
     loadBenchmarksForGame: vi.fn().mockResolvedValue([]),
+    // El grupo por juego lo decide Rust: en los tests se simula su respuesta.
+    benchmarksDelMismoJuego: vi.fn(async (h: any[]) => h),
+    // Agrupación para el desplegable de juego. Por defecto devuelve **una** entrada con lo
+    // que responda `benchmarksDelMismoJuego`, para que los tests que simulan el grupo de
+    // Rust sigan viendo exactamente ese grupo y no se pinte un desplegable de más.
+    juegosDelHistorial: vi.fn(async (h: any[]) => {
+      const grupo = await (api as any).benchmarksDelMismoJuego(h);
+      return grupo.length
+        ? [{ appid: grupo[0].appid ?? 0, etiqueta: grupo[0].game_name ?? 'Juego', benchmarks: grupo }]
+        : [];
+    }),
     loadComparisons: vi.fn().mockResolvedValue([]),
     detectMangohudLogPath: vi.fn().mockResolvedValue('/tmp/MangoHud'),
     openUrl: vi.fn().mockResolvedValue(undefined),
@@ -32,6 +43,9 @@ beforeEach(() => {
   // fallo de lectura dejaría el mock roto para el siguiente. Se restaura aquí.
   (api.loadBenchmarks as ReturnType<typeof vi.fn>).mockResolvedValue([]);
   (api.loadBenchmarksForGame as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+  (api.benchmarksDelMismoJuego as ReturnType<typeof vi.fn>).mockImplementation(
+    async (h: unknown[]) => h
+  );
   localStorage.clear();
 });
 
@@ -203,6 +217,84 @@ describe('BenchmarksView · alcance del historial', () => {
     expect(screen.getByText('8')).toBeTruthy();
   });
 
+  /**
+   * Aislamiento por juego (5.4.2.E, comprobaciones previas).
+   *
+   * Sin juego abierto la pestaña enseña el historial de **todos** los juegos. Eso es
+   * correcto para el listado, pero no para comparar: ofrecer una selección que solo puede
+   * acabar en «no son del mismo juego» es una trampa. La identidad la sigue decidiendo
+   * Rust; aquí solo se deja de ofrecer lo que va a rechazar.
+   */
+  it('sin juego abierto solo se ofrece el grupo que devuelve Rust', async () => {
+    (api.loadBenchmarks as ReturnType<typeof vi.fn>).mockResolvedValue(ocho);
+    // Rust agrupa por su regla (la más reciente es de Deskrawl): solo esas 3.
+    (api.benchmarksDelMismoJuego as ReturnType<typeof vi.fn>).mockResolvedValue(
+      ocho.filter((b) => b.appid === 4623570)
+    );
+    render(<BenchmarksView />);
+    await screen.findByText('Historial de todos los juegos');
+
+    // Se pidió la agrupación al backend y **no** se dedujo en React.
+    await waitFor(() =>
+      expect(api.benchmarksDelMismoJuego).toHaveBeenCalledWith(ocho)
+    );
+    const refs = await screen.findAllByLabelText(/como referencia$/);
+    expect(refs.length).toBe(3);
+    const etiquetas = refs.map((r) => r.getAttribute('aria-label')).join(' ');
+    expect(etiquetas).not.toMatch(/Prueba [45]/);
+  });
+
+  /**
+   * La agrupación es la de Rust, no una reimplementación más estricta: el mismo juego con
+   * y sin subtítulo, o una prueba antigua sin AppID, no se descartan.
+   */
+  it('no reimplementa la identidad: acepta el grupo aunque los nombres difieran', async () => {
+    const mixto = [
+      prueba('a', 0, 'Deskrawl'),
+      prueba('b', 0, 'Deskrawl: Idle ARPG'),
+      prueba('c', 0, 'Deskrawl: Idle ARPG'),
+    ];
+    (api.loadBenchmarks as ReturnType<typeof vi.fn>).mockResolvedValue(mixto);
+    (api.benchmarksDelMismoJuego as ReturnType<typeof vi.fn>).mockResolvedValue(mixto);
+    render(<BenchmarksView />);
+    await screen.findByText('Historial de todos los juegos');
+    expect((await screen.findAllByLabelText(/como referencia$/)).length).toBe(3);
+  });
+
+  it('con juego abierto solo se ofrecen las pruebas de ese juego', async () => {
+    (api.loadBenchmarksForGame as ReturnType<typeof vi.fn>).mockResolvedValue(
+      ocho.filter((b) => b.appid === 4623570)
+    );
+    render(<BenchmarksView currentAppid={4623570} currentGameName="Deskrawl" />);
+    await screen.findByText('Historial de este juego');
+    expect(screen.queryAllByLabelText(/como referencia$/).length).toBe(3);
+  });
+
+  it('al cambiar de juego con una selección activa no queda una mezcla', async () => {
+    // Juego abierto: Palworld. Se marca una selección válida.
+    const palworld = ocho.filter((b) => b.appid === 1623730);
+    (api.loadBenchmarksForGame as ReturnType<typeof vi.fn>).mockResolvedValue(palworld);
+    const { rerender } = render(
+      <BenchmarksView currentAppid={1623730} currentGameName="Palworld" />
+    );
+    await screen.findByText('Historial de este juego');
+    fireEvent.click(screen.getAllByLabelText(/como referencia$/)[0]);
+
+    // Cambia el juego abierto a Deskrawl: el historial es otro y la selección antigua
+    // no puede sobrevivir apuntando a ids que ya no están.
+    (api.loadBenchmarksForGame as ReturnType<typeof vi.fn>).mockResolvedValue(
+      ocho.filter((b) => b.appid === 4623570)
+    );
+    rerender(<BenchmarksView currentAppid={4623570} currentGameName="Deskrawl" />);
+    await screen.findByText('Historial de este juego');
+
+    // Ninguna marca de referencia queda pulsada en el nuevo historial.
+    const pulsadas = screen
+      .queryAllByLabelText(/como referencia$/)
+      .filter((r) => r.getAttribute('aria-pressed') === 'true');
+    expect(pulsadas.length).toBe(0);
+  });
+
   it('con juego abierto el historial es de ese juego, y lo dice', async () => {
     (api.loadBenchmarksForGame as ReturnType<typeof vi.fn>).mockResolvedValue(
       ocho.filter((b) => b.appid === 4623570)
@@ -239,5 +331,146 @@ describe('BenchmarksView · alcance del historial', () => {
     // Lo grave que había: llamaba a `deleteAllBenchmarks` y se llevaba Palworld por delante.
     await vi.waitFor(() => expect(api.deleteBenchmarksForGame).toHaveBeenCalled());
     expect(api.deleteAllBenchmarks).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * Desplegable de juego en la tarjeta «Comparar grupos de pruebas».
+ *
+ * El defecto que estas pruebas fijan: sin juego abierto, el historial mezcla juegos y la
+ * tarjeta recibía **solo** el grupo que devolvía Rust (el del juego más reciente). No había
+ * forma de mirar los demás, y con fixtures mal fechados el juego «más reciente» ni siquiera
+ * era el esperado.
+ */
+describe('BenchmarksView · desplegable de juego para comparar grupos', () => {
+  function prueba(id: string, appid: number, nombre: string, dia: number): any {
+    return {
+      id,
+      profile_id: '',
+      game_name: nombre,
+      appid,
+      timestamp: `2026-11-${String(dia).padStart(2, '0')} 10:00:00`,
+      duration_seconds: 120,
+      avg_fps: 60,
+      fps_1_percent_low: 50,
+      fps_0_1_percent_low: 40,
+      max_fps: 70,
+      min_fps: 30,
+      frame_time_avg: 16,
+      frame_time_1_percent_high: 20,
+      total_frames: 600,
+      notes: null,
+      number: dia,
+      snapshot: null,
+      launch_command: '%command%',
+    };
+  }
+
+  // Tres juegos, con ALFA y ZETA teniendo cada uno 3 grabaciones (mínimo para comparar).
+  const alfa = [1, 2, 3].map((d) => prueba(`a${d}`, 900001, 'SINTETICO ALFA', d));
+  const zeta = [4, 5, 6].map((d) => prueba(`z${d}`, 900002, 'SINTETICO ZETA', d));
+  // GAMMA tiene 4 para que los recuentos **distingan** un juego de otro: con dos juegos del
+  // mismo tamaño, contar no demuestra qué juego se está mirando.
+  const gamma = [7, 8, 9, 10].map((d) => prueba(`g${d}`, 900003, 'SINTETICO GAMMA', d));
+  const historial = [...alfa, ...zeta, ...gamma];
+
+  /**
+   * Simula la agrupación de Rust: ZETA es la más reciente, así que va primero.
+   */
+  function mockJuegos() {
+    (api.loadBenchmarks as ReturnType<typeof vi.fn>).mockResolvedValue(historial);
+    (api.benchmarksDelMismoJuego as ReturnType<typeof vi.fn>).mockResolvedValue(zeta);
+    (api.juegosDelHistorial as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { appid: 900002, etiqueta: 'SINTETICO ZETA', benchmarks: zeta },
+      { appid: 900001, etiqueta: 'SINTETICO ALFA', benchmarks: alfa },
+      { appid: 900003, etiqueta: 'SINTETICO GAMMA', benchmarks: gamma },
+    ]);
+  }
+
+  it('ofrece un desplegable con los juegos del historial', async () => {
+    mockJuegos();
+    render(<BenchmarksView />);
+
+    const combo = await screen.findByLabelText('Juego');
+    const opciones = Array.from(combo.querySelectorAll('option')).map((o) => o.textContent);
+    expect(opciones).toHaveLength(3);
+    expect(opciones.join(' ')).toContain('SINTETICO ALFA');
+    expect(opciones.join(' ')).toContain('SINTETICO ZETA');
+    // Se agenda el número de grabaciones, para no ofrecer un juego sin pruebas.
+    expect(opciones.join(' ')).toContain('3 pruebas');
+    expect(opciones.join(' ')).toContain('4 pruebas');
+  });
+
+  it('preselecciona el juego que devuelve Rust, no el primero del archivo', async () => {
+    mockJuegos();
+    render(<BenchmarksView />);
+
+    const combo = (await screen.findByLabelText('Juego')) as HTMLSelectElement;
+    // ZETA es el de actividad más reciente según Rust.
+    expect(combo.selectedOptions[0].textContent).toContain('SINTETICO ZETA');
+    // Y la lista de grabaciones es la de ZETA, no la de ALFA.
+    const refs = await screen.findAllByLabelText(/como referencia$/);
+    expect(refs.length).toBe(zeta.length);
+  });
+
+  it('al cambiar de juego muestra solo las grabaciones de ese juego', async () => {
+    mockJuegos();
+    render(<BenchmarksView />);
+
+    const combo = (await screen.findByLabelText('Juego')) as HTMLSelectElement;
+    fireEvent.change(combo, { target: { value: '900001\u0000SINTETICO ALFA' } });
+
+    // Se comprueba el **contenido**: contar grabaciones no distingue un juego de otro si
+    // los dos tienen el mismo número.
+    await waitFor(() => {
+      const etiquetas = screen
+        .getAllByLabelText(/como referencia$/)
+        .map((b) => b.getAttribute('aria-label'))
+        .join(' ');
+      expect(etiquetas).toContain('Prueba 1');
+      expect(etiquetas).not.toContain('Prueba 4');
+    });
+  });
+
+  it('cambiar de juego limpia la selección y el resultado anteriores', async () => {
+    mockJuegos();
+    render(<BenchmarksView />);
+
+    // Se marca una referencia de ZETA.
+    const refZ = await screen.findByLabelText(/Prueba 4 como referencia$/);
+    fireEvent.click(refZ);
+    await waitFor(() =>
+      expect(screen.getByLabelText(/Prueba 4 como referencia$/).getAttribute('aria-pressed')).toBe(
+        'true'
+      )
+    );
+
+    // Al pasar a ALFA la marca desaparece: pertenecía a otras grabaciones.
+    fireEvent.change(screen.getByLabelText('Juego') as HTMLSelectElement, {
+      target: { value: '900001\u0000SINTETICO ALFA' },
+    });
+    // Se vuelve al juego original: la marca de ZETA **no** puede reaparecer. Si al cambiar
+    // de juego solo se ocultara la selección (sin limpiarla), volver la restauraría, que es
+    // justo lo que el usuario no ha pedido.
+    await waitFor(() => expect(screen.queryByLabelText(/Prueba 1 como referencia$/)).toBeTruthy());
+    fireEvent.change(screen.getByLabelText('Juego') as HTMLSelectElement, {
+      target: { value: '900002\u0000SINTETICO ZETA' },
+    });
+    await waitFor(() => expect(screen.queryByLabelText(/Prueba 4 como referencia$/)).toBeTruthy());
+    expect(
+      screen.getByLabelText(/Prueba 4 como referencia$/).getAttribute('aria-pressed')
+    ).toBe('false');
+  });
+
+  it('no pinta desplegable si solo hay un juego: sería un control inútil', async () => {
+    (api.loadBenchmarks as ReturnType<typeof vi.fn>).mockResolvedValue(alfa);
+    (api.benchmarksDelMismoJuego as ReturnType<typeof vi.fn>).mockResolvedValue(alfa);
+    (api.juegosDelHistorial as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { appid: 900001, etiqueta: 'SINTETICO ALFA', benchmarks: alfa },
+    ]);
+    render(<BenchmarksView />);
+
+    await screen.findByText('Comparar grupos de pruebas');
+    expect(screen.queryByLabelText('Juego')).toBeNull();
   });
 });

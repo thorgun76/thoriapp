@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect } from 'react';
 import { AlertTriangle, ArrowRight, Info, X } from 'lucide-react';
-import { api } from '../lib/api';
-import type { Benchmark, GroupComparison } from '../lib/types';
+import type { Benchmark } from '../lib/types';
 import { useBenchmarks } from '../hooks/useBenchmarks';
 import { useConfirm, useToast } from '../hooks/useConfirm';
 import { ConfirmDialog } from './ConfirmDialog';
 import { GroupComparisonCard } from './GroupComparisonCard';
+import { SelectorDeGrupos } from './SelectorDeGrupos';
+import { useSeleccionDeGrupos } from '../hooks/useSeleccionDeGrupos';
 import { RankingCard } from './RankingCard';
 import { etiquetaPrueba } from '../lib/pruebaLabel';
 
@@ -33,44 +34,6 @@ interface Props {
   onMedir: () => void;
 }
 
-/**
- * Compara la mitad antigua del historial contra la mitad reciente.
- *
- * Es la misma lógica que `BenchmarksView`: una sola comparación de dos grabaciones no
- * distingue una mejora del ruido del juego, y con varias por lado el backend da un
- * intervalo de confianza. Duplicar aquí la fórmula daría dos veredictos distintos para
- * los mismos datos, así que se reutiliza el mismo reparto.
- */
-function useGrupos(benchmarks: Benchmark[]): GroupComparison[] | null {
-  const [rows, setRows] = useState<GroupComparison[] | null>(null);
-
-  useEffect(() => {
-    if (benchmarks.length < 2) {
-      setRows(null);
-      return;
-    }
-    const half = Math.floor(benchmarks.length / 2);
-    const antes = benchmarks.slice(0, half).map((b) => b.id);
-    const despues = benchmarks.slice(half).map((b) => b.id);
-
-    let cancelled = false;
-    (async () => {
-      try {
-        const result = await api.compareBenchmarkGroups(antes, despues);
-        if (!cancelled) setRows(result);
-      } catch {
-        // Comparar grupos es una ayuda: si falla no se rompe la ventana.
-        if (!cancelled) setRows(null);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [benchmarks]);
-
-  return rows;
-}
-
 export function PruebasJuego({
   appid,
   gameName,
@@ -87,7 +50,7 @@ export function PruebasJuego({
     onNotify: notify,
   });
 
-  const grupos = useGrupos(benchmarks);
+  const seleccionDeGrupos = useSeleccionDeGrupos(benchmarks);
 
   /**
    * Copia el comando de una grabación para poder volver a ponerlo en Steam.
@@ -199,9 +162,26 @@ export function PruebasJuego({
                 onDeleteAll={confirmarBorradoTotal}
                 onCopy={copiarComando}
               />
-              {grupos && grupos.some((r) => r.antes_runs + r.despues_runs > 0) && (
-                <GroupComparisonCard rows={grupos} />
+              {/* Con una sola grabación no hay grupos que comparar: el selector no
+                  aparecería más que para decir que falta todo. */}
+              {benchmarks.length >= 2 && (
+                <SelectorDeGrupos
+                  benchmarks={benchmarks}
+                  resultado={seleccionDeGrupos}
+                  descripcion="Marca qué pruebas son la referencia y cuáles la candidata. Sin selección en los dos grupos no se compara nada."
+                />
               )}
+              {/* Solo se pinta el resultado de la selección vigente: al cambiarla, el
+                  hook pasa a `comparando` o `sin_seleccion` y la tarjeta desaparece. */}
+              {seleccionDeGrupos.estado.tipo === 'resultado' &&
+                seleccionDeGrupos.estado.filas.some(
+                  (r) => r.referencia.validas + r.candidata.validas > 0
+                ) && (
+                  <GroupComparisonCard
+                    rows={seleccionDeGrupos.estado.filas}
+                    evaluacion={seleccionDeGrupos.estado.evaluacion}
+                  />
+                )}
             </>
           )}
         </div>
