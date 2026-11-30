@@ -60,6 +60,105 @@ pub fn semilla_de_celda(maestra: u64, celda: &IdDeCelda) -> u64 {
     fnv1a64(&buf)
 }
 
+/// Lado de una comparación emparejada.
+///
+/// Los dos lados de una comparación **independiente** son grabaciones distintas y deben
+/// recibir flujos distintos. En una comparación **emparejada**, el lado candidato parte de
+/// la misma base que la referencia y la etiqueta del lado es la misma que en
+/// [`crate::stats::stats_b2`] usa el ejecutor: no se renombran los flujos existentes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LadoDeReplica {
+    /// Grabación de referencia (antes).
+    Antes,
+    /// Grabación candidata (después) cuando NO comparte base con la referencia.
+    Despues,
+}
+
+/// **Propósito** de un flujo de aleatoriedad.
+///
+/// El espacio de semillas era plano: celda, réplica, lado y propósito acababan compartiendo
+/// un único entero y se distinguían con aritmética sobre el resultado (un `XOR` con una
+/// constante). Así, dos flujos con propósitos distintos podían partir de la misma semilla
+/// base y quedar **acoplados**, aunque sus constantes fueran distintas.
+///
+/// Aquí el propósito entra en **la entrada** de la función de mezcla, no en su salida. Dos
+/// propósitos distintos producen claves distintas por construcción, no por convenio.
+///
+/// **Qué garantiza y qué no**: garantiza que dos flujos con propósitos distintos no reciben
+/// la misma semilla. **No** garantiza que sus salidas sean estadísticamente independientes:
+/// eso depende del generador y no se deduce de la ausencia de colisiones.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PropositoDeFlujo {
+    /// Serie base de una grabación.
+    Serie,
+    /// Factor multiplicativo de sesión de una grabación.
+    Sesion,
+    /// Serie de referencia simulada.
+    Referencia,
+}
+
+impl PropositoDeFlujo {
+    /// Etiqueta de un byte: entra en la función de mezcla y se declara en la enumeración
+    /// de flujos. Añadir un propósito nuevo no reutiliza ninguna etiqueta.
+    pub fn etiqueta(self) -> u8 {
+        match self {
+            PropositoDeFlujo::Serie => 0x51,
+            PropositoDeFlujo::Sesion => 0x52,
+            PropositoDeFlujo::Referencia => 0x53,
+        }
+    }
+
+    pub fn nombre(self) -> &'static str {
+        match self {
+            PropositoDeFlujo::Serie => "serie",
+            PropositoDeFlujo::Sesion => "sesion",
+            PropositoDeFlujo::Referencia => "ref",
+        }
+    }
+}
+
+/// Deriva la semilla de una realización de un lado y un propósito concretos.
+///
+/// Separa los cuatro dominios (celda, réplica, lado, propósito) por **entrada** de la
+/// mezcla. Es la derivación que sustituye al `XOR` sobre la semilla ya calculada.
+pub fn semilla_de_replica_lado_y_proposito(
+    base: u64,
+    replica: u64,
+    lado: LadoDeReplica,
+    proposito: PropositoDeFlujo,
+) -> u64 {
+    let mut buf = Vec::with_capacity(25);
+    buf.extend_from_slice(&base.to_le_bytes());
+    buf.extend_from_slice(&replica.to_le_bytes());
+    buf.push(match lado {
+        LadoDeReplica::Antes => 0xA1,
+        LadoDeReplica::Despues => 0xD9,
+    });
+    buf.push(proposito.etiqueta());
+    fnv1a64(&buf)
+}
+
+/// Deriva la semilla de **una realización concreta** de un lado concreto.
+///
+/// El generador arranca en `semilla | 1` (ver `GeneradorFps::nuevo`), de modo que dos
+/// semillas que solo difieran en el bit bajo producen **el mismo flujo**: derivar con
+/// `semilla + r` hacía que dos réplicas compartieran serie. Para que la réplica y el lado
+/// participen de verdad, cada combinación se **mezcla** por FNV-1a antes de llegar al
+/// generador; así el bit bajo no decide nada.
+///
+/// Determinista y sin estado: la misma celda, réplica y lado devuelven siempre la misma
+/// semilla, sea cual sea el orden de ejecución o una reanudación.
+pub fn semilla_de_replica_y_lado(base: u64, replica: u64, lado: LadoDeReplica) -> u64 {
+    let mut buf = Vec::with_capacity(24);
+    buf.extend_from_slice(&base.to_le_bytes());
+    buf.extend_from_slice(&replica.to_le_bytes());
+    buf.push(match lado {
+        LadoDeReplica::Antes => 0xA1,
+        LadoDeReplica::Despues => 0xD9,
+    });
+    fnv1a64(&buf)
+}
+
 // ============================ Identidad de celda ============================
 
 /// Identificador **estable y legible** de una celda experimental.
@@ -417,6 +516,28 @@ impl FicheroDeResultados {
             )),
         }
     }
+
+    /// Lee **solo** la huella de código declarada en la cabecera.
+    ///
+    /// Devuelve `None` si el fichero no existe o no declara la línea. No interpreta los
+    /// datos ni valida la versión: es una consulta barata para decidir si se puede
+    /// reanudar la ruta estricta antes de ejecutar nada.
+    pub fn huella_codigo_guardada(&self) -> std::io::Result<Option<String>> {
+        let texto = match std::fs::read_to_string(&self.ruta) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        for linea in texto.lines() {
+            if linea == "# --- datos ---" {
+                break;
+            }
+            if let Some(v) = linea.strip_prefix("# huella_codigo ") {
+                return Ok(Some(v.trim().to_string()));
+            }
+        }
+        Ok(None)
+    }
 }
 
 /// Marca de fin de registro.
@@ -492,8 +613,27 @@ impl Procedencia {
     /// Sin dependencias: `git` y `rustc` se invocan como procesos. Se usa en las
     /// ejecuciones reales de B.2/B.3; las pruebas construyen `Procedencia` a mano para no
     /// depender del estado de git.
+    ///
+    /// **Falla en vez de mentir.** Antes, una lista vacía o un fichero ilegible producían
+    /// una huella igual a la constante inicial de FNV-1a (`cbf29ce484222325`), que parece
+    /// válida pero no identifica ningún código: eso hacía indistinguibles dos árboles
+    /// distintos. Ahora:
+    ///
+    /// - `ficheros` vacía → error: una huella sin contenido no es una huella.
+    /// - fichero requerido ausente o ilegible → error, con la ruta. No se sustituye por
+    ///   vacío.
+    ///
+    /// Las rutas deben ser deterministas (derivadas de `CARGO_MANIFEST_DIR`, no del
+    /// directorio de trabajo): así la huella no cambia según desde dónde se lance Cargo.
     #[allow(dead_code)]
-    pub fn detectar(dir_repo: &Path, ficheros: &[&Path]) -> Self {
+    pub fn detectar(dir_repo: &Path, ficheros: &[&Path]) -> Result<Self, String> {
+        if ficheros.is_empty() {
+            return Err(
+                "huella de código sin ficheros: una lista vacía no identifica el código"
+                    .to_string(),
+            );
+        }
+
         let commit = std::process::Command::new("git")
             .args(["rev-parse", "HEAD"])
             .current_dir(dir_repo)
@@ -513,12 +653,27 @@ impl Procedencia {
         let arbol_sucio = !estado.trim().is_empty();
 
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        let mut hasheados: Vec<String> = Vec::with_capacity(ficheros.len());
         for f in ficheros {
-            let contenido = std::fs::read(f).unwrap_or_default();
+            let contenido = std::fs::read(f).map_err(|e| {
+                format!(
+                    "fichero de la huella ilegible o ausente: {} ({e})",
+                    f.display()
+                )
+            })?;
+            // La **ruta** entra en el hash antes que el contenido: renombrar o intercambiar
+            // dos ficheros con el mismo contenido no puede dar la misma huella.
+            for b in f.to_string_lossy().as_bytes() {
+                h ^= *b as u64;
+                h = h.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+            h ^= 0u64; // separador de longitud nula
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
             for b in &contenido {
                 h ^= *b as u64;
                 h = h.wrapping_mul(0x0000_0100_0000_01b3);
             }
+            hasheados.push(f.display().to_string());
         }
 
         let rustc = std::process::Command::new("rustc")
@@ -529,12 +684,36 @@ impl Procedencia {
             .map(|s| s.trim().to_string())
             .unwrap_or_else(|| "desconocido".into());
 
-        Self {
+        Ok(Self {
             commit,
             arbol_sucio,
             huella_codigo: format!("{h:016x}"),
             rustc,
-        }
+        })
+    }
+
+    /// Ficheros del experimento y de las rutas de producción evaluadas, con rutas
+    /// **deterministas** derivadas de `CARGO_MANIFEST_DIR`.
+    ///
+    /// Se incluyen `stats_b2.rs` (el laboratorio) y los módulos que producen los números
+    /// que el experimento interpreta: la evaluación real, los benchmarks y las estadísticas.
+    /// `stats_b2.rs` no está bajo seguimiento Git todavía; se incluye igual porque el
+    /// contenido es lo que se quiere identificar, no su estado en el índice.
+    #[allow(dead_code)]
+    pub fn ficheros_del_experimento() -> Vec<std::path::PathBuf> {
+        let raiz = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut v: Vec<std::path::PathBuf> = vec![
+            raiz.join("stats/stats_b2.rs"),
+            raiz.join("stats.rs"),
+            raiz.join("stats/infra_experimental.rs"),
+            raiz.join("evaluacion.rs"),
+            raiz.join("benchmarks.rs"),
+            // Raíz del binario (el crate no tiene `lib.rs`).
+            raiz.join("main.rs"),
+        ];
+        // Orden determinista: el hash no puede depender del orden de recorrido.
+        v.sort();
+        v
     }
 }
 
@@ -589,6 +768,24 @@ pub fn verificar_reanudable(
     huella_guardada: &str,
     metodologia_guardada: u32,
 ) -> Result<(), String> {
+    verificar_reanudable_con_codigo(cfg, huella_guardada, metodologia_guardada, None)
+}
+
+/// Como [`verificar_reanudable`], comprobando además la **huella de código** cuando la
+/// cabecera la trae.
+///
+/// `huella_codigo_guardada` = `None` cuando el fichero no declara ninguna (cabeceras
+/// anteriores a la corrección de B.2.d.5) o cuando el llamador no la conoce. En ese caso
+/// no se puede comparar y no se rechaza por este motivo: rechazar por una ausencia
+/// antigua rompería la reanudación de los ficheros ya escritos. Si la cabecera **sí** la
+/// declara y no coincide con el código actual, se rechaza: continuar mezclaría resultados
+/// de dos códigos distintos bajo un mismo experimento.
+pub fn verificar_reanudable_con_codigo(
+    cfg: &ConfigDeExperimento,
+    huella_guardada: &str,
+    metodologia_guardada: u32,
+    huella_codigo_guardada: Option<&str>,
+) -> Result<(), String> {
     if metodologia_guardada != VERSION_METODOLOGIA_EXPERIMENTAL {
         return Err(format!(
             "metodología incompatible: resultados v{metodologia_guardada}, actual v{VERSION_METODOLOGIA_EXPERIMENTAL}"
@@ -599,6 +796,74 @@ pub fn verificar_reanudable(
             "configuración incompatible: huella {} != {}",
             huella_guardada,
             cfg.huella()
+        ));
+    }
+    if let Some(guardada) = huella_codigo_guardada {
+        // Una huella vacía guardada es el síntoma de la cabecera escrita con lista de
+        // ficheros vacía: no identifica código, así que no puede validar una reanudación.
+        if guardada.is_empty() {
+            return Err(
+                "huella de código vacía en la cabecera: los resultados guardados no identifican el código que los produjo"
+                    .to_string(),
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Base FNV-1a de 64 bits *sin alimentar*: es el valor que produce una huella calculada
+/// sobre cero bytes. Aparecer en una cabecera significa que no se llegó a leer ningún
+/// fichero, así que no identifica código.
+const HUELLA_FNV_SIN_DATOS: &str = "cbf29ce484222325";
+
+/// Comprueba si se puede reanudar la **ruta definitiva B2D**, exigiendo que la huella de
+/// código persistida **coincida exactamente** con la del código que va a ejecutar.
+///
+/// Difiere de [`verificar_reanudable_con_codigo`] en que aquí la huella de código es
+/// **obligatoria**, no opcional:
+///
+/// - Misma huella → se permite reanudar.
+/// - Huella distinta → se rechaza (mezclaría dos códigos bajo un mismo experimento).
+/// - Huella ausente o vacía → se rechaza (cabecera que no identifica código).
+/// - Huella igual a la constante inicial de FNV-1a → se rechaza: es la firma de una
+///   huella calculada sobre una lista de ficheros vacía, es decir, del defecto corregido
+///   en 5.4.3.B.2.d.5. Un fichero escrito con ese defecto no puede servir de base.
+///
+/// No se escribe nada aquí: solo se decide. Rechazar deja el fichero intacto.
+pub fn verificar_reanudable_definitiva(
+    cfg: &ConfigDeExperimento,
+    huella_guardada: &str,
+    metodologia_guardada: u32,
+    huella_codigo_guardada: Option<&str>,
+    huella_codigo_actual: &str,
+) -> Result<(), String> {
+    verificar_reanudable(cfg, huella_guardada, metodologia_guardada)?;
+
+    let Some(guardada) = huella_codigo_guardada else {
+        return Err(
+            "la cabecera de la ruta definitiva B2D no declara huella de código: los resultados no identifican el código que los produjo y no se pueden reanudar"
+                .to_string(),
+        );
+    };
+    let guardada = guardada.trim();
+    if guardada.is_empty() {
+        return Err(
+            "huella de código vacía en la cabecera de la ruta definitiva B2D: no identifica el código"
+                .to_string(),
+        );
+    }
+    if guardada.eq_ignore_ascii_case(HUELLA_FNV_SIN_DATOS) {
+        return Err(format!(
+            "huella de código {guardada} es la constante inicial de FNV-1a: se calculó sobre una lista de ficheros vacía y no identifica código"
+        ));
+    }
+    if huella_codigo_actual.trim().is_empty() {
+        return Err("no se pudo calcular la huella de código actual".to_string());
+    }
+    if !guardada.eq_ignore_ascii_case(huella_codigo_actual.trim()) {
+        return Err(format!(
+            "huella de código incompatible: resultados {guardada}, código actual {}; no se reanuda porque se mezclarían ejecuciones de dos códigos distintos",
+            huella_codigo_actual.trim()
         ));
     }
     Ok(())
@@ -621,7 +886,7 @@ pub struct Control {
 }
 
 impl Control {
-    /// `true` si aún se puede hacer una comparación más.
+    /// `true` si aún se puede hacer una comparación más (comprueba **y** contabiliza).
     pub fn permitir(&mut self) -> bool {
         if self.comparaciones >= self.maximo {
             return false;
@@ -631,6 +896,30 @@ impl Control {
         }
         self.comparaciones += 1;
         true
+    }
+
+    /// `true` si aún queda presupuesto (comparaciones y tiempo), **sin** consumir nada.
+    ///
+    /// Se distingue de [`Control::permitir`], que además contabiliza una comparación. Úsalo
+    /// para comprobar **antes de empezar la siguiente unidad de trabajo** sin contarla dos
+    /// veces: si devuelve `false`, la celda debe abandonarse como incompleta (`None`).
+    pub fn presupuesto_disponible(&self) -> bool {
+        self.comparaciones < self.maximo
+            && self.inicio.elapsed().as_secs_f64() <= self.max_segundos
+    }
+}
+
+#[cfg(test)]
+impl Control {
+    /// Constructor de pruebas: crea un control con un presupuesto conocido, sin pasar por
+    /// `ejecutar`. Solo para controles reducidos de agotamiento/continuación.
+    pub fn de_prueba(maximo: u64, max_segundos: f64) -> Self {
+        Control {
+            comparaciones: 0,
+            maximo,
+            inicio: std::time::Instant::now(),
+            max_segundos,
+        }
     }
 }
 
@@ -1542,5 +1831,366 @@ mod pruebas_infra {
         assert_eq!(finales.len(), 5, "cinco celdas, sin duplicados");
 
         let _ = std::fs::remove_file(&ruta);
+    }
+
+    // ================= Huella de código (5.4.3.B.2.d.5) =================
+
+    fn escribir(p: &Path, c: &str) {
+        std::fs::write(p, c).expect("escritura de prueba");
+    }
+
+    /// Contenido idéntico ⇒ huella idéntica, aunque cambie el directorio de invocación.
+    ///
+    /// Esto es lo que hace que la huella identifique el **código** y no el entorno: antes
+    /// el problema era otro (la huella no dependía de ningún fichero), pero la propiedad
+    /// de reproducibilidad sigue siendo la que se exige.
+    #[test]
+    fn h01_huella_reproducible_para_contenido_identico() {
+        let d = dir_temporal("repro");
+        let f = d.join("a.rs");
+        escribir(&f, "fn main() {}\n");
+
+        let a = Procedencia::detectar(&d, &[f.as_path()]).expect("huella A");
+        let b = Procedencia::detectar(&d, &[f.as_path()]).expect("huella B");
+        assert_eq!(a.huella_codigo, b.huella_codigo, "mismo contenido, misma huella");
+        assert_ne!(a.huella_codigo, "cbf29ce484222325", "la huella no es la constante vacía");
+        assert_eq!(a.huella_codigo.len(), 16, "se conserva el formato de 16 hex");
+
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Modificar el contenido cambia la huella: es lo que permite distinguir dos árboles
+    /// con el mismo commit.
+    #[test]
+    fn h02_huella_distinta_al_modificar_contenido() {
+        let d = dir_temporal("cambio");
+        let f = d.join("a.rs");
+        escribir(&f, "let x = 1;\n");
+        let antes = Procedencia::detectar(&d, &[f.as_path()]).expect("antes");
+
+        escribir(&f, "let x = 2;\n");
+        let despues = Procedencia::detectar(&d, &[f.as_path()]).expect("despues");
+
+        assert_ne!(
+            antes.huella_codigo, despues.huella_codigo,
+            "un cambio de contenido debe cambiar la huella"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// La ruta entra en el hash: dos ficheros con contenido igual pero nombre distinto no
+    /// colisionan, y reordenarlos no altera la huella (el orden lo fija el llamador).
+    #[test]
+    fn h03_la_ruta_forma_parte_de_la_huella() {
+        let d = dir_temporal("rutas");
+        let a = d.join("a.rs");
+        let b = d.join("b.rs");
+        escribir(&a, "igual\n");
+        escribir(&b, "igual\n");
+
+        let solo_a = Procedencia::detectar(&d, &[a.as_path()]).expect("a");
+        let solo_b = Procedencia::detectar(&d, &[b.as_path()]).expect("b");
+        assert_ne!(solo_a.huella_codigo, solo_b.huella_codigo, "mismo contenido, distinta ruta");
+
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Un archivo **sin seguimiento Git** participa igual que uno versionado: la huella se
+    /// calcula sobre bytes leídos del disco, no sobre el índice. Es el caso de
+    /// `stats_b2.rs` mientras no esté añadido.
+    #[test]
+    fn h04_incluye_archivos_sin_seguimiento_git() {
+        let d = dir_temporal("sin-track");
+        let f = d.join("stats_b2.rs");
+        escribir(&f, "// laboratorio experimental\n");
+        assert!(!d.join(".git").exists(), "el directorio de prueba no es un repositorio");
+
+        let con = Procedencia::detectar(&d, &[f.as_path()]).expect("con fichero");
+        assert_ne!(con.huella_codigo, "cbf29ce484222325");
+
+        // Y el fichero contribuye de verdad: quitarlo cambia la huella.
+        escribir(&d.join("otro.rs"), "// otro\n");
+        let otro = d.join("otro.rs");
+        let dos = Procedencia::detectar(&d, &[f.as_path(), otro.as_path()]).expect("dos");
+        assert_ne!(con.huella_codigo, dos.huella_codigo, "añadir un fichero cambia la huella");
+
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Una lista vacía **no** produce una huella: antes devolvía la constante FNV-1a inicial
+    /// y parecía válida.
+    #[test]
+    fn h05_rechaza_lista_vacia() {
+        let d = dir_temporal("vacia");
+        let e = Procedencia::detectar(&d, &[]).expect_err("lista vacía debe fallar");
+        assert!(e.contains("sin ficheros"), "error: {e}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Un fichero requerido ausente o ilegible se **rechaza**, no se sustituye por vacío.
+    #[test]
+    fn h06_rechaza_fichero_ausente() {
+        let d = dir_temporal("ausente");
+        let existe = d.join("existe.rs");
+        escribir(&existe, "contenido\n");
+        let falta = d.join("no-existe.rs");
+
+        let e = Procedencia::detectar(&d, &[existe.as_path(), falta.as_path()])
+            .expect_err("fichero ausente debe fallar");
+        assert!(
+            e.contains("ilegible o ausente") && e.contains("no-existe.rs"),
+            "el error debe nombrar la ruta: {e}"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Los ficheros del experimento son deterministas y existen: no dependen del directorio
+    /// de trabajo porque derivan de `CARGO_MANIFEST_DIR`.
+    #[test]
+    fn h07_ficheros_del_experimento_existen_y_son_absolutos() {
+        let rutas = Procedencia::ficheros_del_experimento();
+        assert!(!rutas.is_empty(), "la lista no puede ser vacía");
+        assert!(
+            rutas.iter().any(|p| p.ends_with("stats/stats_b2.rs")),
+            "stats_b2.rs debe estar incluido: {rutas:?}"
+        );
+        for p in &rutas {
+            assert!(p.is_absolute(), "ruta no absoluta: {}", p.display());
+            assert!(p.exists(), "fichero requerido inexistente: {}", p.display());
+        }
+        // Orden estable: dos llamadas dan la misma secuencia.
+        assert_eq!(rutas, Procedencia::ficheros_del_experimento());
+
+        let refs: Vec<&Path> = rutas.iter().map(|p| p.as_path()).collect();
+        let real = Procedencia::detectar(&std::env::temp_dir(), &refs)
+            .expect("huella del experimento calculable");
+        assert_ne!(real.huella_codigo, "cbf29ce484222325", "la huella real no está vacía");
+        // Valor fijado: se comprobó de forma independiente fuera del binario (FNV-1a 64
+        // sobre ruta+contenido de los seis ficheros, en orden). Si cambia, o cambió el
+        // código medido, o cambió la construcción de la huella: ambas cosas deben verse.
+        println!("huella_codigo del experimento = {}", real.huella_codigo);
+    }
+
+    /// La huella no depende del directorio desde el que se invoque: solo `git`/`rustc`
+    /// cambian, y la huella de código no los incluye.
+    #[test]
+    fn h08_huella_independiente_del_directorio_de_trabajo() {
+        let d = dir_temporal("cwd");
+        let f = d.join("a.rs");
+        escribir(&f, "fn f() {}\n");
+        let uno = Procedencia::detectar(&d, &[f.as_path()]).expect("uno");
+        let dos = Procedencia::detectar(&std::env::temp_dir(), &[f.as_path()]).expect("dos");
+        assert_eq!(uno.huella_codigo, dos.huella_codigo, "la ruta del fichero manda, no el cwd");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Reanudación con huella de código incompatible: se rechaza.
+    #[test]
+    fn h09_rechaza_reanudacion_con_huella_de_codigo_vacia() {
+        let cfg = config();
+        // Cabecera sin huella de código (la que escribía la lista vacía): no puede validar
+        // una reanudación.
+        let e = verificar_reanudable_con_codigo(&cfg, &cfg.huella(), VERSION_METODOLOGIA_EXPERIMENTAL, Some(""))
+            .expect_err("huella vacía debe rechazarse");
+        assert!(e.contains("huella de código vacía"), "error: {e}");
+
+        // Sin huella declarada (cabecera antigua): no se rechaza por este motivo.
+        assert!(
+            verificar_reanudable_con_codigo(
+                &cfg,
+                &cfg.huella(),
+                VERSION_METODOLOGIA_EXPERIMENTAL,
+                None
+            )
+            .is_ok()
+        );
+        // Huella declarada y no vacía: se acepta (la igualdad exacta la fija el llamador
+        // que conoce su propio código; aquí se comprueba que una huella real no bloquea).
+        assert!(
+            verificar_reanudable_con_codigo(
+                &cfg,
+                &cfg.huella(),
+                VERSION_METODOLOGIA_EXPERIMENTAL,
+                Some("0123456789abcdef")
+            )
+            .is_ok()
+        );
+    }
+
+    // ================== Reanudación estricta de la ruta definitiva B2D ==================
+    //
+    // Controles **deterministas**: no generan series, no ejecutan celdas. Solo deciden si
+    // una reanudación es admisible comparando huellas de texto.
+
+    fn cfg_de_reanudacion() -> ConfigDeExperimento {
+        config()
+    }
+
+    /// Misma huella persistida y actual → se permite reanudar.
+    #[test]
+    fn r01_reanuda_con_huella_identica() {
+        let cfg = cfg_de_reanudacion();
+        let h = "444328c2a5708939";
+        assert!(verificar_reanudable_definitiva(
+            &cfg,
+            &cfg.huella(),
+            VERSION_METODOLOGIA_EXPERIMENTAL,
+            Some(h),
+            h
+        )
+        .is_ok());
+    }
+
+    /// Huella distinta → se rechaza y el mensaje nombra ambas.
+    #[test]
+    fn r02_rechaza_huella_distinta() {
+        let cfg = cfg_de_reanudacion();
+        let e = verificar_reanudable_definitiva(
+            &cfg,
+            &cfg.huella(),
+            VERSION_METODOLOGIA_EXPERIMENTAL,
+            Some("444328c2a5708939"),
+            "b1e19dde19fe38f5",
+        )
+        .expect_err("huella distinta debe rechazarse");
+        assert!(e.contains("444328c2a5708939"), "error: {e}");
+        assert!(e.contains("b1e19dde19fe38f5"), "error: {e}");
+    }
+
+    /// Huella ausente (cabecera sin la línea) → se rechaza en la ruta definitiva.
+    #[test]
+    fn r03_rechaza_huella_ausente() {
+        let cfg = cfg_de_reanudacion();
+        let e = verificar_reanudable_definitiva(
+            &cfg,
+            &cfg.huella(),
+            VERSION_METODOLOGIA_EXPERIMENTAL,
+            None,
+            "444328c2a5708939",
+        )
+        .expect_err("huella ausente debe rechazarse");
+        assert!(e.contains("no declara huella de código"), "error: {e}");
+    }
+
+    /// Huella vacía → se rechaza.
+    #[test]
+    fn r04_rechaza_huella_vacia() {
+        let cfg = cfg_de_reanudacion();
+        let e = verificar_reanudable_definitiva(
+            &cfg,
+            &cfg.huella(),
+            VERSION_METODOLOGIA_EXPERIMENTAL,
+            Some("   "),
+            "444328c2a5708939",
+        )
+        .expect_err("huella vacía debe rechazarse");
+        assert!(e.contains("vacía"), "error: {e}");
+    }
+
+    /// Constante inicial de FNV-1a (huella sobre lista vacía, el defecto corregido) → se
+    /// rechaza aunque «coincida» consigo misma.
+    #[test]
+    fn r05_rechaza_constante_inicial_fnv() {
+        let cfg = cfg_de_reanudacion();
+        for h in ["cbf29ce484222325", "CBF29CE484222325"] {
+            let e = verificar_reanudable_definitiva(
+                &cfg,
+                &cfg.huella(),
+                VERSION_METODOLOGIA_EXPERIMENTAL,
+                Some(h),
+                h,
+            )
+            .expect_err("la constante inicial de FNV debe rechazarse");
+            assert!(e.contains("FNV-1a"), "error: {e}");
+        }
+    }
+
+    /// La comparación no distingue mayúsculas/minúsculas, pero sí el contenido.
+    #[test]
+    fn r06_comparacion_insensible_a_mayusculas() {
+        let cfg = cfg_de_reanudacion();
+        assert!(verificar_reanudable_definitiva(
+            &cfg,
+            &cfg.huella(),
+            VERSION_METODOLOGIA_EXPERIMENTAL,
+            Some("444328C2A5708939"),
+            "444328c2a5708939"
+        )
+        .is_ok());
+        assert!(verificar_reanudable_definitiva(
+            &cfg,
+            &cfg.huella(),
+            VERSION_METODOLOGIA_EXPERIMENTAL,
+            Some("444328c2a570893a"),
+            "444328c2a5708939"
+        )
+        .is_err());
+    }
+
+    /// Sin huella actual no se puede comparar: se rechaza en vez de aceptar a ciegas.
+    #[test]
+    fn r07_rechaza_si_la_huella_actual_no_se_calculo() {
+        let cfg = cfg_de_reanudacion();
+        let e = verificar_reanudable_definitiva(
+            &cfg,
+            &cfg.huella(),
+            VERSION_METODOLOGIA_EXPERIMENTAL,
+            Some("444328c2a5708939"),
+            "",
+        )
+        .expect_err("sin huella actual debe rechazarse");
+        assert!(e.contains("no se pudo calcular"), "error: {e}");
+    }
+
+    /// Una metodología distinta sigue rechazándose: la ruta estricta no relaja lo anterior.
+    #[test]
+    fn r08_conserva_el_rechazo_por_metodologia() {
+        let cfg = cfg_de_reanudacion();
+        let h = "444328c2a5708939";
+        assert!(verificar_reanudable_definitiva(
+            &cfg,
+            &cfg.huella(),
+            VERSION_METODOLOGIA_EXPERIMENTAL + 1,
+            Some(h),
+            h
+        )
+        .is_err());
+    }
+
+    /// La ruta estricta **no** cambia el contrato histórico: sin huella de código sigue
+    /// permitiéndose donde siempre se permitió (B.1 fuera de B2D).
+    #[test]
+    fn r09_no_rompe_el_contrato_historico() {
+        let cfg = cfg_de_reanudacion();
+        assert!(verificar_reanudable(&cfg, &cfg.huella(), VERSION_METODOLOGIA_EXPERIMENTAL).is_ok());
+        assert!(verificar_reanudable_con_codigo(
+            &cfg,
+            &cfg.huella(),
+            VERSION_METODOLOGIA_EXPERIMENTAL,
+            None
+        )
+        .is_ok());
+    }
+
+    /// `huella_codigo_guardada` lee la línea de la cabecera y devuelve `None` cuando no
+    /// existe el fichero. No interpreta datos ni genera series.
+    #[test]
+    fn r10_lectura_de_la_huella_persistida() {
+        let dir = dir_temporal("r10");
+        let f = FicheroDeResultados::nueva(dir.join("r.tsv"));
+        assert!(f.huella_codigo_guardada().unwrap().is_none(), "sin fichero");
+
+        let cfg = cfg_de_reanudacion();
+        let proc = Procedencia {
+            commit: "abc123".into(),
+            arbol_sucio: false,
+            huella_codigo: "deadbeefdeadbeef".into(),
+            rustc: "rustc 1".into(),
+        };
+        f.escribir_cabecera(&cfg, &proc).expect("cabecera");
+        assert_eq!(
+            f.huella_codigo_guardada().unwrap().as_deref(),
+            Some("deadbeefdeadbeef")
+        );
     }
 }

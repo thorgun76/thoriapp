@@ -515,13 +515,34 @@ fn elegibilidad_del_01(
     let (Some(n_antes), Some(n_despues)) = (antes.sample_count, despues.sample_count) else {
         return Elegibilidad::ApoyoNoConsta;
     };
-    let n = n_antes.min(n_despues) as f64;
-    let extremas = (n * 0.001).round().max(1.0);
-    if extremas >= MUESTRAS_EXTREMAS_MINIMAS {
+    // El apoyo de una comparación es el de la grabación con menos muestras: es la que
+    // limita. El umbral vive en un solo sitio (`elegibilidad_por_tamano`).
+    if elegibilidad_por_tamano(n_antes.min(n_despues)) {
         Elegibilidad::Elegible
     } else {
         Elegibilidad::NoElegible
     }
+}
+
+/// Regla de tamaño del 0,1 % low: ¿hay al menos [`MUESTRAS_EXTREMAS_MINIMAS`] muestras
+/// extremas con `n_muestras_validas` muestras?
+///
+/// Es la **única** definición del umbral: [`elegibilidad_del_01`] (comparación real entre
+/// dos grabaciones) y el cálculo experimental por réplica la reutilizan, de modo que no
+/// existen dos versiones de la regla que puedan separarse.
+fn elegibilidad_por_tamano(n_muestras_validas: u64) -> bool {
+    let extremas = (n_muestras_validas as f64 * 0.001).round().max(1.0);
+    extremas >= MUESTRAS_EXTREMAS_MINIMAS
+}
+
+/// Envoltorio de pruebas de la regla de tamaño del 0,1 % low.
+///
+/// Expone [`elegibilidad_por_tamano`] al laboratorio experimental (5.4.3.B.2) para que
+/// aplique la regla vigente en vez de reimplementar el umbral. `cfg(test)`: no viaja en
+/// el binario de producción.
+#[cfg(test)]
+pub(crate) fn test_elegibilidad_por_tamano(n_muestras_validas: u64) -> bool {
+    elegibilidad_por_tamano(n_muestras_validas)
 }
 
 /// Un número utilizable como FPS: finito y positivo. Cualquier otra cosa es «no consta».

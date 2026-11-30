@@ -1785,3 +1785,10 @@ mod stats_b3;
 /// experimentos dentro: los bloques B.2, B.3 y B.9 aportan sus celdas.
 #[cfg(test)]
 mod infra_experimental;
+
+/// Referencias matemáticas independientes y generadores sintéticos de 5.4.3.B.2.
+///
+/// Solo bajo `cfg(test)`. Las referencias se derivan de forma analítica (no reutilizan
+/// las funciones de producción) y los generadores son deterministas dada la semilla.
+#[cfg(test)]
+mod stats_b2;

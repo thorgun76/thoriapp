@@ -321,7 +321,14 @@ validada** — ver `docs/ARCHITECTURE.md` §6.
   y piloto de rendimiento `piloto_b1c`, **ignorado por defecto**) · `stats/infra_experimental.rs`
   (armazón experimental 5.4.3.B.1.a: identidad de celda, semillas derivadas, resultados
   versionados, reanudación y límites, recuperación de un último registro cortado con
-  evidencia en `<fichero>.danado`; **sin experimentos**, los aportan B.2/B.3/B.9) · `benchmarks.rs::pruebas_grupos_a` (entrada de la puerta:
+  evidencia en `<fichero>.danado`; **sin experimentos**, los aportan B.2/B.3/B.9) ·
+  `stats/stats_b2.rs` (experimentación masiva 5.4.3.B.2, **bajo `cfg(test)`**: referencias
+  analíticas independientes de la ruta de producción, familias sintéticas —iid, AR(1),
+  picos, ráfagas, prefijos—, celdas de B4/B5/B6 y de veredictos V1–V8, `calcular_celda` y
+  `ejecutar_fase` como ejecutores, y la contabilidad en cuatro conceptos separados —bases
+  lógicas, generaciones físicas, regeneraciones intencionadas y reutilización real de
+  datos—; los 6 tests `#[ignore]` son las corridas definitivas y de comprobación real, que
+  **no** se ejecutan por defecto) · `benchmarks.rs::pruebas_grupos_a` (entrada de la puerta:
   identidad, ids ambiguos/repetidos/solapados, grupos vacíos, incompatibilidad fuera de la
   primera posición) · `benchmarks.rs::pruebas_grupos_b` (comparabilidad, variable declarada,
   ausencia, serialización del error) · `hooks/useSeleccionDeGrupos.test.tsx` (selector:

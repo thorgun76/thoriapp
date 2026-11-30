@@ -163,6 +163,199 @@ están definidas y se desconoce cuánto cómputo reutilizan.
   **independiente** de la cobertura del intervalo y de la tasa de falsos positivos bajo
   igualdad: son cantidades distintas y no se sustituyen entre sí.
 
+## 5.4.3.B.2 — Experimentación masiva (**validada; pendiente de commit y CI**)
+
+Cierre del bloque experimental. **Termina la experimentación de B.2**; los experimentos
+masivos no se extienden a nuevas celdas ni se regeneran los definitivos. La verificación
+local completa ha pasado (§ *Verificación final*): **B.2 está validada** y pendiente de
+commit y de pasar el CI. Las decisiones de producto (fórmulas, márgenes, umbrales,
+elegibilidad) **no** se toman aquí: quedan para la fase D.
+
+### Evidencia definitiva
+
+Todo es sintético (fixtures generados por el laboratorio), no mediciones de juegos reales.
+Los TSV viven fuera del repositorio, en el volumen persistente.
+
+| Bloque | SHA-256 | Contenido | Aprovechable |
+|---|---|---|---|
+| B4 | `71dc8e0c…40cd0` | 24 celdas, 46.001 réplicas, 296.005.000 filas, pico 8.024 KiB | Sí |
+| B5 | `f3d03054…1a8fc` | 22 celdas, 42.001 réplicas, 656.209.500 filas, pico 10.548 KiB | Sí |
+| B6 | `9c7aa04a…9dc0d8` | 10 celdas, 20.000 réplicas, 370.898.000 filas, pico 10.680 KiB | Sí |
+| Veredictos V2 | `471b9066…52c69` | 9 celdas, 16.001 evaluaciones, 304.018.999 filas | **Sustituida** para V2 |
+| V2 corregido | `48063de9…8ace` | 2000 evaluaciones, 38.000.000 filas, 3,38 s | Sí, definitiva |
+
+**El V8 definitivo histórico y el de B.2.e.4 no son la misma cosa.** En el V8 de la corrida
+definitiva, el campo `elegibilidad_01_codigo` se emitía con una semántica que **no**
+distinguía los motivos y podía leerse como elegible donde la evaluación no lo era: es un
+**campo incorrecto**, no un resultado estadístico incorrecto. Los recuentos de
+`elegibilidad_01_elegibles` / `no_elegibles` de esa corrida siguen siendo válidos; el que no
+es reutilizable es el código agregado. En B.2.e.4 el mismo campo ya es un código **de celda**
+(0 = todas elegibles, 1 = alguna no elegible, 2 = alguna sin apoyo constatable, 3 = no
+evaluada) y coincide con los recuentos. El nombre engaña en ambos; el valor solo es válido
+en B.2.e.4.
+
+Ruta de v2 definitiva y veredictos:
+`/workspace/experimentos-persistentes-b1-definitiva-v2/b2d/definitiva/`.
+Ruta de V2 corregido:
+`/workspace/experimentos-persistentes-b1-v2-corregida-b2e5/b2d/v2-definitivo-b2e5/v2-definitivo.tsv`,
+con su `CRITERIO-PREVIO.md` y `MANIFIESTO-AUXILIAR.md` en el directorio padre.
+
+**Conservar los hashes no equivale a declarar los datos válidos.** La clasificación es
+campo a campo (§ *Clasificación de la evidencia*).
+
+### Metodología y procedencia
+
+Semilla maestra `1110270976`; semilla de celda por FNV-1a sobre (clave, valor); semilla de
+serie mezclando **réplica y lado**; semilla de sesión mezclando **propósito** en la entrada
+de la función, no con `XOR` posterior. Huella de código y commit se escriben en la cabecera
+de cada TSV junto a `arbol_sucio`.
+
+### Bases lógicas frente a generaciones físicas
+
+Cuatro conceptos que **no** se suman entre sí, y que antes se confundían en un solo nombre:
+
+- **Base lógica**: realización independiente del diseño. En una celda emparejada hay **una**
+  por réplica aunque se materialice dos veces.
+- **Generación física**: invocación real al generador. **Siempre dos por réplica**, un lado
+  cada una.
+- **Regeneración intencionada**: la misma semilla usada a propósito para producir el lado
+  «después» de una base ya generada. **No** es una colisión accidental.
+- **Reutilización real de datos**: filas que ya existían y no se vuelven a generar (los
+  prefijos).
+
+En B.2.e.4 (matriz reducida): **65 bases lógicas y 74 generaciones físicas**; 2001
+regeneraciones intencionadas (V7 2000 + V8 determinista 1) y 12.000 prefijos reutilizados.
+Las colisiones accidentales de estado de semilla fueron **0**.
+
+Los campos `conta_bases_logicas`, `conta_generaciones_fisicas`,
+`conta_regeneraciones_intencionadas` y `conta_reutilizacion_datos` los emite el ejecutor.
+`conta_realizaciones_base` se conserva como alias de bases lógicas.
+
+### Clasificación de la evidencia
+
+- **Aprovechable**: B4, B5, B6 y las celdas V1, V3–V8 de los veredictos definitivos. Sus
+  resultados estadísticos son correctos.
+- **Aprovechable con reservas**: en B.2.e.4, el campo `conta_realizaciones_base` de las
+  celdas emparejadas (V7, V8 determinista) — el **valor** era correcto, la **etiqueta**
+  («no genera una segunda») no. Corregida la etiqueta, no el dato.
+- **Sustituida por evidencia corregida**: V2. La ejecución definitiva anterior derivaba los
+  dos factores de sesión con `XOR` y quedaban acoplados; daba SD 5,5695 %. Se sustituye por
+  el V2 corregido.
+- **No reutilizable en campos concretos**: la enumeración de estados de semilla previa a
+  B.2.e.5 **omitía el flujo regenerado**, así que una colisión real en el lado «después» de
+  una celda emparejada habría pasado inadvertida. El recuento de flujos de B4/B5/B6 no
+  cambia; lo que cambia es la cobertura de la comprobación.
+- **Consumo histórico desconocido**: el gasto sintético de las pruebas de B.2 ejecutadas
+  antes de B.2.e.3 **no** es reconstruible: los registros no se conservaron y el tamaño no
+  se deduce del código con fiabilidad. No se declara «cero».
+
+### Conclusiones estadísticas
+
+Hipótesis originales **conservadas sin cambios de estado**:
+
+- **H2** (alta): el 1 % low se declara elegible **sin** criterio propio de estabilidad. La
+  regla vigente es de tamaño de muestra; sigue sin validarse estadísticamente.
+- **H4** (media): el margen individual usa ruido **intragrabación** como si fuera
+  entregrabaciones. El experimento caracteriza el estimador; **no** demuestra que la
+  sustitución sea correcta.
+- **H5** (media): la frontera de 9500 muestras es **operativa**, no un mínimo estadístico
+  validado. Pertenecer a la frontera no equivale a validez estadística.
+- **H6** (media): el soporte nominal (cuántas muestras hay) **no** es información estadística
+  efectiva. Se extiende a las muestras descartadas.
+
+**V2 corregido** (escenario nulo sintético: efecto verdadero 0 %, sigma de sesión 0,03,
+2000 evaluaciones de 9500 muestras por lado):
+
+| Métrica | Media | SD observada | SD teórica |
+|---|---|---|---|
+| `avg_fps` | +0,0272 % | **4,2098 %** | 4,2484 % |
+| `fps_1_percent_low` | +0,0290 % | 4,2212 % | 4,2484 % |
+| `fps_0_1_percent_low` | +0,0270 % | 4,2231 % | 4,2484 % |
+
+Veredictos: **280 mejora, 248 empeora, 1472 sin_cambio, 0 mixto**. Es decir,
+**528 de 2000 son direccionales** aunque el efecto verdadero es nulo.
+
+**Qué no se puede concluir de esto:** el 26,4 % **no** es una tasa universal de falsos
+positivos en juegos reales; depende del margen, del ruido y del escenario sintético. Una SD
+compatible **no demuestra independencia estadística**: solo es coherente con el modelo.
+
+**V2 mide sensibilidad a la variabilidad entre sesiones**, no la insuficiencia del umbral de
+9500 muestras. La celda usa 9500 muestras por lado por estar en la frontera operativa, pero
+la dispersión que mide (SD ≈ 4,2 %) proviene de los factores de sesión, no del tamaño de
+muestra. Un experimento que aislara el efecto del umbral tendría que variar `n` manteniendo
+el resto fijo, y eso **no** se ha hecho: **H5 sigue abierta por falta de evidencia directa**,
+no porque V2 la contradiga.
+
+Quedan sin decidir, a propósito, los cambios de fórmula, margen, umbral y elegibilidad.
+
+### Limitaciones declaradas
+
+- Toda la evidencia es **sintética**. No valida la detección con juegos reales.
+- La tolerancia de **tres errores estándar** sobre la SD es una regla **aproximada**, no un
+  intervalo exacto: supone normalidad asintótica de la SD estimada y que la incertidumbre
+  dominante es la de Monte Carlo. Con N=2000 es razonable, pero no es una garantía.
+- **Referencias simuladas frente a poblacionales en B6.** Hay dos cosas distintas: la
+  referencia simulada (realizaciones generadas con semilla propia, disponibles para picos y
+  ráfagas) y la referencia poblacional analítica (forma cerrada, **ausente** para picos y
+  ráfagas). Cuando B6 declara `referencia_cuantil_disponible = 0` significa «no existe forma
+  cerrada», **no** «la cobertura observada es cero». Cobertura no aplicable y cobertura
+  medida igual a cero son estados distintos y no se representan igual.
+- La convergencia de la SD con la teoría es una comprobación de **integración**, no de
+  independencia ni de precisión del estimador en producción.
+- Cobertura de escenarios **no estacionarios** limitada: las familias con tendencia y los
+  cambios de régimen están representados, pero no se ha barrido su espacio de parámetros.
+- `conta_unidad` es una etiqueta numérica sin validación cruzada en el lector.
+- El código se ejecutó con `arbol_sucio` verdadero en algunas corridas; la reproducibilidad
+  depende de que el árbol no cambie.
+
+### Verificación final
+
+Una sola ejecución de cada suite, secuencial, sin `--skip` y sin ejecutar los tests
+ignorados.
+
+| Comprobación | Resultado |
+|---|---|
+| `cargo test --locked --bins -- --test-threads=1` | **1340 pasan, 0 fallan, 9 ignorados** (15,45 s) |
+| `cargo clippy --locked --bins -- -D warnings` | Limpio, exit 0 |
+| `cargo audit --file Cargo.lock` | Exit 0; los **3 avisos preexistentes** (`chrono`, `proc-macro-error`, `glib`), sin exclusiones |
+| `npx vitest run` | **1253 tests, 82 archivos**, todos pasan (11,31 s) |
+| `npx tsc --noEmit` | Limpio |
+| `npm run build` | Genera `dist/` |
+| `npm audit --omit=dev` | 0 vulnerabilidades |
+| `git diff --check` | Limpio |
+
+Los dos tests de integración portables —`integracion_b5_controles_reducidos_persisten_y_se_releen`
+e `integracion_b6_controles_reducidos_persisten_y_se_releen`— **pasan dentro de la suite**
+completa. Ambos usan un directorio temporal aislado por proceso en lugar de rutas absolutas
+del entorno, de modo que ya no pueden reanudar desde un TSV histórico y dar por bueno un
+resultado sin generar nada.
+
+**Corrección del presupuesto local de B6.** Al ejecutar el test B6 contra un directorio
+limpio por primera vez, afloró que solo se persistían 4 de sus 6 celdas. La causa no era el
+cálculo sino el presupuesto: `Control` es **global** a la ejecución y cada serie de
+referencia simulada consume una unidad, con `SERIES_DE_REFERENCIA_POR_CELDA = 200`.
+`b6-picos-k25` y `b6-rafagas` necesitan 201 unidades cada una (1 de inicio + 200 de
+referencia). Con `max_comparaciones = 200` la quinta celda agotaba el presupuesto, la
+referencia quedaba incompleta y la celda se descartaba como incompleta. El test ahora fija
+un presupuesto **local** de 406 (6 inicios + 200 + 200) sin tocar `limites_de_comprobacion`,
+sin reducir las referencias y sin marcar el test como ignorado; además comprueba de forma
+explícita que las 6 celdas se persisten antes de mirar ninguna métrica.
+
+**Desviación documentada.** El test dirigido de B6 se ejecutó **tres veces** en lugar de
+una: las dos primeras fallaron por defectos del propio código de la comprobación (una
+aserción que comparaba claves `IdDeCelda` con ids cortos, y un proceso interrumpido antes de
+arrancar), no por el ejecutor. La corrida válida es la tercera. Se registra como desviación
+del procedimiento, no como cumplimiento de la autorización de ejecución única.
+
+**Consumo sintético.** La suite completa consume **≈5,43 M de filas** estimadas, de las que
+≈3,99 M corresponden al test B6 (3,8 M son las 400 series de referencia de picos y ráfagas).
+El consumo histórico anterior a B.2.e.3 sigue siendo **desconocido** y no se declara cero.
+
+**Integridad.** Los SHA-256 de la evidencia histórica se verificaron tras la verificación y
+coinciden con los registrados: B4 `71dc8e0c…`, B5 `f3d03054…`, B6 `9c7aa04a…`, veredictos
+`471b9066…`, v1 `eb1e90e0…`, B.2.e.4 (`b5` `bc2e10c3…`, `veredictos` `92d97c8f…`) y V2
+corregido `48063de9…`. Las pruebas no escribieron en esos directorios.
+
 ## 5.4.2 — Fiabilidad de la comparación de grupos (**cerrada A–E**)
 
 Comparar grupos de grabaciones, no dos partidas sueltas. Cuatro subfases aprobadas y una

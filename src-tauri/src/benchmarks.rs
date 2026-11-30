@@ -514,6 +514,12 @@ pub const DEFAULT_WARMUP_SECONDS: f64 = 10.0;
 /// nada: quedarían tan pocas muestras que el resultado sería peor que no filtrar.
 const MIN_STEADY_SECONDS: f64 = 20.0;
 
+/// La misma constante, visible en pruebas: el inventario de B4 necesita saber si el corte
+/// de calentamiento llega a aplicarse para no presentar una celda como si lo hiciera.
+/// No cambia el comportamiento de producción.
+#[cfg(test)]
+pub(crate) const MIN_STEADY_SECONDS_PARA_PRUEBAS: f64 = MIN_STEADY_SECONDS;
+
 /// Mínimo de muestras para que el análisis tenga sentido.
 const MIN_SAMPLES: usize = 100;
 
@@ -5302,6 +5308,57 @@ pub fn delete_all_comparisons() -> Result<(), String> {
 // ==================== TESTS ====================
 // Solo cubren la lógica pura: no tocan disco ni el runtime de Tauri.
 
+
+/// Envoltorio mínimo `cfg(test)` del **evaluador individual vigente** (5.4.1).
+///
+/// Reutiliza **entera** la ruta de producción que usa el IPC
+/// (`compare_benchmarks_evaluada` → `vista_previa_evaluada`): construye la comparación con
+/// `comparacion_entre` y delega la decisión en `evaluar_comparacion`, que es **la misma**
+/// función que llama `vista_previa_evaluada` y que resuelve `condiciones_de` + `evaluar`
+/// por dentro. No reconstruye esas llamadas ni duplica su regla.
+///
+/// Devuelve el `EvaluacionPersistida` con sus categorías reales
+/// (`mejora`/`empeora`/`mixto`/`sin_cambio`), sus resultados por métrica, su elegibilidad y
+/// sus motivos — sin que el llamador derive nada.
+///
+/// Frente a `comparacion_individual_de_pruebas`, que solo devuelve las diferencias, este es
+/// el que **decide**. No es el evaluador de grupos.
+#[cfg(test)]
+pub(crate) fn evaluacion_individual_de_pruebas(
+    baseline: &Benchmark,
+    test: &Benchmark,
+    variable: Option<VariableEvaluada>,
+) -> Result<EvaluacionPersistida, String> {
+    let comparacion = comparacion_entre(baseline, test)?;
+    Ok(evaluar_comparacion(&comparacion, variable))
+}
+
+/// Envoltorio mínimo `cfg(test)` del **evaluador individual** de producción.
+///
+/// Llama a [`comparacion_entre`], la misma función que usa el IPC para comparar dos
+/// grabaciones. No reimplementa la comparación ni la resume: devuelve su
+/// [`BenchmarkComparison`] tal cual, con su margen, su `within_noise` y su conclusión.
+///
+/// Es individual —una grabación contra otra—, no de grupo: no usa `MIN_RUNS`, ni
+/// bootstrap, ni `comparar_grupos_contextualizados`.
+#[cfg(test)]
+pub(crate) fn comparacion_individual_de_pruebas(
+    baseline: &Benchmark,
+    test: &Benchmark,
+) -> Result<BenchmarkComparison, String> {
+    comparacion_entre(baseline, test)
+}
+
+/// Envoltorio mínimo `cfg(test)` para el ejecutor experimental (B.2.d §4).
+///
+/// Reexporta el constructor de pruebas que ya existía. No añade lógica ni toca la ruta de
+/// producción: existe para que los veredictos experimentales llamen al evaluador **real**
+/// con una `Benchmark` válida en vez de reimplementar la comparación.
+#[cfg(test)]
+pub(crate) fn benchmark_de_pruebas(id: &str) -> Benchmark {
+    tests::benchmark_de_pruebas(id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5431,6 +5488,17 @@ mod tests {
             apoyo_metricas: None,
             duracion_medida: None,
         }
+    }
+
+    /// Envoltorio mínimo `cfg(test)` para el ejecutor experimental (B.2.d §4).
+    ///
+    /// Reutiliza el constructor de pruebas que ya existía; no añade lógica ni toca la ruta
+    /// de producción. Existe para que los veredictos experimentales llamen al evaluador
+    /// **real** con una `Benchmark` válida en vez de reimplementar la comparación.
+    pub(crate) fn benchmark_de_pruebas(id: &str) -> Benchmark {
+        let mut b = bench(1, id);
+        b.id = id.to_string();
+        b
     }
 
     #[test]
@@ -13223,5 +13291,86 @@ mod pruebas_fixtures_estados_documentados {
             .iter()
             .any(|m| m.variacion.incertidumbre_bootstrap_percent.is_none());
         assert!(hay_ausente, "el guion necesita un caso con «—»");
+    }
+}
+
+/// Envoltorio de pruebas para `percentile_sorted`.
+///
+/// `stats` y `benchmarks` son módulos hermanos: las funciones privadas no se alcanzan
+/// desde `stats`. Esta función solo existe bajo `cfg(test)` y no duplica la lógica, solo
+/// la expone para poder comprobar el estimador interpolado real.
+#[cfg(test)]
+pub(crate) fn test_percentile_sorted(sorted: &[f64], p: f64) -> f64 {
+    percentile_sorted(sorted, p)
+}
+
+/// Envoltorio de pruebas para `noise_percent`: mismo motivo que arriba.
+#[cfg(test)]
+pub(crate) fn test_noise_percent(fps: &[f64]) -> Option<f64> {
+    noise_percent(fps)
+}
+
+/// Resultado de preparar muestras, expuesto solo para pruebas de otro módulo.
+///
+/// No reimplementa nada: devuelve exactamente lo que produce [`preparar_muestras`], que es
+/// la ruta **real** de análisis (calentamiento, eje temporal, filas inválidas). Se expone
+/// así porque `stats` y `benchmarks` son módulos hermanos y `preparar_muestras` es privada.
+#[cfg(test)]
+#[derive(Debug, Clone)]
+pub(crate) struct PreparacionDePrueba {
+    /// FPS que llegan a las fórmulas, en orden.
+    pub fps: Vec<f64>,
+    pub muestras_analizadas: u32,
+    pub excluidas_por_calentamiento: u32,
+    pub filas_con_rendimiento_valido: u32,
+    pub filas_repetidas: u32,
+    pub orden_invertido: u32,
+    pub duracion: Option<f64>,
+    pub incidencias: IncidenciasTemporales,
+}
+
+/// Ejecuta la ruta **real** de preparación de muestras con filas sintéticas.
+///
+/// `filas` son `(fps, elapsed_segundos)`. `elapsed` `None` simula una fila sin reloj
+/// utilizable. El `frame_time` se deriva de los FPS, como en producción.
+#[cfg(test)]
+pub(crate) fn test_preparar_muestras(
+    filas: &[(f64, Option<f64>)],
+    warmup_seconds: f64,
+    columna_elapsed_presente: bool,
+    filas_con_rendimiento_invalido: u32,
+) -> PreparacionDePrueba {
+    let leidas: Vec<FilaLeida> = filas
+        .iter()
+        .map(|(fps, reloj)| FilaLeida {
+            fps: *fps,
+            frame_time: if *fps > 0.0 { 1000.0 / *fps } else { 0.0 },
+            reloj: match reloj {
+                Some(v) if v.is_finite() => RelojDeFila::Valor(*v),
+                Some(_) => RelojDeFila::NoFinito,
+                None => RelojDeFila::CeldaVacia,
+            },
+        })
+        .collect();
+
+    let n = leidas.len() as u32;
+    let incidencias = detectar_incidencias(&leidas);
+    let p = preparar_muestras(
+        leidas,
+        warmup_seconds,
+        columna_elapsed_presente,
+        n,
+        filas_con_rendimiento_invalido,
+    );
+
+    PreparacionDePrueba {
+        fps: p.muestras.iter().map(|s| s.fps).collect(),
+        muestras_analizadas: p.contabilidad.muestras_analizadas,
+        excluidas_por_calentamiento: p.contabilidad.excluidas_por_calentamiento,
+        filas_con_rendimiento_valido: p.contabilidad.filas_con_rendimiento_valido,
+        filas_repetidas: incidencias.filas_repetidas,
+        orden_invertido: incidencias.orden_invertido,
+        duracion: p.duracion,
+        incidencias,
     }
 }
