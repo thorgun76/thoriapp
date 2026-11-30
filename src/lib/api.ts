@@ -14,6 +14,7 @@ import type {
   AntiCheatReport,
   Benchmark,
   JuegoDelHistorial,
+  IdentidadParaFicha,
   BenchmarkComparison,
   CommunityRecommendation,
   FinishedLog,
@@ -196,6 +197,15 @@ export type ErrorDeEvaluacion =
   | { tipo: 'grabacion_inexistente'; mensaje: string }
   | { tipo: 'identificador_ambiguo'; mensaje: string }
   | { tipo: 'comparacion_ya_existente'; comparacion_id: string }
+  // Rechazo de **dominio**: las dos grabaciones no se pueden comparar por su identidad.
+  // No es un fallo de lectura ni de escritura. `mensaje` lo redacta Rust y las dos
+  // superficies muestran ese texto; `situacion` es el código estable del motivo
+  // (`identidad_pendiente`, `identidad_contradictoria`, `juegos_distintos`).
+  | {
+      tipo: 'identidad_no_comparable';
+      situacion: string;
+      mensaje: string;
+    }
   | { tipo: 'lectura_fallida'; archivo: string; mensaje: string }
   | { tipo: 'escritura_fallida'; mensaje: string };
 
@@ -526,6 +536,14 @@ export const api = {
    */
   juegosDelHistorial: (historial: Benchmark[]) =>
     invoke<JuegoDelHistorial[]>('juegos_del_historial', { historial }),
+  /**
+   * Identidad efectiva de cada grabación, por `id`, resuelta en Rust.
+   *
+   * Existe para que la ficha pueda avisar de una identidad pendiente sin reimplementar la
+   * política en TypeScript y sin reescribir `benchmarks.json`.
+   */
+  identidadesDelHistorial: (historial: Benchmark[]) =>
+    invoke<Record<string, IdentidadParaFicha>>('identidades_del_historial', { historial }),
   analyzeMangohudLog: (logPath: string, warmupSeconds: number) =>
     invoke<Benchmark>('analyze_mangohud_log_command', { logPath, warmupSeconds }),
   saveBenchmark: (p: SaveBenchmarkPayload) =>

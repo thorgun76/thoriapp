@@ -29,6 +29,22 @@ vi.mock('../lib/api', () => ({
     deleteBenchmarksForGame: vi.fn().mockResolvedValue(3),
     deleteAllBenchmarks: vi.fn().mockResolvedValue(undefined),
     deleteBenchmark: vi.fn().mockResolvedValue(undefined),
+    // Identidad resuelta por Rust. Por defecto, todo comparable: es lo que hacían estas
+    // pruebas antes de que la comparación dependiera del mapa de identidades. Los tests que
+    // necesitan una grabación pendiente lo sobreescriben.
+    identidadesDelHistorial: vi.fn(async (h: any[]) => {
+      const mapa: Record<string, any> = {};
+      for (const b of h) {
+        mapa[b.id] = {
+          pertenencia: 'acreditada',
+          se_muestra: true,
+          comparable: true,
+          aviso: '',
+          explicacion: '',
+        };
+      }
+      return mapa;
+    }),
   },
 }));
 
@@ -47,6 +63,21 @@ beforeEach(() => {
     async (h: unknown[]) => h
   );
   localStorage.clear();
+  (api.identidadesDelHistorial as ReturnType<typeof vi.fn>).mockImplementation(
+    async (h: { id: string }[]) => {
+      const mapa: Record<string, unknown> = {};
+      for (const b of h) {
+        mapa[b.id] = {
+          pertenencia: 'acreditada',
+          se_muestra: true,
+          comparable: true,
+          aviso: '',
+          explicacion: '',
+        };
+      }
+      return mapa;
+    }
+  );
 });
 
 afterEach(cleanup);

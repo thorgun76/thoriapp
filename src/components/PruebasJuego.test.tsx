@@ -8,6 +8,7 @@ const deleteBenchmarksForGame = vi.fn();
 // Borrado global: se espía para comprobar que desde esta ventana **no** se usa nunca.
 const deleteAllBenchmarks = vi.fn();
 const compareBenchmarkGroups = vi.fn();
+const identidadesDelHistorial = vi.fn();
 
 vi.mock('../lib/api', () => ({
   api: {
@@ -16,6 +17,7 @@ vi.mock('../lib/api', () => ({
     deleteBenchmarksForGame: (...a: unknown[]) => deleteBenchmarksForGame(...a),
     deleteAllBenchmarks: (...a: unknown[]) => deleteAllBenchmarks(...a),
     compareBenchmarkGroups: (...a: unknown[]) => compareBenchmarkGroups(...a),
+    identidadesDelHistorial: (...a: unknown[]) => identidadesDelHistorial(...a),
   },
 }));
 
@@ -81,6 +83,21 @@ const renderVista = (props: Partial<Parameters<typeof PruebasJuego>[0]> = {}) =>
 
 beforeEach(() => {
   loadBenchmarksForGame.mockReset().mockResolvedValue([]);
+  // Por defecto, identidad acreditada: el caso normal de la ficha. Se devuelve un mapa
+  // derivado del historial en cada llamada, porque las pruebas cambian de grabaciones.
+  identidadesDelHistorial.mockReset().mockImplementation(async (bs: Benchmark[]) => {
+    const mapa: Record<string, unknown> = {};
+    for (const b of bs) {
+      mapa[b.id] = {
+        pertenencia: 'acreditada',
+        se_muestra: true,
+        comparable: true,
+        aviso: '',
+        explicacion: '',
+      };
+    }
+    return mapa;
+  });
   deleteBenchmark.mockReset().mockResolvedValue(undefined);
   deleteBenchmarksForGame.mockReset().mockResolvedValue(0);
   // El IPC devuelve el sobre `{ metricas, evaluacion }`: el estado global lo decide Rust.
@@ -245,6 +262,15 @@ describe('PruebasJuego (historial del juego abierto)', () => {
     renderVista();
     await screen.findByText(/Comparar grupos de pruebas/i);
 
+    // Se espera a que llegue la identidad: hasta entonces nada es seleccionable, que es
+    // justo la garantía que se añadió.
+    await waitFor(() => expect(identidadesDelHistorial).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(
+        (screen.getByLabelText('Prueba 1 como referencia') as HTMLButtonElement).disabled
+      ).toBe(false)
+    );
+
     // Se marcan a mano: «a» como referencia y «b» como candidata.
     fireEvent.click(screen.getByLabelText('Prueba 1 como referencia'));
     fireEvent.click(screen.getByLabelText('Prueba 2 como candidata'));
@@ -263,6 +289,12 @@ describe('PruebasJuego (historial del juego abierto)', () => {
     renderVista();
     await screen.findByText(/Comparar grupos de pruebas/i);
 
+    await waitFor(() =>
+      expect(
+        (screen.getByLabelText('Prueba 1 como referencia') as HTMLButtonElement).disabled
+      ).toBe(false)
+    );
+
     fireEvent.click(screen.getByLabelText('Prueba 1 como referencia'));
     fireEvent.click(screen.getByLabelText('Prueba 1 como candidata'));
 
@@ -273,6 +305,57 @@ describe('PruebasJuego (historial del juego abierto)', () => {
     expect(screen.getByLabelText('Prueba 1 como candidata').getAttribute('aria-pressed')).toBe(
       'true'
     );
+  });
+
+  it('un mapa de identidades anterior no autoriza nada mientras llega el del juego nuevo', async () => {
+    // Defecto real: el mapa de identidades vivía en el estado de la vista y la limpieza
+    // del efecto solo marcaba `vigente = false`. Entre que cambia el historial y llega su
+    // respuesta, el mapa **anterior** seguía autorizando comparaciones.
+    loadBenchmarksForGame.mockResolvedValue([bench('a', 1), bench('b', 2)]);
+    const { rerender } = render(
+      <PruebasJuego
+        appid={1623730}
+        gameName="Palworld"
+        onClose={vi.fn()}
+        onMedir={vi.fn()}
+      />
+    );
+    await waitFor(() => expect(identidadesDelHistorial).toHaveBeenCalled());
+
+    // A partir de aquí la respuesta del juego nuevo no llega: se queda pendiente.
+    identidadesDelHistorial.mockImplementation(() => new Promise(() => {}));
+
+    // Juego **distinto**: con el mismo AppID la vista no recarga el historial. Se responde
+    // según el AppID pedido, porque la vista usa el mismo método para los dos.
+    // Los ids se repiten entre juegos a propósito: es lo que permite que un mapa del
+    // historial anterior "encaje" con las filas del nuevo y las autorice por error.
+    loadBenchmarksForGame.mockImplementation(async (arg: { appid?: number }) =>
+      arg?.appid === 251570 ? [bench('a', 1), bench('b', 2)] : [bench('a', 1), bench('b', 2)]
+    );
+    rerender(
+      <PruebasJuego
+        appid={251570}
+        gameName="Otro juego"
+        onClose={vi.fn()}
+        onMedir={vi.fn()}
+      />
+    );
+
+    // Con la identidad del historial anterior en la mano, los botones parecerían válidos.
+    // Mientras no haya veredicto vigente, no se puede montar ningún grupo.
+    // Las filas del juego nuevo se cargan con su propio historial…
+    await waitFor(() =>
+      expect(loadBenchmarksForGame).toHaveBeenCalledWith(
+        expect.objectContaining({ appid: 251570 })
+      )
+    );
+    // …pero sin identidad vigente no se pueden marcar: el mapa anterior no autoriza.
+    // Bloqueado, el botón cambia de etiqueta: «no se puede comparar».
+    await waitFor(() =>
+      expect(screen.getAllByLabelText(/no se puede comparar/).length).toBeGreaterThan(0)
+    );
+    expect(screen.queryByLabelText('Prueba 1 como referencia')).toBeNull();
+    expect(screen.queryByLabelText('Prueba 2 como candidata')).toBeNull();
   });
 
   it('«medir» lleva a la pestaña de benchmarks en vez de duplicar el formulario', async () => {
@@ -332,6 +415,77 @@ describe('PruebasJuego (historial del juego abierto)', () => {
  * decide Rust (`coinciden_por_identidad`); aquí se comprueba que la ventana **no** aplica
  * un segundo criterio por su cuenta: pasa appid y nombre tal cual y enseña lo que llega.
  */
+describe('PruebasJuego · identidad pendiente (5.4.3.C.1.A)', () => {
+  it('avisa de la identidad pendiente sin presentar la prueba como inválida', async () => {
+    loadBenchmarksForGame.mockResolvedValue([bench('a', 1), bench('b', 2)]);
+    // Rust ya resolvió: 'a' está pendiente de confirmar su identidad.
+    identidadesDelHistorial.mockResolvedValue({
+      a: {
+        pertenencia: 'pendiente',
+        se_muestra: true,
+        comparable: false,
+        aviso: 'Identidad pendiente de confirmar',
+        explicacion:
+          'La grabación está conservada, pero todavía no se puede utilizar en comparaciones.',
+      },
+      b: {
+        pertenencia: 'acreditada',
+        se_muestra: true,
+        comparable: true,
+        aviso: '',
+        explicacion: '',
+      },
+    });
+
+    renderVista();
+
+    const aviso = await screen.findByTestId('identidad-pendiente');
+    // El aviso identifica **qué** prueba afecta: con varias en el historial, uno suelto no
+    // dice a cuál se refiere.
+    expect(aviso.textContent).toContain('Prueba 1');
+    expect(aviso.textContent).toContain('Identidad pendiente de confirmar');
+    expect(aviso.textContent).toContain('La grabación está conservada');
+    // No se dice que esté corrupta ni que sus datos no sirvan: solo que no se compara.
+    expect(aviso.textContent).not.toMatch(/corrupt/i);
+    expect(aviso.textContent).not.toMatch(/inválid/i);
+  });
+
+  it('no avisa cuando todas las grabaciones tienen identidad acreditada', async () => {
+    loadBenchmarksForGame.mockResolvedValue([bench('a', 1), bench('b', 2)]);
+    identidadesDelHistorial.mockResolvedValue({
+      a: {
+        pertenencia: 'acreditada',
+        se_muestra: true,
+        comparable: true,
+        aviso: '',
+        explicacion: '',
+      },
+      b: {
+        pertenencia: 'por_nombre',
+        se_muestra: true,
+        comparable: true,
+        aviso: '',
+        explicacion: '',
+      },
+    });
+
+    renderVista();
+    // Se espera a que la consulta de identidad haya terminado antes de afirmar la ausencia.
+    await waitFor(() => expect(identidadesDelHistorial).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(screen.queryByTestId('identidad-pendiente')).toBeNull()
+    );
+  });
+
+  it('la consulta de identidad sólo recibe las pruebas de este juego', async () => {
+    loadBenchmarksForGame.mockResolvedValue([bench('a', 1)]);
+    renderVista();
+    await waitFor(() => expect(identidadesDelHistorial).toHaveBeenCalled());
+    const recibido = identidadesDelHistorial.mock.calls[0][0] as Benchmark[];
+    expect(recibido.map((b) => b.id)).toEqual(['a']);
+  });
+});
+
 describe('PruebasJuego · nombre comercial con subtítulo', () => {
   it('pasa el nombre con subtítulo al backend sin recortarlo ni normalizarlo en React', async () => {
     loadBenchmarksForGame.mockResolvedValue([]);

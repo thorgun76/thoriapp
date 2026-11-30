@@ -5,6 +5,7 @@ import type {
   EvaluacionGlobal,
   FallaDeGrupo,
   GroupComparison,
+  IdentidadParaFicha,
   LadoDeGrupo,
 } from '../lib/types';
 
@@ -99,6 +100,8 @@ export interface ResultadoDeSeleccion {
   estado: EstadoDeComparacion;
   /** ¿Hay algo que comparar? Sin selección válida no se llama al backend. */
   puedeComparar: boolean;
+  /** Id marcado y luego descartado por haber dejado de ser comparable. */
+  descartados: string[];
 }
 
 /**
@@ -109,17 +112,29 @@ export interface ResultadoDeSeleccion {
  * comparación son una sola.
  */
 export function useSeleccionDeGrupos(
-  benchmarks: Benchmark[]
+  benchmarks: Benchmark[],
+  /**
+   * Identidad resuelta por Rust (`identidadesDelHistorial`).
+   *
+   * Solo se puede seleccionar lo que Rust declara `comparable === true`. Una respuesta
+   * ausente, incompleta o fallida deja la grabación **no** seleccionable: no se asume
+   * `true` cuando falta el dato.
+   */
+  identidades?: Record<string, IdentidadParaFicha> | null
 ): ResultadoDeSeleccion {
   const [seleccion, setSeleccion] = useState<SeleccionDeGrupos>(VACIA);
   const [estado, setEstado] = useState<EstadoDeComparacion>({
     tipo: 'sin_seleccion',
   });
 
-  const disponibles = useMemo(
-    () => new Set(benchmarks.map((b) => b.id)),
-    [benchmarks]
-  );
+  // Seleccionables = existen **y** Rust las declara comparables. Ausencia ⇒ no.
+  const disponibles = useMemo(() => {
+    const s = new Set<string>();
+    for (const b of benchmarks) {
+      if (identidades?.[b.id]?.comparable === true) s.add(b.id);
+    }
+    return s;
+  }, [benchmarks, identidades]);
 
   // Sólo los ids que existen hoy. Si se borra una grabación seleccionada, deja de contar
   // sin esperar a que el usuario toque nada.
@@ -131,6 +146,69 @@ export function useSeleccionDeGrupos(
     () => idsVigentes(seleccion.candidata, disponibles),
     [seleccion.candidata, disponibles]
   );
+
+  // Los que estuvieron marcados y ya no valen: se dice cuáles, para no quitarlos en
+  // silencio. No se recuerda lo ya olvidado.
+  const descartados = useMemo(() => {
+    const fuera = new Set<string>();
+    for (const id of [...seleccion.referencia, ...seleccion.candidata]) {
+      if (!disponibles.has(id)) fuera.add(id);
+    }
+    return [...fuera];
+  }, [seleccion, disponibles]);
+
+  /**
+   * Lo que ya no puede seguir marcado, según evidencia **actual**.
+   *
+   * `pierdenComparabilidad` = existe en el historial y Rust dice que no es comparable.
+   * `desaparecidos` = ya no está en el historial.
+   *
+   * Se distinguen de «todavía no hay identidades»: con el mapa vacío durante una recarga
+   * `noAutorizados` contendría todo, pero no se ha confirmado que nada haya perdido la
+   * comparabilidad, así que **no** se purga.
+   */
+  const confirmadosNoElegibles = useMemo(() => {
+    const enHistorial = new Set(benchmarks.map((b) => b.id));
+    const fuera = new Set<string>();
+    for (const id of [...seleccion.referencia, ...seleccion.candidata]) {
+      if (!enHistorial.has(id)) {
+        fuera.add(id);
+        continue;
+      }
+      // Hay respuesta de Rust para esa grabación y dice que no es comparable.
+      const ficha = identidades?.[id];
+      if (ficha != null && ficha.comparable !== true) fuera.add(id);
+    }
+    return fuera;
+  }, [seleccion, benchmarks, identidades]);
+
+  /**
+   * Purga el estado interno de lo que dejó de ser elegible.
+   *
+   * La selección efectiva (`referencia`/`candidata`) ya se filtra al leer, pero el estado
+   * interno conservaba el id: al recuperar la comparabilidad volvía a aparecer marcado, sin
+   * que el usuario lo hubiera pedido. Aquí se olvida de verdad.
+   *
+   * Solo ante **pérdida confirmada**. Una recarga en curso no borra selecciones válidas.
+   */
+  useEffect(() => {
+    if (confirmadosNoElegibles.size === 0) return;
+    setSeleccion((actual) => {
+      const referencia = actual.referencia.filter(
+        (x) => !confirmadosNoElegibles.has(x)
+      );
+      const candidata = actual.candidata.filter(
+        (x) => !confirmadosNoElegibles.has(x)
+      );
+      if (
+        referencia.length === actual.referencia.length &&
+        candidata.length === actual.candidata.length
+      ) {
+        return actual;
+      }
+      return { referencia, candidata };
+    });
+  }, [confirmadosNoElegibles]);
 
   /**
    * Clave que invalida resultados anteriores.
@@ -197,14 +275,22 @@ export function useSeleccionDeGrupos(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clave]);
 
-  const alternar = useCallback((id: string, lado: LadoDeGrupo) => {
-    setSeleccion((actual) => {
-      const enEseLado = actual[lado].includes(id)
-        ? actual[lado].filter((x) => x !== id)
-        : [...actual[lado], id];
-      return sinSolapar({ ...actual, [lado]: enEseLado }, lado);
-    });
-  }, []);
+  const alternar = useCallback(
+    (id: string, lado: LadoDeGrupo) => {
+      setSeleccion((actual) => {
+        const yaEstaba = actual[lado].includes(id);
+        // Quitar siempre se permite: sacar algo nunca puede autorizar una comparación.
+        // Añadir exige que **hoy** sea elegible. Sin esta comprobación, marcar un id no
+        // autorizado lo metía en el estado interno y reaparecía al volverse comparable.
+        if (!yaEstaba && !disponibles.has(id)) return actual;
+        const enEseLado = yaEstaba
+          ? actual[lado].filter((x) => x !== id)
+          : [...actual[lado], id];
+        return sinSolapar({ ...actual, [lado]: enEseLado }, lado);
+      });
+    },
+    [disponibles]
+  );
 
   const quitar = useCallback((id: string) => {
     setSeleccion((actual) => ({
@@ -222,6 +308,7 @@ export function useSeleccionDeGrupos(
     limpiar,
     estado,
     puedeComparar,
+    descartados,
   };
 }
 

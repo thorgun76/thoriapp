@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, renderHook, act, waitFor } from '@testing-library/react';
-import type { Benchmark, GroupComparison } from '../lib/types';
+import type { Benchmark, GroupComparison, IdentidadParaFicha } from '../lib/types';
 
 /**
  * Pruebas de `useSeleccionDeGrupos` [5.4.2.C].
@@ -36,6 +36,31 @@ function bench(id: string): Benchmark {
 /** Historial de tres pruebas, que es lo mínimo para tener dos grupos con sentido. */
 function historial(): Benchmark[] {
   return [bench('p1'), bench('p2'), bench('p3')];
+}
+
+/**
+ * Identidades como las resuelve Rust: todas comparables salvo las indicadas.
+ *
+ * El hook **no** deduce comparabilidad; sin este mapa nada se puede seleccionar, que es
+ * justo lo que comprueban las regresiones de identidad pendiente.
+ */
+function identidades(
+  bs: Benchmark[],
+  noComparables: string[] = []
+): Record<string, IdentidadParaFicha> {
+  const fuera = new Set(noComparables);
+  const m: Record<string, IdentidadParaFicha> = {};
+  for (const b of bs) {
+    const comparable = !fuera.has(b.id);
+    m[b.id] = {
+      pertenencia: comparable ? 'acreditada' : 'pendiente',
+      se_muestra: true,
+      comparable,
+      aviso: comparable ? '' : 'Identidad pendiente de confirmar',
+      explicacion: '',
+    };
+  }
+  return m;
 }
 
 function fila(): GroupComparison {
@@ -85,7 +110,7 @@ afterEach(cleanup);
 
 describe('useSeleccionDeGrupos', () => {
   it('no llama al backend mientras no haya selección en los dos grupos', async () => {
-    const { result } = renderHook(() => useSeleccionDeGrupos(historial()));
+    const { result } = renderHook(() => useSeleccionDeGrupos(historial(), identidades(historial())));
     expect(result.current.estado.tipo).toBe('sin_seleccion');
     expect(result.current.puedeComparar).toBe(false);
 
@@ -98,7 +123,7 @@ describe('useSeleccionDeGrupos', () => {
   });
 
   it('con una prueba por lado compara la selección, no el historial partido', async () => {
-    const { result } = renderHook(() => useSeleccionDeGrupos(historial()));
+    const { result } = renderHook(() => useSeleccionDeGrupos(historial(), identidades(historial())));
 
     act(() => result.current.alternar('p1', 'referencia'));
     act(() => result.current.alternar('p3', 'candidata'));
@@ -113,7 +138,7 @@ describe('useSeleccionDeGrupos', () => {
   });
 
   it('una grabación no puede estar en los dos grupos a la vez', async () => {
-    const { result } = renderHook(() => useSeleccionDeGrupos(historial()));
+    const { result } = renderHook(() => useSeleccionDeGrupos(historial(), identidades(historial())));
 
     act(() => result.current.alternar('p1', 'referencia'));
     act(() => result.current.alternar('p1', 'candidata'));
@@ -124,7 +149,7 @@ describe('useSeleccionDeGrupos', () => {
   });
 
   it('volver a pulsar el mismo lado la saca del grupo', async () => {
-    const { result } = renderHook(() => useSeleccionDeGrupos(historial()));
+    const { result } = renderHook(() => useSeleccionDeGrupos(historial(), identidades(historial())));
 
     act(() => result.current.alternar('p1', 'referencia'));
     expect(result.current.seleccion.referencia).toEqual(['p1']);
@@ -133,7 +158,7 @@ describe('useSeleccionDeGrupos', () => {
   });
 
   it('quitar la saca del grupo donde esté', async () => {
-    const { result } = renderHook(() => useSeleccionDeGrupos(historial()));
+    const { result } = renderHook(() => useSeleccionDeGrupos(historial(), identidades(historial())));
 
     act(() => result.current.alternar('p1', 'candidata'));
     act(() => result.current.quitar('p1'));
@@ -143,7 +168,7 @@ describe('useSeleccionDeGrupos', () => {
   it('borrar una prueba seleccionada la saca y no se manda un id fantasma', async () => {
     const inicial = historial();
     const { result, rerender } = renderHook(
-      ({ bs }: { bs: Benchmark[] }) => useSeleccionDeGrupos(bs),
+      ({ bs }: { bs: Benchmark[] }) => useSeleccionDeGrupos(bs, identidades(bs)),
       { initialProps: { bs: inicial } }
     );
 
@@ -163,7 +188,7 @@ describe('useSeleccionDeGrupos', () => {
 
   it('cambiar de juego cambia la selección efectiva y descarta el resultado', async () => {
     const { result, rerender } = renderHook(
-      ({ bs }: { bs: Benchmark[] }) => useSeleccionDeGrupos(bs),
+      ({ bs }: { bs: Benchmark[] }) => useSeleccionDeGrupos(bs, identidades(bs)),
       { initialProps: { bs: historial() } }
     );
 
@@ -182,7 +207,7 @@ describe('useSeleccionDeGrupos', () => {
   });
 
   it('cambiar la selección invalida el resultado anterior', async () => {
-    const { result } = renderHook(() => useSeleccionDeGrupos(historial()));
+    const { result } = renderHook(() => useSeleccionDeGrupos(historial(), identidades(historial())));
 
     act(() => result.current.alternar('p1', 'referencia'));
     act(() => result.current.alternar('p2', 'candidata'));
@@ -204,7 +229,7 @@ describe('useSeleccionDeGrupos', () => {
   });
 
   it('una respuesta tardía de otra selección se descarta (A→B→A)', async () => {
-    const { result } = renderHook(() => useSeleccionDeGrupos(historial()));
+    const { result } = renderHook(() => useSeleccionDeGrupos(historial(), identidades(historial())));
 
     const pendientes: Array<(v: ReturnType<typeof sobre>) => void> = [];
     compareBenchmarkGroups.mockImplementation(
@@ -250,7 +275,7 @@ describe('useSeleccionDeGrupos', () => {
       })
     );
 
-    const { result } = renderHook(() => useSeleccionDeGrupos(historial()));
+    const { result } = renderHook(() => useSeleccionDeGrupos(historial(), identidades(historial())));
 
     act(() => result.current.alternar('p1', 'referencia'));
     act(() => result.current.alternar('p2', 'candidata')); // A = (p1 | p2)
@@ -290,7 +315,7 @@ describe('useSeleccionDeGrupos', () => {
       causa: 'appid_distinto',
     });
 
-    const { result } = renderHook(() => useSeleccionDeGrupos(historial()));
+    const { result } = renderHook(() => useSeleccionDeGrupos(historial(), identidades(historial())));
     act(() => result.current.alternar('p1', 'referencia'));
     act(() => result.current.alternar('p2', 'candidata'));
 
@@ -300,8 +325,110 @@ describe('useSeleccionDeGrupos', () => {
     );
   });
 
+  it('no se puede seleccionar una grabación pendiente', () => {
+    const bs = historial();
+    const { result } = renderHook(() =>
+      useSeleccionDeGrupos(bs, identidades(bs, ['p1']))
+    );
+
+    // Alternar no debe dejar entrar un id no autorizado, ni siquiera en el estado interno.
+    act(() => result.current.alternar('p1', 'referencia'));
+    expect(result.current.seleccion.referencia).toEqual([]);
+    expect(result.current.puedeComparar).toBe(false);
+  });
+
+  it('no se selecciona nada si las identidades todavía no han llegado', () => {
+    const bs = historial();
+    const { result } = renderHook(() => useSeleccionDeGrupos(bs, {}));
+
+    act(() => result.current.alternar('p1', 'referencia'));
+    // Ausencia de dato no es autorización.
+    expect(result.current.seleccion.referencia).toEqual([]);
+  });
+
+  it('perder la comparabilidad saca la grabación y no vuelve sola al recuperarla', async () => {
+    const bs = historial();
+    const { result, rerender } = renderHook(
+      ({ ids }: { ids: Record<string, unknown> }) => useSeleccionDeGrupos(bs, ids as never),
+      { initialProps: { ids: identidades(bs) } }
+    );
+
+    act(() => result.current.alternar('p1', 'referencia'));
+    act(() => result.current.alternar('p2', 'candidata'));
+    expect(result.current.seleccion.referencia).toEqual(['p1']);
+
+    // Pierde la comparabilidad: sale de la selección.
+    rerender({ ids: identidades(bs, ['p1']) });
+    await waitFor(() => expect(result.current.seleccion.referencia).toEqual([]));
+
+    // Y al recuperarla NO reaparece marcada: el usuario no lo ha pedido.
+    rerender({ ids: identidades(bs) });
+    await waitFor(() => expect(result.current.seleccion.referencia).toEqual([]));
+  });
+
+  it('una recarga temporal de identidades no borra una selección válida', async () => {
+    const bs = historial();
+    const { result, rerender } = renderHook(
+      ({ ids }: { ids: Record<string, unknown> }) => useSeleccionDeGrupos(bs, ids as never),
+      { initialProps: { ids: identidades(bs) } }
+    );
+
+    act(() => result.current.alternar('p1', 'referencia'));
+    act(() => result.current.alternar('p2', 'candidata'));
+
+    // Mapa vacío = consulta en curso, no un veredicto: no se purga.
+    rerender({ ids: {} });
+    expect(result.current.seleccion).toEqual({ referencia: [], candidata: [] });
+    // Aunque no se compara mientras no haya identidad vigente: la seguridad manda.
+    expect(result.current.puedeComparar).toBe(false);
+
+    // Vuelve la identidad buena: la selección sigue donde estaba.
+    rerender({ ids: identidades(bs) });
+    await waitFor(() =>
+      expect(result.current.seleccion).toEqual({ referencia: ['p1'], candidata: ['p2'] })
+    );
+  });
+
+  it('un id eliminado no reaparece seleccionado si vuelve al historial', async () => {
+    const bs = historial();
+    const { result, rerender } = renderHook(
+      ({ lista }: { lista: Benchmark[] }) =>
+        useSeleccionDeGrupos(lista, identidades(lista)),
+      { initialProps: { lista: bs } }
+    );
+
+    act(() => result.current.alternar('p1', 'referencia'));
+    act(() => result.current.alternar('p2', 'candidata'));
+
+    // Se borra p1 del historial.
+    rerender({ lista: bs.filter((b) => b.id !== 'p1') });
+    await waitFor(() => expect(result.current.seleccion.referencia).toEqual([]));
+
+    // Vuelve a aparecer: no se re-marca solo.
+    rerender({ lista: bs });
+    await waitFor(() => expect(result.current.seleccion.referencia).toEqual([]));
+  });
+
+  it('una respuesta asíncrona obsoleta no resucita una selección retirada', async () => {
+    const bs = historial();
+    const { result, rerender } = renderHook(
+      ({ ids }: { ids: Record<string, unknown> }) => useSeleccionDeGrupos(bs, ids as never),
+      { initialProps: { ids: identidades(bs) } }
+    );
+
+    act(() => result.current.alternar('p1', 'referencia'));
+    act(() => result.current.alternar('p2', 'candidata'));
+    await waitFor(() => expect(result.current.estado.tipo).toBe('resultado'));
+
+    rerender({ ids: identidades(bs, ['p1']) });
+    await waitFor(() => expect(result.current.seleccion.referencia).toEqual([]));
+
+    // La respuesta de la comparación anterior llegaba tarde; su clave ya no es la vigente.
+    expect(result.current.estado.tipo).not.toBe('resultado');
+  });
+
   it('limpiar deja la selección vacía y sin resultado', async () => {
-    const { result } = renderHook(() => useSeleccionDeGrupos(historial()));
+    const { result } = renderHook(() => useSeleccionDeGrupos(historial(), identidades(historial())));
 
     act(() => result.current.alternar('p1', 'referencia'));
     act(() => result.current.alternar('p2', 'candidata'));

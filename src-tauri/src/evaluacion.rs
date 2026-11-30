@@ -1026,6 +1026,10 @@ pub(crate) fn mismo_benchmark(a: &Benchmark, b: &Benchmark) -> bool {
         && a.number == b.number
         && mismos_opcionales_de(a.snapshot.as_ref(), b.snapshot.as_ref())
         && mismos_opcionales_de(a.sesion_id.as_ref(), b.sesion_id.as_ref())
+        // C.1.A: la calidad de la asociación decide si la identidad acredita, si la prueba
+        // se puede comparar y si entra en un borrado masivo. Si no formara parte de la
+        // igualdad canónica, dos ejecuciones distintas podrían considerarse la misma.
+        && mismos_opcionales_de(a.asociacion_sesion.as_ref(), b.asociacion_sesion.as_ref())
         && mismos_opcionales(a.spikes_per_min, b.spikes_per_min)
         && mismos_opcionales(a.pct_over_33ms, b.pct_over_33ms)
         && mismos_opcionales(a.jitter_ms, b.jitter_ms)

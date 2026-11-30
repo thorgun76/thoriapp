@@ -343,16 +343,40 @@ fn c2_los_dos_cerrojos_se_toman_desde_un_unico_punto() {
 fn c2_save_benchmark_no_garantiza_ids_unicos() {
     let fuente = include_str!("../benchmarks.rs");
     let inicio = fuente.find("pub fn save_benchmark(").expect("existe");
-    let cuerpo = &fuente[inicio..(inicio + 4500).min(fuente.len())];
+    // El cuerpo se delimita por la **siguiente** función, no por un número fijo de
+    // caracteres: C.1.A reorganizó el guardado (asociación → identidad → número →
+    // instantánea → recorte) y un límite fijo dejaba la prueba mirando media función.
+    let resto = &fuente[inicio..];
+    let fin = resto
+        .find("\nfn atribuir_a_sesion")
+        .map(|p| inicio + p)
+        .unwrap_or(fuente.len());
+    let cuerpo = &fuente[inicio..fin];
 
     // Añade sin deduplicar.
     assert!(cuerpo.contains("push("), "debe añadir a la lista");
-    // Y en toda su extensión no hay ninguna búsqueda por id que pudiera rechazar el
-    // duplicado (ni `position`, ni `any`, ni `contains` sobre identificadores).
+    // Y no rechaza el duplicado: no hay `position(|b|` sobre el id ni una búsqueda que
+    // decida **antes** de añadir.
+    //
+    // Desde C.1.A sí aparece una comparación `b.id ==` **después** de añadir y guardar,
+    // para saber si la grabación sobrevivió al recorte antes de anotarla en la sesión. No
+    // es una comprobación de unicidad: no impide añadir el duplicado ni elige entre dos,
+    // solo lee el resultado. Se distingue por su posición.
     assert!(
-        !cuerpo.contains("b.id ==") && !cuerpo.contains("position(|b|"),
+        !cuerpo.contains("position(|b|"),
         "si ahora comprobara la unicidad, esta prueba dejaría de describir el código"
     );
+    let pos_push = cuerpo.find("push(").expect("hay push");
+    let pos_guardado = cuerpo
+        .find("save_benchmarks_data")
+        .expect("hay guardado");
+    if let Some(pos_id) = cuerpo.find("b.id ==") {
+        assert!(
+            pos_id > pos_push && pos_id > pos_guardado,
+            "una comparación de id solo vale **después** de guardar (comprobar supervivencia), \
+             nunca antes de añadir (sería deduplicar)"
+        );
+    }
 }
 
 /// Con identificadores repetidos, la comparación toma la primera coincidencia.
@@ -580,6 +604,12 @@ fn c2_la_igualdad_cubre_todos_los_campos() {
         (
             "sesion_id",
             Box::new(|b| b.sesion_id = Some("s".to_string())),
+        ),
+        // C.1.A: la calidad de la asociación condiciona identidad, comparabilidad y borrado,
+        // así que también tiene que distinguir dos grabaciones.
+        (
+            "asociacion_sesion",
+            Box::new(|b| b.asociacion_sesion = Some("verificada".to_string())),
         ),
         ("spikes_per_min", Box::new(|b| b.spikes_per_min = Some(1.0))),
         ("pct_over_33ms", Box::new(|b| b.pct_over_33ms = Some(1.0))),

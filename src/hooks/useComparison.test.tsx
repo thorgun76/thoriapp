@@ -233,6 +233,99 @@ describe('useComparison: un guardado por gesto', () => {
   });
 });
 
+describe('useComparison: rechazo por identidad no comparable', () => {
+  // Defecto real: `identidad_no_comparable` no figuraba en el contrato TypeScript ni en
+  // `esErrorDeEvaluacion`, así que un rechazo de **dominio** se trataba como fallo de
+  // transporte: se mostraba el objeto serializado y se disparaba la recuperación.
+  const rechazo = {
+    tipo: 'identidad_no_comparable',
+    situacion: 'identidad_pendiente',
+    mensaje:
+      'La Prueba 1 tiene identidad pendiente de confirmar, así que no se puede utilizar en comparaciones.',
+  };
+
+  it('la vista previa muestra el motivo de Rust, no «no se pudo leer»', async () => {
+    const onNotify = vi.fn();
+    compareBenchmarksEvaluada.mockRejectedValue(rechazo);
+
+    renderHook(() => useComparison('a', 'b', onNotify));
+
+    await waitFor(() => expect(onNotify).toHaveBeenCalled());
+    const aviso = onNotify.mock.calls[0]?.[0] as string;
+    expect(aviso).toContain('identidad pendiente de confirmar');
+    expect(aviso).toContain('Prueba 1');
+    // Un rechazo de identidad no es un fallo de lectura: el archivo está intacto.
+    expect(aviso).not.toContain('no se pudo leer');
+    expect(aviso).not.toContain('benchmarks.json');
+    expect(aviso).not.toContain('[object Object]');
+  });
+
+  it('el guardado no dispara la recuperación por transporte ante un rechazo tipado', async () => {
+    const onNotify = vi.fn();
+    compareBenchmarksEvaluada.mockResolvedValue(confirmacion('a', 'b'));
+    saveComparisonEvaluada.mockRejectedValue(rechazo);
+
+    const { result } = renderHook(() => useComparison('a', 'b', onNotify));
+    await waitFor(() => expect(result.current.comparison).not.toBeNull());
+
+    await result.current.save();
+
+    // Lo que distingue dominio de transporte: no se relee la lista buscando el par.
+    expect(loadComparisons).toHaveBeenCalledTimes(1);
+    expect(result.current.guardadoPerdido).toBeNull();
+    const aviso = onNotify.mock.calls[onNotify.mock.calls.length - 1]?.[0] as string;
+    expect(aviso).toContain('identidad pendiente de confirmar');
+    // Se muestra el texto de Rust tal cual, sin reescribirlo como fallo de lectura.
+    expect(aviso).not.toContain('no se pudo leer');
+    expect(aviso).not.toContain('[object Object]');
+  });
+
+  it('dos juegos distintos llegan con su propio motivo', async () => {
+    const onNotify = vi.fn();
+    compareBenchmarksEvaluada.mockRejectedValue({
+      tipo: 'identidad_no_comparable',
+      situacion: 'juegos_distintos',
+      mensaje:
+        'No se pueden comparar grabaciones de juegos distintos: «Palworld» (AppID 1623730) y «Hades II» (AppID 2420510).',
+    });
+
+    renderHook(() => useComparison('a', 'b', onNotify));
+    await waitFor(() => expect(onNotify).toHaveBeenCalled());
+    const aviso = onNotify.mock.calls[0]?.[0] as string;
+    expect(aviso).toContain('juegos distintos');
+    // Sigue sin confundirse con un problema de lectura.
+    expect(aviso).not.toContain('no se pudo leer');
+  });
+
+  it('un fallo de lectura real conserva su mensaje', async () => {
+    const onNotify = vi.fn();
+    compareBenchmarksEvaluada.mockRejectedValue({
+      tipo: 'lectura_fallida',
+      archivo: 'benchmarks.json',
+      mensaje: 'JSON inválido',
+    });
+
+    renderHook(() => useComparison('a', 'b', onNotify));
+    await waitFor(() => expect(onNotify).toHaveBeenCalled());
+    expect(onNotify.mock.calls[0]?.[0]).toContain('no se pudo leer benchmarks.json');
+  });
+
+  it('un fallo de transporte real sigue recuperándose por la lista', async () => {
+    const onNotify = vi.fn();
+    compareBenchmarksEvaluada.mockResolvedValue(confirmacion('a', 'b'));
+    saveComparisonEvaluada.mockRejectedValue(new Error('IPC caído'));
+    loadComparisons.mockResolvedValue([]);
+
+    const { result } = renderHook(() => useComparison('a', 'b', onNotify));
+    await waitFor(() => expect(result.current.comparison).not.toBeNull());
+
+    await result.current.save();
+
+    // Segunda lectura: es la recuperación por transporte, que aquí sí corresponde.
+    await waitFor(() => expect(loadComparisons).toHaveBeenCalledTimes(2));
+  });
+});
+
 describe('useComparison: guardado perdido por transporte', () => {
   it('un error tipado afirma que no se guardó', async () => {
     const onNotify = vi.fn();

@@ -158,6 +158,23 @@ pub struct MedidaDePasada {
     pub cuando: Option<String>,
 }
 
+/// Resultado de asociar una grabación: la sesión elegida **y** la evidencia que lo sostiene.
+///
+/// Los tres campos salen de la **misma** lectura del almacén. Devolverlos juntos evita el
+/// patrón `asociar_grabacion` + `sesion_por_id`, que eran dos lecturas independientes: si la
+/// sesión cambiaba entre una y otra, el enlace apuntaba a un id y la instantánea describía
+/// otro estado.
+#[derive(Debug, Clone)]
+pub struct AsociacionConSesion {
+    /// Id de la sesión elegida. `None` si no hubo atribución (o fue ambigua).
+    pub sesion_id: Option<String>,
+    /// Cómo de firme es la asociación. Se conserva **siempre**, también sin id: `Ambigua` y
+    /// `NoComprobable` explican por qué una grabación quedó suelta.
+    pub asociacion: Asociacion,
+    /// La sesión ya cargada, para construir la instantánea sin volver a consultar.
+    pub sesion: Option<SesionDeEjecucion>,
+}
+
 /// Estado compartido del observador, para la UI y para las mediciones.
 #[derive(Debug, Default)]
 pub struct EstadoCompartido {
@@ -1151,28 +1168,77 @@ impl ServicioDeSesiones {
         nombre: &str,
         ventana: &VentanaDeGrabacion,
     ) -> (Option<String>, Asociacion) {
+        let r = self.asociar_grabacion_con_sesion(appid, nombre, ventana);
+        (r.sesion_id, r.asociacion)
+    }
+
+    /// Igual que [`Self::asociar_grabacion`], pero devuelve además la **sesión elegida**.
+    ///
+    /// Existe para que el llamador no tenga que volver a pedirla con `sesion_por_id`: eran
+    /// dos lecturas independientes del almacén y, si la sesión cambiaba entre ellas, el
+    /// enlace apuntaba a un id y la instantánea describía otro estado. Aquí las dos cosas
+    /// salen de la **misma** lectura.
+    pub fn asociar_grabacion_con_sesion(
+        &self,
+        appid: u32,
+        nombre: &str,
+        ventana: &VentanaDeGrabacion,
+    ) -> AsociacionConSesion {
         let Ok(data) = self.cargar() else {
-            return (None, Asociacion::NoComprobable);
+            return AsociacionConSesion {
+                sesion_id: None,
+                asociacion: Asociacion::NoComprobable,
+                sesion: None,
+            };
         };
-        let mut mejor: Option<(Asociacion, String)> = None;
+
+        // Se recogen **todas** las candidatas (no solo la mejor encontrada hasta ahora) para
+        // que el resultado no dependa del orden de `data.sesiones`. Antes se conservaba la
+        // primera en empate, lo que atribuía según el orden del archivo.
+        let mut candidatas: Vec<(Asociacion, &SesionDeEjecucion)> = Vec::new();
         for s in &data.sesiones {
             let a = decidir_asociacion(s, Some(appid).filter(|a| *a != 0), nombre, ventana);
-            if !a.permite_atribuir() {
-                continue;
-            }
-            let sustituye = match &mejor {
-                None => true,
-                Some((actual, _)) => fuerza(&a) > fuerza(actual),
-            };
-            if sustituye {
-                mejor = Some((a, s.id.clone()));
+            if a.permite_atribuir() {
+                candidatas.push((a, s));
             }
         }
-        // Varias sesiones con la misma fuerza sería ambiguo; con la fuerza de la asociación
-        // ya se filtra a la mejor, y si hay empate real no se atribuye.
-        match mejor {
-            Some((a, id)) => (Some(id), a),
-            None => (None, Asociacion::NoComprobable),
+        if candidatas.is_empty() {
+            return AsociacionConSesion {
+                sesion_id: None,
+                asociacion: Asociacion::NoComprobable,
+                sesion: None,
+            };
+        }
+
+        let maxima = candidatas
+            .iter()
+            .map(|(a, _)| fuerza(a))
+            .max()
+            .unwrap_or(0);
+        // Una candidata estrictamente mejor que el resto desempata por sí sola: la
+        // ambigüedad solo existe entre las que comparten la **máxima** fuerza. Las de
+        // fuerza inferior no cuentan, así que una candidata superior descarta la ambigüedad
+        // que había entre las inferiores.
+        let mejores: Vec<&(Asociacion, &SesionDeEjecucion)> = candidatas
+            .iter()
+            .filter(|(a, _)| fuerza(a) == maxima)
+            .collect();
+
+        // Empate en la máxima fuerza: no se elige. Antes se devolvía la primera silenciosamente
+        // (el comentario decía que no se atribuía, pero el código sí lo hacía).
+        if mejores.len() > 1 {
+            return AsociacionConSesion {
+                sesion_id: None,
+                asociacion: Asociacion::Ambigua,
+                sesion: None,
+            };
+        }
+
+        let (asociacion, sesion) = mejores[0];
+        AsociacionConSesion {
+            sesion_id: Some(sesion.id.clone()),
+            asociacion: asociacion.clone(),
+            sesion: Some((*sesion).clone()),
         }
     }
 

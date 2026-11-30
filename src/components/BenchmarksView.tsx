@@ -6,6 +6,7 @@ import type {
   BenchmarkComparison,
   GroupComparison,
   JuegoDelHistorial,
+  IdentidadParaFicha,
 } from '../lib/types';
 import { api } from '../lib/api';
 import type { EvaluacionPersistida } from '../lib/api';
@@ -1075,7 +1076,34 @@ export function BenchmarksView({
 
   // La comparación de dos grabaciones es una pista; el grupo dice si es real. La
   // selección es explícita: la pantalla no reparte el historial por su cuenta.
-  const seleccionDeGrupos = useSeleccionDeGrupos(benchmarks);
+  // Identidad resuelta por Rust para lo que se está mostrando. Misma fuente que la ficha
+  // del juego (`identidadesDelHistorial`), para que las dos superficies no puedan discrepar.
+  //
+  // Si la consulta falla o llega vacía, el mapa queda vacío y **nada** resulta comparable:
+  // no se asume autorización por defecto.
+  const [identidades, setIdentidades] = useState<Record<string, IdentidadParaFicha>>({});
+  useEffect(() => {
+    let vigente = true;
+    // Se vacía **antes** de pedir las nuevas: si no, el mapa del juego anterior autorizaba
+    // comparaciones del actual mientras su respuesta estaba en vuelo.
+    setIdentidades({});
+    if (benchmarks.length === 0) return;
+    api
+      .identidadesDelHistorial(benchmarks)
+      .then((r) => {
+        if (vigente) setIdentidades(r ?? {});
+      })
+      .catch(() => {
+        if (vigente) setIdentidades({});
+      });
+    // Al cambiar de juego o de historial esta limpieza descarta la respuesta anterior: una
+    // identidad del juego anterior no puede autorizar nada del actual.
+    return () => {
+      vigente = false;
+    };
+  }, [benchmarks]);
+
+  const seleccionDeGrupos = useSeleccionDeGrupos(benchmarks, identidades);
   const groupRows =
     seleccionDeGrupos.estado.tipo === 'resultado'
       ? seleccionDeGrupos.estado.filas
@@ -1698,6 +1726,7 @@ export function BenchmarksView({
         <SelectorDeGrupos
           benchmarks={delMismoJuego}
           resultado={seleccionDeGrupos}
+          identidades={identidades}
           descripcion="Marca qué pruebas son la referencia y cuáles la candidata. La app no divide el historial por su cuenta."
           juegos={
             juegos.length > 1

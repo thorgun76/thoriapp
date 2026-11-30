@@ -2572,6 +2572,7 @@ fn benchmark_sintetico(
         steam_command: None,
         number: None,
         sesion_id: None,
+        asociacion_sesion: None,
         spikes_per_min: None,
         pct_over_33ms: None,
         jitter_ms: None,

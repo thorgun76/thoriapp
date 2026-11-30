@@ -401,6 +401,259 @@ validación real— en **`docs/evidencia-estadistica-b3-b4.md`**.
 veredictos quedan **como están**; los cambios son candidatos no aprobados. **H3 (identidad de
 hardware) sigue abierto y requiere intervención independiente antes del cierre de la fase 5.**
 
+## 5.4.3.C.1.A — Identidad y atribución segura (**implementada y corregida dos veces; sin cerrar**)
+
+Resuelve la causa raíz de las incidencias reales I1–I3 de C.0/C.1: la aplicación usaba **dos
+políticas de identidad divergentes** y la atribución de una grabación a una sesión se decidía
+solo por proximidad temporal.
+
+Una **revisión externa rechazó la primera implementación** con diez defectos, y una segunda
+revisión aceptó esas diez correcciones pero abrió otra ronda sobre seis puntos (inyección del
+servicio, prueba integral de guardado, contadores, procedencia, asociaciones dudosas y
+presentación). Esta sección describe el estado **corregido dos veces**.
+
+### Corrección tras la revisión externa
+
+| # | Defecto | Corrección |
+|---|---|---|
+| 1 | La identidad se resolvía con `benchmark.snapshot`, que en una grabación **nueva** es `None`: el AppID observado no llegaba a la numeración | `identidad_con_asociacion` recibe la evidencia de la sesión (`Atribucion`) e incorpora el AppID observado **antes** de `asignar_numero`, sin inventar instantáneas ni procedencias |
+| 2 | `mismo_juego` solo rechazaba `Contradictoria`: una identidad **probable** autorizaba comparar, incluso cayendo a nombre | Dimensión nueva `Pertenencia` (`Acreditada`, `PorNombre`, `Pendiente`, `Desconocida`, `Contradictoria`). `mismo_juego` exige `Acreditada` o `PorNombre` en **ambos** lados; `Pendiente` no compare ni por AppID ni por nombre |
+| 3 | `decidir_asociacion` devolvía `Probable` siempre que `cerrada_en` fuera `None`: no se podía acreditar mientras el usuario seguía jugando | Se usa la última observación **real** del proceso (`ultima_observacion`). No se fabrica fecha de cierre ni se usa la hora actual. `VisibilidadPerdida` **no** cuenta como ejecución observada. Sin duración, `0`, negativa o no finita → `Probable` |
+| 4 | Se devolvía `Probable` por falta de `inicio_del_proceso` **antes** de comprobar la identidad | La identidad se comprueba primero. Sin evidencia identitaria → `NoComprobable` |
+| 5 | `autoriza_borrado_masivo` incluía `Desconocida`, que mezclaba «externo a Steam» con «AppID inferido» | `Pertenencia::PorNombre` (legítima, borrable) se separa de `Desconocida`/`Pendiente` (no borrable). `juego_borrable_en_bloque` no cae a nombre para dudosas. Se conserva el borrado individual por id |
+| 6 | `atribuir_a_sesion` hacía dos lecturas (`asociar_grabacion` + `sesion_por_id`) | `asociar_grabacion_con_sesion` devuelve id **y** sesión de la **misma** lectura. La anotación en la sesión va después de persistir y solo si la grabación sobrevivió al recorte |
+| 7 | La promoción del AppID dejaba la serie por nombre separada de la del AppID | `asignar_numero` traslada el techo del contador `name:` al `appid:` cuando hay evidencia suficiente. No se fusionan claves dudosas, no se renumera, no se reutilizan números |
+| 8 | El informe anterior afirmaba que recuperar la Prueba 1 exigía reescribir `benchmarks.json` | Es **falso**: `juego_coincide` usa el AppID efectivo de una identidad `Probable`, así que la Prueba 1 se ve **sin tocar el archivo**. Corregido aquí y cubierto por regresión con el fixture exacto |
+| 9 | Cualquier `appid != 0` se presentaba como `DeclaradoPorUsuario` | Se conserva la procedencia **real** de la instantánea; si no consta, `Desconocido`. Un AppID inferido no se usa como identidad |
+| 10 | Las 16 pruebas nuevas no cubrían el flujo real | Regresiones nuevas sobre `save_benchmark` con directorio aislado (`THORIAPP_BENCHMARKS_DIR`, solo en pruebas) y sobre `decidir_asociacion`, más las de numeración |
+
+### Segunda ronda de corrección
+
+| Punto | Problema | Corrección |
+|---|---|---|
+| 1 | `save_benchmark` solo podía probarse con el servicio **global**, apuntando a la ruta real del usuario | Se extrae `save_benchmark_con(servicio, ...)`: el cuerpo real del guardado con la dependencia explícita. El comando IPC sigue igual y **producción usa el servicio global**. Las pruebas inyectan un servicio aislado con su `sessions.json` en temporal |
+| 2 | No existía una prueba del guardado de extremo a extremo | Regresión integral que recorre **el mismo** flujo y comprueba en disco: promoción del AppID, número posterior a la identidad, coherencia con la instantánea, `ObservadoEnProceso`, asociación, enlace a la sesión, presencia en el historial y anotación **posterior** a persistir. Más dos casos negativos: fallo de escritura sin anotación huérfana, y grabación descartada por el recorte |
+| 3 | `asignar_numero` decía «evidencia suficiente» pero la condición real era `benchmark.appid != 0` | Se exige pertenencia `acreditada` **y** que la serie antigua demuestre ser del mismo juego (alguna prueba suya con ese AppID, o nombre sin competencia: ni otra prueba ni otro contador de AppID distinto). Con homónimos **no se fusiona** |
+| 4 | Un AppID principal no nulo se acreditaba siempre; `resolver_appid` inventaba `DeclaradoPorUsuario` | Se distingue fuente real (`ObservadoEnProceso`, `ConfirmadoPorUsuario`, `DeclaradoPorUsuario`) de `Inferido` (queda `Probable`, no acredita) y de `Desconocido` (**compatibilidad histórica**: se sigue comparando, sin inventar origen). No se reetiqueta lo ya guardado |
+| 5 | `Probable` y `UnicaSesionDelJuego` caían a `PorNombre` y autorizaban comparar y borrar en bloque | Esas dos pasan a `Pertenencia::Pendiente`. Un juego externo o una grabación histórica **sin intento de asociación** siguen siendo `PorNombre`: no se exige el observador para guardar |
+| 6 | Un nombre observado genérico (`wine`, `proton`) descartaba la sesión aunque el nombre comercial constara | Se admite el nombre comercial como forma válida, sin ampliar heurísticas de prefijo ni añadir detección de procesos |
+| 7 | La interfaz no explicaba por qué una grabación no se compara | `identidades_del_historial` (IPC) resuelve la pertenencia **en Rust**. La ficha muestra «Identidad pendiente de confirmar» y una frase explicativa. TypeScript no reimplementa política |
+
+La Prueba 1 histórica **se ve** en la ficha de 7 Days to Die sin reescribir `benchmarks.json`:
+la identidad se calcula al leer.
+
+### Tercera ronda: política de pertenencia y contadores
+
+La segunda revisión aceptó la inyección, el orden del guardado y las pruebas integrales, y
+señaló cuatro puntos que seguían contradiciendo la política acordada.
+
+| Punto | Problema | Corrección |
+|---|---|---|
+| 1 | Una identidad `Inferido` quedaba `Probable` pero `PorNombre`, y `mismo_juego` acepta `PorNombre`: una inferencia **sí** autorizaba comparar y borrar en bloque cayendo a nombre | Pasa a `Pertenencia::Pendiente`. La visibilidad se conserva (`juego_coincide` no la oculta). Un juego externo legítimo llega por la rama sin AppID y sigue siendo `PorNombre` |
+| 1b | `asociacion_sesion` con **texto no reconocido** se leía como «sin intento de asociación» | Se distingue campo ausente (ausencia legítima) de campo presente e ilegible (`Pendiente`) |
+| 2 | La rama `else` acreditaba cualquier procedencia no respaldada: `ConfiguradoEnThoriapp`, `Desconocido`, etc. | Solo acreditan `ObservadoEnProceso`, `ConfirmadoPorUsuario` y `DeclaradoPorUsuario`. `Desconocido` acredita **solo** si el registro es histórico (sin instantánea), que es el estado en que lo dejaron las versiones anteriores. Un registro nuevo sin evidencia queda `Probable`/`Pendiente` |
+| 3a | `otro_appid_en_contadores` trataba cualquier contador ajeno como homonimia | Los contadores no guardan el nombre, así que no se usan. Un juego distinto con su propio contador ya no bloquea la herencia del techo propio |
+| 3b | `mismo_appid_en_historial \|\| …` trasladaba una serie mixta por una sola coincidencia | Solo se traslada si **todas** las identidades conocidas de la serie coinciden, o si **ninguna** tiene AppID y no hay otro AppID bajo el mismo nombre |
+| 4 | El aviso no decía a qué prueba se refería | Se antepone `etiquetaPrueba(b)` («Prueba 1:»), reutilizando el helper existente |
+
+Dos defectos más, localizados en el punto mismo donde se decide:
+
+| Punto | Problema | Corrección |
+|---|---|---|
+| 5 | `asignar_numero` volvía a deducir la identidad con `evidencia_de_identidad_guardada`, pero se llamaba **antes** de construir la instantánea: una grabación nueva sin instantánea se parecía a un registro histórico y heredaba la excepción de compatibilidad | `asignar_numero` recibe la identidad **ya resuelta** (`identidad_previa`) y no la re-deduce. Además, `identidad_con_asociacion` no aplica la excepción histórica cuando hubo un intento de asociación que no acreditó (`identidad_sin_instantanea`). Sin intento de asociar —juego externo, grabación sin sesión— se conserva el contrato por nombre |
+| 6 | `otro_appid_bajo_el_mismo_nombre` solo miraba `snapshot.identidad.appid_real`: un homónimo histórico con AppID **principal** distinto y sin instantánea pasaba desapercibido | Se consultan **ambos** campos, el principal y el observado. Si discrepan se miran los dos, sin ocultar la contradicción |
+
+Regresiones específicas, incluido el flujo real de `save_benchmark_con`:
+`el_guardado_real_no_concede_la_excepcion_historica_a_una_grabacion_nueva` (con CSV y sesión
+para que exista una asociación `probable` de verdad) y
+`un_homonimo_historico_sin_instantanea_tambien_bloquea_la_vinculacion`. Se comprobó que
+reintroducir cada defecto hace fallar la suya.
+
+### Coherencia de las superficies y errores tipados
+
+La validación en el equipo real (CachyOS) confirmó que la identidad, la atribución, la
+numeración y la persistencia funcionan, y descubrió tres defectos **en quien consume** esos
+datos, no en quien los resuelve. Rust ya publicaba `comparable` por grabación; las pantallas
+no lo miraban.
+
+| Punto | Problema | Corrección |
+|---|---|---|
+| 7 | `clasificar` solo filtraba por 1 % low válido: declaraba ganadora y calculaba porcentajes contra una grabación que el propio aviso decía no comparable | `clasificar` recibe el mapa de comparables resuelto por Rust. Sin entrada **no** se asume comparable. Puesto, ganadora y porcentaje solo para comparables, y con menos de dos no hay ganadora |
+| 8 | `SelectorDeGrupos` pintaba `Ref.`/`Cand.` para todas las filas y dejaba montar un grupo con una prueba pendiente | El hook de selección filtra por `comparable === true`; las filas siguen visibles, los botones se deshabilitan y el motivo lo redacta Rust. Las selecciones que dejan de ser comparables se retiran |
+| 9 | Un rechazo de identidad llegaba como `lectura_fallida`: la ficha decía «no se pudo leer benchmarks.json» con el fichero intacto y legible | `ErrorDeEvaluacion::IdentidadNoComparable` con código estable (`identidad_pendiente`, `identidad_contradictoria`, `juegos_distintos`) y texto redactado en Rust. `lectura_fallida` queda solo para lecturas que fallan de verdad |
+| 10 | `FallaDeGrupo::IdentidadIncompatible` se traducía a un mensaje fijo «no son del mismo juego», también cuando la causa era una identidad pendiente | La falla lleva `situacion` y `mensaje`; la interfaz muestra el texto de Rust y no deduce el motivo del código de causa |
+| 11 | La pestaña Benchmarks no consultaba la identidad: la prueba pendiente no llevaba aviso allí y la ficha y la pestaña podían discrepar | `BenchmarksView` usa `identidadesDelHistorial`, la misma fuente que la ficha del juego. Respuesta ausente, incompleta o fallida ⇒ nada comparable |
+
+Regresiones del caso real (fixture con la Prueba 1 sin AppID en el fichero, instantánea
+`251570` y sin `asociacion_sesion`, frente a la Prueba 2 acreditada), en
+`pruebas_identidad_real`: las dos se conservan y se muestran, solo una es comparable, el
+rechazo llega como `identidad_pendiente` nombrando la prueba, y dos juegos distintos siguen
+distinguiéndose. Se comprobó que reintroducir el defecto 9 hace fallar su regresión.
+
+Tres defectos más, localizados al revisar el contrato **frontend**:
+
+| Punto | Problema | Corrección |
+|---|---|---|
+| 12 | `identidad_no_comparable` no existía en el tipo `ErrorDeEvaluacion` ni en `esErrorDeEvaluacion`: un rechazo de **dominio** se clasificaba como fallo de transporte, se mostraba `[object Object]` y el guardado disparaba la recuperación por relectura | Variante añadida a `api.ts` y al discriminante; `mensajeDeErrorDeComparacion` devuelve el texto de Rust. Queda como error de dominio: **no** se relee la lista buscando el par |
+| 13 | `alternar` no comprobaba nada: metía en el estado interno un id no autorizado, que reaparecía marcado al volverse comparable | `alternar` solo añade lo que está en `disponibles` (quitar siempre se permite). El estado interno se purga ante **pérdida confirmada** (ausente del historial o declarada no comparable por Rust), no durante una recarga |
+| 14 | Al cambiar de historial, el mapa de identidades **anterior** seguía en el estado: entre el cambio y la respuesta nueva, autorizaba comparaciones del juego actual. `vigente = false` solo descartaba la respuesta tardía | El mapa se vacía **antes** de pedir el nuevo, en `PruebasJuego` y en `BenchmarksView`. Sin identidad vigente no se compara nada |
+
+Se comprobó que reintroducir cada defecto hace fallar su regresión (12: mensaje y
+recuperación; 14: botones que quedaban habilitados con el mapa anterior).
+
+### 5.4.3.C.1.A — Cierre funcional (**cerrada, pendiente solo de commit y publicación**)
+
+Validación real en CachyOS, aceptada:
+
+- Recuperación de la Prueba 1 de 7 Days to Die **sin modificar el fichero original**: el SHA
+  del historial es idéntico antes y después de consultar la grabación histórica.
+- Guardado de la Prueba 2 con el juego todavía abierto: AppID principal `251570`,
+  `asociacion_sesion = "verificada"`, `appid_procedencia = "observado_en_proceso"`.
+- Numeración consecutiva correcta.
+- Ambas grabaciones visibles en la ficha del juego y en la pestaña Benchmarks.
+- La Prueba 1 histórica se muestra con identidad pendiente.
+- Sin falsa ganadora y sin porcentajes comparativos indebidos.
+- `Ref.` y `Cand.` deshabilitados para la Prueba 1; la Prueba 2 se selecciona normalmente.
+- Las seis comprobaciones visuales finales, superadas.
+
+El **rechazo tipado se observó en el anfitrión**: al entrar en la pestaña Benchmarks aparece
+«La Prueba 1 tiene identidad pendiente de confirmar, así que no se puede utilizar en
+comparaciones.» Es el texto de Rust, mostrado como error de dominio (no como fallo de
+lectura), lo que confirma el contrato extremo a extremo entre Rust y React.
+
+Resultados automatizados: Rust 1465 pasan / 0 fallan / 32 ignoradas; TypeScript 1268 en 82
+ficheros; 2733 en total. Clippy sin incidencias, typecheck y build correctos, cinco TSV de
+evidencia con SHA intactos.
+
+**Adaptación estructural aceptada en `stats_b3.rs`**: una sola línea,
+`asociacion_sesion: None,`, en la fixture `benchmark_sintetico`. El campo es obligatorio en
+`Benchmark`, así que sin ella el crate no compila. Justifica el cambio de SHA del código
+experimental; **no** se repiten experimentos. `stats_b2.rs` lleva la misma línea por el mismo
+motivo, y `evaluacion.rs` incorpora el campo a `mismo_benchmark`, que es comportamiento de
+C.1.A: la calidad de la asociación decide si dos ejecuciones son la misma.
+
+Limitaciones aceptadas de C.1.A:
+
+- Sin confirmación manual de la identidad histórica.
+- Sin migración ni reescritura automática de grabaciones antiguas.
+- Los homónimos históricos sin evidencia suficiente son indetectables.
+- Deuda de pruebas directas del comando IPC.
+- El nuevo rechazo tipado está validado automáticamente y **observado** en el anfitrión, pero
+  no se provocó seleccionando a mano: la interfaz impide la selección inválida.
+- Deuda visual reservada para Fase 6.
+
+Siguen abiertas C.1.B, C.1.C, C.1.D y H3.
+
+#### Incidencia registrada para C.1.D (no corregida)
+
+Al entrar en la pestaña **Benchmarks** sin pulsar ningún botón aparece el aviso de rechazo
+por identidad pendiente. Es decir, se **intenta una comparación que el usuario no ha
+solicitado**. La protección de identidad funciona —rechaza y explica el motivo—, pero la
+interfaz no debería iniciar esa comparación ni, por tanto, mostrar un error que nadie ha
+provocado.
+
+La causa exacta **no está diagnosticada**. Queda apuntada junto a las otras dos
+incoherencias ya conocidas de esa pantalla:
+
+1. La guía rápida afirma que cada grabación «se guarda sola y se compara con la anterior» y
+   que «se comparan siempre las dos últimas», cuando la selección de grupos es explícita.
+2. La recogida automática se describe como automática en un sitio y explícita en otro.
+
+C.1.D tendrá que comprobar que entrar en Benchmarks **no** provoca comparaciones no
+solicitadas ni notificaciones de error innecesarias.
+
+Regresiones añadidas sobre los **consumidores reales**, no solo sobre la clasificación:
+`el_resolutor_de_grupos_rechaza_una_identidad_pendiente`, `la_comparacion_rechaza_una_identidad_pendiente`,
+`un_contador_ajeno_no_impide_heredar_el_techo_propio`,
+`una_serie_contradictoria_no_se_translada_por_una_coincidencia`.
+Se comprobó que reintroducir el defecto (inferido → `PorNombre`) hace **fallar tres** de ellas.
+
+### Demostración de que las regresiones detectan los defectos
+
+Cada defecto se **reintrodujo** sobre el código corregido y se comprobó que las regresiones
+fallan. Se retiró después; el árbol final no contiene ninguna marca `REGRESION`.
+
+| Defecto reintroducido | Efecto observado |
+|---|---|
+| 1 — identidad sin evidencia de sesión | fallan `grabacion_nueva_sin_snapshot_resuelve_identidad_desde_la_sesion` y `asociacion_probable_no_promueve_appid` |
+| 2 — `mismo_juego` solo rechaza contradicción | fallan 3 (`identidad_pendiente_no_compara…`, `asociacion_ambigua…`, `prueba_1_historica…`) |
+| 3 — sesión abierta nunca acredita | falla `sesion_abierta_con_observacion_viva_acredita` |
+| 4 — arranque antes que identidad | falla `sin_arranque_y_sin_identidad_no_se_atribuye` |
+| 5 — borrado masivo cae a nombre | fallan 3 (incluida `appid_inferido_no_elude_el_borrado_por_nombre`) |
+
+La primera versión de la regresión del **defecto 4 no lo detectaba**: usaba un AppID que
+contradecía, y esa rama sale antes del bloque reordenado. Se reescribió con una sesión sin
+evidencia identitaria (envoltorio + grabación sin AppID); con ella, el orden antiguo devuelve
+`Probable` y la prueba falla. Se corrigió la prueba, no el código.
+
+### Contrato de datos
+
+`Benchmark::asociacion_sesion: Option<String>` con `#[serde(default)]`: los archivos
+existentes se leen sin el campo y sin migración. Un texto desconocido se interpreta como **no
+acreditado**, de modo que un archivo escrito por una versión futura no puede inventar una
+verificación.
+
+### Comportamiento que se conserva a propósito
+
+`trim_history` recorta por la clave **histórica** (`appid:` o `name:`), no por la efectiva: si
+recortara por la efectiva, la Prueba 1 podría desaparecer al acumularse diez pruebas nuevas del
+mismo juego. El borrado masivo usa la identidad efectiva pero solo para lo **acreditado** o
+**legítimamente nominal**.
+
+### Prueba 1 histórica (caso real)
+
+Fixture exacto: `appid=0`, `game_name="7DaysToDie"`, `number=1`,
+`snapshot.identidad.appid_real=251570`, `appid_procedencia=observado_en_proceso`,
+`sesion_id="ses_20261130145652"`, `asociacion_sesion` ausente. Comportamiento verificado:
+
+- **visible** en la ficha de AppID 251570 (identidad `Probable`, `Pendiente`);
+- **no comparable** por esa asociación histórica;
+- **excluida** del borrado masivo;
+- **ID, número, métricas y snapshot intactos**, y consultarla no escribe nada.
+
+La ficha del juego muestra «Identidad pendiente de confirmar» con la frase «La grabación está
+conservada, pero todavía no se puede utilizar en comparaciones», sin presentarla como
+corrupta ni inválida estadísticamente. No se ha implementado el flujo de confirmación manual.
+
+### Validación automática ejecutada (este entorno, no el equipo del usuario)
+
+| Comprobación | Resultado |
+|---|---|
+| `cargo test --locked --bins` | **1465 pasan**, 0 fallan, 32 ignorados |
+| `cargo clippy --locked --bins -- -D warnings` | sin incidencias |
+| `npx tsc --noEmit` | limpio |
+| `npx vitest run` | 82 ficheros, **1256 pasan** |
+| `npm run build` | correcto |
+| `npm audit --omit=dev` | 0 vulnerabilidades |
+| `cargo audit` | 3 avisos permitidos y ya registrados |
+| `git diff --check` | limpio |
+| TSV definitivos y `stats_b3.rs` | sin cambios (solo el campo nuevo en dos fixtures) |
+
+### Limitaciones (no es un cierre)
+
+- **No hay validación real.** Todo es fixture y compilación; la detección real y el caso de la
+  Prueba 1 en el equipo del usuario no se han comprobado y no pueden comprobarse aquí.
+- **Colisiones históricas de contadores**: si dos juegos homónimos nunca dejaron rastro
+  distinguible (ni prueba ni contador con AppID), la vinculación es indetectable y se hereda
+  el techo. Se prefiere no repetir números antes que duplicar numeración, y **no se renumera**
+  nada antiguo. No hay migración que lo repare.
+- **Registros históricos con snapshot**: la compatibilidad se apoya en que un registro
+  anterior a C.1.A **no tiene instantánea**. Un archivo antiguo que sí tuviera instantánea sin
+  `appid_procedencia` quedaría como pendiente, no acreditado. No se ha observado ese caso y no
+  se migra nada para cubrirlo.
+- **Un AppID principal `Inferido` deja la grabación en `PorNombre`**, no en `Acreditada`: se
+  sigue viendo y comparando como un juego externo, pero no se compara por AppID.
+- **La asociación no se recalcula sobre lo ya guardado**: las grabaciones sin
+  `asociacion_sesion` se leen como no acreditadas. Recuperarlas exige volver a guardarlas; no
+  se reescriben archivos existentes.
+- **Los contadores históricos no se fusionan retroactivamente**: el traslado actúa al numerar
+  una grabación nueva, no repara historiales ya inconsistentes. Las colisiones históricas
+  irresolubles se conservan y no se renumeran.
+- **C1.B (configuración de Steam), C1.C (hardware) y C1.D (recogida automática) siguen
+  abiertas.** **H3 (identidad de hardware) sigue abierto** y requiere intervención
+  independiente antes del cierre de la fase 5.
+- No se ha tocado `MIN_RUNS`, márgenes, umbrales ni la metodología estadística.
+
 ## 5.4.2 — Fiabilidad de la comparación de grupos (**cerrada A–E**)
 
 Comparar grupos de grabaciones, no dos partidas sueltas. Cuatro subfases aprobadas y una

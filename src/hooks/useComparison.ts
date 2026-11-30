@@ -332,6 +332,7 @@ function esErrorDeEvaluacion(e: unknown): e is ErrorDeEvaluacion {
     tipo === 'grabacion_inexistente' ||
     tipo === 'identificador_ambiguo' ||
     tipo === 'comparacion_ya_existente' ||
+    tipo === 'identidad_no_comparable' ||
     tipo === 'lectura_fallida' ||
     tipo === 'escritura_fallida'
   );
@@ -359,6 +360,11 @@ function mensajeDeErrorDeComparacion(e: unknown, prefijo: string): string {
       return `${prefijo}: el identificador corresponde a varias grabaciones, así que no se puede saber cuál evaluar.`;
     case 'comparacion_ya_existente':
       return 'Esta comparación ya está guardada en Mis pruebas.';
+    case 'identidad_no_comparable':
+      // El motivo lo redacta Rust, que distingue «no está acreditada» de «es otro juego».
+      // Aquí no se deduce nada del texto: se muestra tal cual y no se reescribe el prefijo
+      // como si fuera un fallo de lectura, porque el archivo está intacto.
+      return e.mensaje;
     case 'lectura_fallida':
       return `${prefijo}: no se pudo leer ${e.archivo}.`;
     case 'escritura_fallida':

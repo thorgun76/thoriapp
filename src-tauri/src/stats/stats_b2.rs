@@ -2466,6 +2466,7 @@ mod pruebas_frontera_individual {
             number: None,
             snapshot: None,
             sesion_id: None,
+            asociacion_sesion: None,
             spikes_per_min: None,
             jitter_ms: None,
             worst_frame_ms: None,

@@ -45,6 +45,7 @@ fn bench(id: &str, avg: f64, low1: f64, low01: f64, muestras: Option<u64>) -> Be
         number: None,
         snapshot: None,
         sesion_id: None,
+        asociacion_sesion: None,
         spikes_per_min: None,
         pct_over_33ms: None,
         jitter_ms: None,

@@ -218,7 +218,8 @@ documentada: motor puro en Rust, sin recálculo en la interfaz.
 - **Rust**: `src-tauri/src/evaluacion.rs` — `evaluar`, `condiciones_de`,
   `ConfirmacionDeVistaPrevia`, `comprobar_confirmacion`, `MotivoDeRechazo`,
   `MIN_TIE_PERCENT`, `METODOLOGIA_INTERPRETACION` y los códigos `CONFIANZA_*`
-  (en `benchmarks.rs`: `comparacion_entre`, `coinciden_por_identidad`, `mismo_juego`).
+  (en `benchmarks.rs`: `comparacion_entre`, `coinciden_por_identidad`, `mismo_juego`,
+  `evidencia_de_identidad_guardada`, `causa_de_identidad`).
 - **IPC**: `compare_benchmarks_evaluada`, `save_comparison_evaluada` (en `benchmarks.rs`).
 - **Contrato TS**: `src/lib/api.ts::EvaluacionPersistida`, `EvaluacionDeMetrica`,
   `SavedComparison`; `src/lib/types.ts::BenchmarkComparison`.
@@ -227,6 +228,11 @@ documentada: motor puro en Rust, sin recálculo en la interfaz.
   `src/lib/presentacionEvaluacion.ts` (`presentarEvaluacion`, `tituloDeCabecera`) →
   `src/components/BenchmarksView.tsx`, `PruebasJuego.tsx`.
 - **Lógica pura TS**: `src/lib/etiquetas.ts`.
+- **Deuda conocida (C.1.D)**: entrar en la pestaña Benchmarks intenta una comparación que
+  nadie ha pedido, y por eso aparece un aviso de rechazo por identidad pendiente. La
+  protección funciona; lo que falta es no disparar la comparación. Causa sin diagnosticar.
+  En esa misma pantalla, la guía rápida sigue diciendo que «se comparan siempre las dos
+  últimas» y que cada grabación «se guarda sola», cuando la selección es explícita.
 - **Tests**: `evaluacion.rs::pruebas`, `::pruebas_c2`, `::pruebas_c3_20` (en
   `src-tauri/src/evaluacion/`) · `benchmarks.rs::tests` · `hooks/useComparison.test.tsx` ·
   `lib/presentacionEvaluacion.test.ts`, `sinReinterpretacion.test.ts`,
@@ -259,6 +265,93 @@ validada** — ver `docs/ARCHITECTURE.md` §6.
   pérdidas, pero no entra en las listas que coronan; viaja en
   `EvaluacionGlobal.sin_peso_en_el_conjunto` y la tarjeta explica por qué. Su elegibilidad
   definitiva queda **pendiente de 5.4.3**; no se le transfieren umbrales individuales.
+- **Identidad y atribución segura (5.4.3.C.1.A)**: la pertenencia de una grabación a un
+  juego se resuelve en **una sola** función pura, `evidencia_de_identidad_guardada`
+  (`benchmarks.rs`), y con la **misma** regla al guardar y al leer. Devuelve `Identidad`
+  (`appid` efectivo, `nombre`, `calidad`, `procedencia`, `appid_observado`, `asociacion`,
+  `pertenencia`).
+  - **Dos dimensiones distintas**, y confundirlas fue el defecto de la primera versión:
+    - `CalidadDeIdentidad` (`Acreditada` | `Probable` | `Desconocida` | `Contradictoria`)
+      dice **de dónde salió** el AppID.
+    - `Pertenencia` (`Acreditada` | `PorNombre` | `Pendiente` | `Desconocida` |
+      `Contradictoria`) dice **qué se puede hacer** con él. Es la que decide.
+  - `PorNombre` es la identidad **legítima sin AppID**: juegos externos a Steam y
+    grabaciones históricas. `Pendiente` (hay AppID pero no consta que sea suya) y
+    `Desconocida` (hubo un intento fallido de identificar) **no** son lo mismo.
+  - `mismo_juego` exige `Acreditada` o `PorNombre` en **ambos** lados. `Pendiente` no
+    compara **ni por AppID ni cayendo a nombre**. `acredita_appid` se usa donde la
+    comparación depende del número.
+  - `juego_coincide` usa `permite_mostrar_en_ficha` (todo menos contradictorio): la Prueba 1
+    con identidad `Probable` **se ve** en su ficha. Es la recuperación real, y **no** exige
+    reescribir `benchmarks.json`.
+  - `juego_borrable_en_bloque` autoriza solo `Acreditada` (compara por AppID) o `PorNombre`
+    (compara por nombre, sin tolerancia a prefijos). Nunca cae a nombre para `Pendiente` ni
+    para un AppID inferido. El borrado **individual** por id sigue disponible.
+  - `Identidad::autoriza_borrado_masivo` y `acredita` quedan como API de contrato, usadas por
+    las pruebas del alcance del borrado.
+  - Solo se **promueve** a AppID de juego lo que acredita (`acredita_appid`). El AppID
+    observado sin acreditar se conserva como `Probable`: la prueba se ve, no se declara
+    confirmada, y su fichero **no** se reescribe.
+  - La **asociación** se persiste en `Benchmark::asociacion_sesion` (`Option<String>`,
+    `#[serde(default, skip_serializing_if)]`, texto de `Asociacion::como_texto`). Un texto
+    desconocido se lee como no acreditado (`asociacion_desde_texto`): un archivo de una
+    versión futura no puede inventar una verificación.
+  - `save_benchmark` resuelve en este orden: atribución (**una** lectura de la sesión, que
+    viaja con su instantánea) → identidad **con esa evidencia** → `asignar_numero` →
+    snapshot → persistir → comprobar que sobrevivió al recorte → `anotar_grabacion`. La
+    evidencia de sesión entra en la identidad **antes** de numerar porque en una grabación
+    nueva `snapshot` es `None`; si no, la serie se abría bajo `name:` en vez de `appid:`.
+  - `sessions_service::asociar_grabacion_con_sesion` devuelve id **y** sesión de la **misma**
+    lectura; `asociar_grabacion` se conserva como envoltorio. Declara `Ambigua` solo cuando
+    **empatan** a la fuerza máxima; una candidata estrictamente superior descarta la
+    ambigüedad de las inferiores.
+  - `asignar_numero` traslada el **techo** del contador `name:` al `appid:` al promover,
+    solo cuando la identidad lo acredita. No fusiona claves dudosas, no renumera y no
+    reutiliza números.
+  - La evidencia de identidad de una sesión la aporta `sessions::evidencia_de_identidad`:
+    AppID coincidente, AppID que contradice, o nombre observado normalizado. Un nombre
+    genérico (`wine`, `proton`, `steam`, `gamescope`, `lutris`) o de menos de
+    `MIN_CARACTERES_NOMBRE_EVIDENCIA` (3) **no** es evidencia. No se usa la tolerancia de
+    prefijo de `nombres_compatibles`, que es de presentación.
+  - `sessions::decidir_asociacion` comprueba la **identidad primero**. Una sesión **abierta**
+    puede acreditar usando `ultima_observacion` (la última vez que se **vio vivo** el
+    proceso): no se inventa fecha de cierre ni se usa la hora actual.
+    `VisibilidadPerdida` no cuenta como ejecución observada. Sin duración, `0`, negativa o
+    no finita → `Probable`.
+  - `get_benchmarks_dir` admite `THORIAPP_BENCHMARKS_DIR` **solo bajo `cfg(test)`**, para que
+    las regresiones de persistencia no toquen el historial del usuario.
+  - `save_benchmark` es el comando IPC y solo **delega** en `save_benchmark_con(servicio, …)`,
+    que es el cuerpo real del guardado con el servicio de sesiones como dependencia
+    explícita. Producción pasa el servicio global; las pruebas, uno aislado con su
+    `sessions.json` en temporal. No hay contenedor de dependencias ni bus de eventos.
+  - `identidades_del_historial` (IPC) devuelve `HashMap<String, IdentidadParaFicha>`: la
+    pertenencia de cada grabación **resuelta en Rust**, con `se_muestra`, `comparable`,
+    `aviso` y `explicacion`. Es la **única** fuente de comparabilidad en TypeScript: la
+    consultan `PruebasJuego` y `BenchmarksView`, y de ella comen `RankingCard`
+    (`clasificar`) y `SelectorDeGrupos` (vía `useSeleccionDeGrupos`). Respuesta ausente,
+    vacía o fallida ⇒ nada comparable. TypeScript no reimplementa la política.
+  - `SituacionDeIdentidad` (`Pendiente`, `Contradictoria`, `JuegosDistintos`) con
+    `codigo()` y `mensaje()`: el motivo de un rechazo se decide en Rust y viaja tipado.
+    `ErrorDeEvaluacion::IdentidadNoComparable { situacion, mensaje }` lo lleva por IPC;
+    `lectura_fallida` queda solo para lecturas que fallan de verdad.
+    `FallaDeGrupo::IdentidadIncompatible` añade `situacion` y `mensaje` con el mismo texto
+    para las dos superficies.
+  - `save_benchmark_con` **no** figura en `main.rs` (no es un comando): solo el comando
+    público está en el `invoke_handler`.
+  - `Pertenencia` se decide así en la rama con AppID principal: `ObservadoEnProceso`,
+    `ConfirmadoPorUsuario` y `DeclaradoPorUsuario` → `Acreditada`; `Inferido` y cualquier otra
+    procedencia → `Pendiente` (visible, no comparable, no borrable en bloque); `Desconocido`
+    → `Acreditada` **solo** si la grabación es histórica (sin instantánea).
+  - Un `asociacion_sesion` presente pero **ilegible** cuenta como asociación dudosa
+    (`Pendiente`), no como ausencia de intento.
+  - `asignar_numero(data, benchmark, identidad_resuelta)` recibe la identidad ya resuelta
+    **antes** de construir la instantánea; no la re-deduce.
+  - `identidad_sin_instantanea` resuelve una grabación nueva que tuvo un intento de asociación
+    no acreditado **sin** la excepción de compatibilidad histórica.
+  - La homonimia se mira en el AppID principal **y** en el observado del snapshot.
+  - `asignar_numero` solo traslada el techo `name:` → `appid:` si la grabación lo acredita y
+    la serie antigua lo demuestra: **todas** sus identidades conocidas coinciden, o ninguna
+    lleva AppID y no hay otro AppID bajo ese nombre. Los contadores ajenos no intervienen.
 - **Agrupación por juego**: `benchmarks_del_mismo_juego` (IPC) decide con `juego_coincide`
   qué grabaciones forman el grupo de la más reciente. La interfaz **no** reimplementa la
   identidad: `todasDelMismoJuego` se retiró por ser una segunda política más estricta
@@ -311,6 +404,14 @@ validada** — ver `docs/ARCHITECTURE.md` §6.
   backend.
 - **Hook/UI**: `SelectorDeGrupos.tsx` (selector, usa «Prueba N») →
   `GroupComparisonCard.tsx`, montado desde `BenchmarksView.tsx` y `PruebasJuego.tsx`.
+  `useSeleccionDeGrupos(benchmarks, identidades)` solo deja seleccionar lo que Rust declara
+  `comparable === true`; el resto se ve, con el motivo, pero sin botones activos. `alternar`
+  rechaza añadir un id no elegible y el estado interno se purga ante **pérdida confirmada**
+  (ausente del historial o declarada no comparable), nunca durante una recarga.
+  - Las vistas vacían el mapa de identidades **antes** de pedir el nuevo: sin identidad
+    vigente no hay comparación posible. En `useComparison`, `identidad_no_comparable` es
+    error de **dominio** (se muestra el texto de Rust) y no dispara la recuperación por
+    relectura, que queda para fallos de transporte.
 - **Puntos de entrada múltiples**: `GroupComparisonCard` se renderiza desde **dos** vistas
   (`BenchmarksView` y `PruebasJuego`, esta última montada por `App.tsx`). Cualquier cambio de
   contrato afecta a las dos.
@@ -337,9 +438,14 @@ validada** — ver `docs/ARCHITECTURE.md` §6.
   · `benchmarks.rs::pruebas_grupos_a` (entrada de la puerta:
   identidad, ids ambiguos/repetidos/solapados, grupos vacíos, incompatibilidad fuera de la
   primera posición) · `benchmarks.rs::pruebas_grupos_b` (comparabilidad, variable declarada,
-  ausencia, serialización del error) · `hooks/useSeleccionDeGrupos.test.tsx` (selector:
-  duplicados, borrado de una seleccionada, cambio de juego, respuesta tardía A→B→A, error
-  tipado) · `components/GroupComparisonCard.test.tsx`, `PruebasJuego.test.tsx`.
+  ausencia, serialización del error) · `benchmarks.rs::pruebas_identidad_real` (fixture del
+  caso real de CachyOS: Prueba 1 pendiente y Prueba 2 acreditada; motivo tipado, texto que
+  nombra la prueba y distinción frente a juegos distintos) ·
+  `hooks/useSeleccionDeGrupos.test.tsx` (selector: duplicados, borrado de una seleccionada,
+  cambio de juego, respuesta tardía A→B→A, error tipado) ·
+  `components/GroupComparisonCard.test.tsx`, `PruebasJuego.test.tsx`,
+  `RankingCard.test.tsx` y `lib/ranking.test.ts` (sin comparables no hay ganadora ni
+  porcentajes).
   **No hay test del comando IPC.**
 
 ---

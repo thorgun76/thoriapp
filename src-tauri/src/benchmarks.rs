@@ -9,6 +9,7 @@ use std::sync::Mutex;
 // 5.4.2.B: el contrato de grupos vive en `stats.rs`; aquí solo se rellena su contexto
 // (comparabilidad, variable declarada, ruido intragrabación). Ninguna fórmula se importa.
 use crate::stats;
+use crate::sessions::Asociacion;
 
 /// Origen del comando registrado en una grabación.
 ///
@@ -323,6 +324,22 @@ pub struct Benchmark {
     /// suficiente para atribuirlas.
     #[serde(default)]
     pub sesion_id: Option<String>,
+    /// Calidad de la asociación con `sesion_id`, tal como se resolvió al guardar.
+    ///
+    /// Se persiste porque la fuerza de la asociación **no se puede recalcular después**:
+    /// depende de la ventana del proceso observado y de la fecha de cierre de la sesión, y
+    /// ambos se pierden cuando la sesión se recorta. Sin este dato, al consultar solo se
+    /// sabría que hubo un enlace, no si estaba acreditado.
+    ///
+    /// Valores: `"verificada"`, `"probable"`, `"unica_sesion_del_juego"`, `"ambigua"`,
+    /// `"no_coincide"`, `"no_comprobable"`. Se guarda como **texto** a propósito: un valor
+    /// de una versión futura se lee como "sin acreditar" en vez de romper la carga.
+    ///
+    /// `None` (ausente) = grabación anterior a este campo, o guardada sin sesión. Significa
+    /// **asociación no acreditada**, nunca `Probable` ni `Verificada` inventadas: no se
+    /// reconstruye la historia.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asociacion_sesion: Option<String>,
     // Métricas de fluidez. Son None en los benchmarks guardados antes de esta versión
     // (por eso #[serde(default)]: los benchmarks viejos se siguen cargando sin problema).
     #[serde(default)]
@@ -1459,7 +1476,26 @@ pub const BENCHMARKS_SCHEMA_VERSION: u32 = 1;
 /// La versión del esquema no es la versión de la aplicación ni la metodología de cálculo.
 pub const COMPARISONS_SCHEMA_VERSION: u32 = 2;
 
+/// Directorio de datos de benchmarks.
+///
+/// En pruebas se puede redirigir con `THORIAPP_BENCHMARKS_DIR` para ejercitar el flujo real
+/// de guardado (lectura → modificación → escritura → recorte) sin tocar los datos del
+/// usuario. Es la única forma de probar `save_benchmark` de extremo a extremo: su contrato
+/// es lo que acaba en disco, no lo que devuelve una función auxiliar.
+///
+/// Fuera de pruebas la variable no se consulta: un proceso no puede cambiar dónde viven los
+/// datos por el entorno, porque eso abriría la puerta a dos historiales distintos.
 fn get_benchmarks_dir() -> std::path::PathBuf {
+    #[cfg(test)]
+    if let Ok(dir) = std::env::var("THORIAPP_BENCHMARKS_DIR") {
+        if !dir.is_empty() {
+            let p = std::path::PathBuf::from(dir);
+            if !p.exists() {
+                fs::create_dir_all(&p).ok();
+            }
+            return p;
+        }
+    }
     let config_dir = dirs::config_dir()
         .unwrap_or_else(|| std::path::PathBuf::from("."))
         .join("thoriapp")
@@ -1542,6 +1578,90 @@ impl ErrorDatos {
 ///
 /// Los motivos de rechazo **no** se reinventan aquí: `motivo` lleva el código estable que
 /// ya produce `evaluacion::MotivoDeRechazo::codigo()`.
+/// Por qué dos grabaciones no se pueden comparar por su identidad.
+///
+/// Se separa de [`CausaDeIdentidad`] porque responde a otra pregunta: aquella explica «por
+/// qué no son el mismo juego», y esta distingue además el caso en que **la identidad no está
+/// probada**, que no es lo mismo que ser de otro juego.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SituacionDeIdentidad {
+    /// Hay un AppID que nadie ha acreditado: no se puede afirmar que sean el mismo juego.
+    Pendiente,
+    /// El fichero dice una cosa y su instantánea otra.
+    Contradictoria,
+    /// Son dos juegos distintos de verdad.
+    JuegosDistintos,
+}
+
+impl SituacionDeIdentidad {
+    /// Código estable del contrato IPC. La interfaz traduce por aquí, no por el texto.
+    pub fn codigo(self) -> &'static str {
+        match self {
+            SituacionDeIdentidad::Pendiente => "identidad_pendiente",
+            SituacionDeIdentidad::Contradictoria => "identidad_contradictoria",
+            SituacionDeIdentidad::JuegosDistintos => "juegos_distintos",
+        }
+    }
+
+    /// Texto para el usuario, redactado una sola vez para las dos superficies.
+    pub fn mensaje(self, baseline: &Benchmark, test: &Benchmark) -> String {
+        let nombre = |b: &Benchmark| {
+            let n = b.game_name.trim();
+            if n.is_empty() { "una grabación".to_string() } else { format!("«{n}»") }
+        };
+        match self {
+            SituacionDeIdentidad::Pendiente => {
+                // Se nombra la prueba concreta cuando tiene número: es lo que el usuario ve.
+                let pendiente = [baseline, test]
+                    .into_iter()
+                    .find(|b| !evidencia_de_identidad_guardada(b).acredita())
+                    .map(|b| match b.number {
+                        Some(n) => format!("La Prueba {n}"),
+                        None => "Una de las dos grabaciones".to_string(),
+                    })
+                    .unwrap_or_else(|| "Una de las dos grabaciones".to_string());
+                format!(
+                    "{pendiente} tiene identidad pendiente de confirmar, así que no se puede utilizar en comparaciones."
+                )
+            }
+            SituacionDeIdentidad::Contradictoria => {
+                "Una de las dos grabaciones tiene una identidad contradictoria entre el historial y su instantánea, así que no se puede utilizar en comparaciones.".to_string()
+            }
+            SituacionDeIdentidad::JuegosDistintos => format!(
+                "No se pueden comparar grabaciones de juegos distintos: {} (AppID {}) y {} (AppID {}).",
+                nombre(baseline),
+                texto_appid(baseline.appid),
+                nombre(test),
+                texto_appid(test.appid)
+            ),
+        }
+    }
+}
+
+/// Qué situación de identidad impide comparar estas dos grabaciones.
+pub fn situacion_de_identidad(baseline: &Benchmark, test: &Benchmark) -> SituacionDeIdentidad {
+    let (ia, ib) = (
+        evidencia_de_identidad_guardada(baseline),
+        evidencia_de_identidad_guardada(test),
+    );
+    let problematicas = [&ia, &ib];
+    if problematicas
+        .iter()
+        .any(|i| i.pertenencia == Pertenencia::Contradictoria)
+    {
+        return SituacionDeIdentidad::Contradictoria;
+    }
+    if problematicas.iter().any(|i| {
+        matches!(
+            i.pertenencia,
+            Pertenencia::Pendiente | Pertenencia::Desconocida
+        )
+    }) {
+        return SituacionDeIdentidad::Pendiente;
+    }
+    SituacionDeIdentidad::JuegosDistintos
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "tipo", rename_all = "snake_case")]
 pub enum ErrorDeEvaluacion {
@@ -1553,6 +1673,18 @@ pub enum ErrorDeEvaluacion {
     IdentificadorAmbiguo { mensaje: String },
     /// Ese par de grabaciones ya tiene una comparación guardada.
     ComparacionYaExistente { comparacion_id: String },
+    /// Las dos grabaciones **no se pueden comparar** por su identidad, y no es un fallo de
+    /// lectura ni de escritura. Antes esto se enviaba como `lectura_fallida`, así que la
+    /// interfaz decía «no se pudo leer benchmarks.json» cuando el archivo estaba intacto.
+    ///
+    /// `situacion` dice cuál de los tres casos es, con un código, no con texto libre:
+    /// `pendiente` (hay un AppID sin acreditar), `contradictoria` (el fichero y su
+    /// instantánea discrepan) o `juegos_distintos` (son dos juegos distintos de verdad).
+    IdentidadNoComparable {
+        situacion: String,
+        /// Texto ya redactado en Rust. Las dos superficies muestran **este**.
+        mensaje: String,
+    },
     /// No se pudo leer un archivo. **Nada se ha escrito.**
     LecturaFallida { archivo: String, mensaje: String },
     /// Se intentó escribir y falló. **El archivo anterior sigue intacto.**
@@ -1573,6 +1705,16 @@ impl ErrorDeEvaluacion {
     #[allow(dead_code)]
     pub(crate) fn grabacion_inexistente(mensaje: String) -> Self {
         ErrorDeEvaluacion::GrabacionInexistente { mensaje }
+    }
+
+    /// Rechazo por identidad. La situación la decide `situacion_de_identidad`, no quien
+    /// llama: el código viaja al contrato IPC y la interfaz lo traduce, sin leer el texto.
+    pub(crate) fn identidad_no_comparable(baseline: &Benchmark, test: &Benchmark) -> Self {
+        let situacion = situacion_de_identidad(baseline, test);
+        ErrorDeEvaluacion::IdentidadNoComparable {
+            situacion: situacion.codigo().to_string(),
+            mensaje: situacion.mensaje(baseline, test),
+        }
     }
 
     #[allow(dead_code)]
@@ -2387,6 +2529,8 @@ pub fn analyze_mangohud_log(log_path: &str, warmup_seconds: f64) -> Result<Bench
         number: None,
         // Y la sesión, que la decide `save_benchmark` con la evidencia observada.
         sesion_id: None,
+        // El análisis del CSV no atribuye sesión: la asociación la resuelve `save_benchmark`.
+        asociacion_sesion: None,
         // El análisis del CSV no sabe nada de la configuración: se rellena al guardar, y
         // solo con datos que el frontend pudo leer en su momento.
         snapshot: None,
@@ -2444,6 +2588,382 @@ fn es_el_mismo_con_subtitulo(corto: &str, largo: &str) -> bool {
         .is_some_and(|ch| matches!(ch, ':' | '-' | '\u{2013}' | '\u{2014}' | '|' | '\u{00b7}'))
 }
 
+// ==================== POLÍTICA DE IDENTIDAD ====================
+//
+// Una grabación tiene **varias** identidades posibles y no todas valen para lo mismo:
+//
+// - **Histórica**: lo que quedó escrito en el fichero (`appid`, `game_name`, `snapshot`).
+//   No se reescribe nunca al consultar: es lo que pasó.
+// - **Efectiva**: con qué juego se agrupa y se muestra. Puede incorporar el AppID que la
+//   sesión observó, aunque no se haya escrito en el fichero.
+// - **Acreditada**: la que tiene evidencia suficiente para **comparar** o para **borrar en
+//   bloque**. Es más estricta que la efectiva.
+//
+// El error a evitar es el contrario: que una identidad "probable" acabe autorizando una
+// operación destructiva porque el nombre se pareció lo bastante. Por eso hay una sola
+// resolución de evidencia ([`evidencia_de_identidad_guardada`]) y tres autorizaciones
+// explícitas encima ([`Identidad::acredita`], [`Identidad::permite_mostrar_en_ficha`] y
+// [`Identidad::autoriza_borrado_masivo`]), nunca cuatro algoritmos independientes.
+
+/// Calidad de la evidencia que sostiene la identidad efectiva.
+///
+/// No son siete niveles a propósito: cuatro estados bastan para distinguir lo que se puede
+/// afirmar de lo que no, y cada uno tiene una consecuencia distinta.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CalidadDeIdentidad {
+    /// El AppID viene del propio fichero de la grabación y es distinto de cero, o consta en
+    /// la instantánea como **observación directa** del proceso y la asociación lo verifica.
+    Acreditada,
+    /// Hay un AppID, pero su pertenencia a esta grabación no está acreditada: sale de una
+    /// sesión observada cuya asociación no se verificó, o es un AppID declarado/inferido.
+    Probable,
+    /// No hay AppID utilizable: solo nombre. **No** es lo mismo que «no se sabe qué juego
+    /// es» — ver [`Pertenencia`].
+    Desconocida,
+    /// El fichero y el snapshot dicen AppID distintos. Se conservan los dos; no hay fusión.
+    Contradictoria,
+}
+
+/// Qué se puede afirmar sobre la **pertenencia** de la grabación a un juego concreto.
+///
+/// Es una dimensión distinta de [`CalidadDeIdentidad`] a propósito. La calidad dice *de
+/// dónde salió el AppID*; la pertenencia dice *si se puede actuar con él*. Confundirlas fue
+/// el defecto: `Desconocida` se usaba a la vez para «juego externo a Steam, siempre sin
+/// AppID» (legítimo, borrable en bloque) y para «AppID inferido que no se puede usar»
+/// (dudoso, nunca borrable en bloque).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pertenencia {
+    /// El AppID identifica el juego y esta grabación es suya. Autoriza comparar y borrar.
+    Acreditada,
+    /// Se identifica por **nombre**, sin AppID: juegos externos a Steam y grabaciones
+    /// históricas. Es el contrato de siempre y sigue autorizando comparar y borrar por
+    /// nombre, pero **no** por AppID: no hay AppID que afirmar.
+    PorNombre,
+    /// Aparece un AppID cuya pertenencia no está acreditada. Se muestra, no se compara ni se
+    /// borra en bloque.
+    Pendiente,
+    /// Ni AppID utilizable ni nombre con el que afirmar nada.
+    Desconocida,
+    /// El fichero y el snapshot se contradicen.
+    Contradictoria,
+}
+
+/// Resolución de identidad de una grabación.
+///
+/// `appid` es la identidad **efectiva** (con la que se agrupa y se muestra). Para operaciones
+/// que exigen garantías hay que preguntar a los métodos de autorización, no mirar `appid`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Identidad {
+    /// AppID efectivo. `None` cuando solo hay nombre.
+    pub appid: Option<u32>,
+    /// Nombre normalizado con el que se agrupa.
+    pub nombre: String,
+    pub calidad: CalidadDeIdentidad,
+    /// De dónde sale `appid`, cuando lo hay.
+    pub procedencia: Procedencia,
+    /// AppID que la sesión observó, si el snapshot lo guardó.
+    pub appid_observado: Option<u32>,
+    /// La asociación con la sesión, tal como quedó persistida. `None` = no acreditada.
+    pub asociacion: Option<Asociacion>,
+    /// Qué se puede afirmar sobre la pertenencia. Gobierna las operaciones destructivas.
+    pub pertenencia: Pertenencia,
+}
+
+impl Identidad {
+    /// ¿Hay evidencia para afirmar que esta grabación es de un juego concreto?
+    ///
+    /// Solo la pertenencia acreditada o la legítima por nombre. `Pendiente` **no** llega:
+    /// hay un AppID, pero nada demuestra que esta grabación sea suya, y comparar con él
+    /// produciría un número que el propio módulo considera inventado.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn acredita(&self) -> bool {
+        matches!(
+            self.pertenencia,
+            Pertenencia::Acreditada | Pertenencia::PorNombre
+        )
+    }
+
+    /// ¿Se puede comparar esta grabación con otra **por el AppID efectivo**?
+    ///
+    /// Distinto de [`Self::acredita`]: una identidad por nombre es legítima para agrupar,
+    /// pero no autoriza a afirmar un AppID. Se usa donde la comparación depende del número.
+    pub fn acredita_appid(&self) -> bool {
+        self.pertenencia == Pertenencia::Acreditada
+    }
+
+    /// ¿Se puede enseñar en la ficha del juego?
+    ///
+    /// Más permisiva que [`Self::acredita`]: una prueba pendiente de acreditar debe verse,
+    /// porque esconderla fue justo el defecto (la Prueba 1 no aparecía en «Pruebas del
+    /// juego»). Lo contradictorio tampoco se enseña: enseñarlo en dos fichas distintas
+    /// sugeriría que pertenece a las dos.
+    pub fn permite_mostrar_en_ficha(&self) -> bool {
+        self.pertenencia != Pertenencia::Contradictoria
+    }
+
+    /// ¿Se puede incluir en un borrado masivo «todas las pruebas de este juego»?
+    ///
+    /// Solo lo acreditado y lo que se identifica **legítimamente por nombre**. Una
+    /// pertenencia pendiente (AppID sin acreditar) no se borra en bloque aunque el nombre
+    /// coincida: es precisamente la caída por nombre la que podría arrastrar otro juego.
+    /// Si el usuario quiere quitarla, existe el borrado individual por id.
+    // Lo usan las pruebas de contrato del borrado masivo (el alcance real se decide en
+    // `juego_borrable_en_bloque`), pero se deja como parte de la API de `Identidad`.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn autoriza_borrado_masivo(&self) -> bool {
+        matches!(
+            self.pertenencia,
+            Pertenencia::Acreditada | Pertenencia::PorNombre
+        )
+    }
+
+}
+
+/// Texto con el que se persiste la asociación. Un valor desconocido se lee como acreditación
+/// ausente, nunca como `Probable` ni `Verificada` inventadas.
+pub(crate) fn asociacion_desde_texto(texto: &str) -> Option<Asociacion> {
+    match texto {
+        "verificada" => Some(Asociacion::Verificada),
+        "probable" => Some(Asociacion::Probable),
+        "unica_sesion_del_juego" => Some(Asociacion::UnicaSesionDelJuego),
+        "ambigua" => Some(Asociacion::Ambigua),
+        "no_coincide" => Some(Asociacion::NoCoincide),
+        "no_comprobable" => Some(Asociacion::NoComprobable),
+        _ => None,
+    }
+}
+
+/// Reúne la evidencia de identidad de una grabación a partir de lo **persistido**.
+///
+/// No consulta sesiones ni disco: todo lo que necesita está en el benchmark. Así la
+/// resolución es pura, determinista y no cambia si la sesión desaparece después.
+///
+/// El orden importa: el AppID del fichero manda, pero **no** demuestra por sí solo una
+/// observación directa (`Documentacion`), y si el snapshot observó otro distinto se conserva
+/// la contradicción en lugar de elegir.
+pub(crate) fn evidencia_de_identidad_guardada(b: &Benchmark) -> Identidad {
+    let nombre = norm_game_name(&b.game_name);
+    let observado = b
+        .snapshot
+        .as_ref()
+        .and_then(|s| s.identidad.appid_real)
+        .filter(|a| *a != 0);
+    let procedencia_observada = b
+        .snapshot
+        .as_ref()
+        .map(|s| s.identidad.appid_procedencia)
+        .unwrap_or(Procedencia::Desconocido);
+    // `None` tiene dos significados que **no** son el mismo y antes se confundían:
+    //
+    //   - el campo **no está**: nunca hubo intento de asociación (juego externo, grabación
+    //     histórica anterior a C.1.A) → ausencia legítima;
+    //   - el campo **está pero no se reconoce**: una versión futura escribió un texto que
+    //     esta no entiende → hubo un intento, del que no se sabe nada.
+    //
+    // Lo segundo no puede leerse como «no se intentó»: sería convertir un estado
+    // desconocido en una pertenencia legítima por nombre.
+    let texto_crudo = b.asociacion_sesion.as_deref().map(str::trim).unwrap_or("");
+    let texto_ilegible = !texto_crudo.is_empty() && asociacion_desde_texto(texto_crudo).is_none();
+    let asociacion = b
+        .asociacion_sesion
+        .as_deref()
+        .and_then(asociacion_desde_texto);
+    let acreditada = asociacion.as_ref().is_some_and(|a| a.acredita_identidad());
+
+    // Procedencia **real** del AppID del fichero. No se puede afirmar que lo declaró el
+    // usuario solo porque `appid != 0`: `save_benchmark` lo promueve desde una observación
+    // del proceso, y `analyze_log` lo deja a 0. Si el snapshot ya dijo de dónde salió, se
+    // respeta; si no lo dijo, se reconoce que no consta en vez de atribuírselo a nadie.
+    let procedencia_del_fichero = if procedencia_observada != Procedencia::Desconocido {
+        procedencia_observada
+    } else {
+        Procedencia::Desconocido
+    };
+
+    // 1. El fichero tiene AppID y es distinto de cero.
+    if b.appid != 0 {
+        if let Some(obs) = observado {
+            if obs != b.appid {
+                // Contradicción explícita: se conservan los dos datos y no se fusiona nada.
+                return Identidad {
+                    appid: Some(b.appid),
+                    nombre,
+                    calidad: CalidadDeIdentidad::Contradictoria,
+                    procedencia: procedencia_del_fichero,
+                    appid_observado: Some(obs),
+                    asociacion,
+                    pertenencia: Pertenencia::Contradictoria,
+                };
+            }
+        }
+        // ¿La procedencia **respaldada** sostiene este AppID como identidad acreditada?
+        //
+        // Antes bastaba con `appid != 0`, y eso acreditaba cualquier número: también el que
+        // llegó sin más por la IPC o el que se infirió por nombre. Ahora se distinguen tres
+        // situaciones que tienen que seguir siéndolo:
+        //
+        //   - **Observado en el proceso / confirmado / declarado por el usuario**: hay una
+        //     fuente real detrás. Se acredita.
+        //   - **Inferido**: no es un hecho verificado. Se conserva como `Probable`: se ve y
+        //     se agrupa, pero no se declara confirmado ni autoriza borrado masivo.
+        //   - **Desconocido**: **compatibilidad histórica**. Los registros guardados antes
+        //     de C.1.A tienen AppID principal y ninguna procedencia anotada; su fichero no
+        //     se reescribe y hay que poder seguir comparándolos como hasta ahora. Se tratan
+        //     como acreditados **para comparar**, y así se conserva el contrato existente,
+        //     pero sin etiquetarlos como declaración del usuario ni inventarles un origen.
+        // `Desconocido` **no** acredita por sí solo: es la rama residual y por ella entran
+        // tanto un registro histórico legítimo como uno nuevo que llegó sin evidencia.
+        // Se distinguen con la única marca persistente que ya existe y que **no** hay que
+        // inventar: si el snapshot guarda el AppID y su origen, el registro fue escrito por
+        // una versión con procedencia anotada; si el snapshot no dice nada, es un registro
+        // anterior a C.1.A.
+        //
+        // No se escribe nada en disco para marcar esto: se deriva de lo que ya está guardado.
+        // Un registro nuevo con `Desconocido` (`resolver_appid` ya no inventa
+        // `DeclaradoPorUsuario`) llega con su snapshot construido en este mismo guardado y
+        // **sin** `appid_procedencia`, así que no puede acogerse a la compatibilidad.
+        let es_historico = observado.is_none()
+            && b.snapshot.is_none()
+            && procedencia_del_fichero == Procedencia::Desconocido;
+
+        let calidad = match procedencia_del_fichero {
+            // Fuente real detrás del número.
+            Procedencia::ObservadoEnProceso
+            | Procedencia::ConfirmadoPorUsuario
+            | Procedencia::DeclaradoPorUsuario => CalidadDeIdentidad::Acreditada,
+            // Inferencia: ni contradice ni confirma.
+            Procedencia::Inferido => CalidadDeIdentidad::Probable,
+            // Sin evidencia y sin rastro: registro anterior a C.1.A. Se compara como antes
+            // para no romper las comparaciones ya guardadas.
+            Procedencia::Desconocido if es_historico => CalidadDeIdentidad::Acreditada,
+            // Cualquier otra procedencia **no** acredita la identidad del juego: describe
+            // el comando, Steam o el sistema, no de quién es la grabación.
+            _ => CalidadDeIdentidad::Probable,
+        };
+        // Ni una inferencia ni una identidad sin respaldo autorizan comparar ni borrar
+        // cayendo a nombre: `Pendiente` es exactamente «conservada, no utilizable todavía».
+        // Un juego externo legítimo llega antes por la rama 3 (sin AppID) como `PorNombre`;
+        // aquí hay un AppID que no está probado, y eso no es lo mismo.
+        let pertenencia = if calidad == CalidadDeIdentidad::Acreditada {
+            Pertenencia::Acreditada
+        } else {
+            Pertenencia::Pendiente
+        };
+        return Identidad {
+            appid: Some(b.appid),
+            nombre,
+            calidad,
+            procedencia: procedencia_del_fichero,
+            appid_observado: observado,
+            asociacion,
+            pertenencia,
+        };
+    }
+
+    // 2. Sin AppID en el fichero: el snapshot observado puede aportar uno **efectivo**.
+    if let Some(obs) = observado {
+        // Solo una observación directa del proceso (o una confirmación del usuario) es un
+        // AppID que se pueda usar. Un AppID inferido no se convierte en identidad por el
+        // hecho de estar en el snapshot.
+        let procedencia_util = matches!(
+            procedencia_observada,
+            Procedencia::ObservadoEnProceso | Procedencia::ConfirmadoPorUsuario
+        );
+        if procedencia_util && acreditada {
+            // El AppID se observó en el proceso **y** la asociación con la sesión está
+            // verificada: hay evidencia de que esta grabación es de ese juego.
+            return Identidad {
+                appid: Some(obs),
+                nombre,
+                calidad: CalidadDeIdentidad::Acreditada,
+                procedencia: procedencia_observada,
+                appid_observado: Some(obs),
+                asociacion,
+                pertenencia: Pertenencia::Acreditada,
+            };
+        }
+        if procedencia_util {
+            // El AppID del **juego** consta observado, pero la pertenencia de esta grabación
+            // no está acreditada. Se enseña en su ficha y no se compara ni se borra en
+            // bloque. Es el estado de la Prueba 1 real.
+            return Identidad {
+                appid: Some(obs),
+                nombre,
+                calidad: CalidadDeIdentidad::Probable,
+                procedencia: procedencia_observada,
+                appid_observado: Some(obs),
+                asociacion,
+                pertenencia: Pertenencia::Pendiente,
+            };
+        }
+        // Observado pero con procedencia no utilizable (inferido, desconocido): el número
+        // **no** se usa como identidad. Tampoco se cae a nombre para borrar: la grabación
+        // queda como desconocida, que no autoriza nada destructivo.
+        return Identidad {
+            appid: None,
+            nombre,
+            calidad: CalidadDeIdentidad::Desconocida,
+            procedencia: procedencia_observada,
+            appid_observado: Some(obs),
+            asociacion,
+            pertenencia: Pertenencia::Desconocida,
+        };
+    }
+
+    // 3. Sin AppID en ningún lado. Aquí hay **cinco** situaciones distintas y solo dos de
+    //    ellas son «legítimamente por nombre». Antes se distinguían solo tres, y las
+    //    asociaciones `Probable` y `UnicaSesionDelJuego` se colaban como `PorNombre`: un
+    //    vínculo **dudoso** acababa autorizando comparación y borrado masivo por nombre.
+    //
+    //    a) **Juego externo a Steam** (`asociacion` ausente, sin observador): nunca hubo
+    //       AppID y siempre se identificó por nombre. Se conserva: es el contrato de
+    //       siempre y no se puede exigir el observador para guardar.
+    //    b) **Grabación histórica** (`asociacion` ausente): nunca se intentó asociar. Igual
+    //       que (a).
+    //    c) **Asociación dudosa** (`Probable`, `UnicaSesionDelJuego`): hay una sesión que
+    //       *podría* ser, pero no se acreditó. Se conserva la grabación, **no** se comporta
+    //       como pertenencia legítima por nombre.
+    //    d) **Asociación fallida** (`Ambigua`, `NoComprobable`, `NoCoincide`): se intentó y
+    //       no se pudo. Tampoco.
+    //    e) **Texto desconocido o no interpretable**: `asociacion_desde_texto` ya lo
+    //       descartó (`None`), así que cae en (a)/(b). Un archivo de una versión futura no
+    //       puede fabricar una verificación ni degradar una grabación legítima.
+    //
+    // Sin sesión **no** se degrada nada: la ausencia de observador no impide usar
+    // benchmarks, que es como funcionaba la aplicación antes de que el observador existiera.
+    let asociacion_dudosa = matches!(
+        asociacion,
+        Some(Asociacion::Probable) | Some(Asociacion::UnicaSesionDelJuego)
+    );
+    let asociacion_fallida = matches!(
+        asociacion,
+        Some(Asociacion::Ambigua) | Some(Asociacion::NoComprobable) | Some(Asociacion::NoCoincide)
+    );
+    Identidad {
+        appid: None,
+        nombre,
+        calidad: CalidadDeIdentidad::Desconocida,
+        procedencia: Procedencia::Desconocido,
+        appid_observado: None,
+        asociacion,
+        pertenencia: if texto_ilegible {
+            // Intentó asociarse y no se puede interpretar: estado desconocido.
+            Pertenencia::Pendiente
+        } else if asociacion_fallida {
+            // Se intentó y no se pudo: no se acredita nada.
+            Pertenencia::Desconocida
+        } else if asociacion_dudosa {
+            // Hay una sesión candidata sin acreditar. La grabación se conserva y se ve,
+            // pero no se compara ni se borra en bloque como si su pertenencia constara.
+            Pertenencia::Pendiente
+        } else {
+            // (a)/(b): juego externo o grabación histórica sin intento de asociación.
+            Pertenencia::PorNombre
+        },
+    }
+}
+
 /// Clave de agrupación del historial: el appid si lo hay, el nombre normalizado si no.
 fn game_key(b: &Benchmark) -> String {
     if b.appid != 0 {
@@ -2472,7 +2992,51 @@ fn juego_coincide(b: &Benchmark, appid: u32, game_name: &str) -> bool {
     // **Una sola** regla de identidad para todo el módulo. Antes había dos (esta y la que
     // usaba la comparación) y por eso el historial y las comparaciones podían discrepar
     // sobre si dos pruebas eran del mismo juego.
-    coinciden_por_identidad(appid, game_name, b.appid, &b.game_name, false)
+    //
+    // Se resuelve la identidad **efectiva** de la grabación: así la Prueba 1 histórica
+    // (`appid` 0 con AppID observado en el snapshot) aparece en la ficha de su juego, que es
+    // el defecto que abrió C.1.A. Un registro contradictorio no coincide con nada: no se
+    // enseña en la ficha de ninguno de los dos juegos que se contradicen.
+    let identidad = evidencia_de_identidad_guardada(b);
+    if !identidad.permite_mostrar_en_ficha() {
+        return false;
+    }
+    let appid_b = identidad.appid.unwrap_or(0);
+    coinciden_por_identidad(appid, game_name, appid_b, &b.game_name, false)
+}
+
+/// ¿La grabación `b` se puede **borrar en bloque** como parte del juego
+/// `(appid, game_name)`?
+///
+/// Distinto de `juego_coincide` a propósito: la ficha puede **mostrar** una prueba cuya
+/// identidad está pendiente de acreditar, pero un borrado masivo no puede llevarse por
+/// delante datos que solo se supone que son de ese juego. Para esos casos queda el borrado
+/// individual por id, que es una decisión explícita del usuario sobre una grabación concreta.
+fn juego_borrable_en_bloque(b: &Benchmark, appid: u32, game_name: &str) -> bool {
+    // Borrar en bloque es una operación sin vuelta. Solo se autoriza cuando la pertenencia
+    // es **acreditada** o **legítimamente por nombre**:
+    //
+    //   - Acreditada: se compara por AppID, y basta con que coincida.
+    //   - PorNombre: no hay AppID en la grabación; se compara por nombre, que es lo único
+    //     que hubo siempre para los juegos externos a Steam.
+    //
+    // Una pertenencia `Pendiente` **no** entra, aunque el nombre coincida: es exactamente la
+    // caída por nombre que podría arrastrar pruebas de otro juego. Su AppID, además, no
+    // puede usarse para la comparación. Si el usuario la quiere quitar, tiene el borrado
+    // individual por id.
+    let identidad = evidencia_de_identidad_guardada(b);
+    match identidad.pertenencia {
+        Pertenencia::Acreditada => {
+            let appid_b = identidad.appid.unwrap_or(0);
+            appid_b != 0 && appid_b == appid
+        }
+        Pertenencia::PorNombre => {
+            // Sin AppID por ninguna parte: solo nombre, y sin tolerancia a prefijos que
+            // pudiera mezclar juegos distintos.
+            coinciden_por_identidad(0, game_name, 0, &b.game_name, true)
+        }
+        _ => false,
+    }
 }
 
 /// Grabaciones del historial que pertenecen al **mismo juego** que la más reciente.
@@ -2496,7 +3060,12 @@ pub fn benchmarks_del_mismo_juego(historial: Vec<Benchmark>) -> Vec<Benchmark> {
     else {
         return Vec::new();
     };
-    let (appid, nombre) = (ultima.appid, ultima.game_name.clone());
+    // La semilla es la identidad **efectiva** de la más reciente, no su `appid` crudo: para
+    // la Prueba 1 histórica el campo vale 0 y la semilla sería «name:7daystodie», agrupando
+    // por nombre lo que en realidad tiene AppID observado. `appid` queda en 0 cuando solo
+    // hay nombre, que es justo lo que la regla por identidad espera.
+    let semilla = evidencia_de_identidad_guardada(ultima);
+    let (appid, nombre) = (semilla.appid.unwrap_or(0), ultima.game_name.clone());
     historial
         .into_iter()
         .filter(|b| juego_coincide(b, appid, &nombre))
@@ -2514,6 +3083,91 @@ pub struct JuegoDelHistorial {
     pub etiqueta: String,
     /// Grabaciones del juego, de la **más reciente** a la más antigua.
     pub benchmarks: Vec<Benchmark>,
+}
+
+/// Estado de identidad de una grabación, **resuelto por Rust**.
+///
+/// La interfaz no puede deducirlo: la política de pertenencia vive en
+/// `evidencia_de_identidad_guardada` y replicarla en TypeScript sería tener dos reglas que
+/// se desviarían. Esto es solo el dato ya resuelto, con un texto corto para explicarlo.
+///
+/// No es un enum de Rust expuesto tal cual: se manda como texto estable (`pertenencia`) más
+/// las dos frases ya compuestas, para que el frontend no tenga que traducir política.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IdentidadParaFicha {
+    /// `acreditada` | `por_nombre` | `pendiente` | `desconocida` | `contradictoria`.
+    pub pertenencia: String,
+    /// La grabación se conserva y su resultado es válido: no está corrupta.
+    pub se_muestra: bool,
+    /// Se puede usar en comparaciones. Lo decide Rust.
+    pub comparable: bool,
+    /// Aviso corto, ya en español. Vacío cuando no hay nada que avisar.
+    pub aviso: String,
+    /// Explicación de una línea. Vacía cuando no hay nada que explicar.
+    pub explicacion: String,
+}
+
+impl IdentidadParaFicha {
+    /// Traduce la identidad resuelta a lo que necesita la ficha del juego.
+    fn desde(id: &Identidad) -> Self {
+        let clave = match id.pertenencia {
+            Pertenencia::Acreditada => "acreditada",
+            Pertenencia::PorNombre => "por_nombre",
+            Pertenencia::Pendiente => "pendiente",
+            Pertenencia::Desconocida => "desconocida",
+            Pertenencia::Contradictoria => "contradictoria",
+        };
+        // Solo se avisa de lo que impide comparar. La grabación histórica y el juego externo
+        // no llevan aviso: funcionan como siempre.
+        let (aviso, explicacion) = match id.pertenencia {
+            Pertenencia::Pendiente => (
+                "Identidad pendiente de confirmar",
+                "La grabación está conservada, pero todavía no se puede utilizar en comparaciones.",
+            ),
+            Pertenencia::Desconocida => (
+                "Identidad desconocida",
+                "La grabación está conservada, pero no consta a qué juego pertenece, así que no se puede utilizar en comparaciones.",
+            ),
+            Pertenencia::Contradictoria => (
+                "Identidad contradictoria",
+                "La grabación está conservada, pero sus datos apuntan a dos juegos distintos, así que no se puede utilizar en comparaciones.",
+            ),
+            Pertenencia::Acreditada | Pertenencia::PorNombre => ("", ""),
+        };
+        Self {
+            pertenencia: clave.to_string(),
+            // Nunca se oculta una grabación por su identidad: el dato existe y el usuario
+            // tiene derecho a verlo. Lo que cambia es la comparación.
+            se_muestra: true,
+            comparable: !matches!(
+                id.pertenencia,
+                Pertenencia::Pendiente
+                    | Pertenencia::Desconocida
+                    | Pertenencia::Contradictoria
+            ),
+            aviso: aviso.to_string(),
+            explicacion: explicacion.to_string(),
+        }
+    }
+}
+
+/// Identidad de cada grabación del historial, resuelta **en Rust**, por `id`.
+///
+/// La ficha del juego la usa para avisar de una identidad pendiente **sin** reproducir la
+/// política en TypeScript y **sin** reescribir `benchmarks.json`: se calcula al leer.
+#[tauri::command]
+pub fn identidades_del_historial(
+    historial: Vec<Benchmark>,
+) -> std::collections::HashMap<String, IdentidadParaFicha> {
+    historial
+        .iter()
+        .map(|b| {
+            (
+                b.id.clone(),
+                IdentidadParaFicha::desde(&evidencia_de_identidad_guardada(b)),
+            )
+        })
+        .collect()
 }
 
 /// Agrupa el historial por juego para poder elegir uno.
@@ -2541,7 +3195,10 @@ pub fn juegos_del_historial(historial: Vec<Benchmark>) -> Vec<JuegoDelHistorial>
             }
         }
         grupos.push(JuegoDelHistorial {
-            appid: b.appid,
+            // La semilla del grupo es la identidad **efectiva**: una prueba histórica con
+            // `appid` 0 pero AppID observado abría un grupo `name:` propio en vez de caer en
+            // el de su juego.
+            appid: evidencia_de_identidad_guardada(&b).appid.unwrap_or(0),
             etiqueta: b.game_name.clone(),
             benchmarks: vec![b],
         });
@@ -2557,9 +3214,130 @@ pub fn juegos_del_historial(historial: Vec<Benchmark>) -> Vec<JuegoDelHistorial>
 /// con el mayor número ya presente en el historial de ese juego, de forma que una
 /// instalación que ya tuviera números siga la serie en vez de repetirlos. Las grabaciones
 /// antiguas **sin** número no cuentan: no se les inventa una cronología.
-fn asignar_numero(data: &mut BenchmarksData, benchmark: &mut Benchmark) {
+fn asignar_numero(
+    data: &mut BenchmarksData,
+    benchmark: &mut Benchmark,
+    identidad_resuelta: &Identidad,
+) {
     // Se calcula la clave con el benchmark ya completo (appid y nombre definitivos).
     let clave = game_key(benchmark);
+
+    // **Contadores históricos separados** (C.1.A). Mientras una grabación tenía `appid` 0
+    // su serie vivía en `name:<juego>`; al promoverse a su AppID real, la serie pasa a
+    // `appid:<n>`. Si no se trasladara el contador, el juego volvería a empezar en «Prueba
+    // 1» teniendo ya pruebas numeradas, y dos registros distintos compartirían número.
+    //
+    // El traslado **no** se hace solo porque `appid != 0`: eso no dice nada sobre a qué
+    // juego pertenece la serie guardada bajo `name:<juego>`. La pregunta es exactamente esta:
+    // ¿la serie antigua era de **este** juego?
+    //
+    //   - Se usa la identidad **resuelta** de la grabación entrante, no una acreditación
+    //     accidental por ausencia de instantánea.
+    //   - Solo se traslada si la serie antigua **entera** es coherente con este AppID: si
+    //     contiene identidades contradictorias (dos AppID distintos) no se puede afirmar de
+    //     quién era, y una única coincidencia no lo demuestra.
+    //   - Un contador de **otro** AppID no es prueba de homonimia: puede ser un juego
+    //     completamente distinto con su propio nombre. Los contadores no guardan el nombre,
+    //     así que no se deduce competencia de ellos.
+    //
+    // Con nombres homónimos reales (dos pruebas bajo el mismo nombre con AppID distintos) la
+    // vinculación no se puede probar y **no se fusiona**: es preferible una serie que empieza
+    // en 1 a dos juegos compartiendo números.
+    //
+    // La acreditación viene de la identidad **ya resuelta** antes de numerar. No se vuelve a
+    // deducir aquí: en este punto la instantánea de una grabación nueva todavía **no
+    // existe**, y `evidencia_de_identidad_guardada` la lee. Recalcularla haría que un
+    // registro nuevo, sin instantánea, se pareciera a un registro histórico y se beneficiara
+    // de la excepción de compatibilidad que no le corresponde.
+    let vinculable = benchmark.appid != 0 && identidad_resuelta.acredita_appid();
+    if vinculable {
+        let clave_por_nombre = format!("name:{}", norm_game_name(&benchmark.game_name));
+        if clave_por_nombre != clave {
+            // AppID distintos que constan en la serie antigua (según su instantánea).
+            let mut appids_de_la_serie: Vec<u32> = data
+                .benchmarks
+                .iter()
+                .filter(|b| game_key(b) == clave_por_nombre)
+                .filter_map(|b| b.snapshot.as_ref().and_then(|s| s.identidad.appid_real))
+                .filter(|a| *a != 0)
+                .collect();
+            appids_de_la_serie.sort_unstable();
+            appids_de_la_serie.dedup();
+            let pruebas_del_nombre = data
+                .benchmarks
+                .iter()
+                .filter(|b| game_key(b) == clave_por_nombre)
+                .count();
+            let con_appid = appids_de_la_serie.len();
+
+            // (a) La serie demuestra ser de este AppID: **todas** sus identidades conocidas
+            //     coinciden con él y no queda ninguna en contradicción.
+            let serie_demuestra_este_juego =
+                con_appid == 1 && appids_de_la_serie[0] == benchmark.appid;
+            // (b) La serie no lleva AppID en ninguna de sus pruebas. Aquí no hay
+            //     contradicción (nada la desmiente) pero tampoco prueba positiva: solo se
+            //     admite si **ningún otro AppID distinto** consta en el historial bajo ese
+            //     mismo nombre. Eso es un homónimo real y bloquea la vinculación.
+            //
+            //     Los **contadores** ajenos no intervienen: un contador no guarda el nombre,
+            //     así que no puede probar que dos juegos se llamen igual. Antes cualquier
+            //     contador de otro AppID bloqueaba el traslado, y un juego distinto con su
+            //     propio nombre impedía heredar el techo del que sí era.
+            // Ojo: se mira por **nombre**, no por `game_key`. Un homónimo con AppID propio
+            // se agrupa bajo `appid:<n>` y nunca aparecería en la serie `name:<juego>`, que
+            // es justo la comprobación que se quiere hacer.
+            //
+            // Se consultan **los dos** sitios donde consta un AppID: el campo principal del
+            // fichero y el observado en la instantánea. Una grabación histórica con AppID
+            // principal distinto y sin instantánea también es un homónimo; mirar solo el
+            // snapshot lo dejaba pasar. Si los dos campos discrepan se miran **ambos**, no
+            // uno: ocultar la contradicción es justo lo que hay que evitar.
+            let nombre_entrante = norm_game_name(&benchmark.game_name);
+            let otro_appid_bajo_el_mismo_nombre = data.benchmarks.iter().any(|b| {
+                if norm_game_name(&b.game_name) != nombre_entrante {
+                    return false;
+                }
+                let del_fichero = b.appid;
+                let del_snapshot = b
+                    .snapshot
+                    .as_ref()
+                    .and_then(|s| s.identidad.appid_real)
+                    .unwrap_or(0);
+                [del_fichero, del_snapshot]
+                    .into_iter()
+                    .any(|a| a != 0 && a != benchmark.appid)
+            });
+            let serie_sin_appid =
+                con_appid == 0 && pruebas_del_nombre > 0 && !otro_appid_bajo_el_mismo_nombre;
+
+            if serie_demuestra_este_juego || serie_sin_appid {
+                // Techo conservado de la serie antigua: lo que quedó en su contador y lo que
+                // aún se ve en el historial (el contador pudo perderse si el archivo se
+                // limpió).
+                let maximo_por_nombre = data
+                    .benchmarks
+                    .iter()
+                    .filter(|b| game_key(b) == clave_por_nombre)
+                    .filter_map(|b| b.number)
+                    .max()
+                    .unwrap_or(0);
+                let techo = data
+                    .counters
+                    .get(&clave_por_nombre)
+                    .copied()
+                    .unwrap_or(0)
+                    .max(maximo_por_nombre);
+                if techo > 0 {
+                    let actual = data.counters.entry(clave.clone()).or_insert(0);
+                    if *actual < techo {
+                        *actual = techo;
+                    }
+                }
+            }
+            // Si no se puede vincular, **no se inventa** la vinculación y no se renumera nada.
+        }
+    }
+
     let maximo_existente = data
         .benchmarks
         .iter()
@@ -2735,9 +3513,33 @@ fn resolver_appid(
     contexto: &ContextoDeCaptura,
     identidad_observada: Option<&crate::sessions::IdentidadDeSesion>,
 ) -> (Option<u32>, Procedencia) {
-    // 1. El benchmark manda: la instantánea pertenece a esa prueba.
+    // 1. El AppID del fichero manda: la instantánea pertenece a esa prueba. Si la sesión
+    //    dijera otro, no se sobreescribe lo que la prueba ya tenía.
     if benchmark.appid != 0 {
-        return (Some(benchmark.appid), Procedencia::DeclaradoPorUsuario);
+        // La procedencia **no** se decide por haber entrado por esta rama, sino por el
+        // origen real del dato (C.1.A). Antes, promover el AppID a partir de la observación
+        // y entrar aquí lo etiquetaba `DeclaradoPorUsuario`, que es falso: nadie lo
+        // declaró, lo observó el proceso. Si la sesión observó ese mismo AppID, se conserva
+        // `ObservadoEnProceso`; si el snapshot anterior ya lo tenía, se conserva el suyo.
+        let origen_observado = identidad_observada
+            .filter(|id| id.origen.es_observacion_directa())
+            .and_then(|id| id.appid)
+            .filter(|a| *a == benchmark.appid);
+        if origen_observado.is_some() {
+            return (Some(benchmark.appid), Procedencia::ObservadoEnProceso);
+        }
+        let previa = benchmark
+            .snapshot
+            .as_ref()
+            .map(|s| s.identidad.appid_procedencia)
+            .unwrap_or(Procedencia::Desconocido);
+        // Si no consta la procedencia, **no se inventa**. Antes se caía a
+        // `DeclaradoPorUsuario`, y eso convertía en «declaración del usuario» un AppID que
+        // simplemente había llegado por la IPC desde React. `Desconocido` es la respuesta
+        // honesta y es un valor legítimo del contrato: las comparaciones históricas no
+        // dependen de él, dependen del AppID. Se marca además como compatibilidad
+        // histórica, no como evidencia nueva (ver `evidencia_de_identidad_guardada`).
+        return (Some(benchmark.appid), previa);
     }
 
     // 2. La sesión observada, solo si su AppID consta como observación directa. Un
@@ -2959,7 +3761,7 @@ pub fn is_log_already_saved(log_path: String) -> Result<bool, String> {
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub fn save_benchmark(
-    mut benchmark: Benchmark,
+    benchmark: Benchmark,
     profile_id: String,
     game_name: String,
     appid: u32,
@@ -2971,6 +3773,45 @@ pub fn save_benchmark(
     notes: Option<String>,
     // Lo que el frontend sabe de la configuración de ESTE juego (subfase 5.2). Si falta,
     // la instantánea se construye igual, pero con la configuración en desconocido.
+    contexto: Option<ContextoDeCaptura>,
+) -> Result<Benchmark, String> {
+    // Producción sigue usando el servicio **global**: el comando IPC no cambia ni puede
+    // cambiar. La inyección existe solo para que las pruebas recorran este mismo flujo con
+    // un almacén de sesiones aislado.
+    save_benchmark_con(
+        crate::sessions_service::servicio(),
+        benchmark,
+        profile_id,
+        game_name,
+        appid,
+        launch_command,
+        origen_comando,
+        steam_command,
+        notes,
+        contexto,
+    )
+}
+
+/// El **flujo real de guardado**, con el servicio de sesiones como dependencia explícita.
+///
+/// Es el mismo cuerpo que ejecuta el comando IPC; la única diferencia es de dónde sale el
+/// servicio. Se separa para poder probar el guardado de extremo a extremo (asociación →
+/// identidad → numeración → instantánea → persistencia → anotación) contra rutas
+/// temporales, sin tocar el historial ni las sesiones del usuario.
+///
+/// No es un contenedor de dependencias: se pasa la única pieza externa que este flujo
+/// necesita consultar.
+#[allow(clippy::too_many_arguments)]
+fn save_benchmark_con(
+    servicio: &crate::sessions_service::ServicioDeSesiones,
+    mut benchmark: Benchmark,
+    profile_id: String,
+    game_name: String,
+    appid: u32,
+    launch_command: String,
+    origen_comando: Option<OrigenComando>,
+    steam_command: Option<String>,
+    notes: Option<String>,
     contexto: Option<ContextoDeCaptura>,
 ) -> Result<Benchmark, String> {
     let _turno = CERROJO_BENCHMARKS.lock().unwrap_or_else(|e| e.into_inner());
@@ -3002,39 +3843,52 @@ pub fn save_benchmark(
         };
     benchmark.notes = notes;
 
-    // Número de presentación («Prueba N»), asignado una sola vez y para siempre. Va aquí,
-    // en el único punto de escritura, para que ninguna grabación pueda quedar sin número
-    // ni heredar el de otra.
-    asignar_numero(&mut data, &mut benchmark);
-
-    // Sesión de ejecución (subfase 5.3). Es **solo un enlace**: se atribuye cuando la
-    // evidencia temporal e identitaria lo permite y, si no, se deja sin sesión. Nunca se
-    // asigna por el juego abierto en la interfaz, y una grabación antigua no se cuelga de un
-    // proceso actual solo porque el juego se llame igual: eso lo comprueba la ventana
-    // temporal de `sessions::decidir_asociacion`.
+    // ---- Orden de resolución (C.1.A) ------------------------------------------------
     //
-    // Va **antes** de la instantánea a propósito: la instantánea necesita la identidad y la
-    // configuración capturada de la sesión. Al revés, la sesión aún no existía cuando se
-    // construía el AppID y la cabecera acababa diciendo «AppID desconocido» con el AppID
-    // 1623730 guardado al lado.
-    benchmark.sesion_id = None;
-    if let Some(id) = atribuir_a_sesion(&benchmark) {
-        benchmark.sesion_id = Some(id);
+    // 1. Asociación con la sesión, con su **evidencia**, antes de nada que dependa de la
+    //    identidad. Se hace una sola vez y su resultado se guarda: recalcularla después
+    //    podría devolver otro estado (la sesión puede cerrarse en medio) y la instantánea
+    //    acabaría contando una cosa y el enlace otra.
+    //
+    //    Una sola lectura del almacén aporta el id **y** la sesión (ver
+    //    `asociar_grabacion_con_sesion`).
+    let asociacion = atribuir_a_sesion(servicio, &benchmark);
+    benchmark.sesion_id = asociacion.sesion_id.clone();
+    benchmark.asociacion_sesion = asociacion
+        .calidad
+        .as_ref()
+        .map(|a| a.como_texto().to_string());
+
+    // 2. Identidad definitiva **antes** de numerar, y resuelta con la evidencia de la sesión
+    //    recién obtenida —no con la instantánea, que en una grabación nueva todavía no
+    //    existe—. Si no se hiciera así, una grabación con `appid` 0 se numeraría bajo la
+    //    clave `name:...` y crearía una serie aparte de la de su AppID real.
+    //
+    //    Solo se promueve el AppID del fichero cuando la evidencia **acredita** la
+    //    pertenencia. Una identidad meramente probable se queda como está: el número que se
+    //    le asigne es una etiqueta, y etiquetar bajo un AppID no acreditado sería afirmar
+    //    algo que no consta.
+    let identidad_previa = identidad_con_asociacion(&benchmark, &asociacion);
+    if benchmark.appid == 0 && identidad_previa.acredita_appid() {
+        if let Some(observado) = identidad_previa.appid {
+            benchmark.appid = observado;
+        }
     }
 
-    // Instantánea: se construye aquí, después de tener el número definitivo y la sesión, y
-    // se guarda como parte del benchmark. A partir de este momento los datos son historia:
-    // renombrar un perfil o cambiar Steam no los toca. Nunca se reconstruye desde el estado
-    // actual.
+    // 3. Número de presentación («Prueba N»), asignado una sola vez y para siempre. Va
+    //    aquí, en el único punto de escritura, para que ninguna grabación pueda quedar sin
+    //    número ni heredar el de otra.
+    asignar_numero(&mut data, &mut benchmark, &identidad_previa);
+
+    // 4. Instantánea: se construye ya con el número definitivo y la sesión. La identidad
+    //    que usa `resolver_appid` conserva su procedencia original (`observado_en_proceso`):
+    //    promover el AppID del fichero **no** lo convierte en «declarado por el usuario»,
+    //    porque nadie lo declaró.
     let ahora = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
-    let sesion = benchmark
-        .sesion_id
-        .as_deref()
-        .and_then(|id| crate::sessions_service::servicio().sesion_por_id(id));
     benchmark.snapshot = Some(construir_snapshot(
         &benchmark,
         &contexto.unwrap_or_default(),
-        sesion.as_ref(),
+        asociacion.sesion.as_ref(),
         &ahora,
     ));
 
@@ -3043,12 +3897,30 @@ pub fn save_benchmark(
     // Los demás juegos no se tocan, y como el archivo entero se guarda, el recorte también
     // limpia lo que quedara de versiones anteriores.
     //
-    // Aquí NO se borran las grabaciones anteriores del mismo juego: el recorte es cosa de
-    // `trim_history`. Un `retain` por clave de juego en este punto dejaría una sola
-    // grabación por juego y el historial de 10 no llegaría a existir.
+    // El recorte usa a propósito el agrupamiento **histórico** (`game_key` sobre el `appid`
+    // del fichero) y no la identidad efectiva: agrupar por identidad efectiva juntaría la
+    // Prueba 1 con las del AppID real y, al pasar de 10, la más antigua de las dos series
+    // se descartaría sola. El recorte nunca debe ser el mecanismo que hace desaparecer una
+    // prueba.
+    //
+    // Los contadores por nombre **no** se tiran al promover el AppID: se trasladan al
+    // contador del AppID para que la serie no empiece otra vez desde 1. Ver
+    // `asignar_numero`, que es donde se hace.
     data.benchmarks.push(benchmark.clone());
     trim_history(&mut data.benchmarks);
     save_benchmarks_data(&data)?;
+
+    // 5. La anotación en la sesión va **después** de persistir y solo si la grabación sigue
+    //    en el archivo. Antes se anotaba dentro de `atribuir_a_sesion`, así que un fallo de
+    //    guardado dejaba la sesión apuntando a una grabación que no existe. Y `trim_history`
+    //    puede descartar la recién añadida (si es la más antigua de su clave), así que
+    //    tampoco basta con que el guardado haya ido bien: hay que comprobar que sobrevivió.
+    let sobrevivio = data.benchmarks.iter().any(|b| b.id == benchmark.id);
+    if sobrevivio {
+        if let Some(sesion_id) = &benchmark.sesion_id {
+            servicio.anotar_grabacion(sesion_id, &benchmark.id);
+        }
+    }
 
     Ok(benchmark)
 }
@@ -3070,23 +3942,156 @@ pub fn load_benchmarks() -> Result<Vec<Benchmark>, String> {
 /// quien llama lo ponga en el benchmark.
 ///
 /// Se separa en función para poder probarla: el guardado completo necesita Tauri.
-fn atribuir_a_sesion(benchmark: &Benchmark) -> Option<String> {
+/// Resultado de atribuir una grabación a una sesión.
+///
+/// Lleva la **sesión cargada** junto al id a propósito: la instantánea necesita su identidad
+/// y su configuración, y volver a pedirla con `sesion_por_id` era una segunda lectura que
+/// podía devolver otro estado (si la sesión se cerraba en medio). Con una sola lectura, el
+/// enlace y la instantánea describen el mismo hecho.
+struct Atribucion {
+    sesion_id: Option<String>,
+    /// Calidad de la asociación. `None` = no hubo atribución.
+    calidad: Option<Asociacion>,
+    sesion: Option<crate::sessions::SesionDeEjecucion>,
+}
+
+fn atribuir_a_sesion(
+    servicio: &crate::sessions_service::ServicioDeSesiones,
+    benchmark: &Benchmark,
+) -> Atribucion {
+    let vacia = Atribucion {
+        sesion_id: None,
+        calidad: None,
+        sesion: None,
+    };
     let ruta_csv = benchmark.log_path.as_str();
     if ruta_csv.is_empty() {
-        return None;
+        return vacia;
     }
     let ventana =
         crate::sessions_service::ventana_de_csv(ruta_csv, benchmark.duracion_en_segundos());
-    ventana.inicio.as_ref()?;
-    let (id, _asociacion) = crate::sessions_service::servicio().asociar_grabacion(
+    if ventana.inicio.is_none() {
+        return vacia;
+    }
+    // Una sola lectura: `asociar_grabacion_con_sesion` devuelve el id **y** la sesión del
+    // mismo estado del almacén. Antes se pedía la sesión aparte con `sesion_por_id`, y entre
+    // las dos lecturas la sesión podía cerrarse o cambiar: el enlace quedaba en un id y la
+    // instantánea describía otro estado.
+    let r = servicio.asociar_grabacion_con_sesion(
         benchmark.appid,
         &benchmark.game_name,
         &ventana,
     );
-    if let Some(sid) = &id {
-        crate::sessions_service::servicio().anotar_grabacion(sid, &benchmark.id);
+    Atribucion {
+        sesion_id: r.sesion_id,
+        // La calidad se conserva **siempre**, también cuando no hay id: `Ambigua` y
+        // `NoComprobable` son información útil para auditar por qué una grabación quedó
+        // suelta.
+        calidad: Some(r.asociacion),
+        sesion: r.sesion,
     }
-    id
+}
+
+/// Identidad efectiva de un benchmark **con** la asociación recién resuelta.
+///
+/// `evidencia_de_identidad_guardada` lee lo persistido; aquí la asociación acaba de
+/// calcularse y todavía no está en el campo `asociacion_sesion`. Se inyecta en una copia
+/// para no depender del orden en que se rellenen los campos.
+fn identidad_con_asociacion(
+    benchmark: &Benchmark,
+    asociacion: &Atribucion,
+) -> Identidad {
+    // Una grabación **nueva** todavía no tiene instantánea: la está construyendo
+    // `save_benchmark`. Si solo se mirara lo persistido, el AppID observado por la sesión no
+    // existiría todavía y el número saldría de la clave equivocada (`name:...` en vez de
+    // `appid:...`).
+    //
+    // Se inyecta en una copia la evidencia que la sesión acaba de aportar, **sin inventar**
+    // nada: ni una instantánea histórica ni una procedencia. La resolución es la misma
+    // función de siempre; lo único que cambia es que ahora ve el dato que existe en este
+    // momento y que además se va a persistir justo después.
+    let mut copia = benchmark.clone();
+    copia.asociacion_sesion = asociacion
+        .calidad
+        .as_ref()
+        .map(|a| a.como_texto().to_string());
+
+    if copia.snapshot.is_none() {
+        if let Some(sesion) = asociacion.sesion.as_ref() {
+            // La **observación directa** del proceso es la única procedencia que se acepta:
+            // el AppID del entorno del proceso no es una inferencia por nombre.
+            //
+            // Se construye una identidad mínima y no una instantánea de captura: esto no es
+            // «construir el snapshot» —eso solo pasa una vez, en `save_benchmark`, y así lo
+            // vigila `s52_no_se_rellenan_huecos_con_datos_actuales`—, sino hacer visible
+            // para la resolución el único dato que la sesión aporta.
+            if sesion.identidad.origen.es_observacion_directa() {
+                if let Some(appid) = sesion.identidad.appid.filter(|a| *a != 0) {
+                    copia.snapshot = Some(SnapshotConfig {
+                        version: 1,
+                        identidad: IdentidadInstantanea {
+                            appid_real: Some(appid),
+                            appid_procedencia: Procedencia::ObservadoEnProceso,
+                            benchmark_id: copia.id.clone(),
+                            numero_prueba: copia.number,
+                            fecha: copia.timestamp.clone(),
+                        },
+                        configuracion: ConfigInstantanea {
+                            comando_confirmado: None,
+                            revision_motor: None,
+                            opciones_steam: None,
+                            perfil_id: None,
+                            perfil_nombre: None,
+                            cambios_sin_guardar: None,
+                            modo_proton: None,
+                            ejecucion_verificada: None,
+                        },
+                        entorno: EntornoInstantanea::default(),
+                        hardware_grabacion: None,
+                        resumen_mangohud: None,
+                        capturado_en: String::new(),
+                        posterior_a_la_grabacion: true,
+                    });
+                }
+            }
+        }
+    }
+    // Si la grabación llega **sin instantánea** y nada la asocia a una sesión, sigue sin
+    // instantánea, que es justo el estado del que `evidencia_de_identidad_guardada` deduce la
+    // compatibilidad **histórica**. Ese trato es para registros escritos por versiones
+    // anteriores, no para uno que se está guardando ahora: se resuelve sin la excepción.
+    //
+    // Pero **sin asociación intentada** no hay nada que acreditar y tampoco nada que dudar:
+    // es el caso de un juego externo o de una grabación hecha sin sesión, que conserva el
+    // contrato por nombre. Solo se retira la excepción cuando hay un intento de asociación
+    // del que no salió acreditación.
+    if copia.snapshot.is_none() && copia.asociacion_sesion.is_some() {
+        return identidad_sin_instantanea(&copia);
+    }
+    evidencia_de_identidad_guardada(&copia)
+}
+
+/// Identidad de una grabación **nueva**, que todavía no tiene instantánea.
+///
+/// Es la misma política que `evidencia_de_identidad_guardada`, pero **sin** la rama de
+/// compatibilidad histórica: esa rama existe para lo ya escrito por versiones anteriores, y
+/// aplicarla aquí acreditaría un AppID que nadie ha aportado.
+fn identidad_sin_instantanea(b: &Benchmark) -> Identidad {
+    // Sin instantánea, el único dato de identidad que puede haber es el nombre. El AppID
+    // principal del fichero se ignora a propósito: en una grabación nueva nadie lo ha
+    // acreditado, y aceptarlo sería el mismo error por otra puerta.
+    Identidad {
+        appid: None,
+        nombre: norm_game_name(&b.game_name),
+        calidad: CalidadDeIdentidad::Desconocida,
+        procedencia: Procedencia::Desconocido,
+        appid_observado: None,
+        asociacion: b
+            .asociacion_sesion
+            .as_deref()
+            .and_then(asociacion_desde_texto),
+        pertenencia: Pertenencia::Desconocida,
+    }
 }
 
 /// Grabaciones de **un solo juego**.
@@ -3190,9 +4195,13 @@ pub fn delete_benchmark(benchmark_id: String) -> Result<(), String> {
 /// limpieza de comparaciones guardadas: si el borrado y la limpieza calcularan el alcance
 /// por separado, podrían discrepar y dejar comparaciones colgando.
 fn ids_a_borrar_del_juego(data: &BenchmarksData, appid: u32, game_name: &str) -> Vec<String> {
+    // Criterio **distinto** al de visualización: el borrado en bloque exige identidad
+    // acreditada. La ficha puede enseñar una prueba pendiente de acreditar (si no, se
+    // escondería la Prueba 1), pero borrarla en bloque sería destruir datos por una
+    // pertenencia supuesta. Lo pendiente se quita, si se quiere, por id y a mano.
     data.benchmarks
         .iter()
-        .filter(|b| juego_coincide(b, appid, game_name))
+        .filter(|b| juego_borrable_en_bloque(b, appid, game_name))
         .map(|b| b.id.clone())
         .collect()
 }
@@ -3336,7 +4345,33 @@ fn texto_appid(appid: u32) -> String {
 ///   afirmar nada: se responde que **no** son el mismo, porque afirmar una comparación sin
 ///   evidencia es peor que no ofrecerla.
 pub fn mismo_juego(a: &Benchmark, b: &Benchmark) -> bool {
-    coinciden_por_identidad(a.appid, &a.game_name, b.appid, &b.game_name, true)
+    // Comparar exige que las dos partes tengan una pertenencia **utilizable**, y solo dos
+    // clases lo son:
+    //
+    //   - `Acreditada`: hay AppID y pertenece a esta grabación.
+    //   - `PorNombre`: nunca hubo AppID (juego externo a Steam, grabación histórica) y se
+    //     identificó por nombre desde siempre. Es el contrato que hay que conservar.
+    //
+    // `Pendiente` **no** autoriza, ni por AppID efectivo ni cayendo después a nombre: si el
+    // AppID no está probado, apoyarse en el nombre para «arreglarlo» es justo lo prohibido.
+    // `Desconocida` (asociación fallida o ambigua) tampoco, y `Contradictoria` menos aún.
+    let (ia, ib) = (
+        evidencia_de_identidad_guardada(a),
+        evidencia_de_identidad_guardada(b),
+    );
+    let utilizable = |i: &Identidad| {
+        matches!(i.pertenencia, Pertenencia::Acreditada | Pertenencia::PorNombre)
+    };
+    if !utilizable(&ia) || !utilizable(&ib) {
+        return false;
+    }
+    // Por AppID solo si **las dos** lo acreditan: comparar el AppID efectivo de una
+    // identidad meramente nominal sería afirmar un número que no consta.
+    let (aa, ab) = (
+        if ia.acredita_appid() { ia.appid.unwrap_or(0) } else { 0 },
+        if ib.acredita_appid() { ib.appid.unwrap_or(0) } else { 0 },
+    );
+    coinciden_por_identidad(aa, &a.game_name, ab, &b.game_name, true)
 }
 
 // ---------------------------------------------------------------------------------------
@@ -3550,11 +4585,18 @@ pub enum FallaDeGrupo {
     Repetida { id: String, lado: LadoDeGrupo },
     /// El mismo identificador aparece en los dos lados: no pueden ser referencia y candidata.
     EnAmbosLados { id: String },
-    /// Dos grabaciones seleccionadas no son del mismo juego según la regla de identidad.
+    /// Dos grabaciones seleccionadas no se pueden comparar por su identidad.
+    ///
+    /// `situacion` distingue el motivo real: identidad **pendiente** o contradictoria (no se
+    /// puede afirmar que sean el mismo juego) frente a dos juegos **distintos** de verdad.
+    /// `causa` se conserva por compatibilidad con los consumidores existentes.
     IdentidadIncompatible {
         referencia: String,
         candidata: String,
         causa: CausaDeIdentidad,
+        situacion: String,
+        /// Texto ya redactado en Rust; es el que muestran las dos superficies.
+        mensaje: String,
     },
 }
 
@@ -3605,22 +4647,10 @@ impl FallaDeGrupo {
                 "La grabación «{id}» está en los dos grupos: no puede ser referencia y candidata \
                  a la vez."
             ),
-            FallaDeGrupo::IdentidadIncompatible {
-                referencia,
-                candidata,
-                causa,
-            } => match causa {
-                CausaDeIdentidad::AppIDIncompleto => format!(
-                    "No se puede afirmar que {referencia} y {candidata} sean el mismo juego: una \
-                     de las dos no tiene AppID registrado."
-                ),
-                CausaDeIdentidad::AppIDDistinto => format!(
-                    "Son juegos distintos ({referencia} y {candidata}): no se pueden comparar."
-                ),
-                CausaDeIdentidad::NombreDistinto => format!(
-                    "Son juegos distintos ({referencia} y {candidata}): no se pueden comparar."
-                ),
-            },
+            // El texto lo redacta `SituacionDeIdentidad::mensaje`, que distingue «no está
+            // probado» de «es otro juego». Antes se deducía solo de `causa` y por eso la
+            // identidad pendiente se contaba como si fueran juegos distintos.
+            FallaDeGrupo::IdentidadIncompatible { mensaje, .. } => mensaje.clone(),
         }
     }
 }
@@ -3638,7 +4668,12 @@ impl std::fmt::Display for FallaDeGrupo {
 /// sería un segundo criterio de identidad encubierto: por eso el llamador no la usa para
 /// aceptar.
 fn causa_de_identidad(a: &Benchmark, b: &Benchmark) -> CausaDeIdentidad {
-    match (a.appid, b.appid) {
+    let (ia, ib) = (
+        evidencia_de_identidad_guardada(a),
+        evidencia_de_identidad_guardada(b),
+    );
+    let (x, y) = (ia.appid.unwrap_or(0), ib.appid.unwrap_or(0));
+    match (x, y) {
         (x, y) if x != 0 && y != 0 && x != y => CausaDeIdentidad::AppIDDistinto,
         (x, y) if (x == 0) != (y == 0) => CausaDeIdentidad::AppIDIncompleto,
         _ => CausaDeIdentidad::NombreDistinto,
@@ -3716,10 +4751,13 @@ pub fn resolver_grupos_de_comparacion(
         if mismo_juego(a, b) {
             return Ok(());
         }
+        let situacion = situacion_de_identidad(a, b);
         Err(FallaDeGrupo::IdentidadIncompatible {
             referencia: a.game_name.clone(),
             candidata: b.game_name.clone(),
             causa: causa_de_identidad(a, b),
+            situacion: situacion.codigo().to_string(),
+            mensaje: situacion.mensaje(a, b),
         })
     };
     for grupo in [&referencias, &candidatas] {
@@ -5044,7 +6082,16 @@ fn vista_previa_evaluada(
     let comparacion = match comparacion_entre(baseline, test) {
         Ok(c) => c,
         Err(m) => {
-            return Err(ErrorDeEvaluacion::lectura_fallida("benchmarks.json", m));
+            // Un rechazo de identidad **no** es un fallo de lectura: el archivo se leyó bien
+            // y las dos grabaciones están en él. Se leía así y la interfaz acababa diciendo
+            // «no se pudo leer benchmarks.json» con el archivo intacto.
+            //
+            // El motivo sigue viniendo de `mismo_juego`, que es quien decide; aquí solo se
+            // elige el **código** con el que viaja el rechazo.
+            let _ = m;
+            return Err(ErrorDeEvaluacion::identidad_no_comparable(
+                baseline, test,
+            ));
         }
     };
 
@@ -5473,6 +6520,7 @@ mod tests {
             number: None,
             snapshot: None,
             sesion_id: None,
+            asociacion_sesion: None,
             spikes_per_min: None,
             pct_over_33ms: None,
             jitter_ms: None,
@@ -7388,7 +8436,8 @@ mod tests {
     /// Simula un guardado completo: asigna número, añade y recorta, como `save_benchmark`.
     fn guardar(data: &mut BenchmarksData, appid: u32, nombre: &str, dia: u32) -> u32 {
         let mut b = bench_at(appid, nombre, dia);
-        asignar_numero(data, &mut b);
+        let id = evidencia_de_identidad_guardada(&b);
+        asignar_numero(data, &mut b, &id);
         let n = b.number.expect("toda grabación nueva tiene número");
         data.benchmarks.push(b);
         trim_history(&mut data.benchmarks);
@@ -8260,7 +9309,11 @@ mod tests {
 
         // Las cuatro rutas que modifican benchmarks y las tres de comparaciones.
         for funcion in [
-            "pub fn save_benchmark(",
+            // `save_benchmark` es el comando IPC y delega en `save_benchmark_con`, que es
+            // donde vive el cuerpo (C.1.A: el servicio de sesiones se inyecta para poder
+            // probar el flujo real). El contrato se comprueba en el cuerpo, no en el
+            // envoltorio, que ya no escribe nada.
+            "fn save_benchmark_con(",
             "pub fn delete_benchmark(",
             "pub fn delete_benchmarks_for_game(",
             "pub fn delete_all_benchmarks(",
@@ -8403,7 +9456,8 @@ mod tests {
     fn s51_las_rutas_de_escritura_usan_un_cerrojo() {
         let fuente = include_str!("benchmarks.rs");
         for funcion in [
-            "pub fn save_benchmark(",
+            // Igual que arriba: el cerrojo baja a `save_benchmark_con` (C.1.A).
+            "fn save_benchmark_con(",
             "pub fn delete_benchmark(",
             "pub fn delete_benchmarks_for_game(",
             "pub fn delete_all_benchmarks(",
@@ -9656,6 +10710,7 @@ mod pruebas_quinta_correccion {
             number: None,
             snapshot: None,
             sesion_id: None,
+            asociacion_sesion: None,
             spikes_per_min: None,
             pct_over_33ms: None,
             jitter_ms: None,
@@ -9795,6 +10850,7 @@ mod pruebas_aislamiento {
             number: None,
             snapshot: None,
             sesion_id: None,
+            asociacion_sesion: None,
             spikes_per_min: None,
             pct_over_33ms: None,
             jitter_ms: None,
@@ -9948,6 +11004,13 @@ mod pruebas_aislamiento {
     ///
     /// Si divergieran, el botón borraría pruebas que la ventana no estaba enseñando (o al
     /// revés). Se comprueba sobre los dos juegos y con las dos formas de llamar.
+    ///
+    /// **C.1.A cambió esto a propósito.** Antes el alcance era idéntico: lo que se veía se
+    /// borraba. Ahora la vista puede enseñar una prueba **pendiente de acreditar** (la
+    /// histórica con `appid` 0 y sin snapshot, como la Prueba 1 real) y el borrado masivo no
+    /// la toca, porque borrar datos por una pertenencia supuesta no es lo mismo que
+    /// enseñarlos. La diferencia es exactamente el conjunto de pruebas no acreditadas, y se
+    /// comprueba que **no falta nada más**: el borrado es la vista menos lo pendiente.
     #[test]
     fn s53f_borrar_borra_exactamente_lo_que_se_ve() {
         for (appid, nombre) in [(DESKRAWL, "Deskrawl"), (PALWORLD, "Palworld")] {
@@ -9958,10 +11021,21 @@ mod pruebas_aislamiento {
             };
             let visto = ids_del_historial(&data.benchmarks, appid, nombre);
             let a_borrar = ids_a_borrar_del_juego(&data, appid, nombre);
-            assert_eq!(
-                visto, a_borrar,
-                "el alcance de borrado no coincide con el de la vista"
-            );
+            // Todo lo que se borra se estaba viendo: el borrado nunca alcanza algo invisible.
+            for id in &a_borrar {
+                assert!(
+                    visto.contains(id),
+                    "se borraría {id}, que la vista no enseñaba"
+                );
+            }
+            // Lo que se ve y no se borra es **solo** lo que no acredita identidad.
+            for id in visto.iter().filter(|id| !a_borrar.contains(id)) {
+                let b = data.benchmarks.iter().find(|x| &x.id == id).unwrap();
+                assert!(
+                    !evidencia_de_identidad_guardada(b).autoriza_borrado_masivo(),
+                    "{id} acredita identidad y no se borraría: el alcance se quedó corto"
+                );
+            }
         }
     }
 
@@ -12036,6 +13110,11 @@ mod pruebas_grupos_a {
                 referencia: "Palworld".to_string(),
                 candidata: "Hades II".to_string(),
                 causa: CausaDeIdentidad::AppIDDistinto,
+                // El motivo lo decide Rust: se comprueba el código, no un texto fijo.
+                situacion: "juegos_distintos".to_string(),
+                // La pareja culpable es (c1, intruso), no las dos primeras del historial.
+                mensaje: situacion_de_identidad(&historial[1], &historial[2])
+                    .mensaje(&historial[1], &historial[2]),
             }
         );
     }
@@ -12100,6 +13179,10 @@ mod pruebas_grupos_a {
                 referencia: "Deskrawl".to_string(),
                 candidata: "Deskrawl".to_string(),
                 causa: CausaDeIdentidad::AppIDIncompleto,
+                // El motivo lo decide Rust: se comprueba el código, no un texto fijo.
+                situacion: "juegos_distintos".to_string(),
+                mensaje: situacion_de_identidad(&historial[0], &historial[1])
+                    .mensaje(&historial[0], &historial[1]),
             }
         );
     }
@@ -12120,6 +13203,10 @@ mod pruebas_grupos_a {
                 referencia: "Palworld".to_string(),
                 candidata: "Palworld".to_string(),
                 causa: CausaDeIdentidad::AppIDDistinto,
+                // El motivo lo decide Rust: se comprueba el código, no un texto fijo.
+                situacion: "juegos_distintos".to_string(),
+                mensaje: situacion_de_identidad(&historial[0], &historial[1])
+                    .mensaje(&historial[0], &historial[1]),
             }
         );
     }
@@ -12139,6 +13226,10 @@ mod pruebas_grupos_a {
                 referencia: "Palworld".to_string(),
                 candidata: "Hades II".to_string(),
                 causa: CausaDeIdentidad::NombreDistinto,
+                // El motivo lo decide Rust: se comprueba el código, no un texto fijo.
+                situacion: "juegos_distintos".to_string(),
+                mensaje: situacion_de_identidad(&historial[0], &historial[1])
+                    .mensaje(&historial[0], &historial[1]),
             }
         );
     }
@@ -12581,6 +13672,8 @@ mod pruebas_contrato_rechazos {
                     referencia: "Palworld".into(),
                     candidata: "7 Days to Die".into(),
                     causa: CausaDeIdentidad::AppIDDistinto,
+                    situacion: "juegos_distintos".to_string(),
+                    mensaje: "Son juegos distintos.".to_string(),
                 },
                 "identidad_incompatible",
             ),
@@ -13163,6 +14256,12 @@ mod pruebas_fixtures_estados_documentados {
         for b in gemelo.iter_mut().filter(|b| b.id.starts_with("eps-")) {
             b.metodologia_calculo = Some(MetodologiaCalculo::V2);
             con_snapshot.identidad.benchmark_id = b.id.clone();
+            // El snapshot prestado es de BETA (otro AppID). Se alinea con el de EPSILON para
+            // que el gemelo acredite **solo** lo que esta prueba quiere estudiar
+            // (metodología e instantánea). Sin esto, C.1.A lo detecta como contradicción de
+            // AppID, que es un estado distinto y legítimo: aquí se está midiendo la
+            // comparabilidad, no la coherencia de la identidad.
+            con_snapshot.identidad.appid_real = Some(b.appid);
             b.snapshot = Some(con_snapshot.clone());
         }
         let acreditado = comparar_como_produccion(
@@ -13372,5 +14471,1531 @@ pub(crate) fn test_preparar_muestras(
         orden_invertido: incidencias.orden_invertido,
         duracion: p.duracion,
         incidencias,
+    }
+}
+
+// ==================== 5.4.3.C.1.A: identidad efectiva ====================
+//
+// El caso real que abrió C.1: la Prueba 1 de 7 Days to Die se guardó con `appid: 0`
+// porque MangoHud no escribe el AppID en el CSV, aunque la sesión **sí** lo observó
+// (`251570`). La ficha del juego no la enseñaba y el contador los descartaba. Estas pruebas
+// fijan que la identidad se resuelve igual al escribir y al leer, y que solo se **promueve**
+// a AppID de juego lo que está acreditado.
+
+#[cfg(test)]
+mod pruebas_identidad_efectiva {
+    use super::*;
+
+    /// Benchmark nuevo como el que produce `analyze_log`: `appid` 0, sin snapshot, sin
+    /// número. Es el punto de partida **real** del flujo, no un fixture con el resultado
+    /// dentro.
+    fn nuevo(nombre: &str, duracion: f64) -> Benchmark {
+        Benchmark {
+            id: String::new(),
+            profile_id: String::new(),
+            game_name: nombre.to_string(),
+            appid: 0,
+            timestamp: "2026-06-01 10:00:00".to_string(),
+            duration_seconds: duracion,
+            avg_fps: 60.0,
+            fps_1_percent_low: 50.0,
+            fps_0_1_percent_low: 45.0,
+            max_fps: 70.0,
+            min_fps: 40.0,
+            frame_time_avg: 16.6,
+            frame_time_1_percent_high: 20.0,
+            total_frames: 100,
+            notes: None,
+            launch_command: String::new(),
+            origen_comando: OrigenComando::Desconocido,
+            steam_command: None,
+            number: None,
+            snapshot: None,
+            sesion_id: None,
+            asociacion_sesion: None,
+            spikes_per_min: None,
+            pct_over_33ms: None,
+            jitter_ms: None,
+            worst_frame_ms: None,
+            warmup_seconds: None,
+            noise_percent: None,
+            shader_stutter: None,
+            log_path: String::new(),
+            sample_count: Some(100),
+            muestras_temporales: None,
+            duracion_medida: None,
+            metodologia_calculo: None,
+            contabilidad_muestras: None,
+            apoyo_metricas: None,
+        }
+    }
+
+    /// Instantánea mínima con un AppID **observado en el proceso**, que es la procedencia
+    /// que el caso real guardó. Los demás campos van a su valor neutro porque ninguna de
+    /// estas pruebas mira la configuración, solo la identidad.
+    fn snapshot_con_appid(appid: u32) -> SnapshotConfig {
+        SnapshotConfig {
+            version: 1,
+            identidad: IdentidadInstantanea {
+                appid_real: Some(appid),
+                appid_procedencia: Procedencia::ObservadoEnProceso,
+                benchmark_id: String::new(),
+                numero_prueba: None,
+                fecha: String::new(),
+            },
+            configuracion: ConfigInstantanea {
+                comando_confirmado: None,
+                revision_motor: None,
+                opciones_steam: None,
+                perfil_id: None,
+                perfil_nombre: None,
+                cambios_sin_guardar: None,
+                modo_proton: None,
+                ejecucion_verificada: None,
+            },
+            entorno: EntornoInstantanea::default(),
+            hardware_grabacion: None,
+            resumen_mangohud: None,
+            capturado_en: String::new(),
+            posterior_a_la_grabacion: true,
+        }
+    }
+
+    fn atribucion(calidad: Asociacion) -> Atribucion {
+        Atribucion {
+            sesion_id: None,
+            calidad: Some(calidad),
+            sesion: None,
+        }
+    }
+
+    /// Sesión que observó el AppID **en el entorno del proceso**, que es la observación
+    /// directa que el caso real registró.
+    fn sesion_con_appid(appid: u32) -> crate::sessions::SesionDeEjecucion {
+        let mut s = crate::sessions::SesionDeEjecucion {
+            id: "ses_20261130145652".to_string(),
+            tipo: crate::sessions::TipoDeSesion::Observada,
+            identidad: crate::sessions::IdentidadDeSesion {
+                appid: Some(appid),
+                origen: crate::sessions::OrigenAppId::EntornoDelProceso,
+                candidatos: Vec::new(),
+                nombre_observado: Some("7DaysToDie".to_string()),
+                nombre_comercial: Some("7 Days to Die".to_string()),
+                evidencia: Vec::new(),
+            },
+            proceso: None,
+            evidencia_proceso: crate::sessions::EvidenciaProceso::Observada,
+            configuracion_inicial: None,
+            grabaciones: Vec::new(),
+            abierta_en: "2026-11-30 14:56:52".to_string(),
+            ultima_observacion: None,
+            vivos_de_la_ejecucion: Vec::new(),
+            arbol_del_lanzamiento: Vec::new(),
+            cerrada_en: None,
+            pasadas_sin_verlo: 0,
+        };
+        let _ = &mut s;
+        s
+    }
+
+    fn atribucion_con_sesion(calidad: Asociacion, appid: u32) -> Atribucion {
+        Atribucion {
+            sesion_id: Some("ses_20261130145652".to_string()),
+            calidad: Some(calidad),
+            sesion: Some(sesion_con_appid(appid)),
+        }
+    }
+
+    // ---- Defecto 1: la evidencia de sesión se resuelve antes del snapshot --------------
+
+    #[test]
+    fn grabacion_nueva_sin_snapshot_resuelve_identidad_desde_la_sesion() {
+        // Un benchmark recién analizado no tiene snapshot. Si la identidad se resolviera
+        // solo desde lo persistido, el AppID observado por la sesión no existiría aún y la
+        // clave sería `name:...`.
+        let b = nuevo("7DaysToDie", 600.0);
+        assert!(b.snapshot.is_none());
+        let id =
+            identidad_con_asociacion(&b, &atribucion_con_sesion(Asociacion::Verificada, 251570));
+        assert_eq!(id.appid, Some(251570), "la sesión aporta el AppID observado");
+        assert!(id.acredita_appid());
+        // Y no muta el original: la promoción la decide el llamador.
+        assert!(b.snapshot.is_none());
+    }
+
+    #[test]
+    fn grabacion_nueva_sin_sesion_no_inventa_appid() {
+        let b = nuevo("7DaysToDie", 600.0);
+        let id = identidad_con_asociacion(&b, &atribucion(Asociacion::NoComprobable));
+        assert_eq!(id.appid, None);
+        assert!(!id.acredita_appid());
+        // Hubo un **intento** de asociar y no se pudo comprobar. Eso no es «legítimamente
+        // por nombre»: la grabación queda como desconocida, que no autoriza comparar por
+        // nombre ni borrar en bloque.
+        assert_eq!(id.pertenencia, Pertenencia::Desconocida);
+    }
+
+    #[test]
+    fn grabacion_nueva_sin_intento_de_asociar_si_es_por_nombre() {
+        // Grabación sin ruta de CSV: `atribuir_a_sesion` no llega a intentar nada
+        // (`calidad` es `None`). Ahí nunca hubo identificación fallida, así que se conserva
+        // el contrato histórico por nombre.
+        let b = nuevo("Deskrawl", 600.0);
+        let id = identidad_con_asociacion(
+            &b,
+            &Atribucion {
+                sesion_id: None,
+                calidad: None,
+                sesion: None,
+            },
+        );
+        assert_eq!(id.pertenencia, Pertenencia::PorNombre);
+    }
+
+    #[test]
+    fn asociacion_probable_no_promueve_appid() {
+        let b = nuevo("7DaysToDie", 600.0);
+        let id = identidad_con_asociacion(&b, &atribucion_con_sesion(Asociacion::Probable, 251570));
+        assert_eq!(id.appid, Some(251570), "el AppID se conoce");
+        assert_eq!(id.pertenencia, Pertenencia::Pendiente);
+        assert!(!id.acredita_appid(), "Probable no acredita pertenencia");
+    }
+
+    // ---- Defecto 2: una identidad pendiente no autoriza comparar ----------------------
+
+    #[test]
+    fn identidad_pendiente_no_compara_ni_por_appid_ni_por_nombre() {
+        // AppID observado en el snapshot pero sin asociación verificada: Pendiente.
+        let mut a = nuevo("7DaysToDie", 600.0);
+        a.snapshot = Some(snapshot_con_appid(251570));
+        let pendiente = evidencia_de_identidad_guardada(&a);
+        assert_eq!(pendiente.pertenencia, Pertenencia::Pendiente);
+        assert!(!pendiente.acredita(), "Pendiente no acredita");
+        assert!(pendiente.permite_mostrar_en_ficha(), "pero sí se enseña");
+
+        // Ni contra otro con el mismo AppID...
+        let mut b = nuevo("7DaysToDie", 600.0);
+        b.snapshot = Some(snapshot_con_appid(251570));
+        assert!(
+            !mismo_juego(&a, &b),
+            "dos pendientes no se comparan aunque compartan AppID y nombre"
+        );
+
+        // ...ni cayendo al nombre contra uno legítimo por nombre.
+        let c = nuevo("7DaysToDie", 600.0);
+        assert!(
+            !mismo_juego(&a, &c),
+            "la caída a nombre no puede rescatar una identidad pendiente"
+        );
+    }
+
+    #[test]
+    fn identidad_acreditada_si_compara() {
+        let mut a = nuevo("7DaysToDie", 600.0);
+        a.appid = 251570;
+        a.snapshot = Some(snapshot_con_appid(251570));
+        let mut b = nuevo("7DaysToDie", 600.0);
+        b.appid = 251570;
+        b.snapshot = Some(snapshot_con_appid(251570));
+        assert!(mismo_juego(&a, &b));
+    }
+
+    #[test]
+    fn juegos_externos_a_steam_siguen_comparando_por_nombre() {
+        // Nunca hubo AppID: contrato histórico que no se puede romper.
+        let a = nuevo("Deskrawl", 600.0);
+        let b = nuevo("Deskrawl: Idle ARPG", 600.0);
+        assert_eq!(
+            evidencia_de_identidad_guardada(&a).pertenencia,
+            Pertenencia::PorNombre
+        );
+        assert!(mismo_juego(&a, &b));
+    }
+
+    #[test]
+    fn asociacion_ambigua_no_se_promueve_a_por_nombre() {
+        // Un intento fallido de identificar no es «legítimamente por nombre».
+        let mut a = nuevo("Deskrawl", 600.0);
+        a.asociacion_sesion = Some("ambigua".to_string());
+        assert_eq!(
+            evidencia_de_identidad_guardada(&a).pertenencia,
+            Pertenencia::Desconocida
+        );
+        let b = nuevo("Deskrawl", 600.0);
+        assert!(!mismo_juego(&a, &b));
+    }
+
+    // ---- Defecto 5: el borrado masivo no arrastra dudosas por nombre ------------------
+
+    #[test]
+    fn borrado_masivo_no_arrastra_identidad_pendiente() {
+        let mut pendiente = nuevo("7DaysToDie", 600.0);
+        pendiente.snapshot = Some(snapshot_con_appid(251570));
+        assert!(
+            !juego_borrable_en_bloque(&pendiente, 251570, "7DaysToDie"),
+            "una pendiente no se borra en bloque aunque el nombre y el AppID coincidan"
+        );
+        assert!(
+            !juego_borrable_en_bloque(&pendiente, 0, "7DaysToDie"),
+            "ni cayendo al nombre"
+        );
+    }
+
+    #[test]
+    fn borrado_masivo_si_incluye_acreditadas_y_por_nombre() {
+        let mut acreditada = nuevo("7DaysToDie", 600.0);
+        acreditada.appid = 251570;
+        assert!(juego_borrable_en_bloque(&acreditada, 251570, "7DaysToDie"));
+
+        let externo = nuevo("Deskrawl", 600.0);
+        assert!(juego_borrable_en_bloque(&externo, 0, "Deskrawl"));
+    }
+
+    #[test]
+    fn appid_inferido_no_elude_el_borrado_por_nombre() {
+        // Procedencia no utilizable: el AppID no se usa como identidad, y **tampoco** se
+        // cae a nombre para borrar, porque hubo un intento de identificación que no vale.
+        let mut b = nuevo("7DaysToDie", 600.0);
+        let mut snap = snapshot_con_appid(251570);
+        snap.identidad.appid_procedencia = Procedencia::Inferido;
+        b.snapshot = Some(snap);
+        let id = evidencia_de_identidad_guardada(&b);
+        assert_eq!(id.pertenencia, Pertenencia::Desconocida);
+        assert!(!juego_borrable_en_bloque(&b, 0, "7DaysToDie"));
+    }
+
+    // ---- Defecto 8: la Prueba 1 histórica se ve y no se toca --------------------------
+
+    #[test]
+    fn prueba_1_historica_se_ve_no_compara_y_no_se_borra_en_bloque() {
+        // Fixture exacto del caso real.
+        let mut b = nuevo("7DaysToDie", 600.0);
+        b.appid = 0;
+        b.number = Some(1);
+        let mut snap = snapshot_con_appid(251570);
+        snap.identidad.appid_procedencia = Procedencia::ObservadoEnProceso;
+        b.snapshot = Some(snap);
+        b.sesion_id = Some("ses_20261130145652".to_string());
+        b.asociacion_sesion = None;
+
+        let id = evidencia_de_identidad_guardada(&b);
+        assert_eq!(id.appid, Some(251570), "AppID efectivo de la observación");
+        assert_eq!(id.calidad, CalidadDeIdentidad::Probable);
+        assert_eq!(id.pertenencia, Pertenencia::Pendiente);
+
+        // Visible en la ficha de su AppID (es la recuperación real, sin reescribir el JSON).
+        assert!(juego_coincide(&b, 251570, "7DaysToDie"));
+        // No comparable por esa asociación histórica.
+        let otro = nuevo("7DaysToDie", 600.0);
+        assert!(!mismo_juego(&b, &otro));
+        // Excluida del borrado masivo.
+        assert!(!juego_borrable_en_bloque(&b, 251570, "7DaysToDie"));
+        // Datos intactos: la consulta no escribe nada.
+        assert_eq!(b.number, Some(1));
+        assert_eq!(b.appid, 0);
+        assert_eq!(b.avg_fps, 60.0);
+        assert!(b.asociacion_sesion.is_none());
+    }
+
+    // ---- Defecto 9: procedencia real, no «declarado por el usuario» por defecto -------
+
+    #[test]
+    fn appid_del_fichero_sin_procedencia_no_se_atribuye_al_usuario() {
+        let mut b = nuevo("7DaysToDie", 600.0);
+        b.appid = 251570;
+        b.snapshot = Some(snapshot_con_appid(251570));
+        let id = evidencia_de_identidad_guardada(&b);
+        assert_eq!(id.calidad, CalidadDeIdentidad::Acreditada);
+        assert_eq!(
+            id.procedencia,
+            Procedencia::ObservadoEnProceso,
+            "se conserva la procedencia real de la instantánea"
+        );
+
+        // Sin instantánea no consta el origen: no se inventa «declarado por el usuario».
+        let mut sin = nuevo("7DaysToDie", 600.0);
+        sin.appid = 251570;
+        assert_eq!(
+            evidencia_de_identidad_guardada(&sin).procedencia,
+            Procedencia::Desconocido
+        );
+    }
+
+    #[test]
+    fn contradiccion_entre_fichero_y_snapshot_se_conserva() {
+        let mut b = nuevo("7DaysToDie", 600.0);
+        b.appid = 900002;
+        b.snapshot = Some(snapshot_con_appid(251570));
+        let id = evidencia_de_identidad_guardada(&b);
+        assert_eq!(id.calidad, CalidadDeIdentidad::Contradictoria);
+        assert_eq!(id.pertenencia, Pertenencia::Contradictoria);
+        assert!(!id.permite_mostrar_en_ficha());
+        assert!(!id.autoriza_borrado_masivo());
+    }
+}
+
+/// Pruebas del **flujo real de persistencia**.
+///
+/// Las demás pruebas de identidad miran funciones puras. Estas recorren `save_benchmark`
+/// entero —lectura, asociación, identidad, numeración, instantánea, escritura y recorte—
+/// contra un directorio temporal propio, porque el contrato que importa no es lo que
+/// devuelve un auxiliar sino lo que acaba en `benchmarks.json`.
+///
+/// El directorio se aísla con `THORIAPP_BENCHMARKS_DIR` (ver `get_benchmarks_dir`): sin eso
+/// estas pruebas escribirían en el historial del usuario.
+#[cfg(test)]
+mod pruebas_persistencia {
+    use super::*;
+    use crate::sessions::{
+        EvidenciaProceso, IdentidadDeSesion, ProcesoObservado, SesionDeEjecucion,
+    };
+    use std::sync::Mutex;
+
+    /// Las pruebas tocan una variable de entorno del proceso, así que no pueden correr en
+    /// paralelo entre sí: se serializan con este cerrojo.
+    static CERROJO: Mutex<()> = Mutex::new(());
+
+    struct DirectorioTemporal {
+        ruta: std::path::PathBuf,
+    }
+
+    impl DirectorioTemporal {
+        fn nuevo(nombre: &str) -> Self {
+            let ruta = std::env::temp_dir().join(format!(
+                "thoriapp-c1a-{}-{}",
+                nombre,
+                std::process::id()
+            ));
+            let _ = fs::remove_dir_all(&ruta);
+            fs::create_dir_all(&ruta).expect("crear directorio temporal");
+            std::env::set_var("THORIAPP_BENCHMARKS_DIR", &ruta);
+            DirectorioTemporal { ruta }
+        }
+    }
+
+    impl Drop for DirectorioTemporal {
+        fn drop(&mut self) {
+            std::env::remove_var("THORIAPP_BENCHMARKS_DIR");
+            let _ = fs::remove_dir_all(&self.ruta);
+        }
+    }
+
+    /// Instantánea mínima con un AppID observado en el proceso. Se declara aquí porque el
+    /// helper homónimo vive en otro módulo de pruebas y no es accesible desde este.
+    fn snapshot_con_appid(appid: u32) -> SnapshotConfig {
+        SnapshotConfig {
+            version: 1,
+            identidad: IdentidadInstantanea {
+                appid_real: Some(appid),
+                appid_procedencia: Procedencia::ObservadoEnProceso,
+                benchmark_id: String::new(),
+                numero_prueba: None,
+                fecha: String::new(),
+            },
+            configuracion: ConfigInstantanea {
+                comando_confirmado: None,
+                revision_motor: None,
+                opciones_steam: None,
+                perfil_id: None,
+                perfil_nombre: None,
+                cambios_sin_guardar: None,
+                modo_proton: None,
+                ejecucion_verificada: None,
+            },
+            entorno: EntornoInstantanea::default(),
+            hardware_grabacion: None,
+            resumen_mangohud: None,
+            capturado_en: String::new(),
+            posterior_a_la_grabacion: true,
+        }
+    }
+
+    /// Sesión con la evidencia que el caso real registró: AppID **observado** en el
+    /// entorno del proceso, proceso vivo en la ventana y observación reciente.
+    fn sesion_viva(appid: u32, nombre: &str, inicio: &str, ultima: &str) -> SesionDeEjecucion {
+        let mut s = SesionDeEjecucion {
+            id: "ses_20261130145652".to_string(),
+            tipo: crate::sessions::TipoDeSesion::Observada,
+            identidad: IdentidadDeSesion {
+                appid: Some(appid),
+                origen: crate::sessions::OrigenAppId::EntornoDelProceso,
+                candidatos: Vec::new(),
+                nombre_observado: Some(nombre.to_string()),
+                nombre_comercial: Some("7 Days to Die".to_string()),
+                evidencia: Vec::new(),
+            },
+            proceso: Some(ProcesoObservado {
+                pid: 4242,
+                inicio_del_proceso: Some(inicio.to_string()),
+                primera_observacion: Some(inicio.to_string()),
+                ejecutable: Some(nombre.to_string()),
+                appid_del_entorno: None,
+                bajo_proton: Some(true),
+                hijo_de_steam: Some(true),
+            }),
+            evidencia_proceso: EvidenciaProceso::Observada,
+            configuracion_inicial: None,
+            grabaciones: Vec::new(),
+            abierta_en: inicio.to_string(),
+            // Sesión **abierta**, como el flujo habitual: el usuario sigue jugando.
+            ultima_observacion: Some(ultima.to_string()),
+            vivos_de_la_ejecucion: Vec::new(),
+            arbol_del_lanzamiento: Vec::new(),
+            cerrada_en: None,
+            pasadas_sin_verlo: 0,
+        };
+        s.grabaciones.clear();
+        s
+    }
+
+    /// Servicio de sesiones aislado: escribe su `sessions.json` en el directorio temporal
+    /// de la prueba, nunca en el del usuario.
+    fn servicio_aislado(sesiones: Vec<SesionDeEjecucion>) -> crate::sessions_service::ServicioDeSesiones {
+        let ruta = std::env::temp_dir().join(format!(
+            "thoriapp-c1a-sesiones-{}-{}.json",
+            std::process::id(),
+            sesiones.len()
+        ));
+        let _ = fs::remove_file(&ruta);
+        let servicio = crate::sessions_service::servicio_en(ruta.clone());
+        servicio
+            .guardar(&crate::sessions::SesionesData {
+                version: None,
+                sesiones,
+                observador_activo: None,
+            })
+            .expect("sembrar sessions.json");
+        servicio
+    }
+    fn escribir_historial(data: &BenchmarksData) {
+        save_benchmarks_data(data).expect("guardar historial de partida");
+    }
+
+    fn historial_vacio() -> BenchmarksData {
+        BenchmarksData {
+            version: None,
+            benchmarks: Vec::new(),
+            counters: std::collections::HashMap::new(),
+        }
+    }
+
+    fn base(nombre: &str, appid: u32) -> Benchmark {
+        Benchmark {
+            id: String::new(),
+            profile_id: String::new(),
+            game_name: nombre.to_string(),
+            appid,
+            timestamp: "2026-06-01 10:00:00".to_string(),
+            duration_seconds: 600.0,
+            avg_fps: 60.0,
+            fps_1_percent_low: 50.0,
+            fps_0_1_percent_low: 45.0,
+            max_fps: 70.0,
+            min_fps: 40.0,
+            frame_time_avg: 16.6,
+            frame_time_1_percent_high: 20.0,
+            total_frames: 100,
+            notes: None,
+            launch_command: String::new(),
+            origen_comando: OrigenComando::Desconocido,
+            steam_command: None,
+            number: None,
+            snapshot: None,
+            sesion_id: None,
+            asociacion_sesion: None,
+            spikes_per_min: None,
+            pct_over_33ms: None,
+            jitter_ms: None,
+            worst_frame_ms: None,
+            warmup_seconds: None,
+            noise_percent: None,
+            shader_stutter: None,
+            log_path: String::new(),
+            sample_count: Some(100),
+            muestras_temporales: None,
+            duracion_medida: None,
+            metodologia_calculo: None,
+            contabilidad_muestras: None,
+            apoyo_metricas: None,
+        }
+    }
+
+    // ---- Defecto 7: contadores históricos separados ---------------------------------
+
+    #[test]
+    fn al_promover_appid_se_conserva_el_contador_de_la_serie_por_nombre() {
+        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
+        let _d = DirectorioTemporal::nuevo("contador");
+
+        // Serie antigua: tres pruebas con `appid` 0, numeradas por nombre, pero cuya
+        // **instantánea sí registró el AppID** observado. Esa es la evidencia de que la
+        // serie `name:` pertenece a 251570 y la que permite vincularla.
+        let mut data = historial_vacio();
+        for n in 1..=3 {
+            let mut b = base("7DaysToDie", 0);
+            b.number = Some(n);
+            b.id = format!("vieja-{n}");
+            b.snapshot = Some(snapshot_con_appid(251570));
+            data.benchmarks.push(b);
+        }
+        data.counters.insert("name:7daystodie".to_string(), 3);
+        escribir_historial(&data);
+
+        // Llega una grabación **nueva** que ya se resuelve con su AppID real. Sin traslado
+        // del contador, esta sería otra vez la «Prueba 1».
+        // La grabación nueva acredita su pertenencia: AppID principal con la instantánea
+        // coincidente.
+        let mut nueva = base("7DaysToDie", 251570);
+        nueva.id = "nueva".to_string();
+        nueva.snapshot = Some(snapshot_con_appid(251570));
+        let mut data = load_benchmarks_data_para_editar().unwrap();
+        let id = evidencia_de_identidad_guardada(&nueva);
+        asignar_numero(&mut data, &mut nueva, &id);
+
+        assert_eq!(
+            nueva.number,
+            Some(4),
+            "con vinculación probada, la serie continúa en vez de repetir la Prueba 1"
+        );
+    }
+
+    #[test]
+    fn el_contador_historico_superior_al_maximo_del_historial_se_respeta() {
+        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
+        let _d = DirectorioTemporal::nuevo("techo");
+
+        // El contador dice 7 pero el historial solo conserva la 2 (se borraron pruebas).
+        let mut data = historial_vacio();
+        let mut b = base("7DaysToDie", 0);
+        b.number = Some(2);
+        b.id = "queda".to_string();
+        b.snapshot = Some(snapshot_con_appid(251570));
+        data.benchmarks.push(b);
+        data.counters.insert("name:7daystodie".to_string(), 7);
+        escribir_historial(&data);
+
+        let mut nueva = base("7DaysToDie", 251570);
+        nueva.id = "nueva".to_string();
+        nueva.snapshot = Some(snapshot_con_appid(251570));
+        let mut data = load_benchmarks_data_para_editar().unwrap();
+        let id = evidencia_de_identidad_guardada(&nueva);
+        asignar_numero(&mut data, &mut nueva, &id);
+        assert_eq!(
+            nueva.number,
+            Some(8),
+            "no se reutiliza un número que ya se emitió, aunque su prueba se borrara"
+        );
+    }
+
+    #[test]
+    fn contadores_de_juegos_distintos_no_se_fusionan() {
+        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
+        let _d = DirectorioTemporal::nuevo("ajenos");
+
+        let mut data = historial_vacio();
+        let mut otro = base("OtroJuego", 0);
+        otro.number = Some(9);
+        otro.id = "otro".to_string();
+        data.benchmarks.push(otro);
+        data.counters.insert("name:otrojuego".to_string(), 9);
+        escribir_historial(&data);
+
+        let mut nueva = base("7DaysToDie", 251570);
+        nueva.id = "nueva".to_string();
+        let mut data = load_benchmarks_data_para_editar().unwrap();
+        let id = evidencia_de_identidad_guardada(&nueva);
+        asignar_numero(&mut data, &mut nueva, &id);
+        assert_eq!(nueva.number, Some(1), "el contador de otro juego no se toca");
+    }
+
+    /// **Consumidor real**: una grabación con identidad pendiente no entra en una
+    /// comparación de grupos, y el motivo que se devuelve lo explica.
+    #[test]
+    fn la_comparacion_rechaza_una_identidad_pendiente() {
+        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
+        let _d = DirectorioTemporal::nuevo("comparar-pendiente");
+
+        // Una prueba acreditada y otra con AppID inferido (pendiente).
+        let buena = base("7DaysToDie", 251570);
+        let mut inferida = base("7DaysToDie", 251570);
+        let mut snap = snapshot_con_appid(251570);
+        snap.identidad.appid_procedencia = Procedencia::Inferido;
+        inferida.snapshot = Some(snap);
+        inferida.id = "inferida".to_string();
+
+        assert!(
+            !mismo_juego(&buena, &inferida),
+            "una identidad pendiente no se compara con una acreditada"
+        );
+        // **Visibilidad**: se conserva. `juego_coincide` gobierna la ficha, y una identidad
+        // pendiente tiene que seguir **viéndose** en la suya: no se oculta una grabación por
+        // dudar de su identidad. Lo que se bloquea es la comparación, no la consulta.
+        assert!(
+            juego_coincide(&inferida, 251570, "7DaysToDie"),
+            "una identidad pendiente sigue visible en su ficha"
+        );
+        // Y el motivo de no comparar no es «otro juego»: es la identidad sin acreditar.
+        assert_eq!(
+            evidencia_de_identidad_guardada(&inferida).pertenencia,
+            Pertenencia::Pendiente
+        );
+    }
+
+    /// **Consumidor real**: el resolutor de grupos (lo que React llama para comparar)
+    /// **rechaza** una selección con identidad pendiente. No basta con que la clasificación
+    /// sea correcta: el bloqueo tiene que estar donde se ejecuta la comparación.
+    #[test]
+    fn el_resolutor_de_grupos_rechaza_una_identidad_pendiente() {
+        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
+        let _d = DirectorioTemporal::nuevo("resolutor-pendiente");
+
+        let mut buena = base("7DaysToDie", 251570);
+        buena.id = "buena".to_string();
+        buena.number = Some(1);
+        let mut inferida = base("7DaysToDie", 251570);
+        inferida.id = "inferida".to_string();
+        inferida.number = Some(2);
+        let mut snap = snapshot_con_appid(251570);
+        snap.identidad.appid_procedencia = Procedencia::Inferido;
+        inferida.snapshot = Some(snap);
+
+        let historial = vec![buena, inferida];
+        let r = resolver_grupos_de_comparacion(
+            &historial,
+            &["buena".to_string()],
+            &["inferida".to_string()],
+        );
+        assert!(
+            r.is_err(),
+            "una identidad pendiente no puede entrar en una comparación"
+        );
+        assert!(
+            matches!(r, Err(FallaDeGrupo::IdentidadIncompatible { .. })),
+            "el motivo tiene que ser la identidad, no otro"
+        );
+    }
+
+    /// **Defecto 1 — flujo real de guardado**: una grabación nueva sin instantánea no puede
+    /// acogerse a la excepción histórica al numerarse. Se ejecuta `save_benchmark_con`
+    /// completo, que es donde estaba el orden equivocado (numerar antes de construir la
+    /// instantánea).
+    #[test]
+    fn el_guardado_real_no_concede_la_excepcion_historica_a_una_grabacion_nueva() {
+        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
+        let _d = DirectorioTemporal::nuevo("guardado-sin-excepcion");
+
+        // Serie antigua por nombre con techo alto, que **no** se debe heredar sin prueba.
+        let mut data = historial_vacio();
+        for n in 1..=3 {
+            let mut b = base("7DaysToDie", 0);
+            b.number = Some(n);
+            b.id = format!("antigua-{n}");
+            data.benchmarks.push(b);
+        }
+        data.counters.insert("name:7daystodie".to_string(), 3);
+        escribir_historial(&data);
+
+        // Grabación nueva cuyo AppID **no** está acreditado (`Desconocido`): llega sin
+        // instantánea, que es precisamente el estado del que no debe deducirse acreditación.
+        // El caso real del defecto: hay una sesión con la que se **intenta** asociar, pero
+        // su AppID procede de una inferencia por nombre, no de una observación directa. El
+        // orden equivocado (numerar antes de construir la instantánea) hacía que, al no
+        // existir aún la instantánea, la grabación se pareciera a un registro histórico y
+        // heredara la excepción de compatibilidad.
+        let mut nueva = base("7DaysToDie", 251570);
+        nueva.id = "nueva-sin-evidencia".to_string();
+        // Sin CSV no hay ventana temporal y **no hay intento de asociación**; hay que
+        // producir uno de verdad para que la excepción histórica sea la única vía por la que
+        // el contador podría heredarse.
+        let dir_csv = std::env::temp_dir().join(format!(
+            "thoriapp-c1a-csv-{}",
+            std::process::id()
+        ));
+        let _ = fs::create_dir_all(&dir_csv);
+        // El nombre lleva la fecha: de ahí sale la ventana temporal de la grabación.
+        let csv = dir_csv.join("7DaysToDie_2026-11-30_14-50-00.csv");
+        fs::write(&csv, "fps\n60\n").expect("csv de prueba");
+        nueva.log_path = csv.to_string_lossy().to_string();
+
+        let mut ses = sesion_viva(251570, "7DaysToDie", "2026-11-30 14:50:00", "2026-11-30 14:56:52");
+        ses.identidad.origen = crate::sessions::OrigenAppId::InferidoPorNombre;
+        let serv = servicio_aislado(vec![ses]);
+        let guardada = save_benchmark_con(
+            &serv,
+            nueva,
+            "perfil-1".to_string(),
+            "7DaysToDie".to_string(),
+            251570,
+            "mangohud %command%".to_string(),
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("el guardado no debe fallar");
+
+        // El número no puede venir del techo de una serie que no está probado que sea suya.
+        assert_eq!(
+            guardada.number,
+            Some(1),
+            "sin evidencia no se hereda el contador de la serie por nombre"
+        );
+        // Y la instantánea existe y **no** acredita: la procedencia quedó honesta.
+        let snap = guardada.snapshot.as_ref().expect("el guardado construye la instantánea");
+        assert_eq!(
+            snap.identidad.appid_procedencia,
+            Procedencia::Desconocido,
+            "no se inventa la procedencia del AppID"
+        );
+    }
+
+    /// **Defecto 2**: un homónimo histórico con AppID **principal** distinto y **sin**
+    /// instantánea también es evidencia de homonimia. Mirar solo el snapshot lo dejaba pasar
+    /// y se heredaba un techo ajeno.
+    #[test]
+    fn un_homonimo_historico_sin_instantanea_tambien_bloquea_la_vinculacion() {
+        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
+        let _d = DirectorioTemporal::nuevo("homonimo-principal");
+
+        let mut data = historial_vacio();
+        // Serie por nombre, sin AppID.
+        for n in 1..=3 {
+            let mut b = base("Gemelo", 0);
+            b.number = Some(n);
+            b.id = format!("serie-{n}");
+            data.benchmarks.push(b);
+        }
+        // Homónimo histórico: AppID **principal** distinto, sin instantánea (formato antiguo).
+        let mut otro = base("Gemelo", 900002);
+        otro.number = Some(7);
+        otro.id = "homonimo-historico".to_string();
+        assert!(otro.snapshot.is_none());
+        data.benchmarks.push(otro);
+        data.counters.insert("name:gemelo".to_string(), 3);
+        escribir_historial(&data);
+
+        let mut nueva = base("Gemelo", 251570);
+        nueva.id = "nueva".to_string();
+        nueva.snapshot = Some(snapshot_con_appid(251570));
+        let id = evidencia_de_identidad_guardada(&nueva);
+        let mut data = load_benchmarks_data_para_editar().unwrap();
+        asignar_numero(&mut data, &mut nueva, &id);
+
+        assert_eq!(
+            nueva.number,
+            Some(1),
+            "el AppID principal de un homónimo histórico también prueba la homonimia"
+        );
+    }
+
+    /// Un juego **distinto**, con su propio nombre y su contador independiente, no puede
+    /// impedir que otro herede el techo de su propia serie por nombre. Un contador no guarda
+    /// el nombre, así que no prueba homonimia.
+    #[test]
+    fn un_contador_ajeno_no_impide_heredar_el_techo_propio() {
+        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
+        let _d = DirectorioTemporal::nuevo("contador-ajeno");
+
+        let mut data = historial_vacio();
+        for n in 1..=3 {
+            let mut b = base("7DaysToDie", 0);
+            b.number = Some(n);
+            b.id = format!("propia-{n}");
+            data.benchmarks.push(b);
+        }
+        data.counters.insert("name:7daystodie".to_string(), 3);
+        // Otro juego, con nombre distinto y su propio contador alto.
+        data.counters.insert("appid:900002".to_string(), 12);
+        escribir_historial(&data);
+
+        let mut nueva = base("7DaysToDie", 251570);
+        nueva.id = "nueva".to_string();
+        nueva.snapshot = Some(snapshot_con_appid(251570));
+        let mut data = load_benchmarks_data_para_editar().unwrap();
+        let id = evidencia_de_identidad_guardada(&nueva);
+        asignar_numero(&mut data, &mut nueva, &id);
+
+        assert_eq!(
+            nueva.number,
+            Some(4),
+            "el contador de otro juego no es prueba de homonimia: se hereda el techo propio"
+        );
+    }
+
+    /// Una serie por nombre **mixta** (AppID coincidente y contradictorio) no se traslada:
+    /// una única coincidencia no demuestra de quién era, y la contradicción lo impide.
+    #[test]
+    fn una_serie_contradictoria_no_se_translada_por_una_coincidencia() {
+        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
+        let _d = DirectorioTemporal::nuevo("serie-mixta");
+
+        let mut data = historial_vacio();
+        let mut a = base("7DaysToDie", 0);
+        a.number = Some(1);
+        a.id = "coincide".to_string();
+        a.snapshot = Some(snapshot_con_appid(251570));
+        data.benchmarks.push(a);
+
+        let mut b = base("7DaysToDie", 0);
+        b.number = Some(2);
+        b.id = "contradice".to_string();
+        b.snapshot = Some(snapshot_con_appid(900002));
+        data.benchmarks.push(b);
+
+        data.counters.insert("name:7daystodie".to_string(), 2);
+        escribir_historial(&data);
+
+        let mut nueva = base("7DaysToDie", 251570);
+        nueva.id = "nueva".to_string();
+        nueva.snapshot = Some(snapshot_con_appid(251570));
+        let mut data = load_benchmarks_data_para_editar().unwrap();
+        let id = evidencia_de_identidad_guardada(&nueva);
+        asignar_numero(&mut data, &mut nueva, &id);
+
+        assert_eq!(
+            nueva.number,
+            Some(1),
+            "una serie con identidades contradictorias no se vincula por una coincidencia"
+        );
+    }
+
+    /// **Nombres homónimos** (defecto 3): dos juegos distintos llamados igual.
+    ///
+    /// La serie `name:` no demuestra a cuál de los dos pertenece, así que **no se traslada**
+    /// el contador. Es preferible que la serie del AppID empiece en 1 a que dos juegos
+    /// compartan numeración. Nada antiguo se renumera.
+    #[test]
+    fn contadores_de_juegos_homonimos_no_se_fusionan() {
+        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
+        let _d = DirectorioTemporal::nuevo("homonimos");
+
+        // Serie por nombre del juego "Gemelo", sin AppID en sus instantáneas, y **dos**
+        // AppID distintos que reclaman ese mismo nombre en el historial.
+        let mut data = historial_vacio();
+        for n in 1..=3 {
+            let mut b = base("Gemelo", 0);
+            b.number = Some(n);
+            b.id = format!("homonima-{n}");
+            data.benchmarks.push(b);
+        }
+        // Otro juego, homónimo, ya numerado bajo su propio AppID.
+        let mut otro = base("Gemelo", 900002);
+        otro.number = Some(5);
+        otro.id = "otro".to_string();
+        otro.snapshot = Some(snapshot_con_appid(900002));
+        data.benchmarks.push(otro);
+
+        data.counters.insert("name:gemelo".to_string(), 3);
+        data.counters.insert("appid:900002".to_string(), 5);
+        escribir_historial(&data);
+
+        // Llega una grabación de **uno** de los dos, acreditada como 251570.
+        let mut nueva = base("Gemelo", 251570);
+        nueva.id = "nueva".to_string();
+        nueva.snapshot = Some(snapshot_con_appid(251570));
+        let mut data = load_benchmarks_data_para_editar().unwrap();
+        let id = evidencia_de_identidad_guardada(&nueva);
+        asignar_numero(&mut data, &mut nueva, &id);
+
+        assert_eq!(
+            nueva.number,
+            Some(1),
+            "con homónimos no se puede afirmar la vinculación: no se hereda el contador ajeno"
+        );
+        // Y lo antiguo queda intacto.
+        let data = load_benchmarks_data_para_editar().unwrap();
+        for n in 1..=3 {
+            let b = data
+                .benchmarks
+                .iter()
+                .find(|b| b.id == format!("homonima-{n}"))
+                .expect("previa");
+            assert_eq!(b.number, Some(n), "no se renumera lo antiguo");
+        }
+        let del_otro = data
+            .benchmarks
+            .iter()
+            .find(|b| b.id == "otro")
+            .expect("otro");
+        assert_eq!(del_otro.number, Some(5));
+    }
+
+    /// Sin evidencia de vinculación no se inventa: grabación con AppID nuevo pero la serie
+    /// por nombre pertenece a **otro** AppID distinto del suyo.
+    #[test]
+    fn no_se_vincula_un_contador_por_nombre_de_otro_appid() {
+        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
+        let _d = DirectorioTemporal::nuevo("ajeno-contador");
+
+        let mut data = historial_vacio();
+        let mut b = base("Gemelo", 0);
+        b.number = Some(4);
+        b.id = "de-otro".to_string();
+        b.snapshot = Some(snapshot_con_appid(900002));
+        data.benchmarks.push(b);
+        data.counters.insert("name:gemelo".to_string(), 4);
+        escribir_historial(&data);
+
+        let mut nueva = base("Gemelo", 251570);
+        nueva.id = "nueva".to_string();
+        nueva.snapshot = Some(snapshot_con_appid(251570));
+        let mut data = load_benchmarks_data_para_editar().unwrap();
+        let id = evidencia_de_identidad_guardada(&nueva);
+        asignar_numero(&mut data, &mut nueva, &id);
+
+        assert_eq!(
+            nueva.number,
+            Some(1),
+            "la serie por nombre prueba que es de 900002: no se hereda"
+        );
+    }
+
+    /// **Prueba integral de guardado** (defecto 1 y 10).
+    ///
+    /// Recorre `save_benchmark_con`, que es el **mismo** cuerpo que ejecuta el comando IPC;
+    /// solo cambia de dónde sale el servicio de sesiones. Comprueba en disco, no en
+    /// variables intermedias.
+    #[test]
+    fn guardado_integral_promueve_appid_numera_y_anota_tras_persistir() {
+        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
+        let _d = DirectorioTemporal::nuevo("integral");
+
+        // Historial previo: dos pruebas del juego **ya bajo su AppID**, con su contador.
+        let mut data = historial_vacio();
+        for n in 1..=2 {
+            let mut b = base("7DaysToDie", 251570);
+            b.number = Some(n);
+            b.id = format!("previa-{n}");
+            data.benchmarks.push(b);
+        }
+        data.counters.insert("appid:251570".to_string(), 2);
+        escribir_historial(&data);
+
+        // Sesión aislada que observó el AppID 251570 en el entorno del proceso.
+        let servicio = servicio_aislado(vec![sesion_viva(
+            251570,
+            "7DaysToDie",
+            "2026-11-30 14:56:52",
+            "2026-11-30 15:30:00",
+        )]);
+
+        // Benchmark nuevo tal como lo produce `analyze_log`: appid 0 y sin snapshot. El CSV
+        // lleva la fecha en el nombre, que es de donde sale la ventana.
+        let mut nueva = base("7DaysToDie", 0);
+        nueva.log_path = "/tmp/7DaysToDie_2026-11-30_15-05-00.csv".to_string();
+        nueva.duracion_medida = Some(600.0);
+
+        let guardado = save_benchmark_con(
+            &servicio,
+            nueva,
+            String::new(),
+            "7DaysToDie".to_string(),
+            0,
+            String::new(),
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("guardar");
+
+        // ---- Lo que quedó EN DISCO -------------------------------------------------
+        let data = load_benchmarks_data_para_editar().unwrap();
+        let en_disco = data
+            .benchmarks
+            .iter()
+            .find(|b| b.id == guardado.id)
+            .expect("la grabación está en el historial");
+
+        // Historial previo intacto: no se renumeró nada.
+        for n in 1..=2 {
+            let previa = data
+                .benchmarks
+                .iter()
+                .find(|b| b.id == format!("previa-{n}"))
+                .expect("previa conservada");
+            assert_eq!(previa.number, Some(n), "no se renumera lo ya guardado");
+        }
+
+        // AppID principal promovido: la evidencia de la sesión lo acredita.
+        assert_eq!(en_disco.appid, 251570, "AppID promovido en disco");
+        // Número asignado **después** de resolver identidad (continúa la serie del AppID).
+        assert_eq!(en_disco.number, Some(3), "numera bajo appid:251570");
+        // Coherente con la instantánea, que guarda el mismo número.
+        let snap = en_disco.snapshot.as_ref().expect("instantánea persistida");
+        assert_eq!(
+            snap.identidad.numero_prueba,
+            Some(3),
+            "instantánea y número no pueden discrepar"
+        );
+        // Procedencia **real**: observación del proceso, no declaración del usuario.
+        assert_eq!(
+            snap.identidad.appid_procedencia,
+            Procedencia::ObservadoEnProceso
+        );
+        // Asociación persistida.
+        assert_eq!(
+            en_disco.asociacion_sesion.as_deref(),
+            Some("verificada"),
+            "la sesión abierta con observación viva y ventana completa acredita"
+        );
+        // Enlace a la sesión correcta.
+        assert_eq!(
+            en_disco.sesion_id.as_deref(),
+            Some("ses_20261130145652"),
+            "enlace a la sesión que observó el proceso"
+        );
+        // Presente en el historial del juego.
+        // El consumidor real del historial: agrupa por la identidad efectiva del más
+        // reciente del mismo juego.
+        let del_juego: Vec<Benchmark> = data
+            .benchmarks
+            .iter()
+            .filter(|b| juego_coincide(b, 251570, "7DaysToDie"))
+            .cloned()
+            .collect();
+        assert!(
+            benchmarks_del_mismo_juego(del_juego)
+                .iter()
+                .any(|b| b.id == en_disco.id),
+            "aparece en el historial del juego"
+        );
+
+        // ---- Anotación en la sesión, posterior a la persistencia --------------------
+        let sesion = servicio
+            .sesion("ses_20261130145652")
+            .expect("la sesión sigue existiendo");
+        assert!(
+            sesion.grabaciones.contains(&guardado.id),
+            "la grabación se anota en la sesión"
+        );
+    }
+
+    /// Un **fallo de escritura** no puede dejar la sesión apuntando a una grabación que no
+    /// existe. Para forzarlo se deja el historial en un estado que no se puede releer.
+    #[test]
+    fn fallo_de_persistencia_no_deja_anotacion_huerfana() {
+        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
+        let _d = DirectorioTemporal::nuevo("fallo");
+
+        // Historial ilegible: las rutas que escriben abortan en vez de partir de una
+        // lectura fallida.
+        fs::write(get_benchmarks_file(), b"{ esto no es json valido").expect("sembrar basura");
+
+        let servicio = servicio_aislado(vec![sesion_viva(
+            251570,
+            "7DaysToDie",
+            "2026-11-30 14:56:52",
+            "2026-11-30 15:30:00",
+        )]);
+
+        let mut nueva = base("7DaysToDie", 0);
+        nueva.log_path = "/tmp/7DaysToDie_2026-11-30_15-05-00.csv".to_string();
+        nueva.duracion_medida = Some(600.0);
+
+        let r = save_benchmark_con(
+            &servicio,
+            nueva,
+            String::new(),
+            "7DaysToDie".to_string(),
+            0,
+            String::new(),
+            None,
+            None,
+            None,
+            None,
+        );
+        assert!(r.is_err(), "el guardado tiene que fallar");
+
+        let sesion = servicio.sesion("ses_20261130145652").expect("sesión");
+        assert!(
+            sesion.grabaciones.is_empty(),
+            "sin persistencia no hay anotación: la sesión no puede apuntar a una grabación inexistente"
+        );
+    }
+
+    /// Si la grabación queda fuera del historial tras el recorte, tampoco se anota.
+    #[test]
+    fn no_se_anota_una_grabacion_que_el_recorte_dejo_fuera() {
+        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
+        let _d = DirectorioTemporal::nuevo("recorte");
+
+        // El máximo de pruebas del juego, todas **más recientes** que la que vamos a
+        // guardar: al recortar, la nueva (la más antigua por fecha) se descarta.
+        let mut data = historial_vacio();
+        for n in 0..MAX_BENCHMARKS_PER_GAME {
+            let mut b = base("7DaysToDie", 251570);
+            b.number = Some(n as u32 + 10);
+            b.id = format!("reciente-{n}");
+            b.timestamp = "2026-12-01 10:00:00".to_string();
+            data.benchmarks.push(b);
+        }
+        data.counters.insert("appid:251570".to_string(), 20);
+        escribir_historial(&data);
+
+        let servicio = servicio_aislado(vec![sesion_viva(
+            251570,
+            "7DaysToDie",
+            "2026-11-30 14:56:52",
+            "2026-11-30 15:30:00",
+        )]);
+
+        let mut nueva = base("7DaysToDie", 0);
+        nueva.timestamp = "2026-06-01 10:00:00".to_string();
+        nueva.log_path = "/tmp/7DaysToDie_2026-11-30_15-05-00.csv".to_string();
+        nueva.duracion_medida = Some(600.0);
+
+        let guardado = save_benchmark_con(
+            &servicio,
+            nueva,
+            String::new(),
+            "7DaysToDie".to_string(),
+            0,
+            String::new(),
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("guardar");
+
+        // El contrato: si no sobrevive, no se anota.
+        let data = load_benchmarks_data_para_editar().unwrap();
+        let sobrevivio = data.benchmarks.iter().any(|b| b.id == guardado.id);
+        let sesion = servicio.sesion("ses_20261130145652").expect("sesión");
+        let anotada = sesion.grabaciones.contains(&guardado.id);
+        assert_eq!(
+            sobrevivio, anotada,
+            "la anotación solo puede existir si la grabación sobrevivió al recorte \
+             (sobrevivio={sobrevivio}, anotada={anotada})"
+        );
+    }
+
+    /// **Defecto 4**: un AppID principal **inferido** no se acredita por el hecho de estar
+    /// guardado. Se conserva como `Probable`: se ve, no autoriza borrado masivo.
+    #[test]
+    fn appid_inferido_no_se_acredita_por_estar_persistido() {
+        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
+        let _d = DirectorioTemporal::nuevo("inferido");
+
+        let mut b = base("7DaysToDie", 251570);
+        let mut snap = snapshot_con_appid(251570);
+        snap.identidad.appid_procedencia = Procedencia::Inferido;
+        b.snapshot = Some(snap);
+
+        let id = evidencia_de_identidad_guardada(&b);
+        assert_eq!(id.calidad, CalidadDeIdentidad::Probable);
+        assert_eq!(id.procedencia, Procedencia::Inferido);
+        assert!(
+            !id.acredita_appid(),
+            "una inferencia no es una identidad confirmada"
+        );
+        // Una inferencia queda **pendiente**, no «por nombre»: no puede caer
+        // automáticamente a nombre ni para comparar ni para borrar en bloque.
+        assert_eq!(id.pertenencia, Pertenencia::Pendiente);
+        assert!(
+            !juego_borrable_en_bloque(&b, 999999, "OtroJuego"),
+            "un nombre distinto nunca autoriza el borrado"
+        );
+        assert!(
+            !juego_borrable_en_bloque(&b, 0, "7DaysToDie"),
+            "una identidad inferida no se rescata cayendo a nombre"
+        );
+        // Y los consumidores reales: la comparación con la misma grabación tampoco.
+        let mut gemela = base("7DaysToDie", 251570);
+        gemela.snapshot = b.snapshot.clone();
+        assert!(
+            !mismo_juego(&b, &gemela),
+            "una identidad inferida no autoriza comparaciones"
+        );
+    }
+
+    /// **Defecto 4**: los registros **históricos** conservan su contrato de comparación.
+    /// No tienen procedencia anotada; interpretarlos como no acreditados rompería todas las
+    /// comparaciones ya guardadas, y etiquetarlos `DeclaradoPorUsuario` sería inventar.
+    #[test]
+    fn registro_historico_sin_procedencia_conserva_su_comparacion() {
+        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
+        let _d = DirectorioTemporal::nuevo("historico");
+
+        // Un registro anterior a C.1.A: AppID principal, **sin instantánea** con
+        // procedencia anotada. Es el caso real de cualquier `benchmarks.json` antiguo.
+        let b = base("7DaysToDie", 251570);
+        assert!(b.snapshot.is_none());
+
+        let id = evidencia_de_identidad_guardada(&b);
+        assert_eq!(
+            id.procedencia,
+            Procedencia::Desconocido,
+            "no se inventa la procedencia de un registro histórico"
+        );
+        assert!(
+            id.acredita_appid(),
+            "el contrato histórico de comparación se conserva"
+        );
+        assert!(juego_coincide(&b, 251570, "7DaysToDie"));
+
+        // **Pero un registro nuevo sin evidencia no hereda ese trato**: lleva su snapshot
+        // recién construido y la procedencia en desconocido. Antes se acreditaba por la
+        // rama residual.
+        let mut nuevo = base("7DaysToDie", 251570);
+        let mut snap = snapshot_con_appid(251570);
+        snap.identidad.appid_procedencia = Procedencia::Desconocido;
+        nuevo.snapshot = Some(snap);
+        let id_nuevo = evidencia_de_identidad_guardada(&nuevo);
+        assert_eq!(
+            id_nuevo.calidad,
+            CalidadDeIdentidad::Probable,
+            "un AppID nuevo sin evidencia no se acredita por compatibilidad histórica"
+        );
+        assert_eq!(id_nuevo.pertenencia, Pertenencia::Pendiente);
+    }
+
+    /// **Defecto 5**: una asociación **dudosa** (`Probable`, `UnicaSesionDelJuego`) no se
+    /// convierte en pertenencia legítima por nombre. La grabación se conserva y se ve, pero
+    /// no autoriza borrado masivo.
+    #[test]
+    fn asociacion_dudosa_no_autoriza_borrado_masivo_por_nombre() {
+        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
+        let _d = DirectorioTemporal::nuevo("dudosa");
+
+        for texto in ["probable", "unica_sesion_del_juego"] {
+            let mut b = base("7DaysToDie", 0);
+            b.asociacion_sesion = Some(texto.to_string());
+
+            let id = evidencia_de_identidad_guardada(&b);
+            assert_eq!(
+                id.pertenencia,
+                Pertenencia::Pendiente,
+                "{texto}: una asociación dudosa no acredita la pertenencia"
+            );
+            assert!(
+                !juego_borrable_en_bloque(&b, 0, "7DaysToDie"),
+                "{texto}: no se borra en bloque por nombre con vínculo dudoso"
+            );
+        }
+    }
+
+    /// **Defecto 5**: pero un juego **externo a Steam** (o una grabación histórica sin
+    /// intento de asociación) sigue funcionando exactamente igual. Exigir el observador
+    /// rompería el uso normal de la aplicación.
+    #[test]
+    fn juego_externo_por_nombre_sigue_siendo_legitimo() {
+        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
+        let _d = DirectorioTemporal::nuevo("externo");
+
+        // Sin sesión, sin AppID, sin asociación: el caso normal de un juego no-Steam.
+        let b = base("MiJuegoExterno", 0);
+        let id = evidencia_de_identidad_guardada(&b);
+        assert_eq!(
+            id.pertenencia,
+            Pertenencia::PorNombre,
+            "un juego externo se identifica por nombre"
+        );
+        assert!(
+            juego_borrable_en_bloque(&b, 0, "MiJuegoExterno"),
+            "el borrado por nombre de un juego externo sigue permitido"
+        );
+    }
+
+    #[test]
+    fn guardar_deja_la_instantanea_y_la_asociacion_persistidas() {
+        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
+        let _d = DirectorioTemporal::nuevo("instantanea");
+        escribir_historial(&historial_vacio());
+
+        let mut nueva = base("7DaysToDie", 251570);
+        nueva.log_path = String::new();
+        let guardado = save_benchmark(
+            nueva,
+            String::new(),
+            "7DaysToDie".to_string(),
+            0,
+            String::new(),
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("guardar");
+
+        let data = load_benchmarks_data_para_editar().unwrap();
+        let en_disco = data
+            .benchmarks
+            .iter()
+            .find(|b| b.id == guardado.id)
+            .expect("guardada");
+        assert!(en_disco.snapshot.is_some(), "la instantánea se persiste");
+        assert_eq!(en_disco.number, Some(1));
+    }
+
+    #[test]
+    fn sin_sesion_no_se_anota_nada_ni_se_pierde_la_grabacion() {
+        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
+        let _d = DirectorioTemporal::nuevo("sin-sesion");
+        escribir_historial(&historial_vacio());
+
+        let mut nueva = base("Deskrawl", 0);
+        nueva.log_path = String::new();
+        let guardado = save_benchmark(
+            nueva,
+            String::new(),
+            "7DaysToDie".to_string(),
+            0,
+            String::new(),
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("guardar");
+        assert!(guardado.sesion_id.is_none());
+
+        let data = load_benchmarks_data_para_editar().unwrap();
+        assert_eq!(data.benchmarks.len(), 1);
+    }
+}
+
+/// Regresiones de la validación real de 5.4.3.C.1.A.
+///
+/// Reproducen el historial exacto que el usuario tenía en CachyOS con 7 Days to Die:
+/// la Prueba 1 guardada con la identidad aún sin acreditar y la Prueba 2 ya acreditada.
+/// Lo que se fija aquí es que esa diferencia **no** se disfrace de error de lectura ni de
+/// «juegos distintos», y que el motivo llegue tipado a las dos superficies.
+#[cfg(test)]
+mod pruebas_identidad_real {
+    use super::*;
+    use crate::benchmarks::tests::bench;
+
+    /// Instantánea construida con el **mismo** generador que usa el guardado real.
+    ///
+    /// No se fabrica a mano: el fixture tiene que pasar por la ruta que produce la app,
+    /// o la prueba no diría nada del comportamiento real.
+    fn instantanea(appid_real: u32, benchmark_id: &str) -> SnapshotConfig {
+        let mut b = bench(appid_real, "7 Days to Die");
+        b.id = benchmark_id.to_string();
+        let ctx = ContextoDeCaptura::default();
+        let mut s = construir_snapshot(&b, &ctx, None, "2026-11-30T14:50:00");
+        s.identidad.appid_real = Some(appid_real);
+        s.identidad.appid_procedencia = Procedencia::ObservadoEnProceso;
+        s.identidad.benchmark_id = benchmark_id.to_string();
+        s
+    }
+
+    /// Prueba 1 del caso real: sin AppID en el fichero, instantánea con el AppID real,
+    /// procedencia `observado_en_proceso` y **sin** `asociacion_sesion`.
+    fn prueba_1_pendiente() -> Benchmark {
+        // `bench(0, …)` = el `0` de «regla genérica», que no es un AppID.
+        let mut b = bench(0, "7 Days to Die");
+        b.id = "p1".to_string();
+        b.number = Some(1);
+        b.avg_fps = 127.0;
+        b.fps_1_percent_low = 103.0;
+        b.appid = 0;
+        b.asociacion_sesion = None;
+        b.snapshot = Some(instantanea(251570, &b.id.clone()));
+        b
+    }
+
+    /// Prueba 2 del caso real: AppID en el fichero, observado en proceso y asociación
+    /// verificada. Debe quedar acreditada.
+    fn prueba_2_acreditada() -> Benchmark {
+        let mut b = bench(251570, "7 Days to Die");
+        b.id = "p2".to_string();
+        b.number = Some(2);
+        b.avg_fps = 125.0;
+        b.fps_1_percent_low = 98.0;
+        b.appid = 251570;
+        b.asociacion_sesion = Some("verificada".to_string());
+        b.snapshot = Some(instantanea(251570, &b.id.clone()));
+        b
+    }
+
+    #[test]
+    fn la_prueba_1_del_caso_real_queda_pendiente_y_la_2_acreditada() {
+        let a = prueba_1_pendiente();
+        let b = prueba_2_acreditada();
+        assert!(
+            !evidencia_de_identidad_guardada(&a).acredita(),
+            "la Prueba 1 no tiene AppID en el fichero: no se puede dar por acreditada"
+        );
+        assert!(evidencia_de_identidad_guardada(&b).acredita());
+
+        // Las dos se conservan y se muestran: no se borra ni se oculta la pendiente.
+        let historial = vec![a, b];
+        let fichas = identidades_del_historial(historial.clone());
+        assert!(fichas["p1"].se_muestra);
+        assert!(fichas["p2"].se_muestra);
+        assert!(!fichas["p1"].comparable);
+        assert!(fichas["p2"].comparable);
+        // El aviso existe para poder explicarlo en la interfaz.
+        assert!(!fichas["p1"].aviso.is_empty());
+    }
+
+    #[test]
+    fn el_rechazo_del_caso_real_dice_identidad_pendiente_y_nombra_la_prueba() {
+        let (a, b) = (prueba_1_pendiente(), prueba_2_acreditada());
+        let situacion = situacion_de_identidad(&a, &b);
+        // El motivo real: no consta que sean el mismo juego, no que lo sean o no.
+        assert_eq!(situacion, SituacionDeIdentidad::Pendiente);
+        assert_eq!(situacion.codigo(), "identidad_pendiente");
+        let texto = situacion.mensaje(&a, &b);
+        // Se nombra la prueba concreta, que es lo que el usuario tiene delante.
+        assert!(
+            texto.contains("Prueba 1"),
+            "el mensaje debe nombrar la grabación pendiente: {texto}"
+        );
+        assert!(!texto.contains("no se pudo leer"));
+    }
+
+    #[test]
+    fn el_rechazo_llega_como_identidad_no_comparable_y_no_como_lectura_fallida() {
+        let err =
+            ErrorDeEvaluacion::identidad_no_comparable(&prueba_1_pendiente(), &prueba_2_acreditada());
+        match err {
+            ErrorDeEvaluacion::IdentidadNoComparable { situacion, mensaje } => {
+                // El código es estable: la interfaz traduce por él, no por el texto.
+                assert_eq!(situacion, "identidad_pendiente");
+                assert!(mensaje.contains("Prueba 1"));
+            }
+            otro => panic!("un rechazo de identidad no es un fallo de lectura: {otro:?}"),
+        }
+    }
+
+    #[test]
+    fn dos_juegos_distintos_siguen_distinguiendose_de_una_identidad_pendiente() {
+        let mut otro = prueba_2_acreditada();
+        otro.id = "p3".to_string();
+        otro.number = Some(3);
+        otro.game_name = "Palworld".to_string();
+        otro.appid = 1623730;
+        otro.snapshot = Some(instantanea(1623730, "p3"));
+        assert_eq!(
+            situacion_de_identidad(&prueba_2_acreditada(), &otro),
+            SituacionDeIdentidad::JuegosDistintos
+        );
+    }
+
+    #[test]
+    fn la_falla_de_grupo_del_caso_real_no_dice_que_son_juegos_distintos() {
+        let a = prueba_1_pendiente();
+        let b = prueba_2_acreditada();
+        let err = resolver_grupos_de_comparacion(
+            &[a.clone(), b.clone()],
+            &["p1".to_string()],
+            &["p2".to_string()],
+        )
+            .expect_err("una grabación pendiente no puede entrar en un grupo");
+        match err {
+            FallaDeGrupo::IdentidadIncompatible {
+                situacion, mensaje, ..
+            } => {
+                assert_eq!(situacion, "identidad_pendiente");
+                assert!(mensaje.contains("identidad pendiente"));
+                // El mensaje anterior decía «no son del mismo juego» también en este caso.
+                assert!(!mensaje.contains("no son del mismo juego"));
+            }
+            otro => panic!("se esperaba un rechazo por identidad: {otro:?}"),
+        }
     }
 }

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { RankingCard } from './RankingCard';
-import type { Benchmark } from '../lib/types';
+import type { Benchmark, IdentidadParaFicha } from '../lib/types';
 
 afterEach(cleanup);
 
@@ -31,6 +31,33 @@ function bench(
   };
 }
 
+/**
+ * Identidades como las devuelve Rust (`identidadesDelHistorial`).
+ *
+ * `RankingCard` **no** deduce comparabilidad: sin este mapa, ninguna grabación compite, que
+ * es justo lo que hay que poder probar.
+ */
+function identidades(
+  ids: string[],
+  opciones: { noComparables?: string[] } = {}
+): Record<string, IdentidadParaFicha> {
+  const fuera = new Set(opciones.noComparables ?? []);
+  const m: Record<string, IdentidadParaFicha> = {};
+  for (const id of ids) {
+    const comparable = !fuera.has(id);
+    m[id] = {
+      pertenencia: comparable ? 'acreditada' : 'pendiente',
+      se_muestra: true,
+      comparable,
+      aviso: comparable ? '' : 'Identidad pendiente de confirmar',
+      explicacion: comparable
+        ? ''
+        : 'La grabación está conservada, pero todavía no se puede utilizar en comparaciones.',
+    };
+  }
+  return m;
+}
+
 describe('RankingCard', () => {
   it('no se pinta sin grabaciones', () => {
     const { container } = render(<RankingCard rows={[]} />);
@@ -38,7 +65,8 @@ describe('RankingCard', () => {
   });
 
   it('titula con el número real de grabaciones', () => {
-    render(<RankingCard rows={[bench('a', 1), bench('b', 2), bench('c', 3)]} />);
+    const rows = [bench('a', 1), bench('b', 2), bench('c', 3)];
+    render(<RankingCard rows={rows} identidades={identidades(['a', 'b', 'c'])} />);
     expect(screen.getByText(/Cuál va mejor de tus 3 grabaciones/)).toBeTruthy();
   });
 
@@ -60,7 +88,7 @@ describe('RankingCard', () => {
   });
 
   it('explica que ordena por 1 % low y no por FPS medios', () => {
-    render(<RankingCard rows={[bench('a', 1), bench('b', 2)]} />);
+    render(<RankingCard rows={[bench('a', 1), bench('b', 2)]} identidades={identidades(['a', 'b'])} />);
     expect(screen.getByText(/Ordenadas por el 1 % low/)).toBeTruthy();
   });
 
@@ -72,7 +100,12 @@ describe('RankingCard', () => {
   });
 
   it('marca la ganadora y da la diferencia de las demás frente a ella', () => {
-    render(<RankingCard rows={[bench('a', 1, { low1: 40 }), bench('b', 2, { low1: 60 })]} />);
+    render(
+      <RankingCard
+        rows={[bench('a', 1, { low1: 40 }), bench('b', 2, { low1: 60 })]}
+        identidades={identidades(['a', 'b'])}
+      />
+    );
     // El nombre se compone de dos nodos («Mejor · » + «Prueba N»), así que se busca por párrafo.
     expect(screen.getByText((_, el) => el?.tagName === 'P' && el.textContent === 'Mejor · Prueba 2')).toBeTruthy();
     expect(screen.getByText(/referencia/)).toBeTruthy();

@@ -1,8 +1,8 @@
 import { Copy, Trophy, Trash2 } from 'lucide-react';
 import { formatTimestamp } from '../lib/format';
-import { clasificar, CRITERIO_RANKING, type EntradaRanking } from '../lib/ranking';
+import { clasificar, CRITERIO_RANKING, MAX_RANKING, type EntradaRanking } from '../lib/ranking';
 import { comandoPegable, etiquetaPrueba, textoComando } from '../lib/pruebaLabel';
-import type { Benchmark } from '../lib/types';
+import type { Benchmark, IdentidadParaFicha } from '../lib/types';
 
 /**
  * «Cuál va mejor de tus N grabaciones» para **un solo juego**.
@@ -14,14 +14,54 @@ import type { Benchmark } from '../lib/types';
 
 const fmt = (n: number, dec = 1) => n.toFixed(dec).replace('.', ',');
 
+/** Título según cuántas grabaciones hay y si hay carrera entre ellas. */
+function tituloDeLaTarjeta(cuantas: number, hayRanking: boolean): string {
+  if (cuantas === 1) return 'Tu única grabación de este juego';
+  if (hayRanking) return `Cuál va mejor de tus ${cuantas} grabaciones`;
+  return `Tus ${cuantas} grabaciones de este juego`;
+}
+
+/** Subtítulo. Sin dos comparables no se describe un criterio de ordenación que no aplica. */
+function subtituloDeLaTarjeta(cuantas: number, hayRanking: boolean): string {
+  if (cuantas === 1) {
+    // Explicar cómo se ordena una lista de uno no aporta nada: lo que falta es una segunda
+    // grabación, así que se dice eso.
+    return 'Es tu punto de partida. Graba otra vez cambiando una sola cosa y aquí se verá cuál va mejor.';
+  }
+  if (hayRanking) return CRITERIO_RANKING;
+  return 'Todavía no hay suficientes pruebas comparables. Las grabaciones se conservan y se ven, pero no se declara cuál va mejor hasta que haya al menos dos que se puedan comparar.';
+}
+
+/** Diferencia que se enseña en la fila. Sin comparación no se inventa un porcentaje. */
+function textoDeLaDiferencia(r: EntradaRanking): string {
+  if (!r.comparable) return 'sin comparación';
+  if (r.puesto === 1) return 'referencia';
+  return `${fmt(r.pctVsGanadora)} %`;
+}
+
+/** Motivo del bloqueo, redactado por Rust. */
+function textoDeLaPendiente(id: IdentidadParaFicha | undefined): string {
+  const aviso = id?.aviso || 'Identidad pendiente de confirmar';
+  const explicacion = id?.explicacion ? ` ${id.explicacion}` : '';
+  return `${aviso}${explicacion} No se usa para comparar.`;
+}
+
 export function RankingCard({
   rows,
+  identidades,
   onDelete,
   onDeleteAll,
   onCopy,
 }: {
   /** Grabaciones del juego, sin ordenar (la tarjeta las clasifica). */
   rows: Benchmark[];
+  /**
+   * Identidad resuelta por Rust para cada grabación (`identidadesDelHistorial`).
+   *
+   * **Ausente o sin entrada** = no consta, y no se asume comparable. La tarjeta no deduce
+   * identidad: solo la consume.
+   */
+  identidades?: Record<string, IdentidadParaFicha> | null;
   /** Borra una grabación concreta. Sin esto no se pinta el botón de borrar. */
   onDelete?: (b: Benchmark) => void;
   /** Borra todo el historial del juego. Sin esto no se pinta el botón. */
@@ -35,10 +75,18 @@ export function RankingCard({
    */
   onCopy?: (comando: string) => void;
 }) {
-  const ordenadas: EntradaRanking[] = clasificar(rows);
+  // Solo cuenta como comparable lo que Rust afirma explícitamente.
+  const mapa = new Map<string, boolean>();
+  for (const b of rows) {
+    const id = identidades?.[b.id];
+    if (id?.comparable === true) mapa.set(b.id, true);
+  }
+  const ordenadas: EntradaRanking[] = clasificar(rows, MAX_RANKING, mapa);
   if (ordenadas.length === 0) return null;
 
   const hayBorrado = Boolean(onDelete ?? onDeleteAll);
+  const competitivas = ordenadas.filter((r) => r.comparable);
+  const hayRanking = competitivas.length >= 2;
 
   return (
     <article className="p-5 rounded-xl bg-[var(--surface)] border border-[var(--border)]">
@@ -47,9 +95,7 @@ export function RankingCard({
           <Trophy className="w-5 h-5 text-[var(--action)]" />
           {/* Con una sola grabación no hay nada que comparar: «de tus 1 grabaciones» era
               incorrecto gramaticalmente y además prometía un ranking que no existe. */}
-          {ordenadas.length === 1
-            ? 'Tu única grabación de este juego'
-            : `Cuál va mejor de tus ${ordenadas.length} grabaciones`}
+          {tituloDeLaTarjeta(ordenadas.length, hayRanking)}
         </h3>
         {onDeleteAll && ordenadas.length > 1 && (
           <button
@@ -64,17 +110,15 @@ export function RankingCard({
         )}
       </div>
       <p className="text-xs text-[var(--text-muted)] mb-4 leading-relaxed">
-        {ordenadas.length === 1
-          ? // Explicar cómo se ordena una lista de uno no aporta nada: lo que falta es
-            // una segunda grabación, así que se dice eso.
-            'Es tu punto de partida. Graba otra vez cambiando una sola cosa y aquí se verá cuál va mejor.'
-          : CRITERIO_RANKING}
+        {subtituloDeLaTarjeta(ordenadas.length, hayRanking)}
       </p>
 
       <div className="space-y-2">
         {ordenadas.map((r) => {
-          // En la ganadora no se repite la diferencia: sería «0,0 %».
-          const etiquetaDiferencia = r.puesto === 1 ? 'referencia' : `${fmt(r.pctVsGanadora)} %`;
+          // En la ganadora no se repite la diferencia: sería «0,0 %». Una grabación que no
+          // compite no tiene diferencia que enseñar: un porcentaje contra una referencia
+          // que no existe sería un número inventado.
+          const etiquetaDiferencia = textoDeLaDiferencia(r);
           return (
             <div
               key={r.bench.id}
@@ -91,7 +135,8 @@ export function RankingCard({
                     : 'bg-[var(--surface)] text-[var(--text-muted)]'
                 }`}
               >
-                {r.puesto}
+                {/* Sin puesto competitivo no se inventa un número: el hueco sería "1". */}
+                {r.comparable ? r.puesto : '–'}
               </span>
 
               <div className="min-w-0 flex-1">
@@ -99,6 +144,14 @@ export function RankingCard({
                   {r.ganadora && <span className="text-[var(--compatible)]">Mejor · </span>}
                   {etiquetaPrueba(r.bench)}
                 </p>
+                {r.comparable ? null : (
+                  <p
+                    className="text-[11px] text-[var(--text-muted)]"
+                    data-testid="identidad-pendiente-ranking"
+                  >
+                    {textoDeLaPendiente(identidades?.[r.bench.id])}
+                  </p>
+                )}
                 <p className="text-xs text-[var(--text-dim)] truncate">
                   {formatTimestamp(r.bench.timestamp)}
                   {' · '}

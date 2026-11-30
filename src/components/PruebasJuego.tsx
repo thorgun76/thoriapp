@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, ArrowRight, Info, X } from 'lucide-react';
 import type { Benchmark } from '../lib/types';
 import { useBenchmarks } from '../hooks/useBenchmarks';
@@ -8,6 +8,8 @@ import { GroupComparisonCard } from './GroupComparisonCard';
 import { SelectorDeGrupos } from './SelectorDeGrupos';
 import { useSeleccionDeGrupos } from '../hooks/useSeleccionDeGrupos';
 import { RankingCard } from './RankingCard';
+import { api } from '../lib/api';
+import type { IdentidadParaFicha } from '../lib/types';
 import { etiquetaPrueba } from '../lib/pruebaLabel';
 
 /**
@@ -50,7 +52,45 @@ export function PruebasJuego({
     onNotify: notify,
   });
 
-  const seleccionDeGrupos = useSeleccionDeGrupos(benchmarks);
+
+  /**
+   * Identidad efectiva de cada grabación, **resuelta por Rust**.
+   *
+   * El frontend no decide pertenencia: solo enseña lo que llega. Si la llamada falla, el
+   * mapa queda vacío y **ninguna** grabación resulta comparable: no se asume que lo sean.
+   * Es preferible no ofrecer comparación a ofrecerla sin saber si está autorizada.
+   */
+  const [identidades, setIdentidades] = useState<Record<string, IdentidadParaFicha>>({});
+  useEffect(() => {
+    let vigente = true;
+    // Se vacía **antes** de pedir las nuevas. Marcar `vigente = false` solo descarta la
+    // respuesta que llegue tarde; no impedía que, entre el cambio de historial y su
+    // respuesta, el mapa **anterior** siguiera autorizando comparaciones del juego nuevo.
+    // Sin mapa no hay nada comparable: es la opción segura.
+    setIdentidades({});
+    if (benchmarks.length === 0) return;
+    api
+      .identidadesDelHistorial(benchmarks)
+      .then((r) => {
+        if (vigente) setIdentidades(r ?? {});
+      })
+      .catch(() => {
+        if (vigente) setIdentidades({});
+      });
+    return () => {
+      vigente = false;
+    };
+  }, [benchmarks]);
+
+  /** Las que no se pueden comparar todavía, con su explicación ya compuesta en Rust. */
+  const pendientes = benchmarks
+    .map((b) => ({ b, id: identidades[b.id] }))
+    .filter((x): x is { b: (typeof benchmarks)[number]; id: IdentidadParaFicha } =>
+      Boolean(x.id) && !x.id!.comparable,
+    );
+
+  // La selección de grupos depende de la identidad ya resuelta, así que se declara después.
+  const seleccionDeGrupos = useSeleccionDeGrupos(benchmarks, identidades);
 
   /**
    * Copia el comando de una grabación para poder volver a ponerlo en Steam.
@@ -158,15 +198,38 @@ export function PruebasJuego({
             <>
               <RankingCard
                 rows={benchmarks}
+                identidades={identidades}
                 onDelete={confirmarBorrado}
                 onDeleteAll={confirmarBorradoTotal}
                 onCopy={copiarComando}
               />
+              {/* Una grabación conservada cuya identidad no está confirmada no es
+                  «inválida» ni está corrupta: se dice qué pasa exactamente, para que no
+                  sorprenda que falte en las comparaciones. */}
+              {pendientes.map(({ b, id }) => (
+                <div
+                  key={b.id}
+                  className="p-4 rounded-xl bg-[var(--surface)] border border-[var(--border)]"
+                  data-testid="identidad-pendiente"
+                >
+                  <p className="flex items-center gap-2 text-sm font-semibold text-[var(--text)] mb-1">
+                    <Info className="w-4 h-4 text-[#38bdf8]" />
+                    {/* Qué prueba es: con varias en el historial, un aviso suelto no dice
+                        a cuál se refiere. */}
+                    <span>{etiquetaPrueba(b)}:</span>
+                    {id.aviso}
+                  </p>
+                  <p className="text-xs text-[var(--text-muted)] leading-relaxed">
+                    {id.explicacion}
+                  </p>
+                </div>
+              ))}
               {/* Con una sola grabación no hay grupos que comparar: el selector no
                   aparecería más que para decir que falta todo. */}
               {benchmarks.length >= 2 && (
                 <SelectorDeGrupos
                   benchmarks={benchmarks}
+                  identidades={identidades}
                   resultado={seleccionDeGrupos}
                   descripcion="Marca qué pruebas son la referencia y cuáles la candidata. Sin selección en los dos grupos no se compara nada."
                 />

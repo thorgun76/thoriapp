@@ -339,6 +339,25 @@ export interface JuegoDelHistorial {
   benchmarks: Benchmark[];
 }
 
+/**
+ * Estado de identidad de una grabación, **resuelto por Rust**.
+ *
+ * El frontend no decide pertenencia: la política vive en
+ * `evidencia_de_identidad_guardada` (Rust) y replicarla aquí sería tener dos reglas que
+ * acabarían discrepando. Solo se muestra lo que llega ya resuelto.
+ */
+export interface IdentidadParaFicha {
+  pertenencia: 'acreditada' | 'por_nombre' | 'pendiente' | 'desconocida' | 'contradictoria';
+  /** La grabación se conserva y su resultado es válido: no está corrupta. */
+  se_muestra: boolean;
+  /** Se puede usar en comparaciones. Lo decide Rust. */
+  comparable: boolean;
+  /** Aviso corto ya en español; vacío cuando no hay nada que avisar. */
+  aviso: string;
+  /** Explicación de una línea; vacía cuando no hay nada que explicar. */
+  explicacion: string;
+}
+
 export interface Benchmark {
   id: string;
   profile_id: string;
@@ -756,6 +775,13 @@ export type FallaDeGrupo =
       referencia: string;
       candidata: string;
       causa: CausaDeIdentidad;
+      /**
+       * Motivo real, como código: `identidad_pendiente`, `identidad_contradictoria` o
+       * `juegos_distintos`. Ausente en respuestas antiguas.
+       */
+      situacion?: string;
+      /** Texto ya redactado en Rust. Las dos superficies muestran **este**. */
+      mensaje?: string;
     };
 
 /** Datos de anti-cheat de un juego (fuente: AreWeAntiCheatYet). */

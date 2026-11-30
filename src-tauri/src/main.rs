@@ -885,6 +885,7 @@ fn main() {
             benchmarks::load_benchmarks_for_game,
             benchmarks::benchmarks_del_mismo_juego,
             benchmarks::juegos_del_historial,
+            benchmarks::identidades_del_historial,
             benchmarks::is_log_already_saved,
             benchmarks::delete_benchmark,
             benchmarks::delete_benchmarks_for_game,

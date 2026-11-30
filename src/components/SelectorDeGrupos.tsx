@@ -1,5 +1,5 @@
 import { Check, Minus, RotateCcw, X } from 'lucide-react';
-import type { Benchmark } from '../lib/types';
+import type { Benchmark, IdentidadParaFicha } from '../lib/types';
 import type { LadoDeGrupo } from '../lib/types';
 import { etiquetaPrueba } from '../lib/pruebaLabel';
 import type { EstadoDeComparacion, ResultadoDeSeleccion } from '../hooks/useSeleccionDeGrupos';
@@ -31,6 +31,11 @@ interface Props {
   /** Clave del juego cuyas grabaciones se están mostrando. */
   juegoElegido?: string;
   onElegirJuego?: (clave: string) => void;
+  /**
+   * Identidad resuelta por Rust. Gobierna qué se puede seleccionar y explica el motivo.
+   * **Ausente o sin entrada** = no comparable: no se asume lo contrario.
+   */
+  identidades?: Record<string, IdentidadParaFicha> | null;
 }
 
 /** Códigos del rechazo del backend, en castellano. No se analiza ningún texto. */
@@ -48,9 +53,44 @@ function textoDelRechazo(estado: Extract<EstadoDeComparacion, { tipo: 'rechazada
     case 'en_ambos_lados':
       return 'La misma grabación está en los dos grupos.';
     case 'identidad_incompatible':
-      return 'Las grabaciones seleccionadas no son del mismo juego.';
+      // El texto lo redacta Rust, que es quien distingue «no está probado» de «es otro
+      // juego». Antes había aquí un mensaje fijo que decía «no son del mismo juego» también
+      // cuando la identidad estaba pendiente.
+      return (
+        f?.mensaje ??
+        mensajeDeSituacion(f?.situacion) ??
+        'Las grabaciones seleccionadas no se pueden comparar por su identidad.'
+      );
     default:
       return 'No se pudo comparar la selección.';
+  }
+}
+
+/** Estilo del botón Ref./Cand.: marcado, disponible o bloqueado por identidad. */
+function claseDelBoton(activo: boolean, seleccionable: boolean): string {
+  if (activo) return 'bg-[var(--action)] text-white border-[var(--action)]';
+  if (!seleccionable) {
+    return 'bg-[var(--surface)] text-[var(--text-dim)] border-[var(--border)] opacity-50 cursor-not-allowed';
+  }
+  return 'bg-[var(--surface)] text-[var(--text-muted)] border-[var(--border)] hover:text-[var(--text)]';
+}
+
+/**
+ * Motivo del rechazo por identidad, a partir del **código** que envía Rust.
+ *
+ * Devuelve `null` si el código no se reconoce, para que quien llama decida el texto en vez
+ * de mostrar una cadena vacía. No se analiza ningún texto libre.
+ */
+function mensajeDeSituacion(situacion?: string): string | null {
+  switch (situacion) {
+    case 'identidad_pendiente':
+      return 'Una de las grabaciones tiene identidad pendiente de confirmar, así que no se puede utilizar en comparaciones.';
+    case 'identidad_contradictoria':
+      return 'Una de las grabaciones tiene una identidad contradictoria, así que no se puede utilizar en comparaciones.';
+    case 'juegos_distintos':
+      return 'Las grabaciones seleccionadas no son del mismo juego.';
+    default:
+      return null;
   }
 }
 
@@ -61,6 +101,7 @@ export function SelectorDeGrupos({
   juegos,
   juegoElegido,
   onElegirJuego,
+  identidades,
 }: Props) {
   const { seleccion, alternar, quitar, limpiar, estado } = resultado;
 
@@ -153,6 +194,9 @@ export function SelectorDeGrupos({
         {filas.map((b) => {
           const enReferencia = seleccion.referencia.includes(b.id);
           const enCandidata = seleccion.candidata.includes(b.id);
+          // Solo lo que Rust declara comparable entra en un grupo. La fila se sigue viendo.
+          const identidad = identidades?.[b.id];
+          const seleccionable = identidad?.comparable === true;
           return (
             <li
               key={b.id}
@@ -160,6 +204,14 @@ export function SelectorDeGrupos({
             >
               <span className="min-w-0 text-xs text-[var(--text)] truncate">
                 {etiquetaPrueba(b)}
+                {seleccionable ? null : (
+                  <span
+                    className="block text-[11px] text-[var(--text-muted)]"
+                    data-testid="selector-no-comparable"
+                  >
+                    {identidad?.aviso || 'Identidad pendiente de confirmar'}
+                  </span>
+                )}
               </span>
               <div className="flex items-center gap-1 shrink-0">
                 {(['referencia', 'candidata'] as LadoDeGrupo[]).map((lado) => {
@@ -169,13 +221,19 @@ export function SelectorDeGrupos({
                       key={lado}
                       type="button"
                       onClick={() => alternar(b.id, lado)}
+                      disabled={!seleccionable}
                       aria-pressed={activo}
-                      aria-label={`${etiquetaPrueba(b)} como ${lado}`}
-                      className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold border transition-colors ${
-                        activo
-                          ? 'bg-[var(--action)] text-white border-[var(--action)]'
-                          : 'bg-[var(--surface)] text-[var(--text-muted)] border-[var(--border)] hover:text-[var(--text)]'
-                      }`}
+                      aria-label={
+                        seleccionable
+                          ? `${etiquetaPrueba(b)} como ${lado}`
+                          : `${etiquetaPrueba(b)} no se puede comparar`
+                      }
+                      title={
+                        seleccionable
+                          ? undefined
+                          : `${identidad?.aviso || 'Identidad pendiente de confirmar'}. ${identidad?.explicacion || ''}`.trim()
+                      }
+                      className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold border transition-colors ${claseDelBoton(activo, seleccionable)}`}
                     >
                       {activo ? <Check className="w-3 h-3" /> : <Minus className="w-3 h-3" />}
                       {lado === 'referencia' ? 'Ref.' : 'Cand.'}

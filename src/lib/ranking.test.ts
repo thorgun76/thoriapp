@@ -29,38 +29,46 @@ function bench(
 
 const ids = (lista: { bench: Benchmark }[]) => lista.map((e) => e.bench.id);
 
+/**
+ * `clasificar` no deduce comparabilidad: la recibe ya resuelta por Rust.
+ *
+ * Sin este mapa ninguna grabación compite, así que las pruebas de orden y ganadora tienen
+ * que declararlas comparables explícitamente.
+ */
+function todas(bs: Benchmark[]): Map<string, boolean> {
+  return new Map(bs.map((b) => [b.id, true]));
+}
+
 describe('clasificar (ranking de un juego)', () => {
   it('ordena por 1 % low, no por FPS medios', () => {
     // La de más FPS medios tiene peores lows: no puede ganar. Es el caso que un
     // promedio esconde (bajar ajustes sube el promedio y hunde los mínimos).
-    const lista = clasificar([
-      bench('promedio-alto', { low1: 30, fps: 120 }),
-      bench('pareja', { low1: 55, fps: 70 }),
-    ]);
+    const casos = [bench('promedio-alto', { low1: 30, fps: 120 }), bench('pareja', { low1: 55, fps: 70 })];
+    const lista = clasificar(casos, MAX_RANKING, todas(casos));
     expect(ids(lista)).toEqual(['pareja', 'promedio-alto']);
     expect(lista[0].ganadora).toBe(true);
     expect(lista[1].ganadora).toBe(false);
   });
 
   it('desempata por FPS medios cuando el 1 % low es igual', () => {
-    const lista = clasificar([
-      bench('lenta', { low1: 50, fps: 60 }),
-      bench('rapida', { low1: 50, fps: 90 }),
-    ]);
+    const casos = [bench('lenta', { low1: 50, fps: 60 }), bench('rapida', { low1: 50, fps: 90 })];
+    const lista = clasificar(casos, MAX_RANKING, todas(casos));
     expect(ids(lista)).toEqual(['rapida', 'lenta']);
   });
 
   it('desempata por estabilidad cuando lows y FPS coinciden', () => {
     // Mismo 1 % low y mismos FPS medios; la estabilidad depende del 0,1 % low.
-    const lista = clasificar([
+    const casos = [
       bench('inestable', { low1: 50, fps: 60, low01: 10 }),
       bench('estable', { low1: 50, fps: 60, low01: 45 }),
-    ]);
+    ];
+    const lista = clasificar(casos, MAX_RANKING, todas(casos));
     expect(ids(lista)).toEqual(['estable', 'inestable']);
   });
 
   it('no marca ganadora cuando solo hay una grabación', () => {
-    const lista = clasificar([bench('unica')]);
+    const unica = [bench('unica')];
+    const lista = clasificar(unica, MAX_RANKING, todas(unica));
     expect(lista).toHaveLength(1);
     expect(lista[0].ganadora).toBe(false);
     expect(lista[0].puesto).toBe(1);
@@ -71,11 +79,8 @@ describe('clasificar (ranking de un juego)', () => {
   });
 
   it('asigna puestos consecutivos y diferencia frente a la ganadora', () => {
-    const lista = clasificar([
-      bench('a', { low1: 60 }),
-      bench('b', { low1: 30 }),
-      bench('c', { low1: 45 }),
-    ]);
+    const casos = [bench('a', { low1: 60 }), bench('b', { low1: 30 }), bench('c', { low1: 45 })];
+    const lista = clasificar(casos, MAX_RANKING, todas(casos));
     expect(lista.map((e) => e.puesto)).toEqual([1, 2, 3]);
     expect(lista[0].pctVsGanadora).toBe(0);
     // 45 sobre 60 = -25 %
@@ -86,7 +91,7 @@ describe('clasificar (ranking de un juego)', () => {
 
   it(`no clasifica más de ${MAX_RANKING} grabaciones`, () => {
     const muchas = Array.from({ length: 14 }, (_, i) => bench(`b${i}`, { low1: 20 + i }));
-    expect(clasificar(muchas)).toHaveLength(MAX_RANKING);
+    expect(clasificar(muchas, MAX_RANKING, todas(muchas))).toHaveLength(MAX_RANKING);
   });
 
   it('descarta las grabaciones sin 1 % low en vez de ponerlas últimas con 0', () => {

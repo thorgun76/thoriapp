@@ -39,6 +39,14 @@ export interface EntradaRanking {
   estabilidad: number | null;
   /** Posición 1-based. */
   puesto: number;
+  /**
+   * `true` si esta grabación **puede entrar** en el ranking competitivo.
+   *
+   * Lo decide Rust (`IdentidadParaFicha.comparable`); aquí no se deduce. Una grabación no
+   * comparable se sigue mostrando con sus métricas, pero no compite: no es ganadora, no se
+   * le calcula diferencia y no sirve de referencia.
+   */
+  comparable: boolean;
   /** `true` en la primera, solo cuando hay más de una para comparar. */
   ganadora: boolean;
   /** Diferencia de 1 % low frente a la ganadora, en %. 0 para la primera. */
@@ -69,7 +77,18 @@ export const MAX_RANKING = 10;
  * Devuelve como mucho {@link MAX_RANKING} entradas. No ordena por FPS medios a propósito:
  * ver la cabecera del módulo.
  */
-export function clasificar(benchmarks: Benchmark[], maximo = MAX_RANKING): EntradaRanking[] {
+export function clasificar(
+  benchmarks: Benchmark[],
+  maximo = MAX_RANKING,
+  /**
+   * Qué grabaciones son comparables, tal como lo resolvió Rust.
+   *
+   * **Ausente o sin entrada** = no consta que sea comparable, así que **no** se asume
+   * `true`. Una respuesta incompleta o una consulta fallida no autoriza a declarar
+   * ganadores: el resultado es que nadie compite hasta que la información llegue.
+   */
+  comparables?: ReadonlyMap<string, boolean> | null,
+): EntradaRanking[] {
   const entradas: EntradaRanking[] = benchmarks
     // Una grabación sin 1 % low no se puede clasificar por el criterio principal; se deja
     // fuera en vez de relegarla al final con un 0 que no significa nada.
@@ -80,23 +99,49 @@ export function clasificar(benchmarks: Benchmark[], maximo = MAX_RANKING): Entra
       fps: bench.avg_fps,
       estabilidad: estabilidadDe(bench),
       puesto: 0,
+      comparables: false,
       ganadora: false,
       pctVsGanadora: 0,
+      // Ausencia de la clave ⇒ no comparable. Nunca al revés.
+      comparable: comparables?.get(bench.id) === true,
     }));
 
   entradas.sort(comparar);
-  const recortadas = entradas.slice(0, maximo);
-  if (recortadas.length === 0) return [];
 
-  const mejor = recortadas[0];
-  const referencia = Math.max(mejor.low1, 0.001);
+  // El ranking competitivo solo lo forman las comparables. Las demás se conservan para
+  // poder enseñarlas, pero **no** reciben puesto, ganadora ni porcentaje.
+  // El tope se aplica al **total**, no solo a las competitivas: si no, una lista de 14
+  // grabaciones pendientes devolvería las 14 y rompería el límite del ranking.
+  const competitivas = entradas.filter((e) => e.comparable).slice(0, maximo);
+  const topeTotal = maximo;
+  const hayCompetencia = competitivas.length >= 2;
+  const mejor = competitivas[0];
+  const referencia = mejor ? Math.max(mejor.low1, 0.001) : 0;
 
-  return recortadas.map((e, i) => ({
-    ...e,
-    puesto: i + 1,
-    ganadora: i === 0 && recortadas.length > 1,
-    pctVsGanadora: ((e.low1 - mejor.low1) / referencia) * 100,
-  }));
+  const posiciones = new Map<string, { puesto: number; ganadora: boolean; pct: number }>();
+  competitivas.forEach((e, i) => {
+    posiciones.set(e.bench.id, {
+      puesto: i + 1,
+      // Con una sola comparable **no hay ganadora**: no compitió contra nadie.
+      ganadora: hayCompetencia && i === 0,
+      pct: ((e.low1 - mejor.low1) / referencia) * 100,
+    });
+  });
+
+  return entradas.slice(0, topeTotal).map((e) => {
+    const pos = posiciones.get(e.bench.id);
+    if (!pos) {
+      // Fuera del ranking: se muestra, pero sin número de puesto ni comparación.
+      return { ...e, comparables: false, puesto: 0, ganadora: false, pctVsGanadora: 0 };
+    }
+    return {
+      ...e,
+      comparables: hayCompetencia,
+      puesto: pos.puesto,
+      ganadora: pos.ganadora,
+      pctVsGanadora: pos.pct,
+    };
+  });
 }
 
 /** Texto del criterio, para no repetirlo en cada interfaz. */

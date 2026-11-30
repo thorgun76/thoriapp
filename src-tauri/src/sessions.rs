@@ -640,6 +640,165 @@ impl Asociacion {
             Asociacion::Verificada | Asociacion::Probable | Asociacion::UnicaSesionDelJuego
         )
     }
+
+    /// ¿La identidad del juego está **acreditada** por esta asociación?
+    ///
+    /// Es la pregunta que separa «sé de qué juego es la grabación» de «cae en la misma
+    /// ventana de tiempo». Solo `Verificada` lo garantiza: exige evidencia identitaria
+    /// **y** que la grabación cupiera entera dentro de la vida del proceso. `Probable` y
+    /// `UnicaSesionDelJuego` permiten atribuir para no perder el enlace, pero **no**
+    /// autorizan a comparar ni a borrar en bloque.
+    pub fn acredita_identidad(&self) -> bool {
+        matches!(self, Asociacion::Verificada)
+    }
+
+    /// Nombre estable, para persistirlo junto a la grabación.
+    ///
+    /// Se guarda como texto y no como el enum serializado para que un archivo escrito por
+    /// una versión futura con más variantes no rompa la lectura de las que ya existen: al
+    /// leer, una variante desconocida se queda como «no acreditada». Ver
+    /// `benchmarks::asociacion_desde_texto`.
+    pub fn como_texto(&self) -> &'static str {
+        match self {
+            Asociacion::Verificada => "verificada",
+            Asociacion::Probable => "probable",
+            Asociacion::UnicaSesionDelJuego => "unica_sesion_del_juego",
+            Asociacion::Ambigua => "ambigua",
+            Asociacion::NoCoincide => "no_coincide",
+            Asociacion::NoComprobable => "no_comprobable",
+        }
+    }
+}
+
+/// Evidencia identitaria reunida para casar una grabación con una sesión.
+///
+/// Separada de la ventana temporal a propósito: la compatibilidad de tiempos no dice de
+/// qué juego es una grabación, y hasta ahora era lo único que se comprobaba cuando el CSV
+/// llegaba con AppID 0 (que es siempre, porque MangoHud no lo escribe).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EvidenciaDeIdentidad {
+    /// Los dos AppID se conocen y coinciden. Lo más firme que hay sin instrumentar.
+    AppIdCoincide,
+    /// Los dos AppID se conocen y **difieren**: son ejecuciones distintas, sin discusión.
+    AppIdContradice,
+    /// La grabación no trae AppID, pero su nombre casa con el que la sesión observó.
+    NombreCoincide,
+    /// La grabación no trae AppID y el nombre no casa (o no hay nombre que comparar).
+    SinEvidencia,
+}
+
+impl EvidenciaDeIdentidad {
+    pub fn como_texto(&self) -> &'static str {
+        match self {
+            EvidenciaDeIdentidad::AppIdCoincide => "app_id_coincide",
+            EvidenciaDeIdentidad::AppIdContradice => "app_id_contradice",
+            EvidenciaDeIdentidad::NombreCoincide => "nombre_coincide",
+            EvidenciaDeIdentidad::SinEvidencia => "sin_evidencia",
+        }
+    }
+}
+
+/// Nombres que **no** identifican un juego: son el runtime, el envoltorio o el lanzador.
+///
+/// Si la única pista que queda para casar una grabación es `wine`, `steam` o `proton`,
+/// entonces no hay pista. Se comparan ya normalizados (sin sufijos técnicos, ver
+/// [`normalizar_nombre`]).
+const NOMBRES_GENERICOS: &[&str] = &[
+    "wine",
+    "wine64",
+    "winepreloader",
+    "proton",
+    "steam",
+    "steamlaunch",
+    "steamwebhelper",
+    "gamescope",
+    "gamemode",
+    "mangohud",
+    "goverlay",
+    "lutris",
+    "heroic",
+    "bottles",
+    "pressurevessel",
+    "reaper",
+    "explorer",
+    "services",
+    "rungameid",
+    "reapersteamlaunch",
+];
+
+/// ¿Este nombre designa a un juego, o solo al runtime que lo envuelve?
+///
+/// Un nombre genérico no puede acreditar la identidad de una grabación: `wine` arranca
+/// todos los juegos bajo Proton, así que casar por él asociaría cualquier cosa con
+/// cualquier cosa.
+pub fn es_nombre_generico(nombre: &str) -> bool {
+    let n = normalizar_nombre(nombre);
+    n.is_empty() || NOMBRES_GENERICOS.contains(&n.as_str())
+}
+
+/// Reúne la evidencia identitaria entre una grabación y una sesión.
+///
+/// Solo se comparan **con igualdad estricta** de nombres normalizados
+/// ([`normalizar_nombre`]): se descarta a propósito la tolerancia a prefijos de
+/// [`nombres_compatibles`], que en el historial de benchmarks serviría para fusionar
+/// juegos distintos (`doom` / `doom eternal` comparten prefijo y no son el mismo).
+pub fn evidencia_de_identidad(
+    sesion: &SesionDeEjecucion,
+    appid_grabacion: Option<u32>,
+    nombre_grabacion: &str,
+) -> EvidenciaDeIdentidad {
+    let appid_grabacion = appid_grabacion.filter(|a| *a != 0);
+    // Con AppID en los dos lados, manda el AppID: el nombre no puede desdecir un número.
+    if let (Some(a), Some(b)) = (appid_grabacion, sesion.identidad.appid) {
+        return if a == b {
+            EvidenciaDeIdentidad::AppIdCoincide
+        } else {
+            EvidenciaDeIdentidad::AppIdContradice
+        };
+    }
+    // Sin AppID en la grabación: el nombre es la única evidencia posible, y solo vale si
+    // es una observación del juego (no de un envoltorio).
+    //
+    // Un nombre observado **genérico** (`wine`, `proton`, `steam`, `gamescope`, `lutris`)
+    // no identifica el juego, pero **no invalida la sesión**: si se conoce el nombre
+    // comercial —lo que el usuario ve y lo que pone el CSV—, esa es la evidencia buena.
+    // Antes se salía aquí y una sesión con envoltorio + nombre comercial conocido quedaba
+    // sin evidencia alguna, que es justo el caso del lanzador Proton.
+    if nombre_grabacion.trim().is_empty() || es_nombre_generico(nombre_grabacion) {
+        return EvidenciaDeIdentidad::SinEvidencia;
+    }
+    let observado_util = sesion
+        .identidad
+        .nombre_observado
+        .as_deref()
+        .filter(|n| !n.trim().is_empty())
+        .filter(|n| !es_nombre_generico(n));
+    let comercial_util = sesion
+        .identidad
+        .nombre_comercial
+        .as_deref()
+        .filter(|n| !n.trim().is_empty())
+        .filter(|n| !es_nombre_generico(n));
+    if observado_util.is_none() && comercial_util.is_none() {
+        return EvidenciaDeIdentidad::SinEvidencia;
+    }
+    // Se prueban las dos formas normalizadas: la del ejecutable (`Palworld-Win64-Shipping`)
+    // y la del nombre comercial guardado en la sesión, que es como aparece en el CSV.
+    let objetivo = normalizar_nombre(nombre_grabacion);
+    if objetivo.chars().count() < MIN_CARACTERES_NOMBRE_EVIDENCIA {
+        return EvidenciaDeIdentidad::SinEvidencia;
+    }
+    let formas: Vec<String> = [observado_util, comercial_util]
+        .into_iter()
+        .flatten()
+        .map(normalizar_nombre)
+        .filter(|n| !n.is_empty())
+        .collect();
+    if formas.contains(&objetivo) {
+        EvidenciaDeIdentidad::NombreCoincide
+    } else {
+        EvidenciaDeIdentidad::SinEvidencia
+    }
 }
 
 /// Margen tolerado entre el nombre del CSV y la ventana del proceso.
@@ -648,6 +807,12 @@ impl Asociacion {
 /// segundos, y `elapsed` del CSV dice cuánto duró. Con eso se reconstruye la ventana. Los
 /// 60 s de holgura absorben cierres lentos, diferencias de reloj y el propio sondeo.
 pub const MARGEN_ASOCIACION_SEGUNDOS: i64 = 60;
+
+/// Mínimo de caracteres que debe tener un nombre para considerarse evidencia.
+///
+/// Es un umbral de la **asociación**, no de la metodología estadística: un nombre de dos
+/// letras casaría con casi cualquier cosa por accidente.
+const MIN_CARACTERES_NOMBRE_EVIDENCIA: usize = 3;
 
 /// Ventana temporal de una grabación, reconstruida con lo que se sabe.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -752,80 +917,188 @@ fn fecha_desde_dias(z: i64) -> (i32, u32, u32) {
 
 /// Decide si una grabación puede atribuirse a una sesión.
 ///
-/// Se apoya en dos cosas, ninguna infalible por separado:
+/// Se apoya en dos cosas, que **no** son intercambiables:
 ///
-/// 1. **Temporal**: la ventana de la grabación cae dentro de la vida del proceso (con
-///    holgura). Una grabación de hace un mes no encaja en un proceso de hace una hora,
-///    aunque el juego sea el mismo.
-/// 2. **Identidad**: el juego de la grabación y el de la sesión tienen que poder ser el
-///    mismo. Si no se sabe ninguno de los dos, no hay atribución automática.
+/// 1. **Identidad**: el juego de la grabación y el de la sesión tienen que poder ser el
+///    mismo. Es la condición que **acredita**; sin ella no hay atribución.
+/// 2. **Temporal**: la ventana de la grabación cae dentro de la vida del proceso. Solo
+///    **filtra** candidatas: una grabación de hace un mes no encaja en un proceso de hace
+///    una hora. No acredita nada por sí sola, aunque la holgura de 60 s sea generosa.
+///
+/// Antes se comprobaba únicamente el tiempo cuando el CSV llegaba sin AppID (que es
+/// siempre: MangoHud no lo escribe). Una única sesión temporalmente compatible de **otro**
+/// juego se atribuía, y con ella la grabación heredaba la identidad equivocada. Ahora la
+/// falta de evidencia identitaria da `NoComprobable`, no `Verificada`.
 pub fn decidir_asociacion(
     sesion: &SesionDeEjecucion,
     appid_grabacion: Option<u32>,
     nombre_grabacion: &str,
     ventana: &VentanaDeGrabacion,
 ) -> Asociacion {
-    // Una grabación de la que no se sabe nada no se puede comprobar.
+    let evidencia = evidencia_de_identidad(sesion, appid_grabacion, nombre_grabacion);
+
+    // Una contradicción de AppID cierra el caso: son ejecuciones distintas, haya o no
+    // tiempo compatible. Se comprueba antes que la ventana para que el motivo sea el
+    // correcto aunque falten fechas.
+    if evidencia == EvidenciaDeIdentidad::AppIdContradice {
+        return Asociacion::NoCoincide;
+    }
+
+    // Una grabación de la que no se sabe **cuándo** ocurrió no se puede contrastar con un
+    // proceso, aunque la identidad coincida.
     let Some(inicio) = ventana.inicio.as_deref().and_then(parse_fecha) else {
         return Asociacion::NoComprobable;
     };
 
-    // Identidad: si ambos lados dicen un AppID distinto, no es la misma ejecución.
-    if let (Some(a), Some(b)) = (appid_grabacion.filter(|a| *a != 0), sesion.identidad.appid) {
-        if a != b {
-            return Asociacion::NoCoincide;
-        }
-    }
-
     match &sesion.proceso {
         Some(proc) => {
-            // Sin instante de arranque no hay ventana que comparar: como mucho, probable.
+            // ---- 1. Identidad primero (C.1.A) ---------------------------------------
+            //
+            // Antes se comprobaba la fecha de arranque y, si faltaba, se devolvía
+            // `Probable` **sin haber mirado la identidad**. Una sesión de otro juego sin
+            // arranque conocido quedaba atribuible. El orden importa: sin evidencia
+            // identitaria no hay atribución posible, falte lo que falte después.
+            let identidad_ok = matches!(
+                evidencia,
+                EvidenciaDeIdentidad::AppIdCoincide | EvidenciaDeIdentidad::NombreCoincide
+            );
+            if !identidad_ok {
+                return Asociacion::NoComprobable;
+            }
+
+            // ---- 2. Ventana temporal ------------------------------------------------
+            //
+            // Sin instante de arranque no hay ventana que comparar: como mucho, `Probable`,
+            // que ya no acredita identidad y por tanto no promueve ningún AppID.
             let Some(arranque) = proc.inicio_del_proceso.as_deref().and_then(parse_fecha) else {
                 return Asociacion::Probable;
             };
-            let fin_grabacion = inicio + ventana.duracion_segundos.unwrap_or(0.0) as i64;
-            // El final de la sesión, si se conoce, también cuenta como límite.
-            let fin_sesion = sesion
-                .cerrada_en
-                .as_deref()
-                .and_then(parse_fecha)
-                .or_else(|| sesion.ultima_observacion.as_deref().and_then(parse_fecha));
+
+            // Sin duración conocida no se puede afirmar que la grabación cupiera entera en
+            // el proceso: **no** se sustituye por cero (una grabación con duración
+            // desconocida pasaba por `Verificada` porque `fin == inicio` siempre cabía).
+            // Cero, negativa y no finita se tratan como desconocidas a propósito: una
+            // duración de 0 s no demuestra nada y no debe acreditar nada más que una
+            // desconocida.
+            let duracion = ventana
+                .duracion_segundos
+                .filter(|d| d.is_finite() && *d > 0.0);
+
+            // ---- 3. ¿Hasta cuándo sabemos que la sesión estaba viva? -----------------
+            //
+            // El flujo habitual de Thoriapp es: el usuario graba, la grabación termina y
+            // **sigue jugando**. En ese momento la sesión está abierta (`cerrada_en` es
+            // `None`) y la grabación ya está completa. Rechazarla por estar abierta
+            // obligaría a cerrar el juego para guardar una prueba, que no es lo que hace
+            // nadie.
+            //
+            // Lo que permite resolverlo no es la hora actual —eso sería inventar
+            // continuidad— sino la última vez que el observador **vio vivo** el proceso
+            // (`ultima_observacion`). Esa marca la escribe el servicio en cada pasada que
+            // confirma el proceso por `pid` + instante de arranque. No se fabrica ninguna
+            // fecha de cierre: si la sesión está cerrada se usa su cierre, y si sigue
+            // abierta se usa la última observación real.
+            let (fin_sesion, cerrada) = match sesion.cerrada_en.as_deref().and_then(parse_fecha) {
+                Some(fin) => (Some(fin), true),
+                None => (
+                    sesion
+                        .ultima_observacion
+                        .as_deref()
+                        .and_then(parse_fecha),
+                    false,
+                ),
+            };
 
             // La grabación tiene que empezar después del arranque (con holgura por los
-            // desfases de reloj) y no después de que la sesión terminara.
+            // desfases de reloj) y no después del último instante de vida conocido.
             let empieza_despues_del_arranque = inicio + MARGEN_ASOCIACION_SEGUNDOS >= arranque;
             let empieza_antes_del_fin = match fin_sesion {
                 Some(fin) => inicio <= fin + MARGEN_ASOCIACION_SEGUNDOS,
                 None => true,
             };
-            if empieza_despues_del_arranque && empieza_antes_del_fin {
-                // Si además se sabe que la grabación cabía entera dentro del proceso, es
-                // lo más firme que se puede decir.
-                if fin_sesion.map(|f| fin_grabacion <= f + MARGEN_ASOCIACION_SEGUNDOS) == Some(true)
-                {
-                    Asociacion::Verificada
-                } else {
-                    Asociacion::Probable
-                }
-            } else {
-                Asociacion::NoCoincide
+            if !(empieza_despues_del_arranque && empieza_antes_del_fin) {
+                return Asociacion::NoCoincide;
             }
+
+            // `Verificada` exige, además del tiempo, saber que la grabación **entera**
+            // cabía dentro de la vida observada del proceso. Sin duración o sin ningún
+            // instante de vida conocido eso no se sabe, y la respuesta honesta es
+            // `Probable`.
+            let Some(fin) = fin_sesion else {
+                return Asociacion::Probable;
+            };
+            let Some(duracion) = duracion else {
+                return Asociacion::Probable;
+            };
+            let Some(fin_grabacion) = fin_de_ventana(inicio, duracion) else {
+                return Asociacion::Probable;
+            };
+            if fin_grabacion > fin + MARGEN_ASOCIACION_SEGUNDOS {
+                return Asociacion::Probable;
+            }
+
+            // Una sesión **cerrada** con la grabación entera dentro es la evidencia más
+            // firme: no depende de que el observador siguiera mirando.
+            if cerrada {
+                return Asociacion::Verificada;
+            }
+
+            // Sesión **abierta**: la ventana se apoya en la última observación real, y hay
+            // dos razones para no llegar a `Verificada`.
+            //
+            //   1. `VisibilidadPerdida`: el proceso dejó de verse en la última pasada. No es
+            //      lo mismo que «se vio vivo»: pudo cerrarse justo después. Que la grabación
+            //      quepa hasta la última marca no demuestra que el proceso siguiera ahí.
+            //   2. La grabación termina **después** de la última vez que se vio el proceso.
+            //      Mientras el observador no vuelva a confirmarlo, no hay prueba de que
+            //      siguiera vivo durante la grabación.
+            //
+            // En los dos casos la evidencia identitaria es buena, así que se atribuye para
+            // no perder el enlace, pero no se acredita la pertenencia.
+            if sesion.evidencia_proceso != EvidenciaProceso::Observada {
+                return Asociacion::Probable;
+            }
+            if fin_grabacion > fin {
+                return Asociacion::Probable;
+            }
+            Asociacion::Verificada
         }
         None => {
-            // Sin proceso: solo se justifica agrupar si hay identidad y el nombre encaja.
-            let nombre_encaja = sesion
-                .identidad
-                .nombre_observado
-                .as_deref()
-                .map(|n| nombres_compatibles(n, nombre_grabacion))
-                .unwrap_or(false);
-            if sesion.identidad.appid.is_some() && nombre_encaja {
+            // Sin proceso: solo se justifica agrupar si el **AppID** de la sesión consta y
+            // el nombre de la grabación casa con el observado. Una coincidencia de nombre
+            // por sí sola no acredita una ejecución: devuelve `UnicaSesionDelJuego`, que
+            // permite enlazar pero **no** comparar ni borrar en bloque.
+            //
+            // Se usa `evidencia_de_identidad`, que exige igualdad estricta, en lugar de
+            // `nombres_compatibles`, cuya tolerancia a prefijos fusionaría juegos
+            // distintos.
+            let nombre_acredita = matches!(
+                evidencia,
+                EvidenciaDeIdentidad::AppIdCoincide | EvidenciaDeIdentidad::NombreCoincide
+            );
+            if sesion.identidad.appid.is_some() && nombre_acredita {
                 Asociacion::UnicaSesionDelJuego
             } else {
                 Asociacion::NoComprobable
             }
         }
     }
+}
+
+/// Fin de la ventana a partir del inicio y la duración, sin desbordar.
+///
+/// Devuelve `None` si la duración no es un número utilizable: el llamador la trata como
+/// desconocida en vez de convertirla en cero.
+fn fin_de_ventana(inicio: i64, duracion: f64) -> Option<i64> {
+    if !duracion.is_finite() || duracion < 0.0 {
+        return None;
+    }
+    let segundos = duracion.round();
+    // Fuera de este rango la suma desbordaría; una grabación de 58 000 años no existe.
+    if segundos > 1.0e9 {
+        return None;
+    }
+    Some(inicio + segundos as i64)
 }
 
 // ==================== NORMALIZACIÓN DE NOMBRES ====================
@@ -1744,6 +2017,375 @@ mod tests {
         assert!(
             lista.iter().any(|s| s.id == "viva"),
             "las abiertas se conservan"
+        );
+    }
+}
+
+// ==================== 5.4.3.C.1.A: evidencia de identidad ====================
+//
+// La asociación deja de ser una cuestión de proximidad temporal. Para atribuir una
+// grabación se exige **evidencia de que es ese juego**. Estas pruebas fijan la regla.
+
+#[cfg(test)]
+mod pruebas_evidencia_de_identidad {
+    use super::*;
+
+    /// **Casos límite de evidencia** (punto 6 de la ronda C.1.A).
+    ///
+    /// AppID cero equivale a «no consta» en los dos lados: no se toma como un número que
+    /// pueda coincidir ni contradecir.
+    #[test]
+    fn appid_cero_no_es_evidencia_en_ningun_lado() {
+        // Cero en la grabación y sin AppID en la sesión: cae a nombre, y el nombre no casa.
+        let s = sesion(None, "otro-juego", None);
+        assert_eq!(
+            evidencia_de_identidad(&s, Some(0), "7DaysToDie"),
+            EvidenciaDeIdentidad::SinEvidencia
+        );
+
+        // Cero en la grabación **no** contradice el AppID de la sesión: cae a nombre.
+        let s = sesion(Some(251570), "7DaysToDie", None);
+        assert_eq!(
+            evidencia_de_identidad(&s, Some(0), "7DaysToDie"),
+            EvidenciaDeIdentidad::NombreCoincide
+        );
+
+        // Y con AppID en los dos lados, el número manda.
+        assert_eq!(
+            evidencia_de_identidad(&s, Some(251570), "otro-nombre"),
+            EvidenciaDeIdentidad::AppIdCoincide
+        );
+    }
+
+    /// El nombre **comercial** vale cuando el observado es genérico. Es lo que permite casar
+    /// el CSV (`7DaysToDie`) con una sesión cuyo ejecutable es un envoltorio.
+    #[test]
+    fn el_nombre_comercial_cubre_un_nombre_observado_generico() {
+        // El proceso observado es un envoltorio: por sí solo no identifica nada.
+        let s = sesion(None, "wine", Some("7 Days to Die"));
+        assert_eq!(
+            evidencia_de_identidad(&s, None, "7DaysToDie"),
+            EvidenciaDeIdentidad::NombreCoincide,
+            "el nombre comercial sostiene la evidencia cuando el observado es genérico"
+        );
+
+        // Sin nombre comercial, un genérico no es evidencia.
+        let s = sesion(None, "wine", None);
+        assert_eq!(
+            evidencia_de_identidad(&s, None, "7DaysToDie"),
+            EvidenciaDeIdentidad::SinEvidencia
+        );
+    }
+
+    /// Coincidir por **nombre** no es lo mismo que **observar** el AppID: el nombre es una
+    /// evidencia más débil y no convierte el origen en observación directa.
+    #[test]
+    fn coincidencia_por_nombre_no_equivale_a_observacion_directa() {
+        let mut s = sesion(None, "7DaysToDie", None);
+        s.identidad.origen = OrigenAppId::Desconocido;
+        assert_eq!(
+            evidencia_de_identidad(&s, None, "7DaysToDie"),
+            EvidenciaDeIdentidad::NombreCoincide
+        );
+        assert!(
+            !s.identidad.origen.es_observacion_directa(),
+            "el nombre no convierte el origen en una observación del proceso"
+        );
+    }
+
+    fn sesion(
+        appid: Option<u32>,
+        observado: &str,
+        comercial: Option<&str>,
+    ) -> SesionDeEjecucion {
+        let mut s = SesionDeEjecucion::observada(
+            "s1".into(),
+            RasgosDeProceso {
+                pid: 100,
+                inicio_del_proceso: Some("2026-11-30 14:56:52".into()),
+                ..Default::default()
+            },
+            IdentidadDeSesion {
+                appid,
+                origen: OrigenAppId::EntornoDelProceso,
+                candidatos: Vec::new(),
+                nombre_observado: Some(observado.to_string()),
+                nombre_comercial: comercial.map(|c| c.to_string()),
+                evidencia: Vec::new(),
+            },
+            "2026-11-30 14:56:52",
+        );
+        s.cerrada_en = Some("2026-11-30 15:00:00".into());
+        s.ultima_observacion = Some("2026-11-30 15:00:00".into());
+        s
+    }
+
+    /// Ventana de grabación de las pruebas de asociación. Se declara aquí porque el helper
+    /// homónimo vive en otro módulo de pruebas y no es accesible desde este.
+    fn ventana(inicio: &str, dur: Option<f64>) -> VentanaDeGrabacion {
+        VentanaDeGrabacion {
+            inicio: Some(inicio.into()),
+            duracion_segundos: dur,
+        }
+    }
+
+    /// El AppID manda sobre el nombre: si los dos existen y no coinciden, no es ese juego.
+    #[test]
+    fn el_appid_distinto_contradice_aunque_el_nombre_coincida() {
+        let s = sesion(Some(251570), "7DaysToDie.exe", Some("7 Days to Die"));
+        assert_eq!(
+            evidencia_de_identidad(&s, Some(4623570), "7 Days to Die"),
+            EvidenciaDeIdentidad::AppIdContradice,
+            "un nombre igual no tapa un AppID distinto"
+        );
+    }
+
+    #[test]
+    fn el_appid_igual_es_evidencia_aunque_el_nombre_no_se_parezca() {
+        let s = sesion(Some(251570), "7DaysToDie.exe", None);
+        assert_eq!(
+            evidencia_de_identidad(&s, Some(251570), "cualquier cosa"),
+            EvidenciaDeIdentidad::AppIdCoincide
+        );
+    }
+
+    /// El caso real de la Prueba 1: el CSV no trae AppID (`appid: 0`) pero el juego
+    /// observado es el mismo. La evidencia es el nombre, que sí consta en la sesión.
+    #[test]
+    fn sin_appid_en_la_grabacion_manda_el_nombre_observado() {
+        let s = sesion(Some(251570), "7DaysToDie", Some("7 Days to Die"));
+        assert_eq!(
+            evidencia_de_identidad(&s, None, "7DaysToDie"),
+            EvidenciaDeIdentidad::NombreCoincide
+        );
+        // Y también por el nombre comercial, que es como aparece en el CSV.
+        assert_eq!(
+            evidencia_de_identidad(&s, None, "7 Days to Die"),
+            EvidenciaDeIdentidad::NombreCoincide
+        );
+    }
+
+    /// Un envoltorio no es evidencia: casi cualquier juego corre bajo `wine` o `proton`.
+    #[test]
+    fn un_nombre_generico_no_es_evidencia() {
+        let s = sesion(Some(0), "wine", Some("wine"));
+        assert_eq!(
+            evidencia_de_identidad(&s, None, "Palworld"),
+            EvidenciaDeIdentidad::SinEvidencia
+        );
+        // Ni siquiera si la grabación también se llama igual que el envoltorio.
+        assert_eq!(
+            evidencia_de_identidad(&s, None, "wine"),
+            EvidenciaDeIdentidad::SinEvidencia
+        );
+        assert!(es_nombre_generico("Proton"));
+        assert!(es_nombre_generico("Steam"));
+        assert!(!es_nombre_generico("Palworld"));
+    }
+
+    /// Un nombre distinto no es evidencia. La tolerancia de `nombres_compatibles` (que es
+    /// de presentación) **no** se usa aquí: emparejaría juegos que solo comparten prefijo.
+    #[test]
+    fn el_nombre_distinto_no_es_evidencia() {
+        let s = sesion(Some(251570), "Deskrawl", Some("Deskrawl"));
+        assert_eq!(
+            evidencia_de_identidad(&s, None, "Palworld"),
+            EvidenciaDeIdentidad::SinEvidencia
+        );
+    }
+
+    /// Un nombre demasiado corto casaría por accidente.
+    #[test]
+    fn un_nombre_corto_no_es_evidencia() {
+        let s = sesion(Some(251570), "AB", Some("AB"));
+        assert_eq!(
+            evidencia_de_identidad(&s, None, "AB"),
+            EvidenciaDeIdentidad::SinEvidencia
+        );
+    }
+
+    /// Solo `Verificada` acredita. Es lo que separa «estuvo corriendo» de «esta grabación
+    /// es suya».
+    #[test]
+    fn solo_la_asociacion_verificada_acredita_identidad() {
+        assert!(Asociacion::Verificada.acredita_identidad());
+        for a in [
+            Asociacion::Probable,
+            Asociacion::UnicaSesionDelJuego,
+            Asociacion::Ambigua,
+            Asociacion::NoComprobable,
+            Asociacion::NoCoincide,
+        ] {
+            assert!(!a.acredita_identidad(), "{a:?} no puede acreditar identidad");
+        }
+    }
+
+    /// El texto persistido tiene que poder leerse de vuelta sin mentir: lo desconocido se
+    /// lee como no acreditado, nunca como verificado.
+    #[test]
+    fn el_texto_de_la_asociacion_va_y_vuelve() {
+        for a in [
+            Asociacion::Verificada,
+            Asociacion::Probable,
+            Asociacion::UnicaSesionDelJuego,
+            Asociacion::Ambigua,
+            Asociacion::NoComprobable,
+            Asociacion::NoCoincide,
+        ] {
+            let texto = a.como_texto();
+            assert_eq!(
+                crate::benchmarks::asociacion_desde_texto(texto),
+                Some(a),
+                "{texto}"
+            );
+        }
+        assert_eq!(crate::benchmarks::asociacion_desde_texto(""), None);
+        assert_eq!(
+            crate::benchmarks::asociacion_desde_texto("inventado"),
+            None,
+            "una variante desconocida no se lee como acreditada"
+        );
+    }
+
+    // ---- Defecto 3: sesiones abiertas ------------------------------------------------
+
+    /// Sesión **abierta** (el usuario sigue jugando) con observación viva reciente: la
+    /// grabación ya terminó y cabe en lo observado, así que se acredita.
+    #[test]
+    fn sesion_abierta_con_observacion_viva_acredita() {
+        let mut s = sesion(Some(251570), "7DaysToDie", Some("7 Days to Die"));
+        s.cerrada_en = None;
+        s.evidencia_proceso = EvidenciaProceso::Observada;
+        s.ultima_observacion = Some("2026-11-30 15:30:00".into());
+        let v = ventana("2026-11-30 15:05:00", Some(600.0));
+        assert_eq!(
+            decidir_asociacion(&s, Some(251570), "7DaysToDie", &v),
+            Asociacion::Verificada,
+            "la última observación real sostiene la ventana; no hace falta cerrar la sesión"
+        );
+    }
+
+    /// Si la grabación termina **después** de la última vez que se vio el proceso, no hay
+    /// prueba de que siguiera vivo mientras grababa.
+    #[test]
+    fn sesion_abierta_con_grabacion_posterior_a_la_ultima_observacion_es_probable() {
+        let mut s = sesion(Some(251570), "7DaysToDie", Some("7 Days to Die"));
+        s.cerrada_en = None;
+        s.evidencia_proceso = EvidenciaProceso::Observada;
+        s.ultima_observacion = Some("2026-11-30 15:10:00".into());
+        let v = ventana("2026-11-30 15:05:00", Some(1800.0));
+        assert_eq!(
+            decidir_asociacion(&s, Some(251570), "7DaysToDie", &v),
+            Asociacion::Probable
+        );
+    }
+
+    /// `VisibilidadPerdida` **no** es ejecución observada: el proceso dejó de verse en la
+    /// última pasada y pudo cerrarse justo después.
+    #[test]
+    fn visibilidad_perdida_no_acredita_aunque_la_ventana_quepa() {
+        let mut s = sesion(Some(251570), "7DaysToDie", Some("7 Days to Die"));
+        s.cerrada_en = None;
+        s.evidencia_proceso = EvidenciaProceso::VisibilidadPerdida;
+        s.ultima_observacion = Some("2026-11-30 15:30:00".into());
+        let v = ventana("2026-11-30 15:05:00", Some(600.0));
+        assert_eq!(
+            decidir_asociacion(&s, Some(251570), "7DaysToDie", &v),
+            Asociacion::Probable
+        );
+    }
+
+    /// Duración desconocida no acredita: sin ella no se sabe si la grabación cupo entera.
+    #[test]
+    fn duracion_desconocida_no_acredita() {
+        let mut s = sesion(Some(251570), "7DaysToDie", Some("7 Days to Die"));
+        s.cerrada_en = None;
+        s.evidencia_proceso = EvidenciaProceso::Observada;
+        s.ultima_observacion = Some("2026-11-30 15:30:00".into());
+        let v = ventana("2026-11-30 15:05:00", None);
+        assert_eq!(
+            decidir_asociacion(&s, Some(251570), "7DaysToDie", &v),
+            Asociacion::Probable
+        );
+    }
+
+    /// Cero, negativa y no finita se tratan como desconocidas, no como «dura 0».
+    #[test]
+    fn duracion_cero_negativa_o_no_finita_no_acredita() {
+        for d in [0.0, -5.0, f64::NAN, f64::INFINITY] {
+            let mut s = sesion(Some(251570), "7DaysToDie", Some("7 Days to Die"));
+            s.cerrada_en = None;
+            s.evidencia_proceso = EvidenciaProceso::Observada;
+            s.ultima_observacion = Some("2026-11-30 15:30:00".into());
+            let v = ventana("2026-11-30 15:05:00", Some(d));
+            assert_eq!(
+                decidir_asociacion(&s, Some(251570), "7DaysToDie", &v),
+                Asociacion::Probable,
+                "duración {d} no puede acreditar"
+            );
+        }
+    }
+
+    // ---- Defecto 4: sin arranque fue del proceso, pero con identidad ------------------
+
+    /// Sin `inicio_del_proceso` **y** sin identidad: no se atribuye. Antes se devolvía
+    /// `Probable` sin haber mirado la identidad.
+    #[test]
+    fn sin_arranque_y_sin_identidad_no_se_atribuye() {
+        let mut s = sesion(Some(251570), "7DaysToDie", Some("7 Days to Die"));
+        s.proceso = Some(ProcesoObservado {
+            pid: 100,
+            inicio_del_proceso: None,
+            primera_observacion: None,
+            ejecutable: None,
+            appid_del_entorno: None,
+            bajo_proton: None,
+            hijo_de_steam: None,
+        });
+        let v = ventana("2026-11-30 15:05:00", Some(600.0));
+        // La sesión **no** tiene nombre que sirva como evidencia (envoltorio) y la
+        // grabación no trae AppID: no hay ninguna evidencia identitaria. Con el orden
+        // antiguo, la falta de arranque devolvía `Probable` **antes** de mirar esto y la
+        // grabación de otro juego quedaba atribuida; ahora gana el `NoComprobable`.
+        s.identidad.nombre_observado = Some("wine".to_string());
+        s.identidad.nombre_comercial = None;
+        s.identidad.appid = None;
+        assert_eq!(
+            decidir_asociacion(&s, None, "OtroJuego", &v),
+            Asociacion::NoComprobable,
+            "la identidad se comprueba primero, falte lo que falte después"
+        );
+    }
+
+    /// Sin arranque pero con identidad buena: `Probable`, nunca `Verificada`.
+    #[test]
+    fn sin_arranque_con_identidad_es_probable() {
+        let mut s = sesion(Some(251570), "7DaysToDie", Some("7 Days to Die"));
+        s.proceso = Some(ProcesoObservado {
+            pid: 100,
+            inicio_del_proceso: None,
+            primera_observacion: None,
+            ejecutable: None,
+            appid_del_entorno: None,
+            bajo_proton: None,
+            hijo_de_steam: None,
+        });
+        let v = ventana("2026-11-30 15:05:00", Some(600.0));
+        assert_eq!(
+            decidir_asociacion(&s, Some(251570), "7DaysToDie", &v),
+            Asociacion::Probable,
+            "sin ventana temporal no hay acreditación"
+        );
+    }
+
+    /// Ventanas incompatibles: la grabación empieza antes de que arrancara el proceso.
+    #[test]
+    fn ventana_incompatible_no_coincide() {
+        let s = sesion(Some(251570), "7DaysToDie", Some("7 Days to Die"));
+        let v = ventana("2026-11-30 14:00:00", Some(600.0));
+        assert_eq!(
+            decidir_asociacion(&s, Some(251570), "7DaysToDie", &v),
+            Asociacion::NoCoincide
         );
     }
 }
