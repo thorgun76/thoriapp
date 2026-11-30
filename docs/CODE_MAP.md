@@ -328,7 +328,13 @@ validada** — ver `docs/ARCHITECTURE.md` §6.
   `ejecutar_fase` como ejecutores, y la contabilidad en cuatro conceptos separados —bases
   lógicas, generaciones físicas, regeneraciones intencionadas y reutilización real de
   datos—; los 6 tests `#[ignore]` son las corridas definitivas y de comprobación real, que
-  **no** se ejecutan por defecto) · `benchmarks.rs::pruebas_grupos_a` (entrada de la puerta:
+  **no** se ejecutan por defecto) · `stats/stats_b3.rs::pruebas_b3d_definitivo`
+  (experimentación definitiva 5.4.3.B.3, **bajo `cfg(test)` y `#[ignore]`**; cinco puntos de
+  entrada `b3d_b9a_contaminacion_definitivo`, `b3d_b9b_heterogeneidad_definitivo`,
+  `b3d_b9c_inversion_definitivo`, `b3d_global_definitivo` y `b3d_factorial_definitivo`, que
+  escriben en `THORIAPP_B3D_DIR`; **no** se ejecutan por defecto y **no** son parte de la
+  suite de CI. Resultados y cifras de referencia en `docs/evidencia-estadistica-b3-b4.md`)
+  · `benchmarks.rs::pruebas_grupos_a` (entrada de la puerta:
   identidad, ids ambiguos/repetidos/solapados, grupos vacíos, incompatibilidad fuera de la
   primera posición) · `benchmarks.rs::pruebas_grupos_b` (comparabilidad, variable declarada,
   ausencia, serialización del error) · `hooks/useSeleccionDeGrupos.test.tsx` (selector:

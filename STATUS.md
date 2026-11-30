@@ -1,8 +1,9 @@
 # Estado del proyecto
 
-Última actualización: **C.3 CERRADA** (presentación y activación del motor de evaluación),
-validada en el equipo con datos sintéticos. La validación con **juegos reales** sigue
-pendiente y la limitación de 5.3 (simultaneidad Heroic + Heronite) continúa abierta.
+Última actualización: **5.4.3.B.3–B.4 documentadas** (experimentación definitiva y
+consolidación estadística, todo sintético). **5.4.3 no está cerrada**: faltan C–F y la
+validación con juegos reales. La limitación de 5.3 (simultaneidad Heroic + Heronite)
+continúa abierta.
 
 ## Fases
 
@@ -16,7 +17,7 @@ pendiente y la limitación de 5.3 (simultaneidad Heroic + Heronite) continúa ab
 | **5.1 — Almacenamiento e integridad** | **Cerrada** |
 | **5.2 — Instantáneas de configuración** | **Cerrada** (incluye metadatos de MangoHud) |
 | **5.3 — Captura temprana y evidencias de ejecución** | **Cerrada con limitación conocida.** El observador es **experimental y opcional, apagado por defecto**. Compatibilidad **individual validada en el equipo** en Steam, Heroic, Heronite y Lutris (Wine); simultaneidad validada en **Steam + Steam** (Palworld + Deskrawl) y **Lutris + Steam** (Starsector + Deskrawl). **Heroic + Heronite no garantizada** (ver «Limitación conocida»). |
-| 5.4 — Calidad de comparación | **En curso.** 5.4.0 (auditoría estadística) **cerrada**. 5.4.1 dividida en A/B/C; **bloque A cerrado**, **bloque B cerrado** (persistencia de evaluaciones); **C.1 cerrado** (motor puro desconectado de producción); **C.2 cerrado** (integración y persistencia atómica); **C.3 cerrada** (presentación y activación) dentro del alcance acordado, validada en el equipo con datos sintéticos. **5.4.2 (fiabilidad de la comparación de grupos) cerrada en A–E**, con validación visual en cuatro rondas sobre fixtures sintéticos. **5.4.3 en curso**: A (auditoría estadística) y B.1 (infraestructura experimental y validación matemática) **cerradas técnicamente**; **la metodología estadística aún no está validada** con experimentos masivos ni con juegos reales (B.2–B.4, C–F pendientes). |
+| 5.4 — Calidad de comparación | **En curso.** 5.4.0 (auditoría estadística) **cerrada**. 5.4.1 dividida en A/B/C; **bloque A cerrado**, **bloque B cerrado** (persistencia de evaluaciones); **C.1 cerrado** (motor puro desconectado de producción); **C.2 cerrado** (integración y persistencia atómica); **C.3 cerrada** (presentación y activación) dentro del alcance acordado, validada en el equipo con datos sintéticos. **5.4.2 (fiabilidad de la comparación de grupos) cerrada en A–E**, con validación visual en cuatro rondas sobre fixtures sintéticos. **5.4.3 en curso**: A (auditoría estadística), B.1 (infraestructura experimental) y **B.2 (experimentación masiva) cerradas**; **B.3 (experimentación definitiva) y B.4 (consolidación) ejecutadas y documentadas** en `docs/evidencia-estadistica-b3-b4.md`; **la metodología estadística aún no está validada con juegos reales** (C–F pendientes). |
 | 6 — Rediseño visual | Pendiente |
 | 7 — (reservada) | Pendiente |
 | **8 — Internacionalización (i18n)** | **Pendiente, no empezada.** Registrada en `docs/planificacion-fases.md`. |
@@ -41,7 +42,7 @@ como hallazgos, **no** como defectos corregidos.
 | H3 | No se comprueba el hardware en el veredicto individual | Alta |
 | H13 | `pct_change` es **asimétrica** (+100 % vs −50 %) mientras los márgenes son simétricos | Alta |
 | H4 | El margen individual usa ruido **intragrabación** como si fuera entregrabaciones | Media |
-| H5 | La frontera de 9500 muestras para el 1 % low no está justificada | Media |
+| H5 | La frontera de 9500 muestras para el **0,1 % low** no está justificada | Media |
 | H6 | `ApoyoDePercentil` no alimenta la elegibilidad | Media |
 | H10 | `low01Reliability` en TypeScript está **muerto**; 10000 frente a 9500 | Media |
 | H11a | La versión de metodología no cubre las reglas de decisión | Media |
@@ -55,7 +56,7 @@ opuesto» era **falso** (±50 % sí lo son); lo que falta es **simetría general
 par carezca de opuesto. Una asimetría matemática **no** demuestra por sí sola que los
 márgenes actuales sean incorrectos: eso lo decide la evaluación experimental.
 
-### 5.4.3.B.1 — Infraestructura experimental y validación matemática (**cerrada técnicamente**)
+### 5.4.3.B.1 — Infraestructura experimental y validación matemática (**cerrada**)
 
 Sin cambios de producción salvo una corrección de compilación preexistente. **No** se han
 ejecutado experimentos masivos: la matriz de B1 **no se ha corrido**.
@@ -163,7 +164,7 @@ están definidas y se desconoce cuánto cómputo reutilizan.
   **independiente** de la cobertura del intervalo y de la tasa de falsos positivos bajo
   igualdad: son cantidades distintas y no se sustituyen entre sí.
 
-## 5.4.3.B.2 — Experimentación masiva (**validada; pendiente de commit y CI**)
+## 5.4.3.B.2 — Experimentación masiva (**cerrada**)
 
 Cierre del bloque experimental. **Termina la experimentación de B.2**; los experimentos
 masivos no se extienden a nuevas celdas ni se regeneran los definitivos. La verificación
@@ -355,6 +356,50 @@ El consumo histórico anterior a B.2.e.3 sigue siendo **desconocido** y no se de
 coinciden con los registrados: B4 `71dc8e0c…`, B5 `f3d03054…`, B6 `9c7aa04a…`, veredictos
 `471b9066…`, v1 `eb1e90e0…`, B.2.e.4 (`b5` `bc2e10c3…`, `veredictos` `92d97c8f…`) y V2
 corregido `48063de9…`. Las pruebas no escribieron en esos directorios.
+
+## 5.4.3.B.3–B.4 — Experimentación definitiva y consolidación (**ejecutada; documentada**)
+
+Cinco bloques sintéticos ejecutados **una sola vez** cada uno, con evidencia persistente
+fuera del repositorio, y una consolidación **de solo lectura**. **La metodología estadística
+sigue sin validar con juegos reales**: estos resultados miden el motor con fixtures, no el
+comportamiento del equipo del usuario.
+
+Detalle completo —diseño, huellas, contabilidad, cifras corregidas, integración de B.2,
+matriz de hallazgos, limitaciones, candidatos no aprobados y propuesta escalonada de
+validación real— en **`docs/evidencia-estadistica-b3-b4.md`**.
+
+**Contabilidad definitiva (separada del consumo histórico):** 507 celdas, 1.935.000 réplicas,
+2.070.000 llamadas, 10.350.000.000 iteraciones bootstrap, 45.100.000 grabaciones,
+47.680.000 escalares, 2.808,34 s. El presupuesto escalar histórico (límite 5.000) fue
+**excedido** en B.3.c.3 (≈81.798, 16,4×) y está aceptado; no se suma a la definitiva.
+
+**Resultados corregidos que importan:**
+- Las falsas conclusiones se recuentan con **un margen y sus propios recuentos**: M3 sobre
+  `avg_*`, M8 sobre `pct_*`. Con esa separación, M8 es **menor** que M3 en todas las filas
+  (n=3: 3,72 % frente a 6,18 %; n=30: 0,49 % frente a 1,18 %).
+- Los errores direccionales se restringen a `|efecto| > margen`: incondicionales **≤0,92 %**
+  e **inferiores al 1 %** en todos los tamaños, y **del orden del 0,25 % o menos** con el
+  margen de percentiles (máximo agregado por tamaño ≈**0,248 %**). El motor rara vez se
+  equivoca de dirección; su coste está en los veredictos que no emite.
+- **n=5 no es óptimo ni n=3 es defendible como decisión aprobada.** n=5 reduce las falsas
+  conclusiones (M3: 6,18 % → 1,62 %) pero presenta **menor potencia agregada** en este diseño
+  (M3: 22,04 % → 18,42 %; M8: 28,95 % → 25,51 %). Es un candidato prometedor, nada más.
+- La **frontera** (`|efecto| = margen`) es la categoría con más falsas conclusiones en ambos
+  márgenes, pero los veredictos son **direccionalmente correctos**. Es una cuestión de política
+  de margen, no un defecto demostrado del criterio.
+- **B9-C**: el 100 % de las conclusiones bilaterales invierte el signo correctamente, sin
+  contradicciones direccionales. El residuo de inversión es 0,0 **a la precisión persistida**,
+  lo que no demuestra invertibilidad exacta de todo el motor.
+- **B5**: la variabilidad **entre sesiones** (σ=0,1 → 4,12 FPS, **8,02 %** relativo) domina
+  sobre cualquier error intragrabación (<0,5 %) y no se reduce alargando la grabación.
+- **V7**: un deterioro de cola sin cambio poblacional del FPS medio se declara `empeora` en
+  **ese escenario sintético** (2.000/2.000), no como probabilidad universal.
+- **V2 corregido**: 528/2000 (26,4 %) direccionales bajo efecto poblacional nulo. Su media del
+  cambio (+3,91 %) y su desviación estándar (4,21 %) son cantidades distintas.
+
+**Ninguna decisión de producto se ha tomado aquí.** `MIN_RUNS`, márgenes, elegibilidad y
+veredictos quedan **como están**; los cambios son candidatos no aprobados. **H3 (identidad de
+hardware) sigue abierto y requiere intervención independiente antes del cierre de la fase 5.**
 
 ## 5.4.2 — Fiabilidad de la comparación de grupos (**cerrada A–E**)
 
