@@ -1675,8 +1675,26 @@ export function SavedComparisonDetail({
       {/* 4b. Instantáneas históricas de cada prueba (subfase 5.2). Van aquí, después de la
           configuración comparada, porque responden a la misma pregunta con más detalle: con
           qué se hizo cada una. Cada una se pliega por separado. */}
-      <InstantaneaCard bench={comparison.baseline} onCopy={onCopy} />
-      <InstantaneaCard bench={comparison.test} onCopy={onCopy} />
+      {/* La condición de hardware la **calculó Rust** para esta comparación; la tarjeta la
+          muestra tal cual y no la deduce de las cadenas.
+
+          Los tres huecos no son el mismo hueco:
+            · `null`   — comprobación **no registrada**: evaluación escrita antes de C.1.C,
+                         cuando el campo no existía. No es «incompatible».
+            · `'desconocido'` — se **evaluó** y no se acreditó. Una V2 nueva sin
+                         instantánea registra esto, no `null`.
+            · `undefined` (sin evaluación) — la tarjeta queda sin condición: es una
+                         grabación suelta, no una comparación, y no se inventa ninguna. */}
+      <InstantaneaCard
+        bench={comparison.baseline}
+        onCopy={onCopy}
+        hardwareDeclarado={evaluacion?.condiciones?.hardware_declarado}
+      />
+      <InstantaneaCard
+        bench={comparison.test}
+        onCopy={onCopy}
+        hardwareDeclarado={evaluacion?.condiciones?.hardware_declarado}
+      />
 
       {/* 5. Detalles técnicos */}
       <section>

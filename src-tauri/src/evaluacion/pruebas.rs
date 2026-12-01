@@ -63,6 +63,79 @@ fn bench(id: &str, avg: f64, low1: f64, low01: f64, muestras: Option<u64>) -> Be
     }
 }
 
+/// Identificadores de hardware **conocido y coincidente** para las fixtures que prueban una
+/// regla estadística o interpretativa en condiciones comparables.
+///
+/// Son modelos declarados reconocibles por el normalizador, no hardware medido. La fixture
+/// base ([`bench`]) sigue sin instantánea: así las pruebas que verifican **ausencia** de
+/// información conservan esa ausencia.
+const CPU_COMPARABLE: &str = "AMD Ryzen 5 5600X";
+const GPU_COMPARABLE: &str = "AMD Radeon RX 6600";
+
+fn hardware_comparable() -> crate::benchmarks::HardwareDeLaGrabacion {
+    let campo = |texto: &str| {
+        Some(crate::benchmarks::ConProcedencia {
+            valor: texto.to_string(),
+            procedencia: crate::benchmarks::Procedencia::RegistradoPorMangohud,
+            capturado_en: None,
+        })
+    };
+    crate::benchmarks::HardwareDeLaGrabacion {
+        cpu: campo(CPU_COMPARABLE),
+        gpu: campo(GPU_COMPARABLE),
+        ..Default::default()
+    }
+}
+
+/// Grabación **con** hardware declarado conocido y compatible.
+///
+/// Se usa solo donde la prueba pretende verificar una regla bajo condiciones comparables. El
+/// gate H3 exige hardware acreditado para emitir preferencias, así que sin esto esas fixtures
+/// dejarían de probar lo que dicen probar.
+fn bench_comparable(
+    id: &str,
+    avg: f64,
+    low1: f64,
+    low01: f64,
+    muestras: Option<u64>,
+) -> Benchmark {
+    let mut b = bench(id, avg, low1, low01, muestras);
+    b.snapshot = Some(instantanea_con(hardware_comparable()));
+    b
+}
+
+/// Instantánea mínima que solo aporta el hardware de la grabación.
+fn instantanea_con(
+    hardware: crate::benchmarks::HardwareDeLaGrabacion,
+) -> crate::benchmarks::SnapshotConfig {
+    crate::benchmarks::SnapshotConfig {
+        version: 1,
+        identidad: crate::benchmarks::IdentidadInstantanea {
+            appid_real: Some(1),
+            appid_procedencia: crate::benchmarks::Procedencia::RegistradoPorMangohud,
+            benchmark_id: "a".to_string(),
+            numero_prueba: None,
+            fecha: "2026-01-01 10:00:00".to_string(),
+        },
+        configuracion: crate::benchmarks::ConfigInstantanea {
+            comando_confirmado: None,
+            revision_motor: None,
+            opciones_steam: None,
+            perfil_id: None,
+            perfil_nombre: None,
+            cambios_sin_guardar: None,
+            modo_proton: None,
+            ejecucion_verificada: None,
+        },
+        entorno: Default::default(),
+        hardware_grabacion: Some(hardware),
+        resumen_mangohud: None,
+        capturado_en: "2026-01-01 10:00:00".to_string(),
+        posterior_a_la_grabacion: false,
+        temporalidad: Default::default(),
+    }
+}
+
 /// Comparación entre dos grabaciones. Los cambios porcentuales del contrato numérico no
 /// los lee el motor: los recalcula a partir de las magnitudes.
 fn comparar(base: Benchmark, test: Benchmark) -> BenchmarkComparison {
@@ -89,8 +162,8 @@ fn con_cambios(
     muestras: Option<u64>,
     margen: Option<f64>,
 ) -> (BenchmarkComparison, CondicionesDeComparacion) {
-    let base = bench("a", 100.0, 100.0, 100.0, muestras);
-    let test = bench(
+    let base = bench_comparable("a", 100.0, 100.0, 100.0, muestras);
+    let test = bench_comparable(
         "b",
         100.0 * (1.0 + avg_pct / 100.0),
         100.0 * (1.0 + low1_pct / 100.0),
@@ -104,6 +177,9 @@ fn con_cambios(
         ruido_combinado_porcentaje: None,
         comandos_iguales: None,
         variable_evaluada: None,
+        // Hardware declarado conocido y coincidente: estas fixtures prueban la regla
+        // estadística en condiciones comparables (C.1.C, gate H3).
+        hardware_declarado: Some(crate::stats::EstadoDeComparabilidad::Compatible),
     };
     (c, cond)
 }
@@ -398,13 +474,13 @@ fn c1_tabla_de_casos_acordada() {
     ];
 
     for caso in casos {
-        let base = bench("a", 100.0, 100.0, 100.0, caso.muestras);
+        let base = bench_comparable("a", 100.0, 100.0, 100.0, caso.muestras);
         let valor = |pct: Option<f64>, defecto_fuera: f64| match pct {
             Some(p) => 100.0 * (1.0 + p / 100.0),
             // `None` = la métrica no consta. Se usa un valor que el motor descarta.
             None => defecto_fuera,
         };
-        let mut test = bench(
+        let mut test = bench_comparable(
             "b",
             valor(caso.avg, f64::NAN),
             valor(caso.low1, f64::NAN),
@@ -429,6 +505,8 @@ fn c1_tabla_de_casos_acordada() {
             ruido_combinado_porcentaje: None,
             comandos_iguales: None,
             variable_evaluada: None,
+            // Sin hardware declarado en estas fixtures: no consta.
+            hardware_declarado: None,
         };
 
         let ev = evaluar(&c, &cond);
@@ -591,6 +669,9 @@ fn c1_sin_compatibilidad_es_solo_descriptiva() {
         ruido_combinado_porcentaje: None,
         comandos_iguales: None,
         variable_evaluada: None,
+        // Hardware declarado conocido y coincidente: estas fixtures prueban la regla
+        // estadística en condiciones comparables (C.1.C, gate H3).
+        hardware_declarado: Some(crate::stats::EstadoDeComparabilidad::Compatible),
     };
     let ev = evaluar(&c, &var);
 
@@ -804,8 +885,8 @@ fn c1_un_ruido_alto_puede_absorber_un_cambio() {
 /// `NaN` y `±∞` no llegan nunca a un campo serializable como número inválido.
 #[test]
 fn c1_los_no_finitos_no_se_serializan() {
-    let mut base = bench("a", 100.0, 90.0, 80.0, Some(12_000));
-    let mut test = bench("b", 100.0, 90.0, 80.0, Some(12_000));
+    let mut base = bench_comparable("a", 100.0, 90.0, 80.0, Some(12_000));
+    let mut test = bench_comparable("b", 100.0, 90.0, 80.0, Some(12_000));
     base.avg_fps = f64::NAN;
     test.fps_1_percent_low = f64::INFINITY;
     test.fps_0_1_percent_low = f64::NEG_INFINITY;
@@ -816,6 +897,9 @@ fn c1_los_no_finitos_no_se_serializan() {
         ruido_combinado_porcentaje: None,
         comandos_iguales: None,
         variable_evaluada: None,
+        // Hardware declarado conocido y coincidente: estas fixtures prueban la regla
+        // estadística en condiciones comparables (C.1.C, gate H3).
+        hardware_declarado: Some(crate::stats::EstadoDeComparabilidad::Compatible),
     };
     let ev = evaluar(&comparar(base, test), &cond);
 
@@ -871,6 +955,9 @@ fn c1_cero_en_fps_no_es_un_valor_medido() {
         ruido_combinado_porcentaje: None,
         comandos_iguales: None,
         variable_evaluada: None,
+        // Hardware declarado conocido y coincidente: estas fixtures prueban la regla
+        // estadística en condiciones comparables (C.1.C, gate H3).
+        hardware_declarado: Some(crate::stats::EstadoDeComparabilidad::Compatible),
     };
     let ev = evaluar(&comparar(base, test), &cond);
     let m = metrica(&ev, CLAVE_AVG_FPS);
@@ -901,8 +988,8 @@ fn c1_datos_insuficientes_no_declara_confianza_provisional() {
 /// idénticos.
 #[test]
 fn c1_la_estabilidad_no_es_decisoria() {
-    let base = bench("a", 100.0, 50.0, 20.0, Some(12_000));
-    let test = bench("b", 100.0, 100.0, 100.0, Some(12_000));
+    let base = bench_comparable("a", 100.0, 50.0, 20.0, Some(12_000));
+    let test = bench_comparable("b", 100.0, 100.0, 100.0, Some(12_000));
 
     let cond = CondicionesDeComparacion {
         compatibilidad_metodologica: CompatibilidadMetodologica::Establecida,
@@ -910,6 +997,9 @@ fn c1_la_estabilidad_no_es_decisoria() {
         ruido_combinado_porcentaje: None,
         comandos_iguales: None,
         variable_evaluada: None,
+        // Hardware declarado conocido y coincidente: estas fixtures prueban la regla
+        // estadística en condiciones comparables (C.1.C, gate H3).
+        hardware_declarado: Some(crate::stats::EstadoDeComparabilidad::Compatible),
     };
     let ev = evaluar(&comparar(base.clone(), test), &cond);
 
@@ -922,7 +1012,7 @@ fn c1_la_estabilidad_no_es_decisoria() {
     assert_eq!(ev.estado.0, CodigoDeEvaluacion::MEJORA);
 
     // Y con la estabilidad igual (mismos cocientes) el estado no cambia de sentido.
-    let igual = bench("b", 100.0, 50.0, 20.0, Some(12_000));
+    let igual = bench_comparable("b", 100.0, 50.0, 20.0, Some(12_000));
     let ev2 = evaluar(&comparar(base, igual), &cond);
     assert_eq!(ev2.estado.0, CodigoDeEvaluacion::SIN_CAMBIO);
 }
@@ -965,6 +1055,9 @@ fn c1_el_margen_aplicado_queda_registrado() {
         ruido_combinado_porcentaje: Some(4.2),
         comandos_iguales: Some(true),
         variable_evaluada: None,
+        // Hardware declarado conocido y coincidente: estas fixtures prueban la regla
+        // estadística en condiciones comparables (C.1.C, gate H3).
+        hardware_declarado: Some(crate::stats::EstadoDeComparabilidad::Compatible),
     };
     let ev = evaluar(&c, &cond);
 
@@ -1010,6 +1103,8 @@ fn c1_no_hay_caso_de_datos_que_sea_error() {
                 ruido_combinado_porcentaje: None,
                 comandos_iguales: None,
                 variable_evaluada: None,
+                // Sin hardware declarado en estas fixtures: no consta.
+                hardware_declarado: None,
             };
 
             // Lo importante: no entra en pánico y el estado es uno del vocabulario.
@@ -1047,6 +1142,9 @@ fn c1_el_apoyo_se_copia_del_benchmark() {
         ruido_combinado_porcentaje: None,
         comandos_iguales: None,
         variable_evaluada: None,
+        // Hardware declarado conocido y coincidente: estas fixtures prueban la regla
+        // estadística en condiciones comparables (C.1.C, gate H3).
+        hardware_declarado: Some(crate::stats::EstadoDeComparabilidad::Compatible),
     };
     let ev = evaluar(&comparar(base, test), &cond);
     let m = metrica(&ev, CLAVE_FPS_1_PERCENT_LOW);
@@ -1079,6 +1177,9 @@ fn c1_una_condicion_no_puede_fabricar_compatibilidad() {
         ruido_combinado_porcentaje: None,
         comandos_iguales: None,
         variable_evaluada: None,
+        // Hardware declarado conocido y coincidente: estas fixtures prueban la regla
+        // estadística en condiciones comparables (C.1.C, gate H3).
+        hardware_declarado: Some(crate::stats::EstadoDeComparabilidad::Compatible),
     };
     let ev = evaluar(&comparar(base, test), &cond);
 
@@ -1133,6 +1234,9 @@ fn c1_los_estados_sin_veredicto_no_llevan_preferencia() {
         ruido_combinado_porcentaje: None,
         comandos_iguales: None,
         variable_evaluada: None,
+        // Hardware declarado conocido y coincidente: estas fixtures prueban la regla
+        // estadística en condiciones comparables (C.1.C, gate H3).
+        hardware_declarado: Some(crate::stats::EstadoDeComparabilidad::Compatible),
     };
     let descriptiva = evaluar(&comparar(base, test), &cond);
     assert_eq!(descriptiva.estado.0, CodigoDeEvaluacion::SOLO_DESCRIPTIVA);
@@ -1499,8 +1603,11 @@ fn c1_los_estados_sin_veredicto_no_favorecen_ni_fingen_confianza() {
 // ─────────────────── Ayudantes compartidos con las pruebas de C.2 ───────────────────
 
 /// Grabación mínima para las pruebas de integración de C.2.
+///
+/// Lleva hardware declarado conocido y coincidente: estas pruebas verifican el
+/// comportamiento del motor en condiciones comparables (C.1.C, gate H3).
 pub(crate) fn bench_para_c2(id: &str, avg: f64, muestras: u64) -> Benchmark {
-    bench(id, avg, avg, avg, Some(muestras))
+    bench_comparable(id, avg, avg, avg, Some(muestras))
 }
 
 /// Grabación con los tres valores alterados por porcentaje (C.2).
@@ -1511,7 +1618,7 @@ pub(crate) fn bench_para_c2_cambios(
     low01_pct: f64,
     muestras: u64,
 ) -> Benchmark {
-    bench(
+    bench_comparable(
         id,
         100.0 * (1.0 + avg_pct / 100.0),
         100.0 * (1.0 + low1_pct / 100.0),
@@ -1523,4 +1630,753 @@ pub(crate) fn bench_para_c2_cambios(
 /// Comparación mínima para C.2, reutilizando el constructor de las pruebas de C.1.
 pub(crate) fn comparacion_para_c2(base: Benchmark, test: Benchmark) -> BenchmarkComparison {
     comparar(base, test)
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════════════
+// 5.4.3.C.1.C — Contratos del gate H3 y del versionado (paso 2.B)
+// ═══════════════════════════════════════════════════════════════════════════════════════
+//
+// El gate H3 decide **si** una evaluación puede publicar una conclusión interpretativa. No
+// toca fórmulas, márgenes ni veredictos: cuando no hay permiso, el motor describe (magnitud
+// y dirección) pero no concluye, y no nombra preferencias ni ganadora.
+//
+// Los contratos se numeran como en la auditoría externa (§D) para poder cotejarlos.
+
+mod c1c_h3 {
+    use super::*;
+    use crate::stats::{EstadoDeComparabilidad, EstadoGlobal};
+
+    /// Hardware declarado sintético: dos modelos reconocibles e idénticos. **No** es hardware
+    /// medido; es lo que una grabación sintética declara para poder ser comparable.
+    fn hardware_coincidente() -> crate::benchmarks::HardwareDeLaGrabacion {
+        let campo = |texto: &str| {
+            Some(crate::benchmarks::ConProcedencia {
+                valor: texto.to_string(),
+                procedencia: crate::benchmarks::Procedencia::RegistradoPorMangohud,
+                capturado_en: None,
+            })
+        };
+        crate::benchmarks::HardwareDeLaGrabacion {
+            cpu: campo("AMD Ryzen 5 5600X"),
+            gpu: campo("AMD Radeon RX 6600"),
+            ..Default::default()
+        }
+    }
+
+    /// Hardware declarado sintético **distinto** en la GPU: dos modelos que el normalizador
+    /// reconoce como tarjetas diferentes.
+    fn hardware_distinto() -> crate::benchmarks::HardwareDeLaGrabacion {
+        let campo = |texto: &str| {
+            Some(crate::benchmarks::ConProcedencia {
+                valor: texto.to_string(),
+                procedencia: crate::benchmarks::Procedencia::RegistradoPorMangohud,
+                capturado_en: None,
+            })
+        };
+        crate::benchmarks::HardwareDeLaGrabacion {
+            cpu: campo("AMD Ryzen 5 5600X"),
+            gpu: campo("AMD Radeon RX 6600 XT"),
+            ..Default::default()
+        }
+    }
+
+    /// Hardware declarado **ambiguo**: un nombre de familia que no identifica un modelo, así
+    /// que no acredita nada.
+    fn hardware_ambiguo() -> crate::benchmarks::HardwareDeLaGrabacion {
+        let campo = |texto: &str| {
+            Some(crate::benchmarks::ConProcedencia {
+                valor: texto.to_string(),
+                procedencia: crate::benchmarks::Procedencia::RegistradoPorMangohud,
+                capturado_en: None,
+            })
+        };
+        crate::benchmarks::HardwareDeLaGrabacion {
+            cpu: campo("AMD Ryzen 5 5600X"),
+            gpu: campo("AMD Radeon Graphics"),
+            ..Default::default()
+        }
+    }
+
+    fn con_hardware(
+        mut b: Benchmark,
+        hw: crate::benchmarks::HardwareDeLaGrabacion,
+    ) -> Benchmark {
+        b.snapshot = Some(crate::benchmarks::instantanea_solo_hardware(hw, &b));
+        b
+    }
+
+    /// Par de grabaciones con una mejora clara (+20 %) y metodología v2 en ambas.
+    fn par_que_mejora(hw_base: Option<crate::benchmarks::HardwareDeLaGrabacion>,
+                      hw_cand: Option<crate::benchmarks::HardwareDeLaGrabacion>) -> BenchmarkComparison {
+        let base = bench("c1c-base", 60.0, 50.0, 40.0, Some(9500));
+        let cand = bench("c1c-cand", 72.0, 60.0, 48.0, Some(9500));
+        let mut base = base;
+        let mut cand = cand;
+        base.metodologia_calculo = Some(MetodologiaCalculo::V2);
+        cand.metodologia_calculo = Some(MetodologiaCalculo::V2);
+        base.sample_count = Some(9500);
+        cand.sample_count = Some(9500);
+        if let Some(hw) = hw_base {
+            base = con_hardware(base, hw);
+        }
+        if let Some(hw) = hw_cand {
+            cand = con_hardware(cand, hw);
+        }
+        comparar(base, cand)
+    }
+
+    fn evaluar_par(c: &BenchmarkComparison) -> EvaluacionPersistida {
+        let condiciones = condiciones_de(c, None);
+        evaluar(c, &condiciones)
+    }
+
+    // ── 1. Hardware compatible conserva el veredicto anterior ──────────────────────────
+    #[test]
+    fn c1c_h3_hardware_compatible_conserva_el_veredicto() {
+        let c = par_que_mejora(Some(hardware_coincidente()), Some(hardware_coincidente()));
+        let ev = evaluar_par(&c);
+        assert_eq!(
+            ev.condiciones.hardware_declarado,
+            Some(EstadoDeComparabilidad::Compatible)
+        );
+        assert!(
+            !ev.motivos.iter().any(|m| m.0 == super::super::codigos::HARDWARE_NO_ACREDITADO
+                || m.0 == super::super::codigos::HARDWARE_INCOMPATIBLE),
+            "con hardware compatible no se alega falta de hardware: {:?}",
+            ev.motivos
+        );
+        // El comportamiento anterior se conserva: el motor decide.
+        assert_ne!(ev.estado.0, "solo_descriptiva");
+    }
+
+    // ── 2. Hardware incompatible bloquea una mejora concluyente ───────────────────────
+    #[test]
+    fn c1c_h3_hardware_incompatible_bloquea_la_mejora() {
+        let c = par_que_mejora(Some(hardware_coincidente()), Some(hardware_distinto()));
+        let ev = evaluar_par(&c);
+        assert_eq!(
+            ev.condiciones.hardware_declarado,
+            Some(EstadoDeComparabilidad::Incompatible)
+        );
+        assert_eq!(ev.estado.0, "solo_descriptiva");
+        assert_eq!(ev.confianza.0, "no_concluyente");
+        assert!(ev.motivos.iter().any(|m| m.0 == super::super::codigos::HARDWARE_INCOMPATIBLE));
+    }
+
+    // ── 3. Hardware desconocido bloquea una mejora concluyente ────────────────────────
+    #[test]
+    fn c1c_h3_hardware_desconocido_bloquea_la_mejora() {
+        let c = par_que_mejora(Some(hardware_ambiguo()), Some(hardware_ambiguo()));
+        let ev = evaluar_par(&c);
+        assert_eq!(
+            ev.condiciones.hardware_declarado,
+            Some(EstadoDeComparabilidad::Desconocido)
+        );
+        assert_eq!(ev.estado.0, "solo_descriptiva");
+        assert!(ev.motivos.iter().any(|m| m.0 == super::super::codigos::HARDWARE_NO_ACREDITADO));
+        // El motivo es distinto del de incompatibilidad: no se confunden.
+        assert!(!ev.motivos.iter().any(|m| m.0 == super::super::codigos::HARDWARE_INCOMPATIBLE));
+    }
+
+    // ── 4. Hardware incompatible bloquea un empeoramiento interpretativo ──────────────
+    #[test]
+    fn c1c_h3_hardware_incompatible_bloquea_el_empeoramiento() {
+        let base = con_hardware(bench("c1c-base", 72.0, 60.0, 48.0, Some(9500)), hardware_coincidente());
+        let cand = con_hardware(bench("c1c-cand", 60.0, 50.0, 40.0, Some(9500)), hardware_distinto());
+        let mut base = base;
+        let mut cand = cand;
+        base.metodologia_calculo = Some(MetodologiaCalculo::V2);
+        cand.metodologia_calculo = Some(MetodologiaCalculo::V2);
+        let c = comparar(base, cand);
+        let ev = evaluar_par(&c);
+        assert_eq!(ev.estado.0, "solo_descriptiva");
+        assert_eq!(ev.confianza.0, "no_concluyente");
+        assert!(ev.motivos.iter().any(|m| m.0 == super::super::codigos::HARDWARE_INCOMPATIBLE));
+    }
+
+    // ── 5. Sin ganador, sin preferencias y sin motivos contradictorios ────────────────
+    #[test]
+    fn c1c_h3_no_hay_preferencias_ni_conclusiones_contradictorias() {
+        for (izq, der) in [
+            (hardware_coincidente(), hardware_distinto()),
+            (hardware_ambiguo(), hardware_ambiguo()),
+        ] {
+            let c = par_que_mejora(Some(izq), Some(der));
+            let ev = evaluar_par(&c);
+            for m in &ev.metricas {
+                assert_eq!(
+                    m.preferencia,
+                    PreferenciaDeMetrica::NoEstablecida,
+                    "ninguna métrica puede preferir sin hardware: {m:?}"
+                );
+            }
+            // No queda ningún motivo que afirme que una métrica participó en la decisión.
+            assert!(
+                !ev.motivos.iter().any(|m| m.0 == super::super::codigos::PARTICIPO),
+                "sin hardware no se participa en ninguna decisión: {:?}",
+                ev.motivos
+            );
+        }
+    }
+
+    // ── 6. Se conservan las magnitudes y direcciones descriptivas ─────────────────────
+    #[test]
+    fn c1c_h3_las_magnitudes_descriptivas_se_conservan() {
+        let c = par_que_mejora(Some(hardware_coincidente()), Some(hardware_distinto()));
+        let ev = evaluar_par(&c);
+        assert_eq!(ev.estado.0, "solo_descriptiva");
+        // Las tres métricas siguen ahí, con su cambio porcentual y su dirección.
+        assert_eq!(ev.metricas.len(), 3);
+        for m in &ev.metricas {
+            assert!(m.diferencia_pct.is_some(), "la magnitud no se pierde: {m:?}");
+            assert_eq!(
+                m.direccion,
+                DireccionDeCambio::Sube,
+                "la dirección observada se conserva: {m:?}"
+            );
+        }
+    }
+
+    // ── 7. Metodología y hardware son condiciones independientes ─────────────────────
+    #[test]
+    fn c1c_h3_metodologia_y_hardware_son_independientes() {
+        // Hardware compatible, metodología NO establecida: sigue sin permiso, y el motivo
+        // es el metodológico, no el de hardware.
+        let base = con_hardware(bench("c1c-base", 60.0, 50.0, 40.0, Some(9500)), hardware_coincidente());
+        let cand = con_hardware(bench("c1c-cand", 72.0, 60.0, 48.0, Some(9500)), hardware_coincidente());
+        let c = comparar(base, cand);
+        let ev = evaluar_par(&c);
+        assert_eq!(
+            ev.condiciones.hardware_declarado,
+            Some(EstadoDeComparabilidad::Compatible)
+        );
+        // Aquí la metodología **sí** se establece (las dos grabaciones son v2 y declaran
+        // muestras): no se alega falta de metodología. La independencia se comprueba en las
+        // dos direcciones: cada condición tiene su propio motivo y ninguno sustituye al otro.
+        assert_eq!(
+            ev.condiciones.compatibilidad_metodologica,
+            CompatibilidadMetodologica::Establecida
+        );
+        assert!(
+            !ev.motivos
+                .iter()
+                .any(|m| m.0 == super::super::codigos::COMPATIBILIDAD_NO_ESTABLECIDA),
+            "la metodología se cumplió y no se alega lo contrario: {:?}",
+            ev.motivos
+        );
+        assert!(
+            !ev.motivos
+                .iter()
+                .any(|m| m.0 == super::super::codigos::HARDWARE_NO_ACREDITADO
+                    || m.0 == super::super::codigos::HARDWARE_INCOMPATIBLE),
+            "el hardware era compatible y no se alega lo contrario: {:?}",
+            ev.motivos
+        );
+        // Y sin metodología, el motivo es el metodológico aunque el hardware sea compatible.
+        let mut sin_metodologia = con_hardware(bench("c1c-b2", 60.0, 50.0, 40.0, Some(9500)), hardware_coincidente());
+        let mut cand_b = con_hardware(bench("c1c-c2", 72.0, 60.0, 48.0, Some(9500)), hardware_coincidente());
+        sin_metodologia.metodologia_calculo = None;
+        cand_b.metodologia_calculo = None;
+        let c2 = comparar(sin_metodologia, cand_b);
+        let ev2 = evaluar_par(&c2);
+        assert_eq!(
+            ev2.condiciones.hardware_declarado,
+            Some(EstadoDeComparabilidad::Compatible)
+        );
+        assert!(
+            ev2.motivos
+                .iter()
+                .any(|m| m.0 == super::super::codigos::COMPATIBILIDAD_NO_ESTABLECIDA),
+            "sin metodología se alega la metodología: {:?}",
+            ev2.motivos
+        );
+        assert!(
+            !ev2.motivos
+                .iter()
+                .any(|m| m.0 == super::super::codigos::HARDWARE_NO_ACREDITADO),
+            "el hardware era compatible: no se le atribuye la falta de permiso: {:?}",
+            ev2.motivos
+        );
+        assert_eq!(ev2.estado.0, "solo_descriptiva");
+    }
+
+    // ── 8. Una condición `Compatible` manipulada no supera la evidencia ───────────────
+    #[test]
+    fn c1c_h3_una_condicion_manipulada_no_supera_la_evidencia() {
+        let c = par_que_mejora(Some(hardware_coincidente()), Some(hardware_distinto()));
+        // El llamador **afirma** que el hardware es compatible; las grabaciones dicen que
+        // no. Gana la evidencia.
+        let mut condiciones = condiciones_de(&c, None);
+        condiciones.hardware_declarado = Some(EstadoDeComparabilidad::Compatible);
+        let ev = evaluar(&c, &condiciones);
+        assert_eq!(
+            ev.condiciones.hardware_declarado,
+            Some(EstadoDeComparabilidad::Incompatible),
+            "la condición recibida no puede elevar lo que las grabaciones acreditan"
+        );
+        assert_eq!(ev.estado.0, "solo_descriptiva");
+    }
+
+    // ── 9. Snapshots ausentes no permiten interpretar ────────────────────────────────
+    #[test]
+    fn c1c_h3_sin_instantanea_no_se_interpreta() {
+        let c = par_que_mejora(None, None);
+        let ev = evaluar_par(&c);
+        assert_eq!(
+            ev.condiciones.hardware_declarado,
+            Some(EstadoDeComparabilidad::Desconocido)
+        );
+        assert_eq!(ev.estado.0, "solo_descriptiva");
+        assert!(ev.motivos.iter().any(|m| m.0 == super::super::codigos::HARDWARE_NO_ACREDITADO));
+    }
+
+    // ── 10. Simetría de la comparabilidad ────────────────────────────────────────────
+    #[test]
+    fn c1c_h3_la_comparabilidad_es_simetrica() {
+        let directa = par_que_mejora(Some(hardware_coincidente()), Some(hardware_distinto()));
+        let inversa = par_que_mejora(Some(hardware_distinto()), Some(hardware_coincidente()));
+        let a = evaluar_par(&directa);
+        let b = evaluar_par(&inversa);
+        assert_eq!(a.condiciones.hardware_declarado, b.condiciones.hardware_declarado);
+        assert_eq!(a.estado.0, b.estado.0);
+    }
+
+    // ── Matriz focalizada: condición recibida × condición calculada ──────────────────
+    #[test]
+    fn c1c_h3_matriz_de_verificacion_defensiva() {
+        use super::super::conservador;
+        use crate::stats::EstadoDeComparabilidad::{Compatible, Desconocido, Incompatible};
+        // La precedencia es Incompatible > Desconocido > Compatible, en cualquier orden.
+        let casos = [
+            (Compatible, Desconocido, Desconocido),
+            (Compatible, Incompatible, Incompatible),
+            (Desconocido, Compatible, Desconocido),
+            (Incompatible, Compatible, Incompatible),
+            (Desconocido, Incompatible, Incompatible),
+            (Compatible, Compatible, Compatible),
+        ];
+        for (recibido, calculado, esperado) in casos {
+            assert_eq!(
+                conservador(recibido, calculado),
+                esperado,
+                "recibido {recibido:?} + calculado {calculado:?}"
+            );
+            // La conmutatividad importa: el orden de los argumentos no cambia la decisión.
+            assert_eq!(conservador(calculado, recibido), esperado);
+        }
+    }
+
+    // ── 12. Históricos V1 se conservan y siguen soportados ───────────────────────────
+    #[test]
+    fn c1c_h3_historico_v1_se_conserva_y_se_soporta() {
+        let v1 = VersionDeInterpretacion(VersionDeInterpretacion::V1.to_string());
+        assert!(v1.es_soportada(), "v1 sigue soportada");
+        // Una evaluación histórica escrita con v1 se lee como v1: no se reescribe.
+        let texto = serde_json::to_string(&v1).expect("serializa");
+        let releido: VersionDeInterpretacion = serde_json::from_str(&texto).expect("relee");
+        assert_eq!(releido, v1);
+        assert_eq!(releido.0, "v1");
+    }
+
+    // ── 13. Las evaluaciones nuevas son V2 ───────────────────────────────────────────
+    #[test]
+    fn c1c_h3_las_evaluaciones_nuevas_son_v2() {
+        assert_eq!(METODOLOGIA_INTERPRETACION, "v2");
+        let c = par_que_mejora(Some(hardware_coincidente()), Some(hardware_coincidente()));
+        let ev = evaluar_par(&c);
+        assert_eq!(ev.metodologia_interpretacion.0, "v2");
+        assert!(ev.metodologia_interpretacion.es_soportada());
+    }
+
+    // ── 14. Versiones desconocidas no se soportan, pero se preservan ─────────────────
+    #[test]
+    fn c1c_h3_una_version_desconocida_no_se_soporta_y_se_conserva() {
+        let futura = VersionDeInterpretacion("v99".to_string());
+        assert!(!futura.es_soportada(), "una versión futura no se interpreta");
+        // Se conserva el texto: no se degrada a una versión que sí entendemos.
+        assert_eq!(futura.0, "v99");
+    }
+
+    // ── 15. Una confirmación antigua se rechaza cuando la evaluación cambió ─────────
+    #[test]
+    fn c1c_h3_una_confirmacion_antigua_se_rechaza_si_la_evaluacion_cambio() {
+        let c = par_que_mejora(Some(hardware_coincidente()), Some(hardware_coincidente()));
+        let original = evaluar_par(&c);
+        // La misma comparación reevaluada con hardware distinto **no** es la misma
+        // evaluación: `misma_evaluacion` compara también las condiciones.
+        let c2 = par_que_mejora(Some(hardware_coincidente()), Some(hardware_distinto()));
+        let otra = evaluar_par(&c2);
+        assert!(
+            !super::super::misma_evaluacion(&original, &otra),
+            "una evaluación con otro hardware no puede valer como la anterior"
+        );
+        assert!(
+            super::super::misma_evaluacion(&original, &evaluar_par(&c)),
+            "la misma comparación reevaluada sí es la misma"
+        );
+    }
+
+    // ── 16. Persistencia y lectura de una evaluación V2 ─────────────────────────────
+    #[test]
+    fn c1c_h3_una_evaluacion_v2_se_persiste_y_se_relee() {
+        let c = par_que_mejora(Some(hardware_coincidente()), Some(hardware_distinto()));
+        let ev = evaluar_par(&c);
+        let texto = serde_json::to_string(&ev).expect("serializa");
+        let releida: EvaluacionPersistida = serde_json::from_str(&texto).expect("relee");
+        assert_eq!(releida.metodologia_interpretacion.0, "v2");
+        assert_eq!(releida.estado.0, ev.estado.0);
+        assert_eq!(
+            releida.condiciones.hardware_declarado,
+            Some(EstadoDeComparabilidad::Incompatible)
+        );
+        assert_eq!(releida.metricas.len(), ev.metricas.len());
+    }
+
+    // ── 11. Grupos: compatibles, incompatibles y desconocidos ────────────────────────
+
+    /// Grupo de tres grabaciones idénticas con el hardware dado (o sin declararlo).
+    ///
+    /// `launch_command` va **registrado**: sin él la condición de comandos queda
+    /// desconocida y el grupo no podría acreditarse aunque el hardware coincida. No es
+    /// un dato de hardware; es contexto de la grabación.
+    fn grupo_de_pruebas(
+        prefijo: &str,
+        hw: Option<crate::benchmarks::HardwareDeLaGrabacion>,
+        fps: f64,
+    ) -> Vec<crate::benchmarks::Benchmark> {
+        (0..3)
+            .map(|i| {
+                let mut b = bench(&format!("{prefijo}-{i}"), fps, fps * 0.83, fps * 0.66, Some(9500));
+                b.metodologia_calculo = Some(MetodologiaCalculo::V2);
+                b.sample_count = Some(9500);
+                b.launch_command = "juego".to_string();
+                if let Some(h) = hw.clone() {
+                    b = con_hardware(b, h);
+                }
+                b
+            })
+            .collect()
+    }
+
+    #[test]
+    fn c1c_h3_grupos_aplican_la_barrera_por_metrica_y_global() {
+        let hw_ok = hardware_coincidente();
+        let hw_no = hardware_distinto();
+        let hw_amb = hardware_ambiguo();
+
+        // Tres grabaciones por grupo, para que el agregador tenga datos suficientes.
+        let grupo = |prefijo: &str, hw: Option<&crate::benchmarks::HardwareDeLaGrabacion>, fps: f64| {
+            (0..3)
+                .map(|i| {
+                    let mut b = bench(&format!("{prefijo}-{i}"), fps, fps * 0.83, fps * 0.66, Some(9500));
+                    b.metodologia_calculo = Some(MetodologiaCalculo::V2);
+                    b.sample_count = Some(9500);
+                    // Comando de lanzamiento **registrado**: sin él la condición de comandos
+                    // queda desconocida y el grupo no podría acreditarse aunque el hardware
+                    // coincida. No es un dato de hardware; es contexto de la grabación.
+                    b.launch_command = "juego".to_string();
+                    if let Some(h) = hw {
+                        b = con_hardware(b, h.clone());
+                    }
+                    b
+                })
+                .collect::<Vec<_>>()
+        };
+
+        let casos = [
+            ("compatible", Some(hw_ok.clone()), Some(hw_ok.clone())),
+            ("incompatible", Some(hw_ok.clone()), Some(hw_no.clone())),
+            ("desconocido", Some(hw_amb.clone()), Some(hw_amb.clone())),
+        ];
+        for (etiqueta, hw_ref, hw_cand) in casos {
+            let antes = grupo(&format!("{etiqueta}-ref"), hw_ref.as_ref(), 60.0);
+            let despues = grupo(&format!("{etiqueta}-cand"), hw_cand.as_ref(), 72.0);
+            let r = crate::benchmarks::comparar_grupos_contextualizados(&antes, &despues, None);
+            let e = r.evaluacion.expect("hay evaluación");
+
+            // Las cifras siempre se conservan: la barrera no borra magnitudes.
+            assert_eq!(r.metricas.len(), 3);
+            for m in &r.metricas {
+                assert!(m.change_percent.is_some(), "{etiqueta}: la magnitud no se pierde");
+            }
+
+            match etiqueta {
+                "compatible" => {
+                    assert_eq!(e.comparabilidad, EstadoDeComparabilidad::Compatible);
+                    assert!(
+                        !e.concluyentes_a_favor.is_empty(),
+                        "con hardware compatible el agregador decide como antes"
+                    );
+                }
+                _ => {
+                    // Ni filas interpretativas ni conclusión global.
+                    assert!(
+                        e.concluyentes_a_favor.is_empty(),
+                        "{etiqueta}: ninguna métrica puede concluir a favor"
+                    );
+                    assert!(
+                        e.concluyentes_en_contra.is_empty(),
+                        "{etiqueta}: ninguna métrica puede concluir en contra"
+                    );
+                    assert_eq!(e.favor, None, "{etiqueta}: no hay ganadora");
+                    assert_eq!(e.estado, EstadoGlobal::NoConcluyente, "{etiqueta}");
+                    // El veredicto numérico sigue visible por métrica.
+                    assert_eq!(e.por_metrica.len(), 3);
+                }
+            }
+            // La condición de hardware queda explícita y distingue las dos causas.
+            let hw = r
+                .metricas
+                .iter()
+                .filter_map(|m| {
+                    m.comparabilidad
+                        .iter()
+                        .find(|c| c.condicion == crate::stats::CondicionEvaluada::HardwareDeclarado)
+                        .map(|c| c.estado)
+                })
+                .next();
+            if etiqueta == "incompatible" {
+                assert_eq!(hw, Some(EstadoDeComparabilidad::Incompatible));
+            }
+            if etiqueta == "desconocido" {
+                assert_eq!(hw, Some(EstadoDeComparabilidad::Desconocido));
+            }
+        }
+    }
+
+    // ── 17. La metodología de grupos es la 2 ─────────────────────────────────────────
+    /// §C — El motor numérico `compare_groups` no cambia: la barrera H3 neutraliza la
+    /// **conclusión**, no las cifras. Se comparan campo a campo, no `is_some()`.
+    ///
+    /// Se comparan por igualdad exacta de bits (`to_bits`): una diferencia de redondeo sería
+    /// un cambio del motor, y aquí se afirma que no lo hay.
+    fn mismo_numero(aqui: Option<f64>, alli: Option<f64>, etiqueta: &str) {
+        match (aqui, alli) {
+            (None, None) => {}
+            (Some(a), Some(b)) => assert_eq!(
+                a.to_bits(),
+                b.to_bits(),
+                "{etiqueta}: la barrera no puede alterar la magnitud"
+            ),
+            _ => panic!("{etiqueta}: la presencia del dato cambió"),
+        }
+    }
+
+    #[test]
+    fn c1c_h3_grupos_las_cifras_son_las_del_motor() {
+        for (dir, fps_cand, etiqueta) in [
+            ("mejora", 72.0, "mejora"),
+            ("empeora", 48.0, "empeora"),
+        ] {
+            let _ = dir;
+            let antes = grupo_de_pruebas("motor-ref", None, 60.0);
+            let despues = grupo_de_pruebas("motor-cand", None, fps_cand);
+            let r = crate::benchmarks::comparar_grupos_contextualizados(&antes, &despues, None);
+
+            // Lo que el motor habría dicho, sin contextualizar. Se extrae con `columna`,
+            // la **misma** función que usa producción: si comparase contra valores escritos
+            // a mano estaría midiendo mi suposición, no el motor.
+            for m in r.metricas.iter() {
+                let crudo = crate::stats::compare_groups(
+                    &crate::benchmarks::columna(&antes, m.metric),
+                    &crate::benchmarks::columna(&despues, m.metric),
+                    m.metric,
+                );
+
+                mismo_numero(m.mediana_referencia, crudo.mediana_referencia, etiqueta);
+                mismo_numero(m.mediana_candidata, crudo.mediana_candidata, etiqueta);
+                mismo_numero(m.change_percent, crudo.change_percent, etiqueta);
+                mismo_numero(
+                    m.variacion.incertidumbre_bootstrap_percent.as_ref().map(|r| r.bajo_percent),
+                    crudo.variacion.incertidumbre_bootstrap_percent.as_ref().map(|r| r.bajo_percent),
+                    etiqueta,
+                );
+                mismo_numero(
+                    m.variacion.incertidumbre_bootstrap_percent.as_ref().map(|r| r.alto_percent),
+                    crudo.variacion.incertidumbre_bootstrap_percent.as_ref().map(|r| r.alto_percent),
+                    etiqueta,
+                );
+                assert_eq!(
+                    m.variacion.margen_practico_percent.to_bits(),
+                    crudo.variacion.margen_practico_percent.to_bits(),
+                    "{etiqueta}: el margen es una decisión y no se toca"
+                );
+
+                // Recuentos y exclusiones intactos: la barrera no descarta nada.
+                assert_eq!(m.referencia.presentadas, crudo.referencia.presentadas, "{etiqueta}");
+                assert_eq!(m.referencia.validas, crudo.referencia.validas, "{etiqueta}");
+                assert_eq!(m.candidata.presentadas, crudo.candidata.presentadas, "{etiqueta}");
+                assert_eq!(m.candidata.validas, crudo.candidata.validas, "{etiqueta}");
+                assert_eq!(
+                    m.referencia.exclusiones.len() + m.candidata.exclusiones.len(),
+                    crudo.referencia.exclusiones.len() + crudo.candidata.exclusiones.len(),
+                    "{etiqueta}: sin exclusiones nuevas"
+                );
+
+                // La dirección observada se conserva: si el motor dijo que sube, sigue subiendo.
+                if let (Some(d), Some(e)) = (m.change_percent, crudo.change_percent) {
+                    assert_eq!(d.is_sign_negative(), e.is_sign_negative(), "{etiqueta}: la dirección");
+                }
+            }
+        }
+    }
+
+    /// §C — Matriz completa: tres estados de hardware × mejora/empeoramiento, en **las dos**
+    /// superficies públicas (fila contextualizada y `EvaluacionGlobal.por_metrica`).
+    #[test]
+    fn c1c_h3_grupos_matriz_de_veredictos_publicables() {
+        let hw_ok = hardware_coincidente();
+        let hw_no = hardware_distinto();
+        let hw_amb = hardware_ambiguo();
+
+        let casos = [
+            ("compatible", Some(hw_ok.clone()), Some(hw_ok.clone()), EstadoDeComparabilidad::Compatible),
+            ("incompatible", Some(hw_ok.clone()), Some(hw_no.clone()), EstadoDeComparabilidad::Incompatible),
+            ("desconocido", Some(hw_amb.clone()), Some(hw_amb.clone()), EstadoDeComparabilidad::Desconocido),
+            ("ausente", None, None, EstadoDeComparabilidad::Desconocido),
+        ];
+
+        for (etiqueta, hw_ref, hw_cand, esperado) in casos {
+            let acreditado = esperado == EstadoDeComparabilidad::Compatible;
+            for (sentido, fps_cand) in [("mejora", 72.0), ("empeora", 48.0)] {
+                let antes = grupo_de_pruebas(&format!("{etiqueta}-{sentido}-r"), hw_ref.clone(), 60.0);
+                let despues = grupo_de_pruebas(&format!("{etiqueta}-{sentido}-c"), hw_cand.clone(), fps_cand);
+                let r = crate::benchmarks::comparar_grupos_contextualizados(&antes, &despues, None);
+                let e = r.evaluacion.expect("hay evaluación");
+
+                assert_eq!(e.comparabilidad, esperado, "{etiqueta}/{sentido}: comparabilidad");
+
+                // Superficie 1: la fila contextualizada que cruza el IPC.
+                for m in &r.metricas {
+                    let hw = m.comparabilidad.iter()
+                        .find(|c| c.condicion == crate::stats::CondicionEvaluada::HardwareDeclarado)
+                        .expect("la condición de hardware va siempre");
+                    assert_eq!(hw.estado, esperado, "{etiqueta}/{sentido}: condición explícita");
+                    if acreditado {
+                        continue;
+                    }
+                    assert_ne!(
+                        m.veredicto,
+                        crate::stats::Veredicto::Mejora,
+                        "{etiqueta}/{sentido}: no se publica una mejora"
+                    );
+                    assert_ne!(
+                        m.veredicto,
+                        crate::stats::Veredicto::Empeora,
+                        "{etiqueta}/{sentido}: no se publica un empeoramiento"
+                    );
+                }
+
+                // Superficie 2: `EvaluacionGlobal.por_metrica`.
+                for fila in &e.por_metrica {
+                    if acreditado {
+                        continue;
+                    }
+                    assert_ne!(fila.veredicto, "mejora", "{etiqueta}/{sentido}: global");
+                    assert_ne!(fila.veredicto, "empeora", "{etiqueta}/{sentido}: global");
+                }
+
+                // Con hardware **acreditado** el agregador decide como siempre: aquí no
+                // se impone nada, solo se comprueba que la barrera no lo degrada.
+                if acreditado {
+                    assert!(
+                        !e.concluyentes_a_favor.is_empty() || !e.concluyentes_en_contra.is_empty(),
+                        "{etiqueta}/{sentido}: compatible conserva la decisión del agregador"
+                    );
+                } else {
+                    // Ni ganadora ni listas decisorias contradictorias.
+                    assert!(e.concluyentes_a_favor.is_empty(), "{etiqueta}/{sentido}");
+                    assert!(e.concluyentes_en_contra.is_empty(), "{etiqueta}/{sentido}");
+                    assert_eq!(e.favor, None, "{etiqueta}/{sentido}");
+                    assert_eq!(e.estado, EstadoGlobal::NoConcluyente, "{etiqueta}/{sentido}");
+                }
+
+                // Las cifras siguen ahí pese a la barrera.
+                for m in &r.metricas {
+                    assert!(m.change_percent.is_some(), "{etiqueta}/{sentido}: magnitud conservada");
+                }
+            }
+        }
+    }
+
+    /// §C — «Sin datos» no es «sin hardware»: `DatosInsuficientes` sobrevive a la barrera.
+    #[test]
+    fn c1c_h3_grupos_conservan_datos_insuficientes() {
+        // Dos hardwares **distintos** (uno por lado) más una candidata sin datos válidos:
+        // así la prueba distingue «no comparable» de «sin datos» en el mismo caso.
+        let hw_ref = hardware_coincidente();
+        let hw_no = hardware_distinto();
+        let antes = grupo_de_pruebas("insuf-r", Some(hw_ref), 60.0);
+        let despues: Vec<_> = (0..3)
+            .map(|i| {
+                let mut b = bench(&format!("insuf-c-{i}"), 0.0, 0.0, 0.0, Some(9500));
+                b.metodologia_calculo = Some(MetodologiaCalculo::V2);
+                b.sample_count = Some(9500);
+                b.launch_command = "juego".to_string();
+                con_hardware(b, hw_no.clone())
+            })
+            .collect();
+
+        let r = crate::benchmarks::comparar_grupos_contextualizados(&antes, &despues, None);
+        let e = r.evaluacion.expect("hay evaluación");
+        assert_eq!(e.comparabilidad, EstadoDeComparabilidad::Incompatible);
+
+        // Con hardware incompatible **y** datos insuficientes, lo publicado es
+        // `DatosInsuficientes`, no `NoConcluyente`: la barrera no inventa una conclusión
+        // ni disfraza la falta de datos.
+        for m in &r.metricas {
+            assert_eq!(
+                m.veredicto,
+                crate::stats::Veredicto::DatosInsuficientes,
+                "sin datos no se convierte en no concluyente"
+            );
+        }
+        for fila in &e.por_metrica {
+            assert_eq!(fila.veredicto, "datos_insuficientes");
+        }
+    }
+
+    #[test]
+    fn c1c_h3_la_metodologia_de_grupos_es_la_dos() {
+        assert_eq!(crate::stats::VERSION_METODOLOGIA_GRUPO, 2);
+        let hw = hardware_coincidente();
+        let antes: Vec<_> = (0..3)
+            .map(|i| {
+                let mut b = bench(&format!("g-ref-{i}"), 60.0, 50.0, 40.0, Some(9500));
+                b.metodologia_calculo = Some(MetodologiaCalculo::V2);
+                b.launch_command = "juego".to_string();
+                con_hardware(b, hw.clone())
+            })
+            .collect();
+        let despues: Vec<_> = (0..3)
+            .map(|i| {
+                let mut b = bench(&format!("g-cand-{i}"), 72.0, 60.0, 48.0, Some(9500));
+                b.metodologia_calculo = Some(MetodologiaCalculo::V2);
+                b.launch_command = "juego".to_string();
+                con_hardware(b, hw.clone())
+            })
+            .collect();
+        let r = crate::benchmarks::comparar_grupos_contextualizados(&antes, &despues, None);
+        let e = r.evaluacion.expect("hay evaluación");
+        assert_eq!(e.version_metodologia, 2);
+        // Y cada fila por métrica lo declara también.
+        for m in &r.metricas {
+            assert_eq!(m.version_metodologia, 2);
+        }
+    }
+
+    // ── Matriz completa de la condición efectiva, por la ruta real ───────────────────
+    #[test]
+    fn c1c_h3_la_condicion_efectiva_se_registra_siempre() {
+        // Sin condición recibida, la efectiva es la calculada: nunca queda `None`.
+        let c = par_que_mejora(Some(hardware_coincidente()), Some(hardware_distinto()));
+        let mut condiciones = condiciones_de(&c, None);
+        condiciones.hardware_declarado = None;
+        let ev = evaluar(&c, &condiciones);
+        assert_eq!(
+            ev.condiciones.hardware_declarado,
+            Some(EstadoDeComparabilidad::Incompatible),
+            "una evaluación nueva siempre registra la condición efectiva"
+        );
+    }
 }

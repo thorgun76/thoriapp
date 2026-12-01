@@ -48,6 +48,7 @@ use crate::benchmarks::{
     EvaluacionPersistida, IdDeBenchmark, MetodologiaCalculo, PreferenciaDeMetrica,
     VersionDeInterpretacion,
 };
+use crate::stats::EstadoDeComparabilidad;
 
 /// Margen mínimo de interpretación individual (%), por encima del suelo de estimación de
 /// la aplicación (`benchmarks::MIN_NOISE`, 3 %).
@@ -64,7 +65,7 @@ pub const MIN_TIE_PERCENT: f64 = 5.0;
 
 /// Metodología de interpretación que produce este módulo. Es la que se escribe en
 /// `EvaluacionPersistida::metodologia_interpretacion`.
-pub const METODOLOGIA_INTERPRETACION: &str = VersionDeInterpretacion::V1;
+pub const METODOLOGIA_INTERPRETACION: &str = VersionDeInterpretacion::V2;
 
 /// Muestras extremas mínimas para que el 0,1 % low se considere elegible.
 ///
@@ -121,6 +122,16 @@ pub mod codigos {
     pub const SIN_MARGEN: &str = "sin_margen";
     /// La compatibilidad metodológica no está establecida: solo cabe describir.
     pub const COMPATIBILIDAD_NO_ESTABLECIDA: &str = "compatibilidad_no_establecida";
+    /// El hardware **declarado** por las grabaciones es incompatible: solo cabe describir.
+    ///
+    /// Es una limitación distinta de [`COMPATIBILIDAD_NO_ESTABLECIDA`]: las cifras pueden
+    /// haberse calculado igual, pero se midieron en equipos que no son el mismo.
+    pub const HARDWARE_INCOMPATIBLE: &str = "hardware_incompatible";
+    /// El hardware no se acreditó: no consta, o consta como desconocido.
+    ///
+    /// Incluye las evaluaciones históricas sin la comprobación registrada: ausencia de dato
+    /// **no** es afirmación de incompatibilidad.
+    pub const HARDWARE_NO_ACREDITADO: &str = "hardware_no_acreditado";
 
     // --- Niveles de **confianza** ---------------------------------------------------
     //
@@ -167,6 +178,26 @@ struct Metricas {
     elegibilidad_0_1_percent_low: Elegibilidad,
 }
 
+/// Combina dos estados de comparabilidad de hardware quedándose con el **más restrictivo**.
+///
+/// Orden de severidad: `Incompatible` > `Desconocido` > `Compatible`. La incompatibilidad
+/// acreditada prevalece sobre la falta de datos, y ninguna lectura de fuera puede elevar a
+/// `Compatible` lo que las grabaciones no acreditan.
+fn conservador(
+    izquierda: EstadoDeComparabilidad,
+    derecha: EstadoDeComparabilidad,
+) -> EstadoDeComparabilidad {
+    let severidad = |e: &EstadoDeComparabilidad| match e {
+        EstadoDeComparabilidad::Incompatible => 2,
+        EstadoDeComparabilidad::Desconocido => 1,
+        EstadoDeComparabilidad::Compatible => 0,
+    };
+    if severidad(&izquierda) >= severidad(&derecha) {
+        return izquierda;
+    }
+    derecha
+}
+
 /// Evalúa una comparación con las condiciones dadas.
 ///
 /// `condiciones` entra **explícita**: la compatibilidad metodológica y la variable
@@ -191,17 +222,38 @@ pub fn evaluar(
         _ => CompatibilidadMetodologica::NoEstablecida,
     };
     let compatibilidad_establecida = compatibilidad == CompatibilidadMetodologica::Establecida;
+    // H3: el hardware declarado se **recomprueba** desde las grabaciones, igual que la
+    // compatibilidad metodológica. Una condición de fuera no puede fabricar una
+    // comparabilidad que los benchmarks no acreditan, y una condición más restrictiva
+    // tampoco se relaja: gana siempre el estado más conservador de los dos.
+    //
+    // La evaluación **siempre** registra la condición efectiva. `None` solo puede venir de
+    // un registro histórico, donde significa «no se comprobó»; no se reinterpreta como
+    // incompatibilidad ni se convierte en compatible por omisión.
+    let computado = hardware_declarado(comparacion);
+    let hardware = Some(match condiciones.hardware_declarado {
+        Some(declarado) => conservador(declarado, computado),
+        None => computado,
+    });
+    // Permiso interpretativo: hacen falta **las dos** cosas. La compatibilidad
+    // metodológica dice cómo se calcularon las cifras; el hardware, en qué equipo se
+    // midieron. Ninguna sustituye a la otra.
+    let hardware_compatible = hardware == Some(EstadoDeComparabilidad::Compatible);
+    let permiso_interpretativo = compatibilidad_establecida && hardware_compatible;
     let condiciones = &CondicionesDeComparacion {
         compatibilidad_metodologica: compatibilidad,
+        hardware_declarado: hardware,
         ..condiciones.clone()
     };
     let mut metricas = evaluar_metricas(comparacion, margen);
 
-    // Sin compatibilidad metodológica no se proclama ninguna preferencia, tampoco **dentro**
-    // de cada métrica. Dejar una `FavorDeCandidata` suelta permitiría que cualquier consumidor
-    // posterior (o una pantalla) coronase un ganador por un veredicto que no se ha dado.
-    // La magnitud y la dirección observadas se conservan: describir no es decidir.
-    if !compatibilidad_establecida {
+    // Sin permiso interpretativo no se proclama ninguna preferencia, tampoco **dentro** de
+    // cada métrica. El permiso exige **las dos cosas**: compatibilidad metodológica
+    // establecida y hardware declarado compatible. Dejar una `FavorDeCandidata` suelta
+    // permitiría que cualquier consumidor posterior (o una pantalla) coronase un ganador por
+    // un veredicto que no se ha dado. La magnitud y la dirección observadas se conservan:
+    // describir no es decidir.
+    if !permiso_interpretativo {
         for metrica in [
             &mut metricas.avg_fps,
             &mut metricas.fps_1_percent_low,
@@ -297,11 +349,28 @@ pub fn evaluar(
 
     // Estados, por orden estricto de prioridad. Las condiciones son excluyentes: cada
     // rama corta la anterior.
-    let (estado, confianza) = if !compatibilidad_establecida {
-        push_unico(
-            &mut motivos,
-            CodigoDeEvaluacion(codigos::COMPATIBILIDAD_NO_ESTABLECIDA.to_string()),
-        );
+    let (estado, confianza) = if !permiso_interpretativo {
+        // El motivo **distingue** las dos causas. «No se estableció la metodología» y «no se
+        // acreditó el equipo» son limitaciones distintas, y decirlas juntas ocultaría cuál
+        // se puede corregir. `None` en una evaluación histórica es «no se comprobó», no
+        // «incompatible»: por eso se nombra como no registrada.
+        if !compatibilidad_establecida {
+            push_unico(
+                &mut motivos,
+                CodigoDeEvaluacion(codigos::COMPATIBILIDAD_NO_ESTABLECIDA.to_string()),
+            );
+        }
+        match hardware {
+            Some(EstadoDeComparabilidad::Incompatible) => push_unico(
+                &mut motivos,
+                CodigoDeEvaluacion(codigos::HARDWARE_INCOMPATIBLE.to_string()),
+            ),
+            Some(EstadoDeComparabilidad::Desconocido) | None => push_unico(
+                &mut motivos,
+                CodigoDeEvaluacion(codigos::HARDWARE_NO_ACREDITADO.to_string()),
+            ),
+            Some(EstadoDeComparabilidad::Compatible) => {}
+        }
         // Sin compatibilidad establecida no se afirma dirección: la evaluación es
         // descriptiva y **no** declara confianza interpretativa. No es «provisional»
         // porque no hay ninguna conclusión provisional que hacer.
@@ -770,7 +839,29 @@ pub fn condiciones_de(
         ruido_combinado_porcentaje: ruido_declarado,
         comandos_iguales: comparacion.comandos_iguales,
         variable_evaluada: variable,
+        hardware_declarado: Some(hardware_declarado(comparacion)),
     }
+}
+
+/// Comparabilidad del hardware declarado por las **dos** grabaciones de esta comparación.
+///
+/// Se calcula aquí, desde los benchmarks, y no se toma del llamador: es la misma función
+/// que usa la comparación de grupos. `evaluar` la vuelve a comprobar por su cuenta, así que
+/// un `CondicionesDeComparacion` construido a mano no puede fabricar compatibilidad.
+pub fn hardware_declarado(
+    comparacion: &BenchmarkComparison,
+) -> crate::stats::EstadoDeComparabilidad {
+    let base = comparacion
+        .baseline
+        .snapshot
+        .as_ref()
+        .and_then(|s| s.hardware_grabacion.as_ref());
+    let test = comparacion
+        .test
+        .snapshot
+        .as_ref()
+        .and_then(|s| s.hardware_grabacion.as_ref());
+    crate::benchmarks::estado_de_hardware([base, test])
 }
 
 /// Compatibilidad metodológica: **solo** `v2` contra `v2` la establece.

@@ -805,3 +805,143 @@ describe('estabilidad y preferencia no se derivan de las cifras', () => {
     expect(pantalla).not.toMatch(/Mejor resultado(?!$)/i);
   });
 });
+
+/**
+ * Instantánea mínima y válida para que la tarjeta de configuración se despliegue. No
+ * declara hardware de la grabación: lo que se prueba aquí es la **condición** que calculó
+ * Rust, no los valores declarados.
+ */
+function snapshotDePrueba() {
+  return {
+    version: 1,
+    identidad: { appid_real: 251570, benchmark_id: 'b', numero_prueba: 1, fecha: '2026-11-02 14:43:52' },
+    configuracion: {
+      comando_confirmado: { valor: '%command%', procedencia: 'motor_rust' },
+      revision_motor: 7,
+      opciones_steam: null,
+      perfil_id: '',
+      perfil_nombre: null,
+      cambios_sin_guardar: false,
+      modo_proton: { valor: false, procedencia: 'configurado_en_thoriapp' },
+      ejecucion_verificada: null,
+    },
+    entorno: {
+      gpu: { valor: 'AMD Radeon RX 6800', procedencia: 'detectado_en_sistema' },
+      cpu: { valor: 'AMD Ryzen 7 5800X', procedencia: 'detectado_en_sistema' },
+      ram_gb: { valor: 32, procedencia: 'detectado_en_sistema' },
+      kernel: { valor: '6.8.0', procedencia: 'detectado_en_sistema' },
+      driver: null,
+      mesa: null,
+      proton_seleccionado: null,
+      build_id: null,
+      log_interval_ms: null,
+    },
+    hardware_grabacion: {
+      gpu: { valor: 'AMD Radeon RX 6600 (RADV NAVI23)', procedencia: 'registrado_por_mangohud' },
+      cpu: { valor: 'AMD Ryzen 5 5600X', procedencia: 'registrado_por_mangohud' },
+      ram_gib: null,
+      kernel: { valor: '6.8.0', procedencia: 'registrado_por_mangohud' },
+      driver: null,
+      os: null,
+      cpuscheduler: null,
+      intervalo_muestreo_ms: null,
+    },
+    resumen_mangohud: null,
+    capturado_en: '2026-11-02 14:45:00',
+    posterior_a_la_grabacion: true,
+  };
+}
+
+/**
+ * C.1.C (H3) — Evaluaciones **guardadas**: lo histórico no se reinterpreta.
+ *
+ * Una comparación se registró con la metodología de su día. Al abrirla se enseña lo que se
+ * guardó, con la condición de hardware que se calculó entonces; no se reevalúa con las
+ * reglas de hoy ni se le atribuye un hardware que no consta.
+ */
+describe('SavedComparisonDetail · H3 y evaluaciones guardadas', () => {
+  it('c1c_v1_historica_conserva_su_conclusion_sin_inventar_hardware', () => {
+    // V1 no tenía `hardware_declarado`: ausente = comprobación no registrada. La
+    // conclusión histórica («mejora») se conserva; ocultarla por un campo que entonces no
+    // existía sería reescribir el pasado.
+    const c = cmp({ avg_fps: 100 }, { avg_fps: 140 });
+    const ev = { ...evaluacionDe(c, 'mejora'), metodologia_interpretacion: 'v1' } as EvaluacionPersistida;
+    const { container } = renderDetail(c, {}, ev);
+
+    const texto = container.textContent ?? '';
+    expect(texto).toContain('Antes');
+    // El veredicto **original** se conserva explícitamente: la evaluación decía «mejora» y
+    // sigue diciéndolo. (Ver sólo la palabra «Antes» acreditaría que se pintó la cabecera,
+    // no que se respetara la conclusión histórica.)
+    expect(texto).toMatch(/mejora/i);
+    // No se declara nada sobre el hardware ni se avisa de incompatibilidad inventada.
+    expect(texto).not.toMatch(/hardware declarado es diferente/i);
+    expect(texto).not.toMatch(/no hay información suficiente para acreditar/i);
+  });
+
+  it('c1c_v2_persistida_muestra_la_condicion_efectiva_de_hardware', () => {
+    // Con instantánea en las dos pruebas: es el caso en que la condición se calculó y se
+    // guardó junto a la evaluación.
+    const snaps = { snapshot: snapshotDePrueba() as never };
+    const c = cmp({ avg_fps: 100, ...snaps }, { avg_fps: 140, ...snaps });
+    const base = evaluacionDe(c, 'solo_descriptiva');
+    const ev = {
+      ...base,
+      metodologia_interpretacion: 'v2',
+      condiciones: { ...base.condiciones, hardware_declarado: 'incompatible' },
+    } as EvaluacionPersistida;
+    const { container } = renderDetail(c, {}, ev);
+
+    // Las instantáneas nacen plegadas: se despliegan para leer lo que traen.
+    for (const b of screen.getAllByRole('button', { name: /Configuración registrada de/i })) {
+      fireEvent.click(b);
+    }
+
+    const texto = container.textContent ?? '';
+
+    // La condición efectiva guardada llega a la instantánea de la grabación.
+    expect(texto).toMatch(/hardware declarado es diferente/i);
+    // Y la evaluación guardada **no** corona a nadie ni recomienda nada: sin ganadora, sin
+    // preferencia visual y sin consejos contradictorios con el aviso.
+    expect(screen.queryByText(/Conviene la candidata/i)).toBeNull();
+    expect(screen.queryByText(/Conviene la referencia/i)).toBeNull();
+    expect(texto).not.toMatch(/Mejor rendimiento/i);
+  });
+
+  it('c1c_v2_guardada_desconocida_mantiene_el_contrato_descriptivo', () => {
+    // Mismo contrato que el caso incompatible, pero con el otro motivo: se evaluó y no se
+    // acreditó. El texto no puede afirmar que los equipos fueran distintos.
+    const snaps = { snapshot: snapshotDePrueba() as never };
+    const c = cmp({ avg_fps: 100, ...snaps }, { avg_fps: 140, ...snaps });
+    const base = evaluacionDe(c, 'solo_descriptiva');
+    const ev = {
+      ...base,
+      metodologia_interpretacion: 'v2',
+      condiciones: { ...base.condiciones, hardware_declarado: 'desconocido' },
+    } as EvaluacionPersistida;
+    const { container } = renderDetail(c, {}, ev);
+
+    for (const b of screen.getAllByRole('button', { name: /Configuración registrada de/i })) {
+      fireEvent.click(b);
+    }
+
+    const texto = container.textContent ?? '';
+    expect(texto).toMatch(/no hay información suficiente para acreditar/i);
+    expect(texto).not.toMatch(/hardware declarado es diferente/i);
+    expect(screen.queryByText(/Conviene la candidata/i)).toBeNull();
+    expect(screen.queryByText(/Conviene la referencia/i)).toBeNull();
+  });
+
+  it('c1c_una_version_desconocida_no_se_interpreta', () => {
+    const c = cmp({ avg_fps: 100 }, { avg_fps: 140 });
+    const ev = { ...evaluacionDe(c, 'mejora'), metodologia_interpretacion: 'v9' } as EvaluacionPersistida;
+    const { container } = renderDetail(c, {}, ev);
+
+    const texto = container.textContent ?? '';
+    // Cifras medidas sí; conclusión interpretativa de una versión que no se entiende, no.
+    expect(texto).toMatch(/metodología que esta versión no interpreta/i);
+    // El aviso no basta: la conclusión no puede colarse por otro lado.
+    expect(screen.queryByText(/Conviene la candidata/i)).toBeNull();
+    expect(texto).not.toMatch(/Mejor rendimiento/i);
+  });
+});

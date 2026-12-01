@@ -1,5 +1,6 @@
 import { AlertCircle, Check, Info, Scale } from 'lucide-react';
 import type {
+  EstadoDeComparabilidad,
   EstadoGlobalDeGrupo,
   EvaluacionGlobal,
   GroupComparison,
@@ -167,6 +168,14 @@ export function GroupComparisonCard({
   const principal = rows.find((r) => r.metric === 'avg_fps') ?? rows[0];
   const runs = Math.min(principal.referencia.validas, principal.candidata.validas);
   const global = evaluacion?.estado ? ESTADOS[evaluacion.estado] : null;
+  // El detalle del estado global no siempre es el del margen: si el hardware declarado es
+  // el motivo, decir que «el cambio no supera el margen» sería falso. Se explica la causa
+  // real, y solo se habla del margen cuando no hay una causa de hardware que lo explique.
+  const detalleGlobal = !global
+    ? ''
+    : evaluacion?.estado === 'no_concluyente'
+      ? detalleGlobalNoConcluyente(rows)
+      : global.detalle;
   // Las pérdidas observadas se enseñan aunque el global no concluya.
   const perdidas = evaluacion?.concluyentes_en_contra ?? [];
   const ganadas = evaluacion?.concluyentes_a_favor ?? [];
@@ -195,7 +204,9 @@ export function GroupComparisonCard({
             <Icono Icon={global.Icon} />
             {global.titulo}
           </p>
-          <p className="mt-2 text-xs text-[var(--text)] leading-relaxed">{global.detalle}</p>
+          <p className="mt-2 text-xs text-[var(--text)] leading-relaxed">
+            {detalleGlobal}
+          </p>
 
           {/* Las pérdidas se conservan aunque el global no concluya: son el dato más
               accionable de un resultado mixto o parcial. */}
@@ -395,6 +406,76 @@ function textoDescartes(r: GroupComparison): string[] {
 }
 
 /** Redacción del veredicto. Vive aquí (frontend), no en Rust: el backend manda códigos. */
+/**
+ * Estado del **hardware declarado** según lo que ya decidió Rust, o `null` si este
+ * resultado no lo trae entre sus condiciones.
+ *
+ * Se busca **esa** condición por su nombre. Deducirla de `EvaluacionGlobal.comparabilidad`
+ * sería mentir: ese campo es el peor estado de **todas** las condiciones, así que un
+ * comando distinto o un esquema de instantánea distinto lo bajarían a `incompatible` sin
+ * que el hardware tenga nada que ver. Es la misma política que `stats.rs`
+ * (`hardware_no_acredita`): solo la condición `hardware_declarado` decide aquí.
+ *
+ * `null` significa «no consta esta condición», que **no** es `compatible`: no se acredita
+ * nada a partir de su ausencia.
+ */
+function estadoDelHardware(r: GroupComparison): EstadoDeComparabilidad | null {
+  const condiciones = r.comparabilidad ?? [];
+  for (const c of condiciones) {
+    if (c.condicion === 'hardware_declarado') return c.estado;
+  }
+  return null;
+}
+
+/**
+ * Detalle del estado global `no_concluyente`, según por qué no se concluyó.
+ *
+ * El global se neutraliza cuando **alguna** métrica tenía el hardware sin acreditar, así
+ * que el resumen no puede seguir diciendo que el cambio no supera el margen: eso describe
+ * el caso estadístico y no el caso del hardware.
+ *
+ * El peor estado manda, igual que en Rust: `incompatible` es más concluyente que
+ * `desconocido`, porque uno dice que el equipo era otro y el otro que no se sabe.
+ */
+function detalleGlobalNoConcluyente(rows: GroupComparison[]): string {
+  const estados = rows.map(estadoDelHardware);
+  if (estados.includes('incompatible')) {
+    return 'El hardware declarado es diferente entre las dos pruebas, así que las diferencias observadas no se pueden atribuir al cambio. Se muestran las cifras medidas.';
+  }
+  if (estados.includes('desconocido')) {
+    return 'No hay información suficiente para acreditar la compatibilidad del hardware declarado, así que las diferencias observadas no se pueden atribuir al cambio. Se muestran las cifras medidas.';
+  }
+  return ESTADOS.no_concluyente.detalle;
+}
+
+/**
+ * Explicación de una métrica **no concluyente** cuando el hardware no acredita que las dos
+ * pruebas se midieran en lo mismo.
+ *
+ * El veredicto `no_concluyente` lo puso Rust neutralizando un resultado que sí era
+ * estadísticamente claro, así que atribuirlo al margen —y aconsejar «repite para separar el
+ * efecto del ruido»— sería falso además de inútil: por más grabaciones que se añadan, el
+ * equipo declarado seguirá siendo otro o seguirá sin acreditarse. Se dice lo que pasa y se
+ * enmarcan las cifras como lo que son, observaciones.
+ *
+ * `null` si el hardware no permite explicar el resultado (compatible, o la condición no
+ * consta): entonces manda la explicación estadística de siempre.
+ */
+function explicacionPorHardware(
+  r: GroupComparison,
+  nombres: string,
+  signo: string
+): string | null {
+  const estado = estadoDelHardware(r);
+  if (estado === 'incompatible') {
+    return `No concluyente en ${nombres}: el hardware declarado es diferente entre las dos pruebas, así que la diferencia observada (${signo}) no se puede atribuir al cambio. Las cifras se conservan como observación.`;
+  }
+  if (estado === 'desconocido') {
+    return `No concluyente en ${nombres}: no hay información suficiente para acreditar la compatibilidad del hardware declarado, así que la diferencia observada (${signo}) no se puede atribuir al cambio. Las cifras se conservan como observación.`;
+  }
+  return null;
+}
+
 function textoVeredicto(r: GroupComparison): string {
   const nombres = NOMBRES[r.metric] ?? r.metric;
   if (r.veredicto === 'datos_insuficientes') {
@@ -408,5 +489,9 @@ function textoVeredicto(r: GroupComparison): string {
   const signo = `${cambio >= 0 ? '+' : ''}${fmt(cambio)} %`;
   if (r.veredicto === 'mejora') return `Mejora en ${nombres}: ${signo}.`;
   if (r.veredicto === 'empeora') return `Empeora en ${nombres}: ${signo}.`;
+  // No concluyente: primero, si el motivo es el hardware. Solo si no lo es se habla del
+  // margen, que es la explicación estadística legítima y **no** la única posible.
+  const porHardware = explicacionPorHardware(r, nombres, signo);
+  if (porHardware) return porHardware;
   return `No concluyente en ${nombres}: el cambio medido es ${signo} y no supera el margen. Repite la prueba para separar el efecto del ruido.`;
 }

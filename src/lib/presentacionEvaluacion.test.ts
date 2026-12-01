@@ -112,12 +112,35 @@ describe('los cuatro estados de una evaluación registrada', () => {
   });
 
   it('de otra versión está no soportada', () => {
+    // `v2` pasó a estar **soportada** en C.1.C (es la versión vigente). El ejemplo de
+    // versión desconocida tiene que ser una que de verdad no exista.
+    expect(
+      estadoDeEvaluacionGuardada({
+        evaluacion: evaluacion({ metodologia_interpretacion: 'v9' as 'v1' }),
+        estado_de_la_evaluacion: undefined,
+      })
+    ).toBe('no_soportada');
+  });
+
+  it('v2 también está soportada', () => {
     expect(
       estadoDeEvaluacionGuardada({
         evaluacion: evaluacion({ metodologia_interpretacion: 'v2' as 'v1' }),
         estado_de_la_evaluacion: undefined,
       })
-    ).toBe('no_soportada');
+    ).toBe('soportada');
+  });
+
+  it('no se acepta una versión «parecida» a una soportada', () => {
+    // Ni prefijos ni comparaciones numéricas: `v2-rc`, `v22` y `V2` no son `v2`.
+    for (const version of ['v2-rc', 'v22', 'V2', 'v', '']) {
+      expect(
+        estadoDeEvaluacionGuardada({
+          evaluacion: evaluacion({ metodologia_interpretacion: version as 'v1' }),
+          estado_de_la_evaluacion: undefined,
+        })
+      ).toBe('no_soportada');
+    }
   });
 
   it('v1 pero incompleta está malformada, no no-soportada', () => {
@@ -480,5 +503,47 @@ describe('cobertura parcial: el cambio se afirma, la victoria global no', () => 
     expect(m.veredicto.tipo).toBe('sin_ganadora');
     expect(m.quienFavorece).toBeNull();
     expect(m.cobertura.parcial).toBe(false);
+  });
+});
+
+/**
+ * C.1.C (H3) — Los dos motivos de hardware se distinguen al presentarlos.
+ *
+ * Rust emite códigos distintos para «se sabe que el equipo era otro» y «no se sabe si fue
+ * el mismo». Traducirlos al mismo texto convertiría una duda en una afirmación, que es
+ * justo lo que el gate H3 evita en el motor: aquí se acredita que la interfaz conserva la
+ * distinción en vez de fundirla.
+ */
+describe('motivos de hardware (H3)', () => {
+  it('c1c_hardware_incompatible_se_explica_como_equipo_distinto', () => {
+    const m = presentarEvaluacion(
+      evaluacion({ motivos: ['hardware_incompatible'] as never }),
+      comparacion()
+    );
+    expect(m.motivos[0].texto).not.toBeNull();
+    expect(textoDeEtiqueta(m.motivos[0])).toMatch(/hardware declarado es diferente/i);
+  });
+
+  it('c1c_hardware_no_acreditado_se_explica_como_falta_de_informacion', () => {
+    const m = presentarEvaluacion(
+      evaluacion({ motivos: ['hardware_no_acreditado'] as never }),
+      comparacion()
+    );
+    expect(m.motivos[0].texto).not.toBeNull();
+    expect(textoDeEtiqueta(m.motivos[0])).toMatch(/no hay información suficiente/i);
+  });
+
+  it('c1c_los_dos_motivos_no_se_traducen_al_mismo_texto', () => {
+    const incompat = presentarEvaluacion(
+      evaluacion({ motivos: ['hardware_incompatible'] as never }),
+      comparacion()
+    );
+    const sinAcreditar = presentarEvaluacion(
+      evaluacion({ motivos: ['hardware_no_acreditado'] as never }),
+      comparacion()
+    );
+    expect(textoDeEtiqueta(incompat.motivos[0])).not.toBe(
+      textoDeEtiqueta(sinAcreditar.motivos[0])
+    );
   });
 });

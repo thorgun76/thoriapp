@@ -140,9 +140,9 @@ describe('PruebasJuego (historial del juego abierto)', () => {
     loadBenchmarksForGame.mockResolvedValue([{ ...bench('vieja', 1), appid: 0 }]);
     renderVista();
 
-    // Singular correcto: «de tus 1 grabaciones» estaba mal escrito.
-    expect(await screen.findByText('Tu única grabación de este juego')).toBeTruthy();
-    expect(screen.queryByText(/1 grabaciones/)).toBeNull();
+    // El historial se titula en singular y gramaticalmente correcto.
+    expect(await screen.findByText('Historial de 1 grabación')).toBeTruthy();
+    expect(screen.queryByText('Historial de 1 grabaciones')).toBeNull();
     // Y no se queda en el aviso de «todavía no hay pruebas».
     expect(screen.queryByText(/Todavía no hay pruebas/)).toBeNull();
   });
@@ -155,15 +155,15 @@ describe('PruebasJuego (historial del juego abierto)', () => {
   it('avisa de cómo grabar cuando no hay pruebas, sin inventar datos', async () => {
     renderVista();
     expect(await screen.findByText(/Todavía no hay pruebas de Palworld/)).toBeTruthy();
-    // Sin grabaciones no se pinta el ranking.
-    expect(screen.queryByText(/Cuál va mejor/)).toBeNull();
+    // Sin grabaciones no se pinta el historial.
+    expect(screen.queryByText(/Historial de \d+ grabaci/i)).toBeNull();
     expect(screen.getByText(/Medir la primera/)).toBeTruthy();
   });
 
   it('enseña el ranking del juego cuando ya hay grabaciones', async () => {
     loadBenchmarksForGame.mockResolvedValue([bench('a', 1), bench('b', 2, { low1: 70 })]);
     renderVista();
-    const ranking = await screen.findByText(/Cuál va mejor de tus 2 grabaciones/);
+    const ranking = await screen.findByText('Historial de 2 grabaciones');
     // Dentro del ranking: el selector de grupos también nombra las pruebas.
     const tarjeta = ranking.closest('article')!;
     expect(within(tarjeta).getByText(/Prueba 2/)).toBeTruthy();
@@ -176,11 +176,14 @@ describe('PruebasJuego (historial del juego abierto)', () => {
     ]);
     renderVista();
 
-    const ranking = await screen.findByText(/Cuál va mejor/);
-    // El nombre de la prueba va dentro de la misma línea que la marca «Mejor · ».
+    const ranking = await screen.findByText('Historial de 2 grabaciones');
+    // El orden es el contrato que importa: la de peor promedio pero mejor 1 % low va
+    // primera. Sin marca «Mejor»: el nombre de la prueba ya es el texto completo.
     const tarjeta = ranking.closest('article')!;
     const filas = within(tarjeta).getAllByText(/Prueba \d$/).map((n) => n.textContent);
-    expect(filas).toEqual(['Mejor · Prueba 2', 'Prueba 1']);
+    expect(filas).toEqual(['Prueba 2', 'Prueba 1']);
+    // Y no se corona a nadie.
+    expect(within(tarjeta).queryByText(/Mejor/)).toBeNull();
   });
 
   it('borra una grabación individual pidiendo confirmación', async () => {
@@ -220,8 +223,7 @@ describe('PruebasJuego (historial del juego abierto)', () => {
   it('no ofrece «Borrar todas» con una sola grabación', async () => {
     loadBenchmarksForGame.mockResolvedValue([bench('a', 1)]);
     renderVista();
-    // Con una grabación el título va en singular («Tu única grabación»).
-    await screen.findByText('Tu única grabación de este juego');
+    await screen.findByText('Historial de 1 grabación');
     expect(screen.queryByText(/Borrar todas/)).toBeNull();
   });
 
@@ -234,10 +236,15 @@ describe('PruebasJuego (historial del juego abierto)', () => {
   it('con una sola grabación no se compara nada ni se ofrece el selector', async () => {
     loadBenchmarksForGame.mockResolvedValue([bench('a', 1)]);
     renderVista();
-    await screen.findByText('Tu única grabación de este juego');
-    // 5.4.2.C: tampoco con varias se compara solo; aquí ni siquiera hay con qué.
+    // La grabación sí aparece en el historial: no se oculta por ser la única.
+    const titulo = await screen.findByText('Historial de 1 grabación');
+    const tarjeta = titulo.closest('article')!;
+    expect(within(tarjeta).getByText(/Prueba 1/)).toBeTruthy();
+    // Pero un historial ordenado no es una comparación: no se pide ninguna evaluación y
+    // no se ofrece el selector, porque no hay con qué comparar.
     expect(compareBenchmarkGroups).not.toHaveBeenCalled();
     expect(screen.queryByText(/Comparar grupos de pruebas/i)).toBeNull();
+    expect(within(tarjeta).queryByText(/Mejor/)).toBeNull();
   });
 
   it('no compara por su cuenta aunque haya varias grabaciones', async () => {
@@ -508,7 +515,7 @@ describe('PruebasJuego · nombre comercial con subtítulo', () => {
     ]);
     renderVista({ appid: 0, gameName: 'Deskrawl: Idle ARPG' });
 
-    expect(await screen.findByText(/Cuál va mejor/)).toBeTruthy();
+    expect(await screen.findByText('Historial de 4 grabaciones')).toBeTruthy();
     expect(screen.queryByText(/Todavía no hay pruebas/)).toBeNull();
   });
 

@@ -306,6 +306,19 @@ export interface ModeloDePresentacion {
 
 // ─────────────────────────── vocabularios ───────────────────────────
 
+/**
+ * Versiones de metodología de interpretación que esta interfaz sabe presentar.
+ *
+ * Es una lista **explícita**, no una comparación por prefijo ni numérica: `v3` o `v2-rc`
+ * no son «algo parecido a v2», son versiones que esta interfaz no conoce. Rust declara
+ * las suyas en `VersionDeInterpretacion::es_soportada`; si añade una, se añade aquí.
+ *
+ * - `v1`: evaluación **histórica**. Se presenta tal cual se guardó; las reglas de H3 no se
+ *   le aplican retroactivamente porque entonces no existían.
+ * - `v2`: evaluación **vigente**. Incluye la condición efectiva de hardware.
+ */
+const VERSIONES_SOPORTADAS = new Set(['v1', 'v2']);
+
 const ESTADOS_CONOCIDOS = new Set([
   'mejora',
   'empeora',
@@ -371,6 +384,13 @@ const TEXTO_DETALLE: Record<string, string> = {
   sin_metricas_medibles: 'ninguna métrica tiene un valor utilizable',
   sin_margen: 'no se aplicó margen: la diferencia no se juzgó',
   compatibilidad_no_establecida: 'las metodologías no están establecidas como comparables',
+  // H3: el hardware declarado no acredita que fuera el mismo equipo. Son **dos** motivos
+  // distintos porque describen situaciones distintas, y confundirlos mentiría: uno dice
+  // que se sabe que el equipo era otro; el otro, que no se sabe.
+  hardware_incompatible:
+    'el hardware declarado es diferente; solo permite observar diferencias de rendimiento',
+  hardware_no_acreditado:
+    'no hay información suficiente para acreditar la compatibilidad del hardware',
   dentro_del_margen: 'la diferencia entra dentro del margen',
   favorece_candidata: 'favorece a la grabación nueva',
   favorece_referencia: 'favorece a la grabación anterior',
@@ -432,8 +452,9 @@ export function estadoDeEvaluacionGuardada(
 
   const ev = c.evaluacion;
   if (ev == null) return 'no_registrada';
-  // Metodología de otra versión: se conserva y se dice, sin inventar un veredicto.
-  if (ev.metodologia_interpretacion !== 'v1') return 'no_soportada';
+  // Metodología de otra versión: se conserva y se dice, sin inventar un veredicto. Una
+  // versión **conocida** (v1 o v2) sigue adelante; cualquier otra no se interpreta.
+  if (!VERSIONES_SOPORTADAS.has(ev.metodologia_interpretacion)) return 'no_soportada';
   // La evaluación se escribió con esta versión, así que le faltan campos que debería
   // tener: no es «de otra versión», es ilegible.
   if (!esEvaluacionCompleta(ev)) return 'malformada';
@@ -441,7 +462,7 @@ export function estadoDeEvaluacionGuardada(
 }
 
 /**
- * ¿Tiene un registro los campos que toda evaluación de `v1` escribe?
+ * ¿Tiene un registro los campos que toda evaluación soportada escribe?
  *
  * No valida el contenido (eso es del motor): solo comprueba que la forma está completa.
  * Se usa para no presentar como «soportada» un registro truncado.

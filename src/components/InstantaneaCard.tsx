@@ -3,6 +3,7 @@ import { ChevronDown, ClipboardCopy, Hourglass, Info, MonitorPlay } from 'lucide
 import type {
   Benchmark,
   ConProcedencia,
+  EstadoDeComparabilidad,
   Procedencia,
   SesionDeEjecucion,
   SnapshotConfig,
@@ -122,6 +123,21 @@ export interface InstantaneaCardProps {
   bench: Benchmark | null | undefined;
   /** Copia un texto al portapapeles. Si falta, no se ofrece el botón. */
   onCopy?: (texto: string) => void;
+  /**
+   * Condición de hardware **que calculó Rust** para la comparación en la que aparece esta
+   * grabación (`condiciones.hardware_declarado`).
+   *
+   * Es la única fuente de compatibilidad de hardware. La tarjeta **no** la deduce
+   * comparando cadenas de CPU/GPU/kernel: esa inferencia confundía el contexto de software
+   * (el kernel, el driver) con el equipo, y bastaba un kernel distinto —o un `RADV NAVI23`
+   * detrás del nombre de la GPU— para proclamar una incompatibilidad que nadie había
+   * medido.
+   *
+   * `undefined` significa que la tarjeta no forma parte de una comparación evaluada (una
+   * grabación suelta): entonces no hay condición que presentar y no se inventa ninguna.
+   * `null` significa comprobación **no registrada**.
+   */
+  hardwareDeclarado?: EstadoDeComparabilidad | null;
 }
 
 /**
@@ -172,7 +188,7 @@ function textoDeTemporalidad(snap: SnapshotConfig): ReactNode {
   );
 }
 
-export function InstantaneaCard({ bench, onCopy }: InstantaneaCardProps) {
+export function InstantaneaCard({ bench, onCopy, hardwareDeclarado }: InstantaneaCardProps) {
   const [abierta, setAbierta] = useState(false);
   const [sesion, setSesion] = useState<SesionDeEjecucion | null>(null);
   const [sesionBuscada, setSesionBuscada] = useState<string | null>(null);
@@ -228,19 +244,32 @@ export function InstantaneaCard({ bench, onCopy }: InstantaneaCardProps) {
   // anteriores a este incremento: entonces las condiciones quedan desconocidas.
   const grabacion = snap.hardware_grabacion ?? null;
 
-  // Aviso informativo si el equipo de la grabación y el de ahora no coinciden en lo que
-  // ambos conocen. Nunca modifica ninguno de los dos bloques: solo lo señala.
-  const difiereDelActual = (() => {
-    if (!grabacion) return false;
-    const pares: Array<[string | null | undefined, string | null | undefined]> = [
-      [grabacion.cpu?.valor, entorno.cpu?.valor],
-      [grabacion.gpu?.valor, entorno.gpu?.valor],
-      [grabacion.kernel?.valor, entorno.kernel?.valor],
-    ];
-    return pares.some(
-      ([deLaGrabacion, actual]) =>
-        !!deLaGrabacion && !!actual && deLaGrabacion.trim() !== actual.trim()
-    );
+  // ── Hardware declarado frente a contexto de software ───────────────────────────
+  //
+  // Son dos cosas distintas y se presentan por separado:
+  //
+  //  1. **Hardware declarado** (CPU, GPU): lo que decidió Rust en `hardware_declarado`.
+  //     Aquí no se compara nada: la condición viene calculada y se muestra tal cual.
+  //  2. **Contexto de software** (kernel, driver, Mesa…): envoltorio en el que se midió.
+  //     Un kernel distinto entre dos grabaciones **no** es hardware incompatible; puede ser
+  //     el mismo equipo con otra versión del sistema.
+  //
+  // Antes esta tarjeta comparaba las tres cadenas con `trim()` contra el equipo **actual**.
+  // Eso era inferencia local de compatibilidad: afirmaba «el equipo no coincide» por una
+  // diferencia de texto, y además lo hacía contra el hardware de hoy, que no es el de la
+  // grabación. Se elimina en vez de matizarla.
+  const avisoHardware = (() => {
+    if (hardwareDeclarado === undefined) return null;
+    if (hardwareDeclarado === 'incompatible') {
+      return 'El hardware declarado es diferente entre las dos pruebas. Las cifras se muestran como observación: no acreditan una mejora ni un empeoramiento.';
+    }
+    if (hardwareDeclarado === 'desconocido') {
+      // H3 acredita **compatibilidad del hardware declarado**, no identidad física de un
+      // ordenador concreto: dos máquinas con la misma CPU y GPU se declaran igual. Por eso
+      // el texto no habla de «el mismo equipo», que sería afirmar más de lo que consta.
+      return 'No hay información suficiente para acreditar la compatibilidad del hardware declarado.';
+    }
+    return null;
   })();
 
   return (
@@ -376,21 +405,22 @@ export function InstantaneaCard({ bench, onCopy }: InstantaneaCardProps) {
                   }
                   vacio="No registrado"
                 />
-                {difiereDelActual && (
-                  <p className="mt-1.5 flex items-start gap-1.5 text-[var(--text-dim)] leading-relaxed">
-                    <Info className="shrink-0 w-3.5 h-3.5 mt-0.5" />
-                    <span>
-                      El equipo de la grabación no coincide del todo con el de ahora. Se
-                      muestran los dos por separado: la prueba se hizo con el de arriba.
-                    </span>
-                  </p>
-                )}
               </>
             ) : (
               <p className="py-1.5 text-[var(--text-dim)] leading-relaxed">
                 La grabación no traía datos del equipo. Queda{' '}
                 <span className="italic">desconocido</span>, aunque hoy se detecte uno: no se
                 rellena con el equipo actual.
+              </p>
+            )}
+            {/* La condición va **fuera** de los dos casos: una grabación sin bloque de
+                hardware declarado sigue teniendo una condición efectiva, y hacerla
+                desaparecer aquí escondería justo el motivo por el que no se concluye.
+                Sin condición recibida (`undefined`) no se pinta nada. */}
+            {avisoHardware && (
+              <p className="mt-1.5 flex items-start gap-1.5 text-[var(--text-dim)] leading-relaxed">
+                <Info className="shrink-0 w-3.5 h-3.5 mt-0.5" />
+                <span>{avisoHardware}</span>
               </p>
             )}
           </section>

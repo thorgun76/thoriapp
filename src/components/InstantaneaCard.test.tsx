@@ -315,28 +315,86 @@ it('s52 muestra el bloque de la grabación con su procedencia', () => {
     expect(screen.getByText('AMD Ryzen 7 5800X')).toBeTruthy();
   });
 
-  it('s52 avisa si el equipo de la grabación difiere del actual, sin tocar los datos', () => {
-    render(<InstantaneaCard bench={bench({ snapshot: snapshot({ hardware_grabacion: grabacion as never }) })} />);
+  // ── C.1.C (H3): la compatibilidad la decide Rust, no una comparación de cadenas ──
+  //
+  // Las tres pruebas siguientes sustituyen a las dos anteriores («avisa si difiere del
+  // actual» y «sin diferencias no avisa»). Aquellas fijaban la inferencia local que H3
+  // elimina: deducir incompatibilidad comparando CPU/GPU/kernel con `trim()` contra el
+  // equipo de hoy. No es que hayan cambiado de criterio: es que el criterio era un error
+  // (mezclaba contexto de software con hardware y usaba el equipo actual como referencia).
+  // Se conserva lo que sí era correcto: los valores declarados se siguen mostrando.
+
+  it('c1c_un kernel distinto no se presenta como hardware incompatible', () => {
+    // Al mismo equipo con otro kernel: la condición de Rust es `compatible`.
+    render(
+      <InstantaneaCard
+        bench={bench({ snapshot: snapshot({ hardware_grabacion: grabacion as never }) })}
+        hardwareDeclarado="compatible"
+      />
+    );
     abrir();
 
-    // La grabación dice RX 6600 / Ryzen 5 5600X; el entorno de prueba, RX 6800 / 5800X.
-    expect(screen.getByText(/no coincide del todo con el de ahora/i)).toBeTruthy();
-    // Los dos valores siguen ahí, intactos.
+    expect(screen.queryByText(/hardware declarado es diferente/i)).toBeNull();
+    expect(screen.queryByText(/no hay información suficiente para acreditar la compatibilidad del hardware declarado/i)).toBeNull();
+    // Los valores declarados siguen visibles, incluido el kernel de la grabación.
     expect(screen.getByText('AMD Radeon RX 6600 (RADV NAVI23)')).toBeTruthy();
-    expect(screen.getByText('AMD Radeon RX 6800')).toBeTruthy();
+    expect(screen.getByText('AMD Ryzen 5 5600X')).toBeTruthy();
   });
 
-  it('s52 sin diferencias no aparece el aviso', () => {
-    const misma = {
+  it('c1c_hardware incompatible lo dice con la condición de Rust', () => {
+    render(
+      <InstantaneaCard
+        bench={bench({ snapshot: snapshot({ hardware_grabacion: grabacion as never }) })}
+        hardwareDeclarado="incompatible"
+      />
+    );
+    abrir();
+
+    expect(screen.getByText(/hardware declarado es diferente/i)).toBeTruthy();
+  });
+
+  it('c1c_hardware desconocido no se convierte en compatible aunque las cadenas coincidan', () => {
+    // Las cadenas son idénticas a las del equipo actual y aun así Rust no acredita nada:
+    // coincidir en el texto no demuestra que fuera el mismo montaje.
+    const igualAlActual = {
       ...grabacion,
       cpu: { valor: 'AMD Ryzen 7 5800X', procedencia: 'registrado_por_mangohud' },
       gpu: { valor: 'AMD Radeon RX 6800', procedencia: 'registrado_por_mangohud' },
       kernel: { valor: '6.8.0', procedencia: 'registrado_por_mangohud' },
     };
-    render(<InstantaneaCard bench={bench({ snapshot: snapshot({ hardware_grabacion: misma as never }) })} />);
+    render(
+      <InstantaneaCard
+        bench={bench({ snapshot: snapshot({ hardware_grabacion: igualAlActual as never }) })}
+        hardwareDeclarado="desconocido"
+      />
+    );
     abrir();
 
-    expect(screen.queryByText(/no coincide del todo con el de ahora/i)).toBeNull();
+    expect(screen.getByText(/no hay información suficiente para acreditar la compatibilidad del hardware declarado/i)).toBeTruthy();
+  });
+
+  it('c1c_una_grabacion_suelta_no_inventa_una_condicion', () => {
+    // Sin `hardwareDeclarado` (no forma parte de una comparación evaluada) no hay aviso ni
+    // condición: no se supone nada.
+    render(<InstantaneaCard bench={bench({ snapshot: snapshot({ hardware_grabacion: grabacion as never }) })} />);
+    abrir();
+
+    expect(screen.queryByText(/hardware declarado es diferente/i)).toBeNull();
+    expect(screen.queryByText(/no hay información suficiente para acreditar la compatibilidad del hardware declarado/i)).toBeNull();
+  });
+
+  it('c1c_comprobacion_no_registrada_no_se_presenta_como_incompatible', () => {
+    // `null` = no registrada (evaluación anterior a C.1.C). No es incompatibilidad.
+    render(
+      <InstantaneaCard
+        bench={bench({ snapshot: snapshot({ hardware_grabacion: grabacion as never }) })}
+        hardwareDeclarado={null}
+      />
+    );
+    abrir();
+
+    expect(screen.queryByText(/hardware declarado es diferente/i)).toBeNull();
+    expect(screen.queryByText(/no hay información suficiente para acreditar la compatibilidad del hardware declarado/i)).toBeNull();
   });
 });
 
@@ -598,5 +656,98 @@ describe('InstantaneaCard · configuración de la sesión posterior al arranque'
     expect(
       screen.queryByText(/La configuración de esta sesión se capturó/)
     ).toBeNull();
+  });
+});
+
+/**
+ * C.1.C (H3) — Los huecos que se parecen y no son el mismo.
+ *
+ * Hay tres situaciones distintas y confundirlas cambia lo que se afirma:
+ *   · comprobación **no registrada** (`null`) — evaluación escrita antes de C.1.C;
+ *   · condición **desconocida** recibida — se evaluó y no se acreditó;
+ *   · grabación **aislada** (`undefined`) — no forma parte de ninguna comparación.
+ * Solo la primera y la tercera son ausencia de dato sobre la comparación; la segunda es un
+ * resultado, y esconderlo porque falte el bloque de hardware declarado lo borraría.
+ */
+describe('InstantaneaCard · H3, los huecos no son el mismo hueco', () => {
+  // Fixture local: el `grabacion` de otro `describe` no es visible aquí, y depender de él
+  // ataría estas pruebas al bloque de arriba.
+  const grabacionLocal = {
+    os: { valor: 'Steam Runtime 4', procedencia: 'registrado_por_mangohud' },
+    cpu: { valor: 'AMD Ryzen 5 5600X', procedencia: 'registrado_por_mangohud' },
+    gpu: { valor: 'AMD Radeon RX 6600 (RADV NAVI23)', procedencia: 'registrado_por_mangohud' },
+    ram_gib: { valor: 31.26, procedencia: 'registrado_por_mangohud' },
+    kernel: { valor: '7.3.5-2-cachyos', procedencia: 'registrado_por_mangohud' },
+    driver: null,
+    cpuscheduler: { valor: 'performance', procedencia: 'registrado_por_mangohud' },
+    intervalo_muestreo_ms: { valor: 100, procedencia: 'registrado_por_mangohud' },
+  } as const;
+
+  it('c1c_comprobacion_no_registrada_y_grabacion_aislada_se_distinguen', () => {
+    // `null`: hay comparación, pero el campo no existía cuando se guardó.
+    const noRegistrada = render(
+      <InstantaneaCard
+        bench={bench({ snapshot: snapshot({ hardware_grabacion: grabacionLocal as never }) })}
+        hardwareDeclarado={null}
+      />
+    );
+    abrir();
+    expect(noRegistrada.container.textContent ?? '').not.toMatch(/hardware declarado es diferente/i);
+    expect(noRegistrada.container.textContent ?? '').not.toMatch(/no hay información suficiente para acreditar/i);
+    noRegistrada.unmount();
+
+    // `undefined`: no hay comparación de la que hablar.
+    render(<InstantaneaCard bench={bench({ snapshot: snapshot({ hardware_grabacion: grabacionLocal as never }) })} />);
+    abrir();
+    expect(screen.queryByText(/hardware declarado es diferente/i)).toBeNull();
+    expect(screen.queryByText(/no hay información suficiente para acreditar/i)).toBeNull();
+  });
+
+  it('c1c_una_condicion_desconocida_no_desaparece_por_faltar_el_hardware_grabacion', () => {
+    // Sin bloque de hardware declarado **pero** con condición efectiva desconocida: la
+    // condición es un resultado de la comparación y se sigue explicando. Antes vivía dentro
+    // de la rama que exige `hardware_grabacion`, así que este caso la hacía desaparecer.
+    render(
+      <InstantaneaCard
+        bench={bench({ snapshot: snapshot({ hardware_grabacion: null }) })}
+        hardwareDeclarado="desconocido"
+      />
+    );
+    abrir();
+
+    // Se dice lo uno y lo otro, sin mezclarlos.
+    expect(screen.getByText(/no hay información suficiente para acreditar/i)).toBeTruthy();
+    expect(screen.getByText(/no traía datos del equipo/i)).toBeTruthy();
+  });
+
+  it('c1c_una_condicion_incompatible_no_desaparece_por_faltar_el_hardware_grabacion', () => {
+    render(
+      <InstantaneaCard
+        bench={bench({ snapshot: snapshot({ hardware_grabacion: null }) })}
+        hardwareDeclarado="incompatible"
+      />
+    );
+    abrir();
+
+    expect(screen.getByText(/hardware declarado es diferente/i)).toBeTruthy();
+  });
+
+  it('c1c_el_kernel_distinto_sigue_sin_ser_incompatibilidad', () => {
+    // El kernel es contexto de software: mismo equipo, otra versión del sistema. Rust dice
+    // `compatible` y la tarjeta no añade nada por su cuenta.
+    const otroKernel = {
+      ...grabacionLocal,
+      kernel: { valor: '6.12.1-arch1', procedencia: 'registrado_por_mangohud' },
+    };
+    render(
+      <InstantaneaCard
+        bench={bench({ snapshot: snapshot({ hardware_grabacion: otroKernel as never }) })}
+        hardwareDeclarado="compatible"
+      />
+    );
+    abrir();
+
+    expect(screen.queryByText(/hardware declarado es diferente/i)).toBeNull();
+    expect(screen.queryByText(/no hay información suficiente para acreditar/i)).toBeNull();
   });
 });

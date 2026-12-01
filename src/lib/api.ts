@@ -33,6 +33,7 @@ import type {
   ShaderCache,
   SesionDeEjecucion,
   EstadoObservador,
+  EstadoDeComparabilidad,
 } from './types';
 
 /** Forma cruda que devuelve el backend `scan_external_launchers`. */
@@ -154,6 +155,23 @@ export interface CondicionesDeComparacion {
   ruido_combinado_porcentaje?: number | null;
   comandos_iguales?: boolean | null;
   variable_evaluada?: { codigo: string } | null;
+  /**
+   * Comparabilidad del hardware **declarado** por las dos grabaciones (C.1.C).
+   *
+   * Es la condición **efectiva** que calculó Rust, no lo que afirmó el llamador. Es
+   * independiente de `compatibilidad_metodologica`: una cosa es cómo se calcularon las
+   * cifras y otra en qué equipo se midieron.
+   *
+   * `null`/ausente significa **comprobación no registrada**: evaluaciones guardadas antes
+   * de C.1.C, escritas cuando el campo todavía no existía. **No** es incompatibilidad ni un
+   * `desconocido` evaluado, y no se rellena con el hardware actual.
+   *
+   * Que falte la instantánea **no** equivale a esto. Una evaluación V2 nueva sin
+   * instantánea sí registra el campo, y lo que registra es `desconocido`: se evaluó la
+   * condición y no se pudo acreditar. Los dos huecos se parecen y no son lo mismo — uno
+   * dice «no consta que se comprobara», el otro «se comprobó y no se acreditó».
+   */
+  hardware_declarado?: EstadoDeComparabilidad | null;
 }
 
 /**

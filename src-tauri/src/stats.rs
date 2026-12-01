@@ -105,7 +105,7 @@ impl Metric {
 /// No versiona la fórmula del bootstrap (que sigue siendo la misma): versiona qué campos
 /// existen y qué significan. Cualquier cambio de significado la sube, para que un resultado
 /// guardado o registrado nunca se lea con reglas de otra época.
-pub const VERSION_METODOLOGIA_GRUPO: u32 = 1;
+pub const VERSION_METODOLOGIA_GRUPO: u32 = 2;
 
 /// Qué se concluye de una métrica.
 ///
@@ -473,6 +473,41 @@ pub struct VeredictoDeMetrica {
     pub exclusiones: Vec<String>,
 }
 
+/// Veredicto **publicable** de una métrica de grupo.
+///
+/// Es la única política: la usan tanto la contextualización (que fija el veredicto de cada
+/// `GroupComparison`) como `evaluar_conjunto` (que lo traslada a `por_metrica`). Duplicarla
+/// permitiría que la misma métrica saliera concluyente en una superficie y no en la otra.
+///
+/// Si el hardware no está acreditado, un veredicto estadístico `Mejora` o `Empeora` **no**
+/// se publica como conclusión interpretativa: pasa a `NoConcluyente`. `DatosInsuficientes`
+/// se conserva, porque no es una conclusión sino la ausencia de datos para calcularla —y
+/// confundir «no comparable» con «sin datos» sería describir mal el resultado.
+pub fn veredicto_publicable(m: &GroupComparison) -> Veredicto {
+    if !hardware_no_acredita(m) {
+        return m.veredicto;
+    }
+    match m.veredicto {
+        Veredicto::Mejora | Veredicto::Empeora => Veredicto::NoConcluyente,
+        otro => otro,
+    }
+}
+
+/// ¿El hardware declarado impide interpretar esta métrica?
+///
+/// Devuelve `true` cuando la condición `HardwareDeclarado` es `Incompatible` o
+/// `Desconocido`. Solo mira esa condición: las demás siguen su propio camino.
+fn hardware_no_acredita(m: &GroupComparison) -> bool {
+    for c in &m.comparabilidad {
+        if c.condicion != CondicionEvaluada::HardwareDeclarado {
+            continue;
+        }
+        return c.estado != EstadoDeComparabilidad::Compatible;
+    }
+    // El hardware no consta entre las condiciones evaluadas: no se puede acreditar.
+    true
+}
+
 /// Evalúa el conjunto. Fórmulas, márgenes y veredictos por métrica **no** se tocan aquí:
 /// esta función solo agrega lo que ya decidió `compare_groups`.
 pub fn evaluar_conjunto(metricas: &[GroupComparison]) -> EvaluacionGlobal {
@@ -489,10 +524,12 @@ pub fn evaluar_conjunto(metricas: &[GroupComparison]) -> EvaluacionGlobal {
     for m in metricas {
         let nombre = m.metric.codigo().to_string();
         // El código del veredicto se transporta tal cual: el consumidor coteja cadenas y
-        // no recompone el veredicto a partir de números.
+        // no recompone el veredicto a partir de números. Se publica el **publicable**, no el
+        // estadístico: sin hardware acreditado no se anuncia una mejora que no se sostiene.
+        // Esta es la protección defensiva; la contextualización ya lo deja neutralizado.
         por_metrica.push(VeredictoDeMetrica {
             metrica: nombre.clone(),
-            veredicto: m.veredicto.codigo().to_string(),
+            veredicto: veredicto_publicable(m).codigo().to_string(),
             descartadas: m.referencia.descartadas() + m.candidata.descartadas(),
             exclusiones: m
                 .referencia
@@ -505,6 +542,22 @@ pub fn evaluar_conjunto(metricas: &[GroupComparison]) -> EvaluacionGlobal {
         // La comparabilidad manda sobre el veredicto: un «mejora» medido con comando de
         // lanzamiento distinto no es una mejora del cambio, y no puede sumar a favor.
         if m.comparabilidad_global() == EstadoDeComparabilidad::Incompatible {
+            no_comparables.push(nombre);
+            continue;
+        }
+        // H3: el **hardware** es una barrera propia y actúa también cuando no se conoce.
+        //
+        // Antes solo se excluía `Incompatible`, así que un hardware `Desconocido` dejaba la
+        // métrica en `concluyentes_a_favor` / `concluyentes_en_contra`: la barrera global
+        // impedía coronar una ganadora, pero las conclusiones interpretativas por métrica
+        // seguían publicándose. «No se sabe si era el mismo equipo» no autoriza a afirmar
+        // que el cambio mejoró nada.
+        //
+        // La barrera es **solo de hardware**: metodología, comandos y esquema de instantánea
+        // son condiciones independientes y conservan su comportamiento. Tampoco confunde
+        // «no comparable» con «sin datos»: el veredicto numérico sigue en `por_metrica` con
+        // sus magnitudes, direcciones y descartes; lo que no se publica es la conclusión.
+        if hardware_no_acredita(m) {
             no_comparables.push(nombre);
             continue;
         }
@@ -1396,9 +1449,17 @@ mod tests {
             e.favor, None,
             "sin comparabilidad acreditada no hay ganadora"
         );
-        assert_eq!(e.estado, EstadoGlobal::Parcial);
-        // El cambio observado no se pierde aunque no haya ganadora.
-        assert_eq!(e.concluyentes_a_favor.len(), 2);
+        // H3 cambia este estado a propósito: sin contexto, el hardware es `Desconocido`,
+        // y una mejora medida con el equipo sin acreditar no es una conclusión. `Parcial`
+        // todavía publicaba las dos métricas como «concluyentes a favor», que es la
+        // conclusión interpretativa que el gate retira. Ahora son `NoConcluyente`.
+        assert_eq!(e.estado, EstadoGlobal::NoConcluyente);
+        // El cambio observado no se pierde: sigue viéndose por métrica, con su magnitud.
+        assert_eq!(e.concluyentes_a_favor.len(), 0);
+        assert_eq!(e.por_metrica.len(), 2);
+        // La cifra sigue ahí (dirección y magnitud), pero el veredicto **publicable** no
+        // anuncia una mejora sin hardware acreditado (`veredicto_publicable`).
+        assert_eq!(e.por_metrica[0].veredicto, "no_concluyente");
     }
 
     #[test]

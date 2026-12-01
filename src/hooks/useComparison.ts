@@ -353,6 +353,14 @@ function mensajeDeErrorDeComparacion(e: unknown, prefijo: string): string {
       if (e.motivo === 'entradas_cambiadas' || e.motivo === 'evaluacion_no_corresponde') {
         return 'La vista previa ya no corresponde a los datos actuales. Vuelve a comparar antes de guardar; no se guardó nada.';
       }
+      if (e.motivo === 'significado_cambiado') {
+        // Los datos son los mismos: lo que cambió son las reglas con las que se
+        // interpretan (por ejemplo, una evaluación V1 cuando la vigente es V2). Reintentar
+        // la misma confirmación volvería a fallar, así que la salida es pedir una
+        // evaluación nueva repitiendo la comparación. Se dice sin hablar de «recálculo»,
+        // que sonaría a que el problema son los datos.
+        return 'La evaluación guardada se hizo con una interpretación que ya no está vigente. Vuelve a comparar para obtener una evaluación actual; no se guardó nada.';
+      }
       return `${prefijo}: la confirmación no coincide con el recálculo (${e.motivo}). No se guardó nada.`;
     case 'grabacion_inexistente':
       return `${prefijo}: alguna de las dos grabaciones ya no existe.`;

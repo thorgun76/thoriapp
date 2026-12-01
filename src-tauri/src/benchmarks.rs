@@ -183,6 +183,624 @@ pub struct HardwareDeLaGrabacion {
     pub intervalo_muestreo_ms: Option<ConProcedencia<f64>>,
 }
 
+// ---------------------------------------------------------------------------------------
+// C.1.C — Comparabilidad del hardware **declarado** por las grabaciones
+// ---------------------------------------------------------------------------------------
+//
+// Regla **única**: la usan la comparación individual (`condiciones_de`) y la de grupos
+// (`contextualizar_grupo`). Tenerla dos veces permitiría que la misma pareja de
+// grabaciones saliera `Compatible` en una pantalla y `Incompatible` en otra.
+//
+// Qué significa `Compatible`: coincidencia **suficiente** de la CPU y la GPU declaradas.
+// No es identidad física del equipo ni equivalencia del montaje completo. Y no se afirma
+// con datos ausentes: no saber el equipo no es saber que es el mismo.
+
+/// Un **modelo declarado** extraído de un nombre de hardware, o la razón por la que no.
+///
+/// Los tres conceptos están separados a propósito:
+///
+/// 1. **Normalizar** el texto ([`normalizar_hardware`]): mayúsculas, espacios y ruido de
+///    driver. No decide nada.
+/// 2. **Identificar** el modelo ([`identificar_modelo`]): reconocer una denominación
+///    concreta mediante patrones pequeños. Un texto limpio no es todavía un modelo.
+/// 3. **Comparar** los modelos identificados ([`componente_compatible`]).
+///
+/// Un nombre que no encaja en ningún patrón no es «algún modelo»: es `Desconocido`. Dar por
+/// identificado cualquier texto no vacío fue un defecto real: `AMD Radeon Graphics` designa
+/// varias piezas distintas y dos de ellas acababan declaradas iguales.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ModeloDeclarado {
+    /// Familias que el kernel enumera juntas (`RX 6600/6600 XT/6600M`): designan varios
+    /// modelos a la vez, así que no sirven ni para afirmar igualdad ni diferencia.
+    Ambigua,
+    /// No hay dato, o el texto no es la denominación de un modelo concreto.
+    Desconocido,
+    /// Un modelo concreto, ya identificado.
+    Identificado(Modelo),
+}
+
+/// Un modelo concreto, reducido a los datos que lo distinguen.
+///
+/// Guardar la marca y la **serie** (no el número) evita que dos modelos distintos se
+/// confundan entre sí por coincidencia de cifras: un `RX 6600` y un `RTX 4060` no son la
+/// misma pieza ni aunque compartan el número.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Modelo {
+    /// GPU AMD: `Radeon RX <serie> <modelo> <sufijos>`.
+    Radeon { serie: String, modelo: Vec<String> },
+    /// GPU NVIDIA: `GeForce RTX|GTX <serie> <modelo> <sufijos>`.
+    ///
+    /// `familia` guarda `rtx` o `gtx`: dos tarjetas del mismo número y distinta familia no
+    /// son la misma pieza, así que la familia forma parte del identificador.
+    GeForce {
+        familia: String,
+        serie: String,
+        modelo: Vec<String>,
+    },
+    /// CPU AMD: `Ryzen <gama> <modelo> <sufijos>`.
+    Ryzen { gama: String, modelo: Vec<String> },
+    /// CPU Intel: `Core <gama> <modelo> <sufijos>`.
+    Core { gama: String, modelo: Vec<String> },
+}
+
+/// Marcadores que significan «no se sabe», no un nombre de pieza.
+///
+/// Se comparan **enteros** contra el nombre completo ya normalizado: `unknown` no es un
+/// modelo, pero una cadena que lo *contenga* sí puede serlo.
+fn es_marcador_de_desconocido(texto: &str) -> bool {
+    matches!(
+        texto,
+        "" | "unknown" | "desconocido" | "desconocida" | "n/a" | "na" | "none" | "null"
+            | "-" | "?" | "no consta" | "sin datos" | "generic" | "gpu" | "cpu"
+    )
+}
+
+/// ¿Es una **versión** de verdad (`24.0`, `17.0.6`)?
+///
+/// Se exige al menos un punto: un entero suelto es un número de modelo, no una versión.
+/// Aceptar enteros borraba `(NVIDIA 4060)` y `(NVIDIA 4070)` por completo, con lo que dos
+/// tarjetas distintas acababan normalizadas igual.
+fn es_version(texto: &str) -> bool {
+    if !texto.contains('.') {
+        return false;
+    }
+    let mut partes = 0;
+    for parte in texto.split('.') {
+        if parte.is_empty() || !parte.chars().all(|c| c.is_ascii_digit()) {
+            return false;
+        }
+        partes += 1;
+    }
+    partes >= 2
+}
+
+/// ¿Es un nombre de **arquitectura** reconocido, completo?
+///
+/// La lista es cerrada y se compara por igualdad o por la forma `<nombre><dígitos>`
+/// (`navi23`, `gfx1032`). Con `starts_with` a secas, `(RADV navidad)` se borraba: `navidad`
+/// empieza por `navi` y no es una arquitectura.
+fn es_arquitectura(texto: &str) -> bool {
+    const NOMBRES: [&str; 5] = ["navi", "gfx", "vulkan", "open", "llvm"];
+    let Some(nombre) = NOMBRES.iter().find(|n| texto.starts_with(**n)) else {
+        return false;
+    };
+    let resto = &texto[nombre.len()..];
+    // `navi23`, `gfx1032`: nombre + solo dígitos, sin sobras.
+    if !resto.is_empty() && resto.chars().all(|c| c.is_ascii_digit()) {
+        return true;
+    }
+    // `vulkan`, `llvm` solos, o con una versión detrás (`llvm 17.0.6` se parte antes).
+    resto.is_empty()
+}
+
+/// ¿El grupo entre paréntesis es **solo** ruido de driver conocido?
+///
+/// Se reconocen únicamente estructuras inequívocas:
+/// * una arquitectura reconocida, sola (`gfx1032`, `navi23`);
+/// * una palabra de driver de la lista cerrada, sola (`RADV`, `radeonsi`, `anv`…);
+/// * esa palabra seguida de arquitectura reconocida (`RADV NAVI23`);
+/// * esa palabra seguida de una versión con estructura válida (`Mesa 24.0`).
+///
+/// Nunca se borra un número de modelo (`NVIDIA 4060`), ni un grupo que contenga una palabra
+/// desconocida (`RADV navidad`), ni un contenido que no empiece por driver o arquitectura.
+fn sufijo_de_driver_seguro(contenido: &str) -> bool {
+    let palabras: Vec<String> = contenido
+        .split_whitespace()
+        .map(|p| p.to_lowercase())
+        .collect();
+    if palabras.is_empty() {
+        return false;
+    }
+    // Una arquitectura sola también es ruido de driver: `(gfx1032)` no dice el modelo.
+    if palabras.len() == 1 && es_arquitectura(palabras[0].as_str()) {
+        return true;
+    }
+    let es_driver = matches!(
+        palabras[0].as_str(),
+        "radv" | "radeonsi" | "llvm" | "mesa" | "amdgpu" | "i915" | "anv" | "iris"
+            | "nouveau" | "nvidia"
+    );
+    if !es_driver {
+        return false;
+    }
+    // Todo lo que sigue debe ser, palabra a palabra, arquitectura o versión.
+    palabras[1..]
+        .iter()
+        .all(|p| es_arquitectura(p) || es_version(p))
+}
+
+/// Normaliza el **texto**: mayúsculas, espacios y ruido de driver.
+///
+/// No decide si el resultado identifica un modelo: eso es [`identificar_modelo`]. Aquí solo
+/// se quita lo que no aporta y se detecta el caso de familia, que ya no depende del resto.
+///
+/// Al quitar un grupo de driver se **conserva la separación** con la palabra anterior: si no,
+/// `RX 6600 (RADV NAVI23)` quedaría como `RX 6600` pero un caso sin espacio podría concatenar
+/// dos tokens en uno.
+fn normalizar_hardware(texto: Option<&str>) -> ModeloDeclarado {
+    let crudo = match texto {
+        Some(t) => t,
+        None => return ModeloDeclarado::Desconocido,
+    };
+    if crudo.trim().is_empty() {
+        return ModeloDeclarado::Desconocido;
+    }
+
+    // El marcador de desconocido se comprueba **antes** que la barra: `N/A` lleva una
+    // barra y no enumera modelos. Confundirlos convertiría «no se sabe» en «familia».
+    let allanado = crudo.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    if es_marcador_de_desconocido(allanado.as_str()) {
+        return ModeloDeclarado::Desconocido;
+    }
+
+    // La barra enumera varios modelos en un mismo nombre, con o sin espacios alrededor.
+    // Se mira el original porque es donde puede venir pegada (`6600/6600 XT`).
+    if crudo.contains('/') {
+        return ModeloDeclarado::Ambigua;
+    }
+
+    let mut limpio = String::with_capacity(crudo.len());
+    let mut resto = crudo;
+    while let Some(abre) = resto.find('(') {
+        let (antes, desde) = resto.split_at(abre);
+        limpio.push_str(antes);
+        let tras_abre = &desde[1..];
+        match tras_abre.find(')') {
+            None => {
+                // Paréntesis sin cerrar: no se entiende, se conserva.
+                limpio.push('(');
+                limpio.push_str(tras_abre);
+                resto = "";
+            }
+            Some(cierra) => {
+                let contenido = &tras_abre[..cierra];
+                if sufijo_de_driver_seguro(contenido) {
+                    // Se quita el grupo pero **no** la separación: se deja un espacio para
+                    // que las palabras de los dos lados no se peguen.
+                    if !limpio.is_empty() && !limpio.ends_with(' ') {
+                        limpio.push(' ');
+                    }
+                } else {
+                    limpio.push('(');
+                    limpio.push_str(contenido);
+                    limpio.push(')');
+                }
+                resto = &tras_abre[cierra + 1..];
+            }
+        }
+    }
+    limpio.push_str(resto);
+
+    let colapsado = limpio
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+
+    if es_marcador_de_desconocido(colapsado.as_str()) {
+        return ModeloDeclarado::Desconocido;
+    }
+    identificar_modelo(&colapsado)
+}
+
+/// ¿La palabra es un **sufijo de modelo** reconocido?
+///
+/// Lista cerrada y corta: son los sufijos que las marcas usan para distinguir piezas de la
+/// misma serie. No es un catálogo de modelos, solo el vocabulario de los sufijos.
+fn es_sufijo_de_modelo(palabra: &str) -> bool {
+    matches!(
+        palabra,
+        "xt" | "xtx"
+            | "ti"
+            | "super"
+            | "x3d"
+            | "x"
+            | "m"
+            | "g"
+            | "d"
+            | "f"
+            | "k"
+            | "kf"
+            | "ks"
+            | "t"
+            | "s"
+            | "h"
+            | "hx"
+            | "hs"
+            | "u"
+            | "qe"
+            | "ee"
+            | "pro"
+            | "max"
+            | "v"
+    )
+}
+
+/// ¿Las dos palabras forman el descriptor seguro de CPU (`6-core processor`)?
+///
+/// Se exige la estructura completa —número, `core`, `processor`— y no una palabra suelta:
+/// así `6-Core Processor` se reconoce, pero `Graphics`, `unknown` o `6-Core` a secas no.
+fn es_descriptor_de_cpu(primera: &str, segunda: &str) -> bool {
+    if segunda != "processor" {
+        return false;
+    }
+    match primera.strip_suffix("-core") {
+        Some(numero) => !numero.is_empty() && numero.chars().all(|c| c.is_ascii_digit()),
+        None => false,
+    }
+}
+
+/// Identifica un **modelo declarado** exigiendo que la declaración **entera** encaje.
+///
+/// El defecto anterior: se buscaba la familia con `position` y se ignoraba todo lo anterior
+/// al identificador, así que `unknown RX 6600` o `texto Ryzen 5 5600X` se identificaban. Una
+/// declaración real es una secuencia **anclada**: prefijo de fabricante opcional autorizado,
+/// familia, identificador y sufijos. Si sobra algo —delante o detrás— no se identifica.
+///
+/// Se reconocen cuatro familias, sin catálogo de modelos:
+/// * `[amd] radeon rx <número> [sufijos]` y `rx <número> [sufijos]`
+/// * `[nvidia] geforce rtx|gtx <número> [sufijos]` y `rtx|gtx <número> [sufijos]`
+/// * `[amd] ryzen <gama> <modelo> [sufijos]`
+/// * `[intel] core <gama> <modelo> [sufijos]`, con `<gama>-<modelo>` admitido
+///
+/// Todo lo demás es `Desconocido`. Que una cadena encaje no prueba que el aparato exista,
+/// pero sí permite comparar de forma inequívoca lo declarado.
+fn identificar_modelo(texto: &str) -> ModeloDeclarado {
+    let palabras: Vec<&str> = texto.split_whitespace().collect();
+    if palabras.is_empty() {
+        return ModeloDeclarado::Desconocido;
+    }
+
+    // Se consume el prefijo de fabricante **solo si es el que corresponde a la familia**.
+    // Un prefijo ajeno (`nvidia` delante de `ryzen`) no se acepta ni se ignora.
+    if let Some(m) = modelo_geforce(&palabras) {
+        return ModeloDeclarado::Identificado(m);
+    }
+    if let Some(m) = modelo_radeon(&palabras) {
+        return ModeloDeclarado::Identificado(m);
+    }
+    if let Some(m) = modelo_ryzen(&palabras) {
+        return ModeloDeclarado::Identificado(m);
+    }
+    if let Some(m) = modelo_core(&palabras) {
+        return ModeloDeclarado::Identificado(m);
+    }
+    ModeloDeclarado::Desconocido
+}
+
+/// Quita el prefijo de fabricante si está presente y es el esperado.
+///
+/// `nvidia` es el fabricante de GeForce; `amd`, el de Radeon y Ryzen; `intel`, el de Core.
+/// Si el primer token no es el prefijo esperado se devuelve la lista tal cual: el patrón
+/// anclado decidirá si encaja.
+fn sin_prefijo<'a>(palabras: &'a [&'a str], esperado: &str) -> &'a [&'a str] {
+    match palabras.first() {
+        Some(primera) if *primera == esperado => &palabras[1..],
+        _ => palabras,
+    }
+}
+
+/// `[nvidia] geforce rtx|gtx <número> [sufijos]` o `rtx|gtx <número> [sufijos]`.
+///
+/// La familia **RTX o GTX** se conserva en el identificador: es lo que distingue una tarjeta
+/// de otra de la misma serie numérica, así que `RTX 4060` y `GTX 4060` nunca coinciden.
+fn modelo_geforce(palabras: &[&str]) -> Option<Modelo> {
+    let resto = sin_prefijo(palabras, "nvidia");
+    let sin_geforce = sin_prefijo(resto, "geforce");
+    let familia = *sin_geforce.first()?;
+    if familia != "rtx" && familia != "gtx" {
+        return None;
+    }
+    let serie = *sin_geforce.get(1)?;
+    if !es_numero(serie) {
+        return None;
+    }
+    let modelo = partir_modelo_gpu(&sin_geforce[1..])?;
+    Some(Modelo::GeForce {
+        familia: familia.to_string(),
+        serie: serie.to_string(),
+        modelo,
+    })
+}
+
+/// `[amd] radeon rx <número> [sufijos]` o `rx <número> [sufijos]`, incluido `rx<número>`.
+fn modelo_radeon(palabras: &[&str]) -> Option<Modelo> {
+    let resto = sin_prefijo(palabras, "amd");
+    // `radeon` es opcional: `RX 6600` la omite.
+    let tras_radeon = sin_prefijo(resto, "radeon");
+    let (serie, modelo) = numero_tras_rx(tras_radeon)?;
+    Some(Modelo::Radeon {
+        serie,
+        modelo,
+    })
+}
+
+/// `[amd] ryzen <gama> <modelo> [sufijos]`.
+fn modelo_ryzen(palabras: &[&str]) -> Option<Modelo> {
+    let resto = sin_prefijo(palabras, "amd");
+    if *resto.first()? != "ryzen" {
+        return None;
+    }
+    let gama = *resto.get(1)?;
+    if !es_numero(gama) {
+        return None;
+    }
+    let crudo = *resto.get(2)?;
+    if !es_identificador_de_cpu(crudo) {
+        return None;
+    }
+    let modelo = partir_modelo_cpu(&resto[2..])?;
+    Some(Modelo::Ryzen {
+        gama: gama.to_string(),
+        modelo,
+    })
+}
+
+/// `[intel] core <gama> <modelo> [sufijos]`, con `<gama>-<modelo>` pegado.
+fn modelo_core(palabras: &[&str]) -> Option<Modelo> {
+    let resto = sin_prefijo(palabras, "intel");
+    if *resto.first()? != "core" {
+        return None;
+    }
+    let gama_cruda = *resto.get(1)?;
+    // Forma pegada: `i5-12400`.
+    if let Some((gama, numero)) = partir_gama_con_modelo(gama_cruda) {
+        let mut todas = vec![numero.as_str()];
+        todas.extend_from_slice(&resto[2..]);
+        let modelo = partir_modelo_cpu(&todas)?;
+        return Some(Modelo::Core { gama, modelo });
+    }
+    if !es_gama_de_core(gama_cruda) {
+        return None;
+    }
+    let crudo = *resto.get(2)?;
+    if !es_identificador_de_cpu(crudo) {
+        return None;
+    }
+    let modelo = partir_modelo_cpu(&resto[2..])?;
+    Some(Modelo::Core {
+        gama: gama_cruda.to_string(),
+        modelo,
+    })
+}
+
+/// Modelo de **GPU**: número + sufijos de tarjeta.
+///
+/// No se eliminan descriptores de CPU aquí: `6-Core Processor` en una GPU es texto no
+/// interpretado y deja la declaración como `Desconocido`.
+fn partir_modelo_gpu(palabras: &[&str]) -> Option<Vec<String>> {
+    let (primera, resto) = palabras.split_first()?;
+    if !es_identificador_de_gpu(primera) {
+        return None;
+    }
+    let mut modelo = vec![primera.to_lowercase()];
+    for palabra in resto {
+        let p = palabra.to_lowercase();
+        if !es_sufijo_de_modelo(p.as_str()) {
+            return None;
+        }
+        modelo.push(p);
+    }
+    Some(modelo)
+}
+
+/// Modelo de **CPU**: identificador + sufijos de CPU, admitiendo el descriptor
+/// `N-Core Processor`.
+///
+/// El descriptor se reconoce solo aquí. Es seguro porque no distingue modelos, y eliminarlo
+/// en el contexto de CPU mantiene comparable `Ryzen 5 5600X` con `Ryzen 5 5600X 6-Core
+/// Processor` sin borrar información del modelo.
+fn partir_modelo_cpu(palabras: &[&str]) -> Option<Vec<String>> {
+    let (primera, resto) = palabras.split_first()?;
+    if !es_identificador_de_cpu(primera) {
+        return None;
+    }
+    let mut modelo = vec![primera.to_lowercase()];
+    let mut i = 0;
+    while i < resto.len() {
+        let palabra = resto[i].to_lowercase();
+        if es_sufijo_de_modelo(palabra.as_str()) {
+            modelo.push(palabra);
+            i += 1;
+            continue;
+        }
+        if i + 1 < resto.len() {
+            let siguiente = resto[i + 1].to_lowercase();
+            if es_descriptor_de_cpu(palabra.as_str(), siguiente.as_str()) {
+                i += 2;
+                continue;
+            }
+        }
+        return None;
+    }
+    Some(modelo)
+}
+
+/// ¿La palabra es un **identificador de GPU** válido (`6600`, `4090`)?
+///
+/// Solo dígitos: un identificador de tarjeta no lleva letras pegadas en las formas que se
+/// reconocen, y aceptarlas dejaría pasar texto no interpretado.
+fn es_identificador_de_gpu(palabra: &str) -> bool {
+    es_numero(palabra)
+}
+
+/// ¿La palabra es un **identificador de CPU** válido (`5600X`, `12400F`, `12400`)?
+///
+/// Estructura: dígitos seguidos, opcionalmente, de **un** sufijo reconocido. `5600basura`
+/// no encaja (`basura` no es sufijo), así que no se identifica.
+fn es_identificador_de_cpu(palabra: &str) -> bool {
+    let minuscula = palabra.to_lowercase();
+    let digitos: String = minuscula
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    if digitos.is_empty() {
+        return false;
+    }
+    let sufijo = &minuscula[digitos.len()..];
+    sufijo.is_empty() || es_sufijo_de_modelo(sufijo)
+}
+
+/// ¿La palabra es un número puro (`6600`, `4090`)?
+fn es_numero(palabra: &str) -> bool {
+    !palabra.is_empty() && palabra.chars().all(|c| c.is_ascii_digit())
+}
+
+/// Extrae el número de modelo que abre `rx`, y los sufijos que lo acompañan.
+///
+/// Cubre las tres formas que aparecen de verdad: `Radeon RX 6600`, `RX 6600` y `RX6600`
+/// (el kernel la escribe pegada). El número es la **serie y el modelo** a la vez; los
+/// sufijos (`XT`, `XTX`…) se conservan porque distinguen tarjetas.
+///
+/// Exige que `rx` esté **al principio**: si hay algo delante, la declaración no encaja y no
+/// se identifica. El llamador ya ha consumido `[amd] radeon`.
+fn numero_tras_rx(palabras: &[&str]) -> Option<(String, Vec<String>)> {
+    let primera = *palabras.first()?;
+    // `rx 6600`: el número es la palabra siguiente y la lista empieza en él.
+    if primera == "rx" {
+        let serie = *palabras.get(1)?;
+        if !es_numero(serie) {
+            return None;
+        }
+        let modelo = partir_modelo_gpu(&palabras[1..])?;
+        return Some((serie.to_string(), modelo));
+    }
+    // `rx6600`: el número viene pegado a `rx`. Solo se admite si el resto es un número
+    // puro; con sufijos pegados (`rx6600xt`) no hay separación fiable y no se identifica.
+    let resto = primera.strip_prefix("rx")?;
+    if !es_numero(resto) {
+        return None;
+    }
+    // El número ya se consumió aquí: se coloca delante para que la lista quede completa.
+    let resto_palabras = &palabras[1..];
+    let mut todas = Vec::with_capacity(resto_palabras.len() + 1);
+    todas.push(resto);
+    todas.extend_from_slice(resto_palabras);
+    let modelo = partir_modelo_gpu(&todas)?;
+    Some((resto.to_string(), modelo))
+}
+
+/// Separa una gama de Intel Core con el modelo pegado (`i5-12400`, `i5-12400f`).
+///
+/// Devuelve la gama pura (`i5`) y el número tal cual venía (`12400`, `12400f`), que
+/// conserva el sufijo (`F`, `K`…) porque distingue modelos.
+fn partir_gama_con_modelo(palabra: &str) -> Option<(String, String)> {
+    let (gama, resto) = palabra.split_once('-')?;
+    if !es_gama_de_core(gama) || !es_identificador_de_cpu(resto) {
+        return None;
+    }
+    Some((gama.to_string(), resto.to_string()))
+}
+
+/// ¿Es una gama de Intel Core (`i5-12400`, `i5`, `5`)?
+fn es_gama_de_core(palabra: &str) -> bool {
+    const GAMAS: [&str; 7] = ["i3", "i5", "i7", "i9", "3", "5", "7"];
+    GAMAS.contains(&palabra)
+}
+
+/// Comparación de **un** componente (CPU o GPU) entre dos grabaciones.
+///
+/// `None` = la evidencia no permite afirmar nada. Solo se acredita una **diferencia** cuando
+/// los dos lados identifican un modelo concreto y esos modelos son distintos; una diferencia
+/// textual que no se resuelve (`RX 6600` frente a `NAVI23`) no demuestra nada.
+///
+/// No se usa contención de palabras: que un nombre «contenga» a otro no prueba ni igualdad
+/// ni diferencia.
+fn componente_compatible(izquierda: Option<&str>, derecha: Option<&str>) -> Option<bool> {
+    let a = normalizar_hardware(izquierda);
+    let b = normalizar_hardware(derecha);
+    let (ModeloDeclarado::Identificado(a), ModeloDeclarado::Identificado(b)) = (a, b) else {
+        // Ambiguo, no identificado o ausente en cualquiera de los dos lados: no se sabe.
+        return None;
+    };
+    Some(a == b)
+}
+
+/// Comparabilidad del hardware **declarado** por las grabaciones.
+///
+/// Fuente única: `snapshot.hardware_grabacion`. No se rellena con el entorno detectado
+/// hoy ni con nada más: lo que se detecta al abrir la app no dice qué equipo grabó.
+///
+/// * Una diferencia acreditada manda: si alguna pareja difiere de forma inequívoca, el
+///   resultado es `Incompatible` aunque otras no consten.
+/// * Sin evidencia suficiente para compatibilidad ni para incompatibilidad, `Desconocido`.
+/// * `Compatible` exige CPU **y** GPU conocidas y coincidentes. Dos campos ausentes
+///   **nunca** producen `Compatible`: antes se comparaban como cadenas vacías y dos
+///   huecos coincidían, que era afirmar lo que no se había medido.
+///
+/// No depende del orden de los argumentos ni del de los elementos de la lista.
+pub(crate) fn estado_de_hardware<'a, I>(declarados: I) -> stats::EstadoDeComparabilidad
+where
+    I: IntoIterator<Item = Option<&'a HardwareDeLaGrabacion>>,
+{
+    let hardware: Vec<Option<&HardwareDeLaGrabacion>> = declarados.into_iter().collect();
+
+    // Se compara **cada uno** contra todos los demás, no solo los consecutivos: así no
+    // hay orden privilegiado y una discrepancia en cualquier par se detecta.
+    let mut hay_diferencia = false;
+    let mut hay_indeterminacion = false;
+    let mut alguno_ausente = false;
+
+    for (i, uno) in hardware.iter().enumerate() {
+        let Some(uno) = uno else {
+            alguno_ausente = true;
+            continue;
+        };
+        for otro in hardware.iter().skip(i + 1) {
+            let Some(otro) = otro else {
+                alguno_ausente = true;
+                continue;
+            };
+            for (a, b) in [
+                (uno.cpu.as_ref(), otro.cpu.as_ref()),
+                (uno.gpu.as_ref(), otro.gpu.as_ref()),
+            ] {
+                match componente_compatible(a.map(|v| v.valor.as_str()), b.map(|v| v.valor.as_str()))
+                {
+                    Some(true) => {}
+                    Some(false) => hay_diferencia = true,
+                    None => hay_indeterminacion = true,
+                }
+            }
+        }
+    }
+
+    // Menos de dos grabaciones con hardware declarado: no hay nada que comparar.
+    if hardware.iter().filter(|h| h.is_some()).count() < 2 {
+        return stats::EstadoDeComparabilidad::Desconocido;
+    }
+
+    if hay_diferencia {
+        // Una incompatibilidad acreditada prevalece sobre lo que no consta.
+        return stats::EstadoDeComparabilidad::Incompatible;
+    }
+    if alguno_ausente || hay_indeterminacion {
+        return stats::EstadoDeComparabilidad::Desconocido;
+    }
+    // CPU y GPU conocidas y coincidentes en todas las parejas.
+    stats::EstadoDeComparabilidad::Compatible
+}
+
 /// Resumen que calculó MangoHud (`_summary.csv`), guardado como fuente **independiente**.
 ///
 /// No sustituye a las métricas de Thoriapp ni se usa para decidir nada: su metodología es
@@ -4961,40 +5579,18 @@ pub fn contextualizar_grupo(
         },
     });
 
-    // 3. Hardware **declarado**. Una discrepancia demuestra que no es el mismo montaje;
-    //    la coincidencia solo dice que el CSV no distingue. Sin dato, desconocido.
-    let hardware: Vec<Option<&HardwareDeLaGrabacion>> = todas
-        .iter()
-        .map(|b| {
+    // 3. Hardware **declarado**. La regla es la **misma** que usa la comparación
+    //    individual (`estado_de_hardware`): si estuviera aquí duplicada, la misma pareja
+    //    de grabaciones podría salir `Compatible` en una pantalla e `Incompatible` en otra.
+    //    Una discrepancia acreditada demuestra que no es el mismo montaje; la coincidencia
+    //    solo dice que lo declarado distingue lo mismo. Sin dato, desconocido.
+    condiciones.push(stats::CondicionDeComparabilidad {
+        condicion: stats::CondicionEvaluada::HardwareDeclarado,
+        estado: estado_de_hardware(todas.iter().map(|b| {
             b.snapshot
                 .as_ref()
                 .and_then(|s| s.hardware_grabacion.as_ref())
-        })
-        .collect();
-    let huella = |h: &HardwareDeLaGrabacion| -> (String, String) {
-        let texto = |c: &Option<ConProcedencia<String>>| {
-            c.as_ref()
-                .map(|v| v.valor.trim().to_lowercase())
-                .unwrap_or_default()
-        };
-        (texto(&h.cpu), texto(&h.gpu))
-    };
-    condiciones.push(stats::CondicionDeComparabilidad {
-        condicion: stats::CondicionEvaluada::HardwareDeclarado,
-        estado: if hardware.iter().any(|h| h.is_none()) {
-            stats::EstadoDeComparabilidad::Desconocido
-        } else if hardware
-            .iter()
-            .filter_map(|h| *h)
-            .map(huella)
-            .collect::<Vec<_>>()
-            .windows(2)
-            .all(|w| w[0] == w[1])
-        {
-            stats::EstadoDeComparabilidad::Compatible
-        } else {
-            stats::EstadoDeComparabilidad::Incompatible
-        },
+        })),
     });
 
     // 4. Esquema de instantánea: versiones distintas no son comparables entre sí.
@@ -5014,6 +5610,19 @@ pub fn contextualizar_grupo(
     });
 
     resultado.comparabilidad = condiciones;
+
+    // H3 — el veredicto **público** de la fila.
+    //
+    // `compare_groups` ya calculó el veredicto estadístico y no se toca: sigue en la fila
+    // mientras se calcula, y las magnitudes, intervalos, márgenes, exclusiones y recuentos
+    // quedan intactos. Lo que se neutraliza es la **conclusión interpretativa**: sin el
+    // hardware acreditado, un «mejora» o un «empeora» no se publica (ver
+    // `stats::veredicto_publicable`).
+    //
+    // Se aplica aquí porque este es el punto por el que pasa **toda** comparación de grupos
+    // contextualizada, y así la fila que cruza el IPC ya sale neutralizada. `evaluar_conjunto`
+    // mantiene la misma comprobación como defensa, con la misma función.
+    resultado.veredicto = stats::veredicto_publicable(resultado);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -5901,11 +6510,24 @@ pub struct SavedComparison {
 pub struct VersionDeInterpretacion(pub String);
 
 impl VersionDeInterpretacion {
+    /// Interpretación **anterior** a la comprobación de hardware (C.1.C).
+    ///
+    /// Sigue soportada: las evaluaciones guardadas con ella conservan exactamente el
+    /// significado con el que se emitieron. No se recalculan ni se reinterpretan al abrirlas.
     pub const V1: &'static str = "v1";
+    /// Interpretación con el permiso interpretativo que exige hardware declarado compatible.
+    ///
+    /// Una evaluación `v1` y una `v2` no significan lo mismo aunque sus cifras coincidan: en
+    /// `v2` la ausencia de conclusión puede deberse al hardware. Por eso la versión forma
+    /// parte de la identidad de la evaluación ([`misma_evaluacion`]).
+    pub const V2: &'static str = "v2";
 
     /// `true` si esta versión de la app sabe interpretarla.
+    ///
+    /// Se enumeran **explícitamente** las soportadas: una versión futura se conserva y se
+    /// presenta como no soportada, no se adivina.
     pub fn es_soportada(&self) -> bool {
-        self.0 == Self::V1
+        self.0 == Self::V1 || self.0 == Self::V2
     }
 }
 
@@ -6042,6 +6664,17 @@ pub struct CondicionesDeComparacion {
     /// desconocida (`None`), nunca «la que parece».
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub variable_evaluada: Option<VariableEvaluada>,
+    /// Comparabilidad del hardware **declarado** por las dos grabaciones.
+    ///
+    /// Es independiente de `compatibilidad_metodologica`: una es cómo se calcularon las
+    /// cifras y la otra es en qué equipo se midieron. `None` = no consta (evaluaciones
+    /// guardadas antes de C.1.C y comparaciones sin instantánea). Ausente **no** significa
+    /// que el hardware fuera incompatible.
+    ///
+    /// Se persiste para que una evaluación guardada se pueda releer **sin** reinterpretarla
+    /// con la regla de hoy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hardware_declarado: Option<stats::EstadoDeComparabilidad>,
 }
 
 /// Declaración explícita del usuario sobre qué se estaba probando.
@@ -6869,6 +7502,16 @@ pub(crate) fn benchmark_de_pruebas(id: &str) -> Benchmark {
     tests::benchmark_de_pruebas(id)
 }
 
+/// Reexporta la instantánea mínima de pruebas para las fixtures del laboratorio y de los
+/// contratos de comparabilidad. Solo declara el hardware; no inventa el resto del contexto.
+#[cfg(test)]
+pub(crate) fn instantanea_solo_hardware(
+    hardware: HardwareDeLaGrabacion,
+    grabacion: &Benchmark,
+) -> SnapshotConfig {
+    tests::instantanea_solo_hardware(hardware, grabacion)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -7006,6 +7649,56 @@ mod tests {
     /// Reutiliza el constructor de pruebas que ya existía; no añade lógica ni toca la ruta
     /// de producción. Existe para que los veredictos experimentales llamen al evaluador
     /// **real** con una `Benchmark` válida en vez de reimplementar la comparación.
+    /// Instantánea **mínima** que solo declara el hardware de la grabación.
+    ///
+    /// Toma la **identidad de la propia grabación**: la instantánea no puede afirmar una
+    /// identidad distinta de la suya, o `mismo_juego` la rechazaría por contradictoria. No
+    /// se copia nada que la grabación no declare ya.
+    ///
+    /// Existe para las fixtures del laboratorio y de los contratos de comparabilidad que
+    /// necesitan representar un equipo conocido: el gate H3 exige hardware acreditado para
+    /// conceder valor interpretativo. No inventa ejecución, sistema, perfil ni configuración:
+    /// los campos que no constan quedan vacíos o `None`.
+    pub(crate) fn instantanea_solo_hardware(
+        hardware: HardwareDeLaGrabacion,
+        grabacion: &Benchmark,
+    ) -> SnapshotConfig {
+        SnapshotConfig {
+            version: 1,
+            identidad: IdentidadInstantanea {
+                appid_real: if grabacion.appid == 0 {
+                    None
+                } else {
+                    Some(grabacion.appid)
+                },
+                // `DeclaradoPorUsuario` es la procedencia que **acredita** el AppID sin
+                // inventar una observación de proceso: la fixture declara de qué juego es
+                // la grabación, igual que una grabación antigua ya guardada. Es la única
+                // forma de que `mismo_juego` la acepte sin falsear `ObservadoEnProceso`.
+                appid_procedencia: Procedencia::DeclaradoPorUsuario,
+                benchmark_id: grabacion.id.clone(),
+                numero_prueba: grabacion.number,
+                fecha: grabacion.timestamp.clone(),
+            },
+            configuracion: ConfigInstantanea {
+                comando_confirmado: None,
+                revision_motor: None,
+                opciones_steam: None,
+                perfil_id: None,
+                perfil_nombre: None,
+                cambios_sin_guardar: None,
+                modo_proton: None,
+                ejecucion_verificada: None,
+            },
+            entorno: EntornoInstantanea::default(),
+            hardware_grabacion: Some(hardware),
+            resumen_mangohud: None,
+            capturado_en: String::new(),
+            posterior_a_la_grabacion: false,
+            temporalidad: Temporalidad::Desconocida,
+        }
+    }
+
     pub(crate) fn benchmark_de_pruebas(id: &str) -> Benchmark {
         let mut b = bench(1, id);
         b.id = id.to_string();
@@ -7913,6 +8606,8 @@ mod tests {
                 ruido_combinado_porcentaje: Some(3.0),
                 comandos_iguales: Some(true),
                 variable_evaluada: None,
+                // Sin hardware declarado en esta fixture: no consta.
+                hardware_declarado: None,
             },
         }
     }
@@ -12275,6 +12970,176 @@ mod pruebas_c2_guardado {
         assert!(datos.comparisons[0].evaluacion.is_some());
     }
 
+    /// Hardware sintético **compatible** para las grabaciones de esta ruta.
+    ///
+    /// Es un modelo **declarado**, no hardware medido: identifica el equipo para que las dos
+    /// grabaciones se puedan comparar. Sin él, el gate H3 declara el hardware desconocido y
+    /// la evaluación deja de ser interpretativa, que es justo lo que estas pruebas de
+    /// persistencia y confirmación necesitan que sea.
+    fn hardware_de_la_prueba() -> HardwareDeLaGrabacion {
+        let campo = |texto: &str| {
+            Some(ConProcedencia {
+                valor: texto.to_string(),
+                procedencia: Procedencia::RegistradoPorMangohud,
+                capturado_en: None,
+            })
+        };
+        HardwareDeLaGrabacion {
+            cpu: campo("AMD Ryzen 5 5600X"),
+            gpu: campo("AMD Radeon RX 6600"),
+            ..Default::default()
+        }
+    }
+
+    /// Escenario con hardware acreditado en las **dos** grabaciones.
+    fn escenario_c2_con_hardware(nombre: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        let (ruta_bench, ruta_cmp) = escenario_c2(nombre);
+        let hw = hardware_de_la_prueba();
+        let mut historial = leer_bench(&ruta_bench).expect("leer").expect("historial");
+        for b in historial.benchmarks.iter_mut() {
+            b.snapshot = Some(instantanea_solo_hardware(hw.clone(), b));
+            b.metodologia_calculo = Some(MetodologiaCalculo::V2);
+            b.sample_count = Some(9500);
+        }
+        escribir_atomico(&ruta_bench, &serde_json::to_string(&historial).expect("serializar"))
+            .expect("escribir historial");
+        (ruta_bench, ruta_cmp)
+    }
+
+    // ─── §E: persistencia por las rutas **reales** de guardado y lectura ────────────
+
+    /// Guardar y releer una comparación con evaluación **V2** conserva el contrato vigente
+    /// y la condición **efectiva** de hardware.
+    #[test]
+    fn c1c_h3_persistencia_conserva_la_evaluacion_v2_y_su_hardware() {
+        let (ruta_bench, ruta_cmp) = escenario_c2_con_hardware("c1c-persist-v2");
+        let confirmacion =
+            vista_previa_evaluada(&ruta_bench, "b_a", "b_b", None).expect("vista previa");
+        guardar_comparacion_evaluada(&ruta_bench, &ruta_cmp, &confirmacion, None)
+            .expect("guardar");
+
+        // Lectura por la ruta real del producto, no por `serde_json` directo.
+        let datos = try_load_saved_data_de(&ruta_cmp).expect("releer");
+        assert_eq!(datos.comparisons.len(), 1);
+        let ev = datos.comparisons[0].evaluacion.as_ref().expect("con evaluación");
+        assert_eq!(ev.metodologia_interpretacion.0.as_str(), VersionDeInterpretacion::V2);
+        assert_eq!(ev.condiciones.hardware_declarado, Some(crate::stats::EstadoDeComparabilidad::Compatible));
+    }
+
+    /// Una comparación **histórica** V1 sin `hardware_declarado` se lee **tal cual**: no se
+    /// reevalúa ni se reescribe al cargarla.
+    #[test]
+    fn c1c_h3_persistencia_no_reescribe_ni_reevalua_un_historico_v1() {
+        let (ruta_bench, ruta_cmp) = escenario_c2_con_hardware("c1c-persist-v1");
+
+        // Se prepara el histórico con una evaluación V1 **sin** condición de hardware,
+        // que es la forma en que quedó escrita por una versión anterior.
+        let confirmacion =
+            vista_previa_evaluada(&ruta_bench, "b_a", "b_b", None).expect("vista previa");
+        let guardada = guardar_comparacion_evaluada(&ruta_bench, &ruta_cmp, &confirmacion, None)
+            .expect("guardar");
+        let id = guardada.id.clone();
+
+        // Se degrada el registro persistido a la forma histórica V1.
+        let mut datos = try_load_saved_data_de(&ruta_cmp).expect("leer");
+        {
+            let registro = datos
+                .comparisons
+                .iter_mut()
+                .find(|c| c.id == id)
+                .expect("está el registro");
+            let ev = registro.evaluacion.as_mut().expect("con evaluación");
+            ev.metodologia_interpretacion =
+                VersionDeInterpretacion(VersionDeInterpretacion::V1.to_string());
+            ev.condiciones.hardware_declarado = None;
+        }
+        escribir_atomico(&ruta_cmp, &serde_json::to_string(&datos).expect("serializar"))
+            .expect("escribir histórico");
+        let antes = fs::read_to_string(&ruta_cmp).expect("leer bytes");
+
+        // La lectura real no reinterpreta ni reescribe.
+        let releido = try_load_saved_data_de(&ruta_cmp).expect("releer");
+        let ev = releido.comparisons.iter().find(|c| c.id == id)
+            .and_then(|c| c.evaluacion.as_ref()).expect("sigue la evaluación");
+        assert_eq!(
+            ev.metodologia_interpretacion.0.as_str(),
+            VersionDeInterpretacion::V1,
+            "un histórico V1 no se promociona a V2 al leerse"
+        );
+        assert_eq!(
+            ev.condiciones.hardware_declarado, None,
+            "la ausencia de hardware se conserva: no se rellena con el hardware actual"
+        );
+
+        let despues = fs::read_to_string(&ruta_cmp).expect("leer bytes");
+        assert_eq!(antes, despues, "la lectura no reescribe el archivo");
+    }
+
+    // ─── §D: la confirmación obsoleta se rechaza por la **ruta real** ───────────────
+
+    /// Una evaluación antigua **V1** presentada como confirmación no se acepta cuando el
+    /// contrato vigente calcula **V2**.
+    ///
+    /// `misma_evaluacion` ya lo comprueba por sí solo (prueba gemela en
+    /// `evaluacion/pruebas.rs`); esto acredita que la **ruta real de guardado**
+    /// (`guardar_comparacion_evaluada`, el mismo cuerpo que usa el comando público)
+    /// rechaza, no escribe nada y por tanto no persiste una comparación obsoleta.
+    #[test]
+    fn c1c_h3_la_ruta_real_rechaza_una_confirmacion_antigua_v1() {
+        let (ruta_bench, ruta_cmp) = escenario_c2_con_hardware("c1c-v1-obsoleta");
+
+        // La confirmación sale de la función **real** de vista previa.
+        let mut confirmacion =
+            vista_previa_evaluada(&ruta_bench, "b_a", "b_b", None).expect("vista previa");
+        assert_eq!(
+            confirmacion.evaluacion.metodologia_interpretacion.0.as_str(),
+            crate::evaluacion::METODOLOGIA_INTERPRETACION,
+            "la evaluación vigente es la actual"
+        );
+
+        // Se retrotrae a lo que habría dejado una versión anterior: contrato V1 y sin
+        // condición de hardware declarado. Es exactamente una confirmación «antigua».
+        confirmacion.evaluacion.metodologia_interpretacion =
+            VersionDeInterpretacion(VersionDeInterpretacion::V1.to_string());
+        confirmacion.evaluacion.condiciones.hardware_declarado = None;
+
+        let err = guardar_comparacion_evaluada(&ruta_bench, &ruta_cmp, &confirmacion, None)
+            .expect_err("una evaluación V1 obsoleta no puede confirmarse");
+        assert!(
+            matches!(&err, ErrorDeEvaluacion::ConfirmacionRechazada { motivo }
+                if motivo == crate::evaluacion::MotivoDeRechazo::SignificadoCambiado.codigo()),
+            "el motivo es que el significado cambió, no un fallo de datos: {err:?}"
+        );
+
+        // Nada se persiste: no queda un registro confirmado con evaluación obsoleta.
+        let datos = try_load_saved_data_de(&ruta_cmp).expect("leer");
+        assert!(
+            datos.comparisons.is_empty(),
+            "un rechazo no puede dejar la comparación escrita"
+        );
+    }
+
+    /// La misma ruta, con la evaluación vigente **V2**, confirma y persiste correctamente.
+    #[test]
+    fn c1c_h3_la_ruta_real_confirma_una_evaluacion_v2_vigente() {
+        let (ruta_bench, ruta_cmp) = escenario_c2_con_hardware("c1c-v2-vigente");
+        let confirmacion =
+            vista_previa_evaluada(&ruta_bench, "b_a", "b_b", None).expect("vista previa");
+
+        let guardada = guardar_comparacion_evaluada(&ruta_bench, &ruta_cmp, &confirmacion, None)
+            .expect("la evaluación vigente se confirma");
+
+        let ev = guardada.evaluacion.as_ref().expect("con evaluación");
+        assert_eq!(
+            ev.metodologia_interpretacion.0.as_str(),
+            crate::evaluacion::METODOLOGIA_INTERPRETACION
+        );
+        // La condición **efectiva** de hardware queda registrada, no ausente.
+        assert_eq!(
+            ev.condiciones.hardware_declarado,
+            Some(crate::stats::EstadoDeComparabilidad::Compatible)
+        );
+    }
     /// **Contrato de transporte**: Rust → JSON → `JSON.parse`/`JSON.stringify` en Node →
     /// deserialización Rust → confirmación → persistencia.
     ///
@@ -14112,6 +14977,562 @@ mod pruebas_grupos_b {
         );
     }
 
+    // -----------------------------------------------------------------------------------
+    // C.1.C — Normalizador del hardware declarado.
+    //
+    // Estas pruebas fijan la regla **única**: qué significa coincidir y qué significa
+    // diferir. Se escriben sobre las funciones puras porque son las que deciden; la
+    // comparación de grupos y la individual se comprueban más abajo sobre las mismas.
+    // -----------------------------------------------------------------------------------
+
+    fn hardware_con(cpu: Option<&str>, gpu: Option<&str>) -> HardwareDeLaGrabacion {
+        let campo = |v: Option<&str>| {
+            v.map(|t| ConProcedencia {
+                valor: t.to_string(),
+                procedencia: Procedencia::RegistradoPorMangohud,
+                capturado_en: None,
+            })
+        };
+        HardwareDeLaGrabacion {
+            cpu: campo(cpu),
+            gpu: campo(gpu),
+            ..Default::default()
+        }
+    }
+
+
+    /// La misma CPU en todo, para que solo la GPU decida el resultado.
+    const CPU_FIJA: &str = "AMD Ryzen 5 5600X 6-Core Processor";
+
+    /// Compara dos GPU declaradas con una CPU conocida e idéntica a los dos lados.
+    fn comparar_gpu(gpu_izquierda: &str, gpu_derecha: &str) -> stats::EstadoDeComparabilidad {
+        let a = hardware_con(Some(CPU_FIJA), Some(gpu_izquierda));
+        let b = hardware_con(Some(CPU_FIJA), Some(gpu_derecha));
+        estado_de_hardware([Some(&a), Some(&b)])
+    }
+
+    /// Compara dos CPU declaradas, con la misma GPU a los dos lados.
+    fn comparar_gpu_con_cpu(cpu_izquierda: &str, cpu_derecha: &str) -> stats::EstadoDeComparabilidad {
+        let gpu = "AMD Radeon RX 6600";
+        let a = hardware_con(Some(cpu_izquierda), Some(gpu));
+        let b = hardware_con(Some(cpu_derecha), Some(gpu));
+        estado_de_hardware([Some(&a), Some(&b)])
+    }
+
+    /// Compara dos declaraciones de CPU, **sin GPU** a ningún lado.
+    fn comparar_hardware(cpu_izquierda: Option<&str>, cpu_derecha: Option<&str>) -> stats::EstadoDeComparabilidad {
+        let a = hardware_con(cpu_izquierda, None);
+        let b = hardware_con(cpu_derecha, None);
+        estado_de_hardware([Some(&a), Some(&b)])
+    }
+
+    /// Tabla de contratos de C.1.C. Es el contrato aprobado: cada fila se comprueba tal
+    /// cual, sin relajarla para que pase.
+    #[test]
+    fn c1c_tabla_de_contratos_de_comparabilidad() {
+        use stats::EstadoDeComparabilidad::{Compatible, Desconocido, Incompatible};
+        let casos: [(&str, &str, stats::EstadoDeComparabilidad); 8] = [
+            ("AMD Radeon RX 6600", "AMD Radeon RX 6600", Compatible),
+            (
+                "AMD Radeon RX 6600",
+                "AMD Radeon RX 6600 (RADV NAVI23)",
+                Compatible,
+            ),
+            ("RX 6600", "RX 6600 XT", Incompatible),
+            ("RX 6600", "RTX 4060", Incompatible),
+            ("RX 6600", "NAVI23", Desconocido),
+            ("RX 6600", "RX 6600/6600 XT/6600M", Desconocido),
+            ("AMD Radeon Graphics", "AMD Radeon Graphics", Desconocido),
+            ("unknown", "unknown", Desconocido),
+        ];
+        for (izquierda, derecha, esperado) in casos {
+            assert_eq!(
+                comparar_gpu(izquierda, derecha),
+                esperado,
+                "{izquierda:?} frente a {derecha:?}"
+            );
+            // La decisión no puede depender del orden.
+            assert_eq!(
+                comparar_gpu(derecha, izquierda),
+                esperado,
+                "{derecha:?} frente a {izquierda:?} (inverso)"
+            );
+        }
+    }
+
+    /// El sufijo de driver no impide reconocer el mismo modelo.
+    #[test]
+    fn c1c_el_sufijo_del_driver_no_impide_la_coincidencia() {
+        assert_eq!(
+            comparar_gpu("AMD Radeon RX 6600", "AMD Radeon RX 6600 (RADV NAVI23)"),
+            stats::EstadoDeComparabilidad::Compatible
+        );
+    }
+
+    /// El sufijo del modelo **sí** distingue: `XT` forma parte del nombre. Fijar aquí
+    /// `Desconocido` (como hacía la versión anterior por contención) era una desviación
+    /// del contrato: dos modelos identificados y distintos son una diferencia acreditada.
+    #[test]
+    fn c1c_el_sufijo_del_modelo_acredita_la_diferencia() {
+        assert_eq!(
+            comparar_gpu("RX 6600", "RX 6600 XT"),
+            stats::EstadoDeComparabilidad::Incompatible
+        );
+    }
+
+    /// La familia se detecta **con y sin** espacios alrededor de la barra.
+    #[test]
+    fn c1c_la_familia_se_detecta_con_y_sin_espacios() {
+        for familia in [
+            "AMD Radeon RX 6600/6600 XT/6600M",
+            "AMD Radeon RX 6600 / 6600 XT / 6600M",
+            "6600/6600 XT",
+        ] {
+            assert_eq!(
+                normalizar_hardware(Some(familia)),
+                ModeloDeclarado::Ambigua,
+                "{familia} debería ser ambigua"
+            );
+        }
+    }
+
+    /// Un nombre genérico no identifica una pieza: dos iguales **no** son compatibles.
+    #[test]
+    fn c1c_un_nombre_generico_no_identifica_un_modelo() {
+        for generico in ["AMD Radeon Graphics", "NAVI23", "Radeon", "GeForce"] {
+            assert_eq!(
+                normalizar_hardware(Some(generico)),
+                ModeloDeclarado::Desconocido,
+                "{generico:?} no debería identificar un modelo"
+            );
+        }
+        assert_eq!(
+            comparar_gpu("AMD Radeon Graphics", "AMD Radeon Graphics"),
+            stats::EstadoDeComparabilidad::Desconocido
+        );
+    }
+
+    #[test]
+    fn c1c_gpus_de_fabricantes_distintos_son_incompatibles() {
+        assert_eq!(
+            comparar_gpu("AMD Radeon RX 6600", "NVIDIA GeForce RTX 4060"),
+            stats::EstadoDeComparabilidad::Incompatible
+        );
+    }
+
+    /// Dos GPU ausentes no son dos GPU iguales.
+    #[test]
+    fn c1c_dos_gpu_ausentes_no_son_compatibles() {
+        let a = hardware_con(Some(CPU_FIJA), None);
+        let b = hardware_con(Some(CPU_FIJA), None);
+        assert_eq!(
+            estado_de_hardware([Some(&a), Some(&b)]),
+            stats::EstadoDeComparabilidad::Desconocido
+        );
+    }
+
+    /// La ausencia de **snapshot** es distinta de un componente ausente, y tampoco acredita
+    /// nada por sí misma.
+    #[test]
+    fn c1c_los_snapshots_ausentes_no_acreditan_compatibilidad() {
+        let con_hardware = hardware_con(Some(CPU_FIJA), Some("AMD Radeon RX 6600"));
+        // Uno declara y el otro no tiene instantánea.
+        assert_eq!(
+            estado_de_hardware([Some(&con_hardware), None]),
+            stats::EstadoDeComparabilidad::Desconocido
+        );
+        // Ninguno tiene instantánea.
+        assert_eq!(
+            estado_de_hardware([None, None]),
+            stats::EstadoDeComparabilidad::Desconocido
+        );
+    }
+
+    #[test]
+    fn c1c_los_marcadores_de_desconocido_no_son_nombres() {
+        for marcador in ["unknown", "desconocido", "N/A", "", "   ", "-", "no consta"] {
+            assert_eq!(
+                normalizar_hardware(Some(marcador)),
+                ModeloDeclarado::Desconocido,
+                "{marcador:?} debería ser desconocido"
+            );
+        }
+        assert_eq!(
+            comparar_gpu("unknown", "unknown"),
+            stats::EstadoDeComparabilidad::Desconocido
+        );
+    }
+
+    /// Un paréntesis con información del modelo se conserva, y escritorio no equivale a
+    /// portátil.
+    #[test]
+    fn c1c_el_parentesis_del_modelo_se_conserva() {
+        assert!(!sufijo_de_driver_seguro("Laptop GPU"));
+        let r = comparar_gpu("RTX 4060", "RTX 4060 (Laptop GPU)");
+        assert_ne!(r, stats::EstadoDeComparabilidad::Compatible);
+        let r2 = comparar_gpu("RTX 4060 (Laptop GPU)", "RTX 4060");
+        assert_ne!(r2, stats::EstadoDeComparabilidad::Compatible);
+    }
+
+    /// Números de modelo entre paréntesis **no** son versiones: borrarlos convertiría dos
+    /// tarjetas distintas en la misma.
+    #[test]
+    fn c1c_un_numero_de_modelo_no_es_una_version() {
+        assert!(!sufijo_de_driver_seguro("NVIDIA 4060"));
+        assert!(!sufijo_de_driver_seguro("NVIDIA 4070"));
+        assert!(!es_version("4060"));
+        assert_ne!(
+            comparar_gpu("GeForce (NVIDIA 4060)", "GeForce (NVIDIA 4070)"),
+            stats::EstadoDeComparabilidad::Compatible
+        );
+    }
+
+    /// Prefijos parecidos a driver que no son estructuras reconocidas: no se borran.
+    #[test]
+    fn c1c_prefijos_parecidos_a_driver_no_se_eliminan() {
+        for contenido in [
+            "RADV navidad",
+            "navidad",
+            "gfx algo",
+            "vulkan extras",
+            "open vacio",
+            "llvm cosa",
+            "mesa verde",
+            "NVIDIA 4060",
+            "Laptop GPU",
+        ] {
+            assert!(
+                !sufijo_de_driver_seguro(contenido),
+                "{contenido:?} no es un sufijo de driver seguro"
+            );
+        }
+    }
+
+    /// Los que sí lo son, incluida la versión con estructura válida.
+    #[test]
+    fn c1c_las_estructuras_de_driver_reconocidas_se_eliminan() {
+        for contenido in [
+            "RADV NAVI23",
+            "RADV",
+            "radeonsi",
+            "Mesa 24.0",
+            "llvm 17.0.6",
+            "gfx1032",
+        ] {
+            assert!(
+                sufijo_de_driver_seguro(contenido),
+                "{contenido:?} debería reconocerse como driver"
+            );
+        }
+        assert!(es_version("24.0"));
+        assert!(es_version("17.0.6"));
+        assert!(!es_version("4060"));
+    }
+
+    /// El mismo modelo escrito con distinta separación de palabras no es una diferencia.
+    #[test]
+    fn c1c_la_separacion_de_palabras_no_acredita_diferencia() {
+        assert_eq!(
+            comparar_gpu("AMD Radeon RX 6600", "AMD Radeon RX6600"),
+            stats::EstadoDeComparabilidad::Compatible
+        );
+    }
+
+    /// La CPU se compara con la misma regla: `5600X` y `5600` son modelos distintos.
+    #[test]
+    fn c1c_el_sufijo_de_la_cpu_acredita_la_diferencia() {
+        let a = hardware_con(Some("AMD Ryzen 5 5600X"), Some("AMD Radeon RX 6600"));
+        let b = hardware_con(Some("AMD Ryzen 5 5600"), Some("AMD Radeon RX 6600"));
+        assert_eq!(
+            estado_de_hardware([Some(&a), Some(&b)]),
+            stats::EstadoDeComparabilidad::Incompatible
+        );
+    }
+
+    /// Dos nombres de familia iguales siguen siendo desconocidos.
+    #[test]
+    fn c1c_dos_nombres_de_familia_iguales_son_desconocidos() {
+        let familia = "AMD Radeon RX 6600/6600 XT/6600M";
+        assert_eq!(
+            comparar_gpu(familia, familia),
+            stats::EstadoDeComparabilidad::Desconocido
+        );
+    }
+
+    #[test]
+    fn c1c_la_decision_es_simetrica_y_permutable() {
+        let a = hardware_con(Some(CPU_FIJA), Some("AMD Radeon RX 6600"));
+        let b = hardware_con(Some(CPU_FIJA), Some("AMD Radeon RX 6600 (RADV NAVI23)"));
+        let c = hardware_con(Some(CPU_FIJA), Some("NVIDIA GeForce RTX 4060"));
+
+        let directo = estado_de_hardware([Some(&a), Some(&b)]);
+        let inverso = estado_de_hardware([Some(&b), Some(&a)]);
+        assert_eq!(directo, inverso);
+        assert_eq!(directo, stats::EstadoDeComparabilidad::Compatible);
+
+        let uno = estado_de_hardware([Some(&a), Some(&b), Some(&c)]);
+        let otro = estado_de_hardware([Some(&c), Some(&b), Some(&a)]);
+        assert_eq!(uno, otro);
+        assert_eq!(uno, stats::EstadoDeComparabilidad::Incompatible);
+    }
+
+    /// Una incompatibilidad **acreditada** manda sobre lo que no consta.
+    #[test]
+    fn c1c_la_incompatibilidad_prevalece_sobre_lo_desconocido() {
+        let sin_dato = hardware_con(Some(CPU_FIJA), None);
+        let amd = hardware_con(Some(CPU_FIJA), Some("AMD Radeon RX 6600"));
+        let nvidia = hardware_con(Some(CPU_FIJA), Some("NVIDIA GeForce RTX 4060"));
+        assert_eq!(
+            estado_de_hardware([Some(&sin_dato), Some(&amd), Some(&nvidia)]),
+            stats::EstadoDeComparabilidad::Incompatible
+        );
+    }
+
+    /// CPU distinta con GPU ausente: la CPU basta para demostrar que no es el mismo equipo.
+    #[test]
+    fn c1c_cpu_incompatible_con_gpu_ausente_es_incompatible() {
+        let uno = hardware_con(Some("AMD Ryzen 5 5600X 6-Core Processor"), None);
+        let otro = hardware_con(Some("Intel Core i5-12400"), None);
+        assert_eq!(
+            estado_de_hardware([Some(&uno), Some(&otro)]),
+            stats::EstadoDeComparabilidad::Incompatible
+        );
+    }
+
+    // C.1.C — Paso 2.A: un identificador solo cuenta si se entiende **entero**.
+    //
+    // El defecto corregido: cualquier palabra posterior al número se tomaba como parte del
+    // modelo. Así `RX 6600 Graphics` y `RX 6600` eran dos modelos distintos (una
+    // incompatibilidad inventada) y dos `RX 6600 unknown` coincidían entre sí (una
+    // compatibilidad apoyada en texto que no identifica nada).
+    // -----------------------------------------------------------------------------------
+
+    /// El descriptor de CPU no distingue modelos: se reconoce y se descarta el texto, pero
+    /// el modelo queda intacto. Nunca es una incompatibilidad.
+    #[test]
+    fn c1c_el_descriptor_de_cpu_no_acredita_la_diferencia() {
+        let r = comparar_gpu_con_cpu(
+            "AMD Ryzen 5 5600X",
+            "AMD Ryzen 5 5600X 6-Core Processor",
+        );
+        assert_eq!(r, stats::EstadoDeComparabilidad::Compatible);
+    }
+
+    /// El mismo caso con GPU real y sufijo de driver, que es la grabación verdadera.
+    #[test]
+    fn c1c_el_caso_real_se_reconoce_en_los_dos_lados() {
+        let a = hardware_con(
+            Some("AMD Ryzen 5 5600X 6-Core Processor"),
+            Some("AMD Radeon RX 6600 (RADV NAVI23)"),
+        );
+        let b = hardware_con(
+            Some("AMD Ryzen 5 5600X"),
+            Some("AMD Radeon RX 6600"),
+        );
+        assert_eq!(
+            estado_de_hardware([Some(&a), Some(&b)]),
+            stats::EstadoDeComparabilidad::Compatible
+        );
+    }
+
+    /// Palabras que no son sufijos de modelo dejan el identificador sin interpretar: no se
+    /// inventa una incompatibilidad ni se acepta una coincidencia.
+    #[test]
+    fn c1c_lo_no_interpretado_es_desconocido() {
+        for texto in [
+            "RX 6600 Graphics",
+            "RX 6600 unknown",
+            "AMD Ryzen 5 5600X 6-Core",
+            "RTX 4060 Laptop GPU",
+        ] {
+            assert_eq!(
+                normalizar_hardware(Some(texto)),
+                ModeloDeclarado::Desconocido,
+                "{texto:?} tiene texto sin interpretar"
+            );
+        }
+        // Dos identificadores incompletos iguales tampoco se acreditan entre sí.
+        assert_eq!(
+            comparar_gpu("RX 6600 unknown", "RX 6600 unknown"),
+            stats::EstadoDeComparabilidad::Desconocido
+        );
+        assert_eq!(
+            comparar_gpu("RX 6600 Graphics", "RX 6600"),
+            stats::EstadoDeComparabilidad::Desconocido
+        );
+    }
+
+    /// Un prefijo contradictorio no se identifica por contener una denominación conocida.
+    #[test]
+    fn c1c_un_prefijo_contradictorio_no_identifica() {
+        for texto in [
+            "GeForce Ryzen 5 5600X",
+            "Radeon RTX 4060",
+            "Intel Radeon RX 6600",
+        ] {
+            let r = normalizar_hardware(Some(texto));
+            // Si se identifica, al menos debe conservar la marca que corresponde.
+            if let ModeloDeclarado::Identificado(m) = r {
+                let coherente = match m {
+                    Modelo::Radeon { .. } => texto.contains("Radeon") && !texto.contains("RTX"),
+                    Modelo::GeForce { .. } => texto.contains("GeForce"),
+                    Modelo::Ryzen { .. } => texto.contains("Ryzen"),
+                    Modelo::Core { .. } => texto.contains("Intel"),
+                };
+                assert!(coherente, "{texto:?} se identificó de forma incoherente: {m:?}");
+            }
+        }
+    }
+
+    /// Un identificador de CPU mal formado no se convierte en modelo por empezar por dígitos.
+    #[test]
+    fn c1c_una_cpu_malformada_es_desconocida() {
+        for texto in [
+            "AMD Ryzen 5600X",
+            "AMD Ryzen cinco 5600X",
+            "Intel Core 12400",
+            "AMD Ryzen 5 Processor",
+        ] {
+            assert_eq!(
+                normalizar_hardware(Some(texto)),
+                ModeloDeclarado::Desconocido,
+                "{texto:?} no identifica una CPU concreta"
+            );
+        }
+    }
+
+    /// Solo se descartan sufijos reconocidos; un sufijo de modelo sigue distinguiendo.
+    #[test]
+    fn c1c_los_sufijos_reconocidos_se_conservan() {
+        for sufijo in ["xt", "xtx", "ti", "super", "x3d"] {
+            assert!(
+                es_sufijo_de_modelo(sufijo),
+                "{sufijo:?} debería ser un sufijo reconocido"
+            );
+        }
+        for palabra in ["graphics", "unknown", "processor", "laptop"] {
+            assert!(
+                !es_sufijo_de_modelo(palabra),
+                "{palabra:?} no es un sufijo de modelo"
+            );
+        }
+    }
+
+    // C.1.C — Paso 2.B (A): la declaración debe encajar **entera**, y la familia RTX/GTX
+    // forma parte del identificador.
+    //
+    // Los tres defectos corregidos: (1) `serie_tras_rtx` perdía `rtx`/`gtx`, así que dos
+    // tarjetas de igual número y distinta familia coincidían; (2) `empieza_por_numero` solo
+    // miraba el primer carácter, así que `5600basura` era un identificador; (3) se buscaba la
+    // familia con `position`, ignorando cualquier texto anterior al identificador.
+    // -----------------------------------------------------------------------------------
+
+    /// Familias RTX y GTX con el mismo número **nunca** son el mismo modelo.
+    #[test]
+    fn c1c_la_familia_rtx_y_gtx_no_se_confunden() {
+        assert_eq!(
+            comparar_gpu("NVIDIA GeForce RTX 4060", "NVIDIA GeForce GTX 4060"),
+            stats::EstadoDeComparabilidad::Incompatible
+        );
+        assert_eq!(
+            comparar_gpu("RTX 4060", "GTX 4060"),
+            stats::EstadoDeComparabilidad::Incompatible
+        );
+        assert_eq!(
+            comparar_gpu("NVIDIA GeForce RTX 4060", "NVIDIA GeForce RTX 4060"),
+            stats::EstadoDeComparabilidad::Compatible
+        );
+        assert_eq!(
+            comparar_gpu("NVIDIA GeForce GTX 1060", "NVIDIA GeForce GTX 1060"),
+            stats::EstadoDeComparabilidad::Compatible
+        );
+    }
+
+    /// Un identificador de CPU con texto pegado al número no identifica una pieza.
+    #[test]
+    fn c1c_un_identificador_de_cpu_con_basura_es_desconocido() {
+        for texto in ["Ryzen 5 5600basura", "Core i5-12400unknown"] {
+            assert_eq!(
+                normalizar_hardware(Some(texto)),
+                ModeloDeclarado::Desconocido,
+                "{texto:?} lleva texto pegado al número"
+            );
+            assert_eq!(
+                comparar_gpu(texto, texto),
+                stats::EstadoDeComparabilidad::Desconocido,
+                "{texto:?} comparado consigo mismo no se acredita"
+            );
+        }
+        // El sufijo reconocido sí sigue formando parte del identificador.
+        assert_eq!(
+            comparar_hardware(
+                Some("AMD Ryzen 5 5600X"),
+                Some("AMD Ryzen 5 5600"),
+            ),
+            stats::EstadoDeComparabilidad::Incompatible
+        );
+    }
+
+    /// Texto delante del identificador impide reconocerlo: el patrón empieza en la familia.
+    #[test]
+    fn c1c_un_prefijo_arbitrario_impide_la_identificacion() {
+        for texto in [
+            "unknown RX 6600",
+            "texto Ryzen 5 5600X",
+            "Intel Ryzen 5 5600X",
+            "NVIDIA Ryzen 5 5600X",
+        ] {
+            assert_eq!(
+                normalizar_hardware(Some(texto)),
+                ModeloDeclarado::Desconocido,
+                "{texto:?} no empieza por una familia reconocida"
+            );
+        }
+        // Los prefijos de fabricante autorizados sí se aceptan.
+        for texto in [
+            "AMD Radeon RX 6600",
+            "NVIDIA GeForce RTX 4060",
+            "AMD Ryzen 5 5600X 6-Core Processor",
+            "Intel Core i5-12400",
+        ] {
+            assert!(
+                matches!(
+                    normalizar_hardware(Some(texto)),
+                    ModeloDeclarado::Identificado(_)
+                ),
+                "{texto:?} debería reconocerse"
+            );
+        }
+    }
+
+    /// El descriptor de CPU no se elimina de una declaración de GPU.
+    #[test]
+    fn c1c_el_descriptor_de_cpu_no_se_elimina_en_una_gpu() {
+        for texto in [
+            "AMD Radeon RX 6600 6-Core Processor",
+            "NVIDIA GeForce RTX 4060 6-Core Processor",
+        ] {
+            assert_eq!(
+                normalizar_hardware(Some(texto)),
+                ModeloDeclarado::Desconocido,
+                "{texto:?} lleva un descriptor de CPU en una GPU"
+            );
+        }
+    }
+
+    /// Un sufijo de modelo de GPU sigue distinguiendo, y `Laptop GPU` no se acredita igual.
+    #[test]
+    fn c1c_los_sufijos_de_gpu_se_conservan() {
+        assert_eq!(
+            comparar_gpu("AMD Radeon RX 6600", "AMD Radeon RX 6600 XT"),
+            stats::EstadoDeComparabilidad::Incompatible
+        );
+        assert_eq!(
+            comparar_gpu("RTX 4060", "RTX 4060 Laptop GPU"),
+            stats::EstadoDeComparabilidad::Desconocido
+        );
+    }
+
     /// Sin instantánea no consta el hardware: **desconocido**, no compatible.
     #[test]
     fn la_falta_de_hardware_declarado_es_desconocida_y_no_compatible() {
@@ -14842,10 +16263,16 @@ mod pruebas_fixtures_estados_documentados {
         }
         let r = comparar_como_produccion(&sin_snapshot, &ids(&h, "g2-ref-"), &ids(&h, "g2-cand-"));
         let e = r.evaluacion.expect("hay evaluación");
-        // Los veredictos no cambian: solo la acreditación.
-        assert_eq!(e.concluyentes_a_favor.len(), 2);
+        // H3: sin instantánea el hardware es `Desconocido`, así que la mejora observada no
+        // se publica como conclusión. Antes quedaba en `Parcial` con dos métricas
+        // «concluyentes a favor», que es justo la afirmación que el gate retira. Los
+        // veredictos numéricos siguen intactos en `por_metrica`.
+        assert_eq!(e.concluyentes_a_favor.len(), 0);
+        assert_eq!(e.por_metrica.len(), 3);
+        // El veredicto **publicable** no anuncia mejora sin hardware acreditado.
+        assert_eq!(e.por_metrica[0].veredicto, "no_concluyente");
         assert_eq!(e.comparabilidad, EstadoDeComparabilidad::Desconocido);
-        assert_eq!(e.estado, EstadoGlobal::Parcial);
+        assert_eq!(e.estado, EstadoGlobal::NoConcluyente);
         assert_eq!(e.favor, None);
         // Y con el fixture real (con instantánea) no ocurre: es el defecto corregido.
         let real = comparar_como_produccion(&h, &ids(&h, "g2-ref-"), &ids(&h, "g2-cand-"));
@@ -14923,18 +16350,22 @@ mod pruebas_fixtures_estados_documentados {
             &seleccion(&h, "eps-")[..3].to_vec(),
             &seleccion(&h, "eps-")[3..].to_vec(),
         );
-        // Las dos métricas que deciden concluyen a favor, con margen amplio.
-        assert_eq!(r.metricas[0].veredicto, Veredicto::Mejora);
-        assert_eq!(r.metricas[1].veredicto, Veredicto::Mejora);
+        // El margen es amplio, pero el hardware no está acreditado: el veredicto **publicable**
+        // de la fila neutraliza la conclusión (H3). La magnitud sigue intacta.
+        assert_eq!(r.metricas[0].veredicto, Veredicto::NoConcluyente);
+        assert_eq!(r.metricas[1].veredicto, Veredicto::NoConcluyente);
         assert!(r.metricas[0].change_percent.unwrap() >= 19.0);
 
         let e = r.evaluacion.unwrap();
-        assert_eq!(e.concluyentes_a_favor.len(), 2, "hay mejoras concluyentes");
+        // H3: con el hardware sin acreditar no hay mejora concluyente publicable, aunque el
+        // margen sea amplio. La cifra y su dirección siguen viéndose por métrica.
+        assert_eq!(e.concluyentes_a_favor.len(), 0, "sin hardware no hay conclusión");
+        assert_eq!(e.por_metrica[0].veredicto, "no_concluyente");
         assert_eq!(e.comparabilidad, EstadoDeComparabilidad::Desconocido);
         assert_eq!(
             e.estado,
-            EstadoGlobal::Parcial,
-            "la comparabilidad desconocida impide la victoria pese a la mejora"
+            EstadoGlobal::NoConcluyente,
+            "sin hardware acreditado no hay conclusión que publicar, pese a la mejora"
         );
         assert!(e.favor.is_none(), "no se corona ganadora");
     }
@@ -14978,10 +16409,13 @@ mod pruebas_fixtures_estados_documentados {
         .evaluacion
         .unwrap();
 
-        // Mismos veredictos...
+        // H3: las listas **ya no** son iguales, y esa es la corrección. Con el equipo sin
+        // acreditar no se publica ninguna conclusión interpretativa; con el equipo
+        // acreditado, sí. Los veredictos numéricos de partida son los mismos.
+        assert_eq!(sin_acreditar.concluyentes_a_favor, Vec::<String>::new());
         assert_eq!(
-            sin_acreditar.concluyentes_a_favor,
-            acreditado.concluyentes_a_favor
+            acreditado.concluyentes_a_favor,
+            vec!["avg_fps".to_string(), "fps1_percent_low".to_string()]
         );
         // ...distinta comparabilidad y, por tanto, distinto estado.
         assert_eq!(
@@ -14992,7 +16426,7 @@ mod pruebas_fixtures_estados_documentados {
             acreditado.comparabilidad,
             EstadoDeComparabilidad::Compatible
         );
-        assert_eq!(sin_acreditar.estado, EstadoGlobal::Parcial);
+        assert_eq!(sin_acreditar.estado, EstadoGlobal::NoConcluyente);
         assert_eq!(acreditado.estado, EstadoGlobal::Favorable);
     }
 

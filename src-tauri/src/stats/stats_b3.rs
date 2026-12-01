@@ -2520,15 +2520,23 @@ fn benchmark_sintetico(
 
     // Comando y hardware: lo único que distingue `Incompatibles`. En los otros dos casos
     // ambos lados comparten valores, de modo que la única diferencia es si constan.
+    //
+    // C.1.C: los nombres son **modelos declarados sintéticos reconocibles** que cumplen el
+    // contrato de comparabilidad (`estado_de_hardware`), no hardware real medido. Antes eran
+    // cadenas de relleno (`cpu-sintetica`) que el contrato nuevo —correctamente— no
+    // identifica, de ahí que este contexto dejara de acreditar compatibilidad.
     let (comando, cpu, gpu) = match condiciones {
-        CondicionesSinteticas::Compatibles => {
-            ("%command%".to_string(), Some("cpu-sintetica".to_string()), Some("gpu-sintetica".to_string()))
-        }
+        CondicionesSinteticas::Compatibles => (
+            "%command%".to_string(),
+            Some("AMD Ryzen 5 5600X".to_string()),
+            Some("AMD Radeon RX 6600".to_string()),
+        ),
         CondicionesSinteticas::Desconocidas => (String::new(), None, None),
         CondicionesSinteticas::Incompatibles => (
             format!("%command% --variante={variante}"),
-            Some(format!("cpu-sintetica-{variante}")),
-            Some(format!("gpu-sintetica-{variante}")),
+            // Dos máquinas distintas: la variante 1 cambia CPU y GPU a la vez.
+            Some(if variante == 0 { "AMD Ryzen 5 5600X" } else { "AMD Ryzen 5 5600" }.to_string()),
+            Some(if variante == 0 { "AMD Radeon RX 6600" } else { "AMD Radeon RX 6600 XT" }.to_string()),
         ),
     };
 
@@ -2931,8 +2939,10 @@ mod pruebas_b3c_comparabilidad {
         let e = evaluar_conjunto(&metricas);
         assert_eq!(e.comparabilidad, EstadoDeComparabilidad::Desconocido);
         assert_ne!(e.estado, EstadoGlobal::Favorable, "no se corona sin acreditar");
-        // El veredicto por métrica **no** se inventa: sigue siendo el real.
-        assert_eq!(metricas[0].veredicto, Veredicto::Mejora);
+        // H3: el resultado estadístico interno sigue siendo «mejora», pero el veredicto
+        // **publicable** no la anuncia sin hardware acreditado (`stats::veredicto_publicable`).
+        // La contextualización lo neutraliza; no cambia el cálculo, sí la conclusión.
+        assert_eq!(metricas[0].veredicto, Veredicto::NoConcluyente);
     }
 
     #[test]

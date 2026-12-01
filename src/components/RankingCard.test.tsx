@@ -67,7 +67,7 @@ describe('RankingCard', () => {
   it('titula con el número real de grabaciones', () => {
     const rows = [bench('a', 1), bench('b', 2), bench('c', 3)];
     render(<RankingCard rows={rows} identidades={identidades(['a', 'b', 'c'])} />);
-    expect(screen.getByText(/Cuál va mejor de tus 3 grabaciones/)).toBeTruthy();
+    expect(screen.getByText('Historial de 3 grabaciones')).toBeTruthy();
   });
 
   it('con una sola grabación no dice «de tus 1 grabaciones»', () => {
@@ -76,20 +76,23 @@ describe('RankingCard', () => {
 
     expect(screen.queryByText(/1 grabaciones/)).toBeNull();
     expect(screen.queryByText(/Cuál va mejor/)).toBeNull();
-    expect(screen.getByText('Tu única grabación de este juego')).toBeTruthy();
+    expect(screen.getByText('Historial de 1 grabación')).toBeTruthy();
   });
 
   it('con una sola grabación no explica el criterio de orden', () => {
     // No hay orden que explicar; lo que falta es una segunda grabación.
     render(<RankingCard rows={[bench('a', 1)]} />);
 
-    expect(screen.queryByText(/Ordenadas por el 1 % low/)).toBeNull();
-    expect(screen.getByText(/Graba otra vez cambiando una sola cosa/)).toBeTruthy();
+    expect(screen.queryByText(/Ordenado por 1 % low/)).toBeNull();
+    // Sin promesa de veredicto: se dice qué pasará cuando haya más de una.
+    expect(screen.getByText(/Cuando haya más de una, se ordenarán por 1 % low/)).toBeTruthy();
+    expect(screen.queryByText(/cuál va mejor/i)).toBeNull();
   });
 
   it('explica que ordena por 1 % low y no por FPS medios', () => {
     render(<RankingCard rows={[bench('a', 1), bench('b', 2)]} identidades={identidades(['a', 'b'])} />);
-    expect(screen.getByText(/Ordenadas por el 1 % low/)).toBeTruthy();
+    expect(screen.getByText(/Ordenado por 1 % low/)).toBeTruthy();
+    expect(screen.getByText(/no determinan por sí solas qué configuración es mejor/)).toBeTruthy();
   });
 
   it('enseña el 1 % low de cada grabación, no solo los FPS medios', () => {
@@ -99,18 +102,23 @@ describe('RankingCard', () => {
     expect(screen.getByText('1 % low')).toBeTruthy();
   });
 
-  it('marca la ganadora y da la diferencia de las demás frente a ella', () => {
-    render(
+  it('no corona a nadie ni da diferencias frente a la primera', () => {
+    const { container } = render(
       <RankingCard
         rows={[bench('a', 1, { low1: 40 }), bench('b', 2, { low1: 60 })]}
         identidades={identidades(['a', 'b'])}
       />
     );
-    // El nombre se compone de dos nodos («Mejor · » + «Prueba N»), así que se busca por párrafo.
-    expect(screen.getByText((_, el) => el?.tagName === 'P' && el.textContent === 'Mejor · Prueba 2')).toBeTruthy();
-    expect(screen.getByText(/referencia/)).toBeTruthy();
-    // 40 frente a 60 = -33,3 %
-    expect(screen.getByText(/-33,3 %/)).toBeTruthy();
+    const texto = container.textContent ?? '';
+    // Sin etiqueta de victoria, sin referencia y sin porcentaje relativo.
+    expect(texto).not.toMatch(/Mejor/);
+    expect(texto).not.toMatch(/referencia/);
+    expect(texto).not.toMatch(/-33,3 %/);
+    // Las dos filas, sin destacado verde de ninguna.
+    expect(container.querySelectorAll('[class*="bg-compatible"]')).toHaveLength(0);
+    // Y las métricas siguen ahí.
+    expect(screen.getByText('60 FPS')).toBeTruthy();
+    expect(screen.getByText('40 FPS')).toBeTruthy();
   });
 
   it('llama a onDelete con la grabación pulsada', () => {
@@ -156,6 +164,56 @@ describe('RankingCard', () => {
     const sinNumero = { ...bench('z', 1), number: null };
     render(<RankingCard rows={[sinNumero]} />);
     expect(screen.getByText(/Prueba sin número/)).toBeTruthy();
+  });
+});
+
+/**
+ * Identidad: se pregunta por la grabación, no por la posición.
+ *
+ * Antes el aviso de pendiente se pintaba según «hay al menos dos comparables», así que una
+ * única grabación acreditada aparecía como pendiente. Es lo que el arquitecto detectó.
+ */
+describe('RankingCard · identidad frente a cantidad', () => {
+  it('una única grabación acreditada NO muestra identidad pendiente', () => {
+    const { container } = render(
+      <RankingCard rows={[bench('a', 1)]} identidades={identidades(['a'])} />
+    );
+    expect(screen.queryByTestId('identidad-pendiente-ranking')).toBeNull();
+    expect(container.textContent).not.toMatch(/Identidad pendiente/);
+  });
+
+  it('una acreditada junto a pendientes conserva su identidad y las demás su aviso', () => {
+    const { container } = render(
+      <RankingCard
+        rows={[bench('a', 1, { low1: 50 }), bench('b', 2, { low1: 70 })]}
+        identidades={identidades(['a'])}
+      />
+    );
+    // Solo la pendiente lleva aviso.
+    expect(screen.getAllByTestId('identidad-pendiente-ranking')).toHaveLength(1);
+    // La acreditada recibe la posición 1 aunque su 1 % low no sea el mayor.
+    expect(container.textContent).toMatch(/Identidad pendiente de confirmar/);
+    const puesto1 = screen.getByText('1');
+    expect(puesto1).toBeTruthy();
+  });
+
+  it('las pendientes conservan su aviso y sus métricas', () => {
+    render(
+      <RankingCard
+        rows={[bench('a', 1, { low1: 42, fps: 88 })]}
+        identidades={identidades([])}
+      />
+    );
+    expect(screen.getByTestId('identidad-pendiente-ranking')).toBeTruthy();
+    // Sin posición competitiva, pero las cifras siguen visibles.
+    expect(screen.getByText('42 FPS')).toBeTruthy();
+    expect(screen.getByText(/88 medios/)).toBeTruthy();
+    expect(screen.getByText('–')).toBeTruthy();
+  });
+
+  it('sin identidades no se presume acreditada', () => {
+    render(<RankingCard rows={[bench('a', 1)]} />);
+    expect(screen.getByTestId('identidad-pendiente-ranking')).toBeTruthy();
   });
 });
 

@@ -415,3 +415,295 @@ describe('GroupComparisonCard · el 0,1 % low no decide', () => {
     expect(screen.queryByText(/todavía no decide el conjunto/i)).toBeNull();
   });
 });
+
+/**
+ * C.1.C (H3) — La tarjeta **no** decide: presenta los códigos que manda Rust.
+ *
+ * Rust neutraliza el veredicto de una métrica cuando el hardware no está acreditado
+ * (`stats::veredicto_publicable`), y el agregador deja las listas decisorias vacías. Estas
+ * pruebas acreditan que la interfaz **respetan** ese resultado en vez de recomponerlo a
+ * partir de las magnitudes: si la tarjeta dedujera «mejora» de un `+20 %`, el gate de Rust
+ * no serviría de nada.
+ */
+describe('GroupComparisonCard · H3 (hardware no acreditado)', () => {
+  it('c1c_h3_un_veredicto_neutralizado_no_se_reconstruye_desde_la_magnitud', () => {
+    // La magnitud es +20,7 % (lo que antes decía «Mejora»), pero Rust manda
+    // `no_concluyente`. La tarjeta debe decir «No concluyente», no «Mejora».
+    render(
+      <GroupComparisonCard
+        rows={[
+          makeRow({ veredicto: 'no_concluyente', change_percent: 20.7 }),
+          makeRow({ metric: 'fps1_percent_low', veredicto: 'no_concluyente', change_percent: 4 }),
+        ]}
+        evaluacion={evaluacion({
+          estado: 'no_concluyente',
+          codigo: 'no_concluyente',
+          favor: null,
+          concluyentes_a_favor: [],
+          concluyentes_en_contra: [],
+          comparabilidad: 'incompatible',
+        })}
+      />
+    );
+
+    // La cifra se conserva: es descriptiva.
+    expect(screen.getAllByText(/20,7 %/).length).toBeGreaterThan(0);
+    // Y no hay texto de mejora en la fila.
+    expect(screen.queryByTitle(/Mejora en FPS promedio/i)).toBeNull();
+  });
+
+  it('c1c_h3_con_hardware_compatible_se_conserva_la_presentacion_anterior', () => {
+    // Mismo +20,7 %, pero Rust **sí** concluye mejora: se presenta como antes.
+    render(
+      <GroupComparisonCard
+        rows={[
+          makeRow({ veredicto: 'mejora', change_percent: 20.7 }),
+          makeRow({ metric: 'fps1_percent_low', veredicto: 'mejora', change_percent: 12 }),
+        ]}
+        evaluacion={evaluacion({ comparabilidad: 'compatible' })}
+      />
+    );
+
+    expect(screen.getAllByText(/20,7 %/).length).toBeGreaterThan(0);
+    // El veredicto de la fila viaja en el `title` accesible; el código de Rust elige color
+    // y palabra, y aquí se comprueba que la decisión «mejora» sigue publicándose.
+    expect(screen.getByTitle(/Mejora en FPS promedio/i)).toBeTruthy();
+  });
+
+  it('c1c_h3_datos_insuficientes_conserva_su_significado', () => {
+    // «Sin datos» no es «sin comparabilidad»: el texto habla de grabaciones que faltan.
+    render(
+      <GroupComparisonCard
+        rows={[
+          makeRow({
+            veredicto: 'datos_insuficientes',
+            change_percent: null,
+            referencia: { presentadas: 1, validas: 1 },
+            candidata: { presentadas: 1, validas: 1 },
+          }),
+          makeRow({ metric: 'fps1_percent_low', veredicto: 'no_concluyente', change_percent: 4 }),
+        ]}
+        evaluacion={evaluacion({
+          estado: 'no_concluyente',
+          codigo: 'no_concluyente',
+          favor: null,
+          concluyentes_a_favor: [],
+          comparabilidad: 'incompatible',
+        })}
+      />
+    );
+
+    // El significado de «faltan datos» se conserva y es distinto del de «sin
+    // comparabilidad»: habla de grabaciones que no hay, no de un hardware no acreditado.
+    expect(screen.getByText(/menos de 3 grabaciones/i)).toBeTruthy();
+  });
+});
+
+/**
+ * C.1.C (H3) — La explicación de un resultado neutralizado dice **por qué**.
+ *
+ * `veredicto_publicable` convierte en `no_concluyente` una mejora o un empeoramiento que sí
+ * eran claros, cuando el hardware declarado no acredita que las dos pruebas se midieran en
+ * lo mismo. El veredicto es el mismo que el de un cambio que no supera el margen, así que
+ * una explicación que hable del margen —o que recomiende repetir la prueba para separar el
+ * ruido— describe un motivo que no es el que hubo: por más grabaciones que se añadan, el
+ * hardware seguirá sin acreditarse.
+ */
+describe('GroupComparisonCard · H3 explica el motivo real', () => {
+  /** Condiciones de una métrica con el hardware en el estado pedido. */
+  function conHardware(estado: 'compatible' | 'incompatible' | 'desconocido'): GroupComparison['comparabilidad'] {
+    return [
+      { condicion: 'metodologia_de_calculo', estado: 'compatible' },
+      { condicion: 'comando_de_lanzamiento', estado: 'compatible' },
+      { condicion: 'hardware_declarado', estado },
+      { condicion: 'esquema_de_instantanea', estado: 'compatible' },
+    ];
+  }
+
+  /** Global neutralizado por H3: sin ganadora y sin listas decisorias. */
+  function globalNeutralizado(comparabilidad: 'incompatible' | 'desconocido'): EvaluacionGlobal {
+    return evaluacion({
+      estado: 'no_concluyente',
+      codigo: 'no_concluyente',
+      favor: null,
+      concluyentes_a_favor: [],
+      concluyentes_en_contra: [],
+      comparabilidad,
+    });
+  }
+
+  it('c1c_h3_incompatible_con_diferencia_positiva_no_corona_ni_recomienda', () => {
+    // +20,7 % es la magnitud que antes decía «Mejora». Con hardware incompatible se
+    // presenta como observación: sin ganadora y sin atribuir el resultado al margen.
+    render(
+      <GroupComparisonCard
+        rows={[
+          makeRow({ veredicto: 'no_concluyente', change_percent: 20.7, comparabilidad: conHardware('incompatible') }),
+          makeRow({ metric: 'fps1_percent_low', veredicto: 'no_concluyente', change_percent: 4, comparabilidad: conHardware('incompatible') }),
+        ]}
+        evaluacion={globalNeutralizado('incompatible')}
+      />
+    );
+
+    // La cifra se conserva: es una observación, no se borra.
+    expect(screen.getAllByText(/20,7 %/).length).toBeGreaterThan(0);
+    // El motivo es el hardware declarado…
+    expect(screen.getAllByTitle(/hardware declarado es diferente/i).length).toBeGreaterThan(0);
+    // …y **no** el margen ni una recomendación de repetir.
+    expect(screen.queryByTitle(/no supera el margen/i)).toBeNull();
+    expect(screen.queryByTitle(/Repite la prueba/i)).toBeNull();
+    // Ni ganadora ni recomendación interpretativa.
+    expect(screen.queryByText(/Conviene la candidata/i)).toBeNull();
+    expect(screen.queryByText(/Conviene la referencia/i)).toBeNull();
+  });
+
+  it('c1c_h3_incompatible_con_diferencia_negativa_tampoco_recomienda_revertir', () => {
+    // −18 % es una pérdida clara. Neutralizada por hardware, no se convierte en
+    // «empeora» ni en consejo de volver atrás.
+    render(
+      <GroupComparisonCard
+        rows={[
+          makeRow({ veredicto: 'no_concluyente', change_percent: -18, comparabilidad: conHardware('incompatible') }),
+          makeRow({ metric: 'fps1_percent_low', veredicto: 'no_concluyente', change_percent: -5, comparabilidad: conHardware('incompatible') }),
+        ]}
+        evaluacion={globalNeutralizado('incompatible')}
+      />
+    );
+
+    expect(screen.getAllByText(/-18,0 %/).length).toBeGreaterThan(0);
+    expect(screen.getAllByTitle(/hardware declarado es diferente/i).length).toBeGreaterThan(0);
+    expect(screen.queryByTitle(/Empeora en/i)).toBeNull();
+    expect(screen.queryByTitle(/no supera el margen/i)).toBeNull();
+    expect(screen.queryByText(/Conviene la referencia/i)).toBeNull();
+  });
+
+  it('c1c_h3_desconocido_no_afirma_que_los_equipos_sean_iguales_ni_distintos', () => {
+    render(
+      <GroupComparisonCard
+        rows={[
+          makeRow({ veredicto: 'no_concluyente', change_percent: 20.7, comparabilidad: conHardware('desconocido') }),
+          makeRow({ metric: 'fps1_percent_low', veredicto: 'no_concluyente', change_percent: 4, comparabilidad: conHardware('desconocido') }),
+        ]}
+        evaluacion={globalNeutralizado('desconocido')}
+      />
+    );
+
+    // Dice que falta información para acreditar; no dice que fueran distintos.
+    expect(screen.getAllByTitle(/no hay información suficiente para acreditar/i).length).toBeGreaterThan(0);
+    expect(screen.queryByTitle(/hardware declarado es diferente/i)).toBeNull();
+    // No se atribuye al ruido ni al margen.
+    expect(screen.queryByTitle(/no supera el margen/i)).toBeNull();
+    expect(screen.queryByTitle(/efecto del ruido/i)).toBeNull();
+  });
+
+  it('c1c_h3_los_dos_motivos_de_hardware_no_se_confunden', () => {
+    const incompatible = render(
+      <GroupComparisonCard
+        rows={[
+          makeRow({ veredicto: 'no_concluyente', change_percent: 20.7, comparabilidad: conHardware('incompatible') }),
+          makeRow({ metric: 'fps1_percent_low', veredicto: 'no_concluyente', change_percent: 4, comparabilidad: conHardware('incompatible') }),
+        ]}
+        evaluacion={globalNeutralizado('incompatible')}
+      />
+    );
+    const textoIncompatible = incompatible.container.textContent ?? '';
+    incompatible.unmount();
+
+    const desconocido = render(
+      <GroupComparisonCard
+        rows={[
+          makeRow({ veredicto: 'no_concluyente', change_percent: 20.7, comparabilidad: conHardware('desconocido') }),
+          makeRow({ metric: 'fps1_percent_low', veredicto: 'no_concluyente', change_percent: 4, comparabilidad: conHardware('desconocido') }),
+        ]}
+        evaluacion={globalNeutralizado('desconocido')}
+      />
+    );
+    const textoDesconocido = desconocido.container.textContent ?? '';
+
+    // Cada uno explica lo suyo y solo lo suyo.
+    expect(textoIncompatible).toMatch(/hardware declarado es diferente/i);
+    expect(textoIncompatible).not.toMatch(/no hay información suficiente para acreditar/i);
+    expect(textoDesconocido).toMatch(/no hay información suficiente para acreditar/i);
+    expect(textoDesconocido).not.toMatch(/hardware declarado es diferente/i);
+  });
+
+  it('c1c_h3_compatible_conserva_la_explicacion_estadistica', () => {
+    // Sin causa de hardware, el margen **sí** es el motivo legítimo y el texto de siempre
+    // se conserva tal cual.
+    render(
+      <GroupComparisonCard
+        rows={[
+          makeRow({ veredicto: 'no_concluyente', change_percent: 2.1, comparabilidad: conHardware('compatible') }),
+          makeRow({ metric: 'fps1_percent_low', veredicto: 'no_concluyente', change_percent: 1, comparabilidad: conHardware('compatible') }),
+        ]}
+        evaluacion={evaluacion({ estado: 'no_concluyente', codigo: 'no_concluyente', favor: null, concluyentes_a_favor: [], comparabilidad: 'compatible' })}
+      />
+    );
+
+    expect(screen.getAllByTitle(/no supera el margen/i).length).toBeGreaterThan(0);
+    expect(screen.queryByTitle(/hardware declarado es diferente/i)).toBeNull();
+  });
+
+  it('c1c_h3_una_condicion_ajena_no_se_presenta_como_hardware', () => {
+    // El comando de lanzamiento es incompatible, pero el **hardware** es compatible. El
+    // resultado no se concluye por otra razón, y la explicación no puede culpar al
+    // hardware: deducirlo de la comparabilidad global sería exactamente ese error.
+    render(
+      <GroupComparisonCard
+        rows={[
+          makeRow({
+            veredicto: 'no_concluyente',
+            change_percent: 20.7,
+            comparabilidad: [
+              { condicion: 'metodologia_de_calculo', estado: 'compatible' },
+              { condicion: 'comando_de_lanzamiento', estado: 'incompatible' },
+              { condicion: 'hardware_declarado', estado: 'compatible' },
+              { condicion: 'esquema_de_instantanea', estado: 'compatible' },
+            ],
+          }),
+          makeRow({ metric: 'fps1_percent_low', veredicto: 'no_concluyente', change_percent: 4, comparabilidad: conHardware('compatible') }),
+        ]}
+        evaluacion={evaluacion({ estado: 'no_concluyente', codigo: 'no_concluyente', favor: null, concluyentes_a_favor: [], comparabilidad: 'incompatible' })}
+      />
+    );
+
+    expect(screen.queryByTitle(/hardware declarado es diferente/i)).toBeNull();
+    expect(screen.queryByTitle(/no hay información suficiente para acreditar/i)).toBeNull();
+  });
+
+  it('c1c_h3_el_resumen_global_no_atribuye_al_margen_un_resultado_de_hardware', () => {
+    const { container } = render(
+      <GroupComparisonCard
+        rows={[
+          makeRow({ veredicto: 'no_concluyente', change_percent: 20.7, comparabilidad: conHardware('incompatible') }),
+          makeRow({ metric: 'fps1_percent_low', veredicto: 'no_concluyente', change_percent: 4, comparabilidad: conHardware('incompatible') }),
+        ]}
+        evaluacion={globalNeutralizado('incompatible')}
+      />
+    );
+    const texto = container.textContent ?? '';
+
+    // El resumen nombra el hardware y no afirma que el cambio no superara el margen.
+    expect(texto).toMatch(/hardware declarado es diferente/i);
+    expect(texto).not.toMatch(/El cambio no supera el margen práctico/i);
+  });
+
+  it('c1c_h3_el_resumen_global_conserva_la_magnitud_y_el_intervalo', () => {
+    const { container } = render(
+      <GroupComparisonCard
+        rows={[
+          makeRow({ veredicto: 'no_concluyente', change_percent: 20.7, comparabilidad: conHardware('desconocido') }),
+          makeRow({ metric: 'fps1_percent_low', veredicto: 'no_concluyente', change_percent: 4, comparabilidad: conHardware('desconocido') }),
+        ]}
+        evaluacion={globalNeutralizado('desconocido')}
+      />
+    );
+    const texto = container.textContent ?? '';
+
+    // Cifras, intervalo y recuentos se conservan: son observaciones, no conclusiones.
+    expect(texto).toMatch(/20,7 %/);
+    expect(texto).toMatch(/18,2 % a 22,4 %/);
+    expect(texto).toMatch(/58,0/);
+    expect(texto).toMatch(/70,0/);
+  });
+});

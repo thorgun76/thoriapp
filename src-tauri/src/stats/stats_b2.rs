@@ -2440,6 +2440,25 @@ mod pruebas_frontera_individual {
     };
     use crate::evaluacion::{condiciones_de, evaluar};
 
+    /// Hardware declarado **sintético** conocido y coincidente (AMD Ryzen 5 5600X /
+    /// AMD Radeon RX 6600). Son modelos reconocibles, **no** hardware medido: las
+    /// grabaciones de estas pruebas son sintéticas. Se declara porque el gate H3 solo
+    /// concede preferencias con el equipo acreditado.
+    fn hardware_compatible_de_pruebas() -> crate::benchmarks::HardwareDeLaGrabacion {
+        let campo = |texto: &str| {
+            Some(crate::benchmarks::ConProcedencia {
+                valor: texto.to_string(),
+                procedencia: crate::benchmarks::Procedencia::RegistradoPorMangohud,
+                capturado_en: None,
+            })
+        };
+        crate::benchmarks::HardwareDeLaGrabacion {
+            cpu: campo("AMD Ryzen 5 5600X"),
+            gpu: campo("AMD Radeon RX 6600"),
+            ..Default::default()
+        }
+    }
+
     /// `Benchmark` mínimo pero completo, con metodología v2 para que la comparación sea
     /// metodológicamente compatible y las preferencias puedan establecerse.
     fn marca(avg_fps: f64, noise: Option<f64>) -> Benchmark {
@@ -2464,7 +2483,13 @@ mod pruebas_frontera_individual {
             origen_comando: OrigenComando::Instantanea,
             steam_command: None,
             number: None,
-            snapshot: None,
+            // Hardware declarado sintético (AMD Ryzen 5 5600X / AMD Radeon RX 6600):
+            // modelos reconocibles, no hardware medido. Sin equipo acreditado el gate H3 no
+            // concede preferencias y este margen no podría observarse.
+            snapshot: Some(crate::benchmarks::instantanea_solo_hardware(
+                hardware_compatible_de_pruebas(),
+                &crate::benchmarks::benchmark_de_pruebas(&format!("id-{avg_fps}")),
+            )),
             sesion_id: None,
             asociacion_sesion: None,
             spikes_per_min: None,
@@ -6104,6 +6129,27 @@ mod pruebas_manifiesto_real {
     ///
     /// Se usa solo en pruebas: la compatibilidad metodológica exige v2 en **ambas**
     /// grabaciones para que el motor pueda decidir.
+    /// Hardware declarado **sintético** conocido y coincidente.
+    ///
+    /// Son modelos reconocibles por `estado_de_hardware` (AMD Ryzen 5 5600X / AMD Radeon
+    /// RX 6600), no hardware medido: estas grabaciones son sintéticas. Hace falta declararlo
+    /// porque el gate H3 solo concede valor interpretativo cuando el equipo está acreditado;
+    /// sin él, las reglas estadísticas que estas fixtures verifican no podrían observarse.
+    pub(super) fn hardware_sintetico_compatible() -> crate::benchmarks::HardwareDeLaGrabacion {
+        let campo = |texto: &str| {
+            Some(crate::benchmarks::ConProcedencia {
+                valor: texto.to_string(),
+                procedencia: crate::benchmarks::Procedencia::RegistradoPorMangohud,
+                capturado_en: None,
+            })
+        };
+        crate::benchmarks::HardwareDeLaGrabacion {
+            cpu: campo("AMD Ryzen 5 5600X"),
+            gpu: campo("AMD Radeon RX 6600"),
+            ..Default::default()
+        }
+    }
+
     fn grabacion_control(
         id: &str,
         avg: f64,
@@ -6121,6 +6167,13 @@ mod pruebas_manifiesto_real {
         b.noise_percent = ruido;
         b.sample_count = muestras;
         b.metodologia_calculo = Some(crate::benchmarks::MetodologiaCalculo::V2);
+        // Hardware declarado sintético (AMD Ryzen 5 5600X / AMD Radeon RX 6600): modelos
+        // reconocibles, no hardware medido. El gate H3 exige equipo acreditado para que las
+        // reglas estadísticas de estas pruebas puedan observarse.
+        b.snapshot = Some(crate::benchmarks::instantanea_solo_hardware(
+            hardware_sintetico_compatible(),
+            &b,
+        ));
         b
     }
 
@@ -9340,6 +9393,14 @@ fn benchmark_sintetico(id: &str, m: &(f64, f64, f64)) -> crate::benchmarks::Benc
     b.fps_0_1_percent_low = m.2;
     b.max_fps = m.0;
     b.min_fps = m.2;
+    // Hardware declarado sintético (AMD Ryzen 5 5600X / AMD Radeon RX 6600): modelos
+    // reconocibles, no hardware medido. Se declara porque el gate H3 solo concede valor
+    // interpretativo con el equipo acreditado, y los experimentos de veredicto miden
+    // exactamente eso: si el evaluador individual emite una categoría interpretativa.
+    b.snapshot = Some(crate::benchmarks::instantanea_solo_hardware(
+        pruebas_manifiesto_real::hardware_sintetico_compatible(),
+        &b,
+    ));
     b
 }
 

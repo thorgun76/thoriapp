@@ -1,42 +1,33 @@
-import { Copy, Trophy, Trash2 } from 'lucide-react';
+import { Copy, Trash2 } from 'lucide-react';
 import { formatTimestamp } from '../lib/format';
 import { clasificar, CRITERIO_RANKING, MAX_RANKING, type EntradaRanking } from '../lib/ranking';
 import { comandoPegable, etiquetaPrueba, textoComando } from '../lib/pruebaLabel';
 import type { Benchmark, IdentidadParaFicha } from '../lib/types';
 
 /**
- * «Cuál va mejor de tus N grabaciones» para **un solo juego**.
+ * Historial ordenado de grabaciones de **un solo juego**.
+ *
+ * Es una tabla **descriptiva**: ordena por 1 % low y muestra las métricas. No corona a
+ * nadie ni declara qué configuración es mejor; eso solo puede salir de una evaluación de
+ * Rust, y dos grabaciones sueltas no forman una comparación.
  *
  * Vive aparte de `BenchmarksView` porque se enseña en dos sitios: la ventana «Pruebas
  * de este juego» de la ficha del juego y la pestaña de benchmarks (que solo la pinta
  * cuando hay un juego abierto). El criterio de orden está en `lib/ranking.ts`.
  */
 
-const fmt = (n: number, dec = 1) => n.toFixed(dec).replace('.', ',');
-
-/** Título según cuántas grabaciones hay y si hay carrera entre ellas. */
-function tituloDeLaTarjeta(cuantas: number, hayRanking: boolean): string {
-  if (cuantas === 1) return 'Tu única grabación de este juego';
-  if (hayRanking) return `Cuál va mejor de tus ${cuantas} grabaciones`;
-  return `Tus ${cuantas} grabaciones de este juego`;
+/** Título: cuántas grabaciones hay. Ni «mejor» ni «tus N de…» incorrecto con una sola. */
+function tituloDeLaTarjeta(cuantas: number): string {
+  if (cuantas === 1) return 'Historial de 1 grabación';
+  return `Historial de ${cuantas} grabaciones`;
 }
 
-/** Subtítulo. Sin dos comparables no se describe un criterio de ordenación que no aplica. */
-function subtituloDeLaTarjeta(cuantas: number, hayRanking: boolean): string {
+/** Subtítulo. Con una sola grabación, el criterio de orden no aplica a nada. */
+function subtituloDeLaTarjeta(cuantas: number): string {
   if (cuantas === 1) {
-    // Explicar cómo se ordena una lista de uno no aporta nada: lo que falta es una segunda
-    // grabación, así que se dice eso.
-    return 'Es tu punto de partida. Graba otra vez cambiando una sola cosa y aquí se verá cuál va mejor.';
+    return 'Cuando haya más de una, se ordenarán por 1 % low. Las cifras no determinan por sí solas qué configuración es mejor.';
   }
-  if (hayRanking) return CRITERIO_RANKING;
-  return 'Todavía no hay suficientes pruebas comparables. Las grabaciones se conservan y se ven, pero no se declara cuál va mejor hasta que haya al menos dos que se puedan comparar.';
-}
-
-/** Diferencia que se enseña en la fila. Sin comparación no se inventa un porcentaje. */
-function textoDeLaDiferencia(r: EntradaRanking): string {
-  if (!r.comparable) return 'sin comparación';
-  if (r.puesto === 1) return 'referencia';
-  return `${fmt(r.pctVsGanadora)} %`;
+  return CRITERIO_RANKING;
 }
 
 /** Motivo del bloqueo, redactado por Rust. */
@@ -85,17 +76,13 @@ export function RankingCard({
   if (ordenadas.length === 0) return null;
 
   const hayBorrado = Boolean(onDelete ?? onDeleteAll);
-  const competitivas = ordenadas.filter((r) => r.comparable);
-  const hayRanking = competitivas.length >= 2;
 
   return (
     <article className="p-5 rounded-xl bg-[var(--surface)] border border-[var(--border)]">
       <div className="flex items-start justify-between gap-3 mb-1">
         <h3 className="text-base font-bold text-[var(--text)] flex items-center gap-2">
-          <Trophy className="w-5 h-5 text-[var(--action)]" />
-          {/* Con una sola grabación no hay nada que comparar: «de tus 1 grabaciones» era
-              incorrecto gramaticalmente y además prometía un ranking que no existe. */}
-          {tituloDeLaTarjeta(ordenadas.length, hayRanking)}
+          {/* Sin trofeo: un historial ordenado no corona a nadie. */}
+          {tituloDeLaTarjeta(ordenadas.length)}
         </h3>
         {onDeleteAll && ordenadas.length > 1 && (
           <button
@@ -110,48 +97,39 @@ export function RankingCard({
         )}
       </div>
       <p className="text-xs text-[var(--text-muted)] mb-4 leading-relaxed">
-        {subtituloDeLaTarjeta(ordenadas.length, hayRanking)}
+        {subtituloDeLaTarjeta(ordenadas.length)}
       </p>
 
       <div className="space-y-2">
         {ordenadas.map((r) => {
-          // En la ganadora no se repite la diferencia: sería «0,0 %». Una grabación que no
-          // compite no tiene diferencia que enseñar: un porcentaje contra una referencia
-          // que no existe sería un número inventado.
-          const etiquetaDiferencia = textoDeLaDiferencia(r);
+          // Identidad: se pregunta a Rust por **esta** grabación, no a su posición. Antes se
+          // usaba «¿hay al menos dos?», así que una única grabación acreditada aparecía como
+          // pendiente y dos pendientes se anunciaban como acreditadas.
+          const identidad = identidades?.[r.bench.id];
+          const pendiente = identidad?.comparable !== true;
           return (
             <div
               key={r.bench.id}
-              className={`flex items-center gap-3 px-3 py-2.5 rounded-lg border ${
-                r.ganadora
-                  ? 'bg-compatible/10 border-compatible/40'
-                  : 'bg-[var(--bg)] border-[var(--border)]'
-              }`}
+              className="flex items-center gap-3 px-3 py-2.5 rounded-lg border bg-[var(--bg)] border-[var(--border)]"
             >
-              <span
-                className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${
-                  r.ganadora
-                    ? 'bg-[var(--compatible)] text-black'
-                    : 'bg-[var(--surface)] text-[var(--text-muted)]'
-                }`}
-              >
-                {/* Sin puesto competitivo no se inventa un número: el hueco sería "1". */}
-                {r.comparable ? r.puesto : '–'}
+              <span className="w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold shrink-0 bg-[var(--surface)] text-[var(--text-muted)]">
+                {/* Posición descriptiva del historial. Sin identidad acreditada no se
+                    inventa un número: el hueco sería "1". */}
+                {r.puesto > 0 ? r.puesto : '–'}
               </span>
 
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-semibold text-[var(--text)] truncate">
-                  {r.ganadora && <span className="text-[var(--compatible)]">Mejor · </span>}
                   {etiquetaPrueba(r.bench)}
                 </p>
-                {r.comparable ? null : (
+                {pendiente ? (
                   <p
                     className="text-[11px] text-[var(--text-muted)]"
                     data-testid="identidad-pendiente-ranking"
                   >
-                    {textoDeLaPendiente(identidades?.[r.bench.id])}
+                    {textoDeLaPendiente(identidad)}
                   </p>
-                )}
+                ) : null}
                 <p className="text-xs text-[var(--text-dim)] truncate">
                   {formatTimestamp(r.bench.timestamp)}
                   {' · '}
@@ -169,7 +147,7 @@ export function RankingCard({
                   </span>
                 </p>
                 <p className="text-[11px] text-[var(--text-muted)] font-mono">
-                  {etiquetaDiferencia} · {r.fps.toFixed(0)} medios
+                  {r.fps.toFixed(0)} medios
                   {r.estabilidad != null && ` · ${Math.round(r.estabilidad)}/100`}
                 </p>
               </div>

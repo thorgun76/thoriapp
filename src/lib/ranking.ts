@@ -26,6 +26,13 @@ import type { Benchmark } from './types';
  * Comparar el 1 % low solo tiene sentido **dentro del mismo juego**: entre juegos distintos
  * los valores absolutos no son comparables. Por eso esto vive en la ficha del juego y no
  * en un ranking global.
+ *
+ * ## Esto es un historial ordenado, no un veredicto
+ *
+ * El orden es **descriptivo**: dice qué grabación dio el 1 % low más alto, nada más. No
+ * declara ninguna ganadora, ni una configuración mejor, ni un porcentaje contra la primera.
+ * Esas conclusiones salen de una **evaluación de Rust** (`Veredicto`), que aquí no se
+ * consulta ni se imita: dos grabaciones sueltas no formaron una comparación.
  */
 
 /** Datos de una grabación ya preparados para la tabla. */
@@ -37,20 +44,21 @@ export interface EntradaRanking {
   fps: number;
   /** Índice de estabilidad 0-100, o `null` si no se puede calcular. Desempate final. */
   estabilidad: number | null;
-  /** Posición 1-based. */
-  puesto: number;
   /**
-   * `true` si esta grabación **puede entrar** en el ranking competitivo.
+   * Identidad acreditada para comparar, **tal como la resolvió Rust**.
    *
-   * Lo decide Rust (`IdentidadParaFicha.comparable`); aquí no se deduce. Una grabación no
-   * comparable se sigue mostrando con sus métricas, pero no compite: no es ganadora, no se
-   * le calcula diferencia y no sirve de referencia.
+   * Lo decide Rust (`IdentidadParaFicha.comparable`); aquí no se deduce ni se mezcla con
+   * cuántas grabaciones haya. Ausente o sin entrada = no consta, y no se presume `true`.
+   *
+   * Es un dato **de identidad**, no de posición: una grabación acreditada lo sigue siendo
+   * aunque sea la única del historial.
    */
   comparable: boolean;
-  /** `true` en la primera, solo cuando hay más de una para comparar. */
-  ganadora: boolean;
-  /** Diferencia de 1 % low frente a la ganadora, en %. 0 para la primera. */
-  pctVsGanadora: number;
+  /**
+   * Número de posición descriptivo (1 = 1 % low más alto), o `0` cuando la grabación no
+   * tiene identidad acreditada y por tanto no recibe posición.
+   */
+  puesto: number;
 }
 
 /** Ordena `a` antes que `b` según la cascada de criterios. */
@@ -99,52 +107,41 @@ export function clasificar(
       fps: bench.avg_fps,
       estabilidad: estabilidadDe(bench),
       puesto: 0,
-      comparables: false,
-      ganadora: false,
-      pctVsGanadora: 0,
       // Ausencia de la clave ⇒ no comparable. Nunca al revés.
       comparable: comparables?.get(bench.id) === true,
     }));
 
   entradas.sort(comparar);
 
-  // El ranking competitivo solo lo forman las comparables. Las demás se conservan para
-  // poder enseñarlas, pero **no** reciben puesto, ganadora ni porcentaje.
-  // El tope se aplica al **total**, no solo a las competitivas: si no, una lista de 14
-  // grabaciones pendientes devolvería las 14 y rompería el límite del ranking.
-  const competitivas = entradas.filter((e) => e.comparable).slice(0, maximo);
-  const topeTotal = maximo;
-  const hayCompetencia = competitivas.length >= 2;
-  const mejor = competitivas[0];
-  const referencia = mejor ? Math.max(mejor.low1, 0.001) : 0;
+  // Solo las grabaciones con identidad acreditada reciben posición; el resto se conserva
+  // para poder enseñarlas con sus métricas y su aviso, **sin** número de posición.
+  //
+  // `comparable` **no** depende de cuántas haya: es la identidad que resolvió Rust. Antes se
+  // sobrescribía con «hay al menos dos», y eso hacía que una única grabación acreditada
+  // pareciera pendiente y que dos pendientes parecieran acreditadas.
+  const acreditadas = entradas.filter((e) => e.comparable).slice(0, maximo);
 
-  const posiciones = new Map<string, { puesto: number; ganadora: boolean; pct: number }>();
-  competitivas.forEach((e, i) => {
-    posiciones.set(e.bench.id, {
-      puesto: i + 1,
-      // Con una sola comparable **no hay ganadora**: no compitió contra nadie.
-      ganadora: hayCompetencia && i === 0,
-      pct: ((e.low1 - mejor.low1) / referencia) * 100,
-    });
+  const posiciones = new Map<string, number>();
+  acreditadas.forEach((e, i) => {
+    posiciones.set(e.bench.id, i + 1);
   });
 
-  return entradas.slice(0, topeTotal).map((e) => {
-    const pos = posiciones.get(e.bench.id);
-    if (!pos) {
-      // Fuera del ranking: se muestra, pero sin número de puesto ni comparación.
-      return { ...e, comparables: false, puesto: 0, ganadora: false, pctVsGanadora: 0 };
+  // El tope se aplica al **total**, no solo a las acreditadas: si no, una lista de 14
+  // grabaciones pendientes devolvería las 14 y rompería el límite del historial.
+  return entradas.slice(0, maximo).map((e) => {
+    const puesto = posiciones.get(e.bench.id);
+    if (puesto == null) {
+      // Sin identidad acreditada: se muestra, pero sin posición ni comparación.
+      return { ...e, puesto: 0 };
     }
-    return {
-      ...e,
-      comparables: hayCompetencia,
-      puesto: pos.puesto,
-      ganadora: pos.ganadora,
-      pctVsGanadora: pos.pct,
-    };
+    return { ...e, puesto };
   });
 }
 
-/** Texto del criterio, para no repetirlo en cada interfaz. */
+/**
+ * Texto del criterio de **ordenación**, para no repetirlo en cada interfaz.
+ *
+ * Describe el orden, no un veredicto: este historial no decide qué configuración es mejor.
+ */
 export const CRITERIO_RANKING =
-  'Ordenadas por el 1 % low (los FPS del peor 1 % de las imágenes), que es lo que se ' +
-  'nota como tirones. A igualdad, más FPS medios y mejor estabilidad.';
+  'Ordenado por 1 % low. Las cifras no determinan por sí solas qué configuración es mejor.';

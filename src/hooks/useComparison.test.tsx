@@ -659,3 +659,68 @@ describe('C3-13: selección estable con callback recreado', () => {
     expect(compareBenchmarksEvaluada).toHaveBeenLastCalledWith('z', 'b', null);
   });
 });
+
+/**
+ * C.1.C (H3) — Confirmación obsoleta por cambio de **significado**.
+ *
+ * `significado_cambiado` es distinto de `entradas_cambiadas`: los datos son los mismos,
+ * pero la evaluación se hizo con unas reglas de interpretación que ya no son las vigentes
+ * (aquí, V1 frente a V2). El guardado no ocurrió y no ocurrirá reintentándolo con la misma
+ * confirmación: lo que hay que hacer es **volver a comparar** para obtener una evaluación
+ * vigente.
+ */
+describe('useComparison · confirmación obsoleta por significado cambiado', () => {
+  it('c1c_significado_cambiado_informa_de_que_debe_volver_a_comparar', async () => {
+    const onNotify = vi.fn();
+    compareBenchmarksEvaluada.mockResolvedValue(confirmacion('a', 'b'));
+    saveComparisonEvaluada.mockRejectedValue({
+      tipo: 'confirmacion_rechazada',
+      motivo: 'significado_cambiado',
+    });
+
+    const { result } = renderHook(() => useComparison('a', 'b', onNotify));
+    await waitFor(() => expect(result.current.comparison).not.toBeNull());
+
+    await result.current.save();
+
+    // 1. La confirmación se envió **tal cual la produjo Rust**, sin retocarla.
+    expect(saveComparisonEvaluada).toHaveBeenCalledTimes(1);
+    const enviada = saveComparisonEvaluada.mock.calls[0]?.[0];
+    expect(enviada).toEqual(confirmacion('a', 'b'));
+    // Ni siquiera se le cambia la metodología para «arreglarla»: se envía la de Rust.
+    expect((enviada as { evaluacion?: { metodologia_interpretacion?: string } }).evaluacion
+      ?.metodologia_interpretacion).toBe(
+      confirmacion('a', 'b').evaluacion.metodologia_interpretacion
+    );
+    // 2. No se comunica éxito.
+    expect(onNotify).not.toHaveBeenCalledWith(expect.stringContaining('✓'));
+    // 3. El guardado no ocurrió y no queda como duda de transporte.
+    expect(result.current.guardadoPerdido).toBeNull();
+    // 4. Se pide volver a comparar.
+    expect(onNotify).toHaveBeenCalledWith(expect.stringContaining('Vuelve a comparar'));
+    // 5. No se reintenta solo: un único intento, y no se relee como si fuera transporte.
+    expect(saveComparisonEvaluada).toHaveBeenCalledTimes(1);
+    expect(loadComparisons).toHaveBeenCalledTimes(1);
+  });
+
+  it('c1c_significado_cambiado_no_se_presenta_como_fallo_de_transporte', async () => {
+    const onNotify = vi.fn();
+    compareBenchmarksEvaluada.mockResolvedValue(confirmacion('a', 'b'));
+    saveComparisonEvaluada.mockRejectedValue({
+      tipo: 'confirmacion_rechazada',
+      motivo: 'significado_cambiado',
+    });
+
+    const { result } = renderHook(() => useComparison('a', 'b', onNotify));
+    await waitFor(() => expect(result.current.comparison).not.toBeNull());
+
+    await result.current.save();
+
+    // Un error de transporte deja el resultado en duda; este no: consta que no se guardó.
+    expect(result.current.guardadoPerdido).toBeNull();
+    const mensaje = String(onNotify.mock.calls[0]?.[0] ?? '');
+    expect(mensaje).toMatch(/no se guardó nada/i);
+    expect(mensaje).not.toMatch(/no se pudo confirmar si es la de este intento/i);
+    expect(mensaje).not.toMatch(/IPC/i);
+  });
+});
