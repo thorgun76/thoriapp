@@ -18805,7 +18805,8 @@ mod pruebas_persistencia {
             data.benchmarks.push(b);
         }
         data.counters.insert("name:7daystodie".to_string(), 3);
-        escribir_historial(&data);
+        // Nota: el historial se siembra **dentro** de `sin_comandos`, no aquí. Ver la nota
+        // del closure más abajo.
 
         // Grabación nueva cuyo AppID **no** está acreditado (`Desconocido`): llega sin
         // instantánea, que es precisamente el estado del que no debe deducirse acreditación.
@@ -18832,7 +18833,41 @@ mod pruebas_persistencia {
         let mut ses = sesion_viva(251570, "7DaysToDie", "2026-11-30 14:50:00", "2026-11-30 14:56:52");
         ses.identidad.origen = crate::sessions::OrigenAppId::InferidoPorNombre;
         let serv = servicio_aislado(vec![ses]);
-        let (_d, guardada) = sin_comandos(PREFIJO, "guardado-sin-excepcion", |_dir| {
+        let (_d, guardada) = sin_comandos(PREFIJO, "guardado-sin-excepcion", |dir| {
+            // La siembra va **aquí dentro** y no antes de `sin_comandos`: `escribir_historial`
+            // resuelve `THORIAPP_BENCHMARKS_DIR`, así que sembrar sin el almacén tomado
+            // escribía en el directorio de **otra** prueba que sí lo tenía, y el `Drop` de
+            // esa otra podía borrarlo en mitad del `rename` (ENOENT intermitente). El
+            // cerrojo de este helper es de proceso, no reentrante: por eso se siembra dentro
+            // del closure en vez de crear un segundo `DirectorioTemporal`.
+            escribir_historial(&data);
+
+            // Si la siembra hubiera ido a parar a otro sitio, la prueba mediría un historial
+            // vacío y pasaría por el motivo equivocado. Se acredita antes de guardar.
+            let sembrado = load_benchmarks_data_para_editar().expect("leer lo sembrado");
+            assert_eq!(
+                sembrado.benchmarks.len(),
+                3,
+                "el historial sembrado debe tener las tres grabaciones antiguas"
+            );
+            for n in 1..=3u32 {
+                assert!(
+                    sembrado.benchmarks.iter().any(|b| b.id == format!("antigua-{n}")),
+                    "falta la grabación antigua {n} en el historial sembrado"
+                );
+            }
+            assert_eq!(
+                sembrado.counters.get("name:7daystodie"),
+                Some(&3u32),
+                "el techo de la serie por nombre debe ser el sembrado"
+            );
+            // Y el historial leído es el del almacén aislado de esta prueba, no otro.
+            assert_eq!(
+                get_benchmarks_dir().canonicalize().ok(),
+                dir.ruta().canonicalize().ok(),
+                "el almacén global no apunta al directorio aislado de esta prueba"
+            );
+
             save_benchmark_con(
                 &serv,
                 nueva,
