@@ -81,6 +81,25 @@ const renderVista = (props: Partial<Parameters<typeof PruebasJuego>[0]> = {}) =>
   return { onClose, onMedir };
 };
 
+/** Identidad resuelta por Rust, tal como la devuelve `identidadesDelHistorial`. */
+const acreditada = {
+  pertenencia: 'acreditada',
+  se_muestra: true,
+  comparable: true,
+  aviso: '',
+  explicacion: '',
+};
+
+/** Pendiente de confirmar: Rust **no** la incluye en el borrado masivo por juego. */
+const pendiente = {
+  pertenencia: 'pendiente',
+  se_muestra: true,
+  comparable: false,
+  aviso: 'Identidad pendiente de confirmar',
+  explicacion:
+    'La grabación está conservada, pero todavía no se puede utilizar en comparaciones.',
+};
+
 beforeEach(() => {
   loadBenchmarksForGame.mockReset().mockResolvedValue([]);
   // Por defecto, identidad acreditada: el caso normal de la ficha. Se devuelve un mapa
@@ -208,7 +227,7 @@ describe('PruebasJuego (historial del juego abierto)', () => {
 
     fireEvent.click(await screen.findByText(/Borrar todas/));
 
-    const titulo = screen.getByRole('heading', { name: /borrar todas las pruebas/i });
+    const titulo = screen.getByRole('heading', { name: /borrar las grabaciones de este juego/i });
     const cuadro = titulo.closest('div')!.parentElement!;
     fireEvent.click(within(cuadro).getByRole('button', { name: 'Borrar todas' }));
 
@@ -218,6 +237,71 @@ describe('PruebasJuego (historial del juego abierto)', () => {
         gameName: 'Palworld',
       })
     );
+  });
+
+  it('la confirmación no promete borrar una grabación de identidad pendiente', async () => {
+    // Caso real de la validación: la Prueba 1 estaba pendiente y el motor la conservó,
+    // aunque el diálogo anunciaba el total del historial.
+    loadBenchmarksForGame.mockResolvedValue([
+      bench('a', 1),
+      bench('b', 2, { low1: 70 }),
+      bench('c', 5, { low1: 65 }),
+    ]);
+    identidadesDelHistorial.mockResolvedValue({
+      a: pendiente,
+      b: acreditada,
+      c: acreditada,
+    });
+    renderVista();
+
+    fireEvent.click(await screen.findByRole('button', { name: /Borrar todas/i }));
+    await waitFor(() => expect(screen.getAllByRole('dialog').length).toBeGreaterThan(1));
+    const confirmacion = screen
+      .getAllByRole('dialog')
+      .find((d) => /Se eliminarán/i.test(d.textContent ?? '')) as HTMLElement;
+    const texto = confirmacion.textContent ?? '';
+
+    // Se nombra la que se conserva, con el motivo real.
+    expect(texto).toContain('Prueba 1 se conservará porque su identidad está pendiente');
+    // No se anuncia el total del historial: el motor solo borrará las acreditadas.
+    expect(texto).not.toContain('las 3 grabaciones');
+    expect(texto).not.toMatch(/Se eliminarán las \d+ grabaciones/);
+    // Y se comunica lo que sí se conserva.
+    expect(texto).toContain('«Mis pruebas»');
+    expect(texto).toContain('otros juegos');
+  });
+
+  it('con todas las identidades acreditadas no menciona ninguna conservación por identidad', async () => {
+    loadBenchmarksForGame.mockResolvedValue([bench('a', 1), bench('b', 2, { low1: 70 })]);
+    renderVista();
+
+    fireEvent.click(await screen.findByRole('button', { name: /Borrar todas/i }));
+    await waitFor(() => expect(screen.getAllByRole('dialog').length).toBeGreaterThan(1));
+    const confirmacion = screen
+      .getAllByRole('dialog')
+      .find((d) => /Se eliminarán/i.test(d.textContent ?? '')) as HTMLElement;
+    const texto = confirmacion.textContent ?? '';
+
+    expect(texto).toContain('cuya pertenencia a este juego esté acreditada');
+    expect(texto).not.toContain('se conservará porque su identidad');
+    // Sigue avisando de las comparaciones, que el motor no toca.
+    expect(texto).toContain('«Mis pruebas»');
+  });
+
+  it('cancelar la confirmación no borra nada', async () => {
+    loadBenchmarksForGame.mockResolvedValue([bench('a', 1), bench('b', 2, { low1: 70 })]);
+    renderVista();
+
+    fireEvent.click(await screen.findByRole('button', { name: /Borrar todas/i }));
+    await waitFor(() => expect(screen.getAllByRole('dialog').length).toBeGreaterThan(1));
+    const confirmacion = screen
+      .getAllByRole('dialog')
+      .find((d) => /Se eliminarán/i.test(d.textContent ?? '')) as HTMLElement;
+
+    fireEvent.click(within(confirmacion).getByRole('button', { name: /Cancelar/i }));
+
+    expect(deleteBenchmarksForGame).not.toHaveBeenCalled();
+    expect(deleteAllBenchmarks).not.toHaveBeenCalled();
   });
 
   it('no ofrece «Borrar todas» con una sola grabación', async () => {

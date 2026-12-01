@@ -38,6 +38,7 @@ import { useSeleccionDeGrupos } from '../hooks/useSeleccionDeGrupos';
 import { Toggle } from './Toggle';
 import { openExternal } from '../lib/links';
 import { sufijoOrigen, textoComando } from '../lib/pruebaLabel';
+import { mensajeBorradoPorJuego } from '../lib/borradoPorJuego';
 import { PruebaN } from './PruebaN';
 import { InstantaneaCard } from './InstantaneaCard';
 import {
@@ -1210,10 +1211,19 @@ export function BenchmarksView({
       // El alcance de la confirmación tiene que ser el mismo que el de la vista. Antes decía
       // siempre «de este juego… los demás no se tocan», también cuando la vista enseñaba
       // varios juegos y el botón borraba **todo**.
+      //
+      // C.1.D.1.A: el borrado de benchmarks ya **no** toca las comparaciones guardadas, así
+      // que la confirmación lo dice. Antes «todas las pruebas guardadas» se leía como si
+      // también se fueran los informes de «Mis pruebas», que es justo lo que ya no ocurre.
+      //
+      // El borrado por juego **conserva** las grabaciones de identidad pendiente
+      // (`juego_borrable_en_bloque` exige pertenencia acreditada), así que su confirmación
+      // no puede contar todo lo que se ve: decía «las N grabaciones» y el motor borraba
+      // menos. `mensajeBorradoPorJuego` describe el criterio real sin inventar cantidades.
       message:
         alcance.tipo === 'juego'
-          ? `Se eliminarán las ${shown.length} grabaciones de ${alcance.nombre}. Los demás juegos no se tocan. Esta acción no se puede deshacer.`
-          : `Se eliminarán las ${shown.length} grabaciones de ${juegosEnPantalla === 1 ? '1 juego' : `los ${juegosEnPantalla} juegos`} del historial. Se borrarán todas las pruebas guardadas. Esta acción no se puede deshacer.`,
+          ? mensajeBorradoPorJuego(alcance.nombre ?? 'este juego', shown, identidades)
+          : `Se eliminarán las ${shown.length} grabaciones de ${juegosEnPantalla === 1 ? '1 juego' : `los ${juegosEnPantalla} juegos`} del historial. Se borrarán todas las pruebas guardadas de esos juegos. Las comparaciones que hayas guardado en «Mis pruebas» se conservan. Esta acción no se puede deshacer.`,
       confirmLabel: 'Borrar historial',
       // **Alcance real del borrado.** Antes llamaba siempre a `deleteAllBenchmarks`, que vacía
       // el archivo entero. Desde la ficha de un juego eso se llevaba por delante las pruebas

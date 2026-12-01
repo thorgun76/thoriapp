@@ -11,6 +11,7 @@ import { RankingCard } from './RankingCard';
 import { api } from '../lib/api';
 import type { IdentidadParaFicha } from '../lib/types';
 import { etiquetaPrueba } from '../lib/pruebaLabel';
+import { mensajeBorradoPorJuego } from '../lib/borradoPorJuego';
 
 /**
  * «Pruebas de este juego»: el historial de un juego concreto, en una ventana.
@@ -125,10 +126,19 @@ export function PruebasJuego({
       onConfirm: () => remove(b.id),
     });
 
+  /**
+   * Confirmación del borrado masivo **de este juego**.
+   *
+   * Antes decía «Se eliminarán las ${benchmarks.length} grabaciones», es decir, contaba
+   * también las de identidad pendiente, que el motor **conserva** (`juego_borrable_en_bloque`
+   * exige pertenencia acreditada). En la validación real el diálogo anunció 3 y el motor borró
+   * 2. El texto se compone en `mensajeBorradoPorJuego`, que no inventa cantidades y nombra la
+   * grabación conservada cuando Rust la marca como pendiente.
+   */
   const confirmarBorradoTotal = () =>
     ask({
-      title: '¿Borrar todas las pruebas de este juego?',
-      message: `Se eliminarán las ${benchmarks.length} grabaciones de ${gameName}. Las pruebas de otros juegos no se tocan.`,
+      title: '¿Borrar las grabaciones de este juego?',
+      message: mensajeBorradoPorJuego(gameName, benchmarks, identidades),
       confirmLabel: 'Borrar todas',
       onConfirm: () => removeAllForGame(),
     });

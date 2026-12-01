@@ -366,6 +366,119 @@ describe('BenchmarksView · alcance del historial', () => {
 });
 
 /**
+ * C.1.D.1.A · Las confirmaciones de borrado dicen la verdad sobre las comparaciones.
+ *
+ * Las comparaciones guardadas son documentos históricos autónomos: embuten copia completa de
+ * las dos grabaciones y **no** se borran al borrar el historial. Antes el texto decía «se
+ * borrarán todas las pruebas guardadas», que se lee como si también se fueran los informes de
+ * «Mis pruebas». Estas pruebas fijan que la confirmación lo aclara, en los dos alcances.
+ */
+describe('BenchmarksView · las confirmaciones avisan de que las comparaciones se conservan', () => {
+  function prueba(id: string, appid: number, nombre: string): any {
+    return {
+      id,
+      profile_id: '',
+      game_name: nombre,
+      appid,
+      timestamp: '2026-11-25 10:00:00',
+      duration_seconds: 120,
+      avg_fps: 60,
+      fps_1_percent_low: 50,
+      fps_0_1_percent_low: 40,
+      max_fps: 70,
+      min_fps: 30,
+      frame_time_avg: 16,
+      frame_time_1_percent_high: 20,
+      total_frames: 600,
+      notes: null,
+      number: 1,
+      snapshot: null,
+      launch_command: '%command%',
+    };
+  }
+
+  const historial = [
+    prueba('p0', 1623730, 'Palworld'),
+    prueba('p1', 1623730, 'Palworld'),
+    prueba('d0', 4623570, 'Deskrawl'),
+    prueba('d1', 4623570, 'Deskrawl'),
+  ];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    (api.loadBenchmarks as ReturnType<typeof vi.fn>).mockResolvedValue(historial);
+  });
+
+  it('borrar todo el historial aclara que las comparaciones guardadas se conservan', async () => {
+    render(<BenchmarksView />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /Borrar todo el historial/i }));
+
+    // El aviso de conservación aparece en el diálogo de confirmación.
+    expect(await screen.findByText(/comparaciones que hayas guardado en «Mis pruebas» se conservan/i))
+      .toBeTruthy();
+  });
+
+  it('borrar el historial de un juego también lo aclara', async () => {
+    (api.loadBenchmarksForGame as ReturnType<typeof vi.fn>).mockResolvedValue(
+      historial.filter((b) => b.appid === 4623570)
+    );
+    render(<BenchmarksView currentAppid={4623570} currentGameName="Deskrawl" />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /^Borrar historial$/i }));
+
+    expect(await screen.findByText(/comparaciones que hayas guardado en «Mis pruebas» se conservan/i))
+      .toBeTruthy();
+  });
+
+  it('en un juego con una grabación pendiente no anuncia el total del historial', async () => {
+    // Caso real de la validación: Prueba 1 pendiente, Pruebas 2 y 5 acreditadas. El motor
+    // borró 2 y conservó la 1, pero el diálogo anunciaba las 3.
+    const delJuego = [
+      { ...prueba('p1', 4623570, 'Deskrawl'), number: 1 },
+      { ...prueba('p2', 4623570, 'Deskrawl'), number: 2 },
+      { ...prueba('p5', 4623570, 'Deskrawl'), number: 5 },
+    ];
+    (api.loadBenchmarksForGame as ReturnType<typeof vi.fn>).mockResolvedValue(delJuego);
+    (api.identidadesDelHistorial as ReturnType<typeof vi.fn>).mockResolvedValue({
+      p1: {
+        pertenencia: 'pendiente',
+        se_muestra: true,
+        comparable: false,
+        aviso: 'Identidad pendiente de confirmar',
+        explicacion: 'La grabación está conservada, pero todavía no se puede utilizar en comparaciones.',
+      },
+      p2: {
+        pertenencia: 'acreditada', se_muestra: true, comparable: true, aviso: '', explicacion: '',
+      },
+      p5: {
+        pertenencia: 'acreditada', se_muestra: true, comparable: true, aviso: '', explicacion: '',
+      },
+    });
+    render(<BenchmarksView currentAppid={4623570} currentGameName="Deskrawl" />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /^Borrar historial$/i }));
+    const dialogo = (await screen.findByRole('dialog')) as HTMLElement;
+    const texto = dialogo.textContent ?? '';
+
+    expect(texto).toContain('Prueba 1 se conservará porque su identidad está pendiente');
+    expect(texto).not.toMatch(/Se eliminarán las \d+ grabaciones/);
+    expect(texto).toContain('«Mis pruebas» se conservan');
+    expect(texto).toContain('otros juegos');
+  });
+
+  it('la confirmación no promete que se borrarán las comparaciones guardadas', async () => {
+    render(<BenchmarksView />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /Borrar todo el historial/i }));
+
+    // El texto viejo decía «Se borrarán todas las pruebas guardadas», que se leía como si
+    // también desaparecieran los informes. Ya no puede volver.
+    expect(screen.queryByText(/Se borrarán todas las pruebas guardadas\./i)).toBeNull();
+  });
+});
+
+/**
  * Desplegable de juego en la tarjeta «Comparar grupos de pruebas».
  *
  * El defecto que estas pruebas fijan: sin juego abierto, el historial mezcla juegos y la

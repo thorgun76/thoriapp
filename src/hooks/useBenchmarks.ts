@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from '../lib/api';
 import type { ContextoDeCaptura } from '../lib/api';
 import type { Benchmark, OrigenComando, RecordedSetup } from '../lib/types';
-import { notifyComparisonsChanged } from './useSavedComparisons';
 
 /**
  * ¿Son el mismo juego dos nombres?
@@ -463,9 +462,9 @@ export function useBenchmarks({
       await api.deleteAllBenchmarks();
       onNotify?.(`✓ Se eliminaron ${benchmarks.length} benchmarks`);
       await load();
-      // El backend purga las comparaciones guardadas que usaban estas pruebas. Sin esto,
-      // «Mis pruebas» seguiría enseñando informes que ya no están en disco.
-      notifyComparisonsChanged();
+      // C.1.D.1.A: el borrado de benchmarks **no** toca las comparaciones guardadas, así
+      // que aquí no hay nada que refrescar en «Mis pruebas». Antes se avisaba de un cambio
+      // que ya no ocurre, y eso hacía recargar una lista que sigue igual.
     } catch (e) {
       onNotify?.(`❌ Error al eliminar: ${e}`);
     }
@@ -488,8 +487,8 @@ export function useBenchmarks({
         borradas ? `✓ Se eliminaron ${borradas} pruebas de este juego` : 'No había pruebas que borrar'
       );
       await load();
-      // Igual que arriba: la purga de comparaciones huérfanas ocurre en el backend.
-      if (borradas) notifyComparisonsChanged();
+      // C.1.D.1.A: igual que en `removeAll`, el borrado no modifica las comparaciones
+      // guardadas, así que no se notifica un cambio que no ha ocurrido.
     } catch (e) {
       onNotify?.(`❌ Error al eliminar: ${e}`);
     }

@@ -604,10 +604,11 @@ describe('useBenchmarks: borrado filtrado al juego', () => {
     expect(saveBenchmark.mock.calls[0][0].contexto ?? null).toBeNull();
   });
 
-  // Complemento final de 5.3: el backend purga las comparaciones guardadas que dependían de
-  // las pruebas borradas. La interfaz tiene que enterarse, o «Mis pruebas» enseña informes
-  // que ya no están en disco.
-  it('avisa a las comparaciones guardadas al borrar el historial de un juego', async () => {
+  // C.1.D.1.A: las comparaciones guardadas son documentos históricos autónomos y ya **no**
+  // se purgan al borrar grabaciones. Esta prueba sustituye a la de 5.3, que exigía el aviso
+  // de purga: daba por hecho lo contrario de lo que ahora es correcto. Aquí se fija el nuevo
+  // contrato: borrar el historial de un juego **no** toca la lista de comparaciones.
+  it('al borrar el historial de un juego no avisa de cambios en las comparaciones', async () => {
     deleteBenchmarksForGame.mockResolvedValue(2);
     const oyente = vi.fn();
     window.addEventListener(COMPARISONS_CHANGED_EVENT, oyente);
@@ -617,24 +618,21 @@ describe('useBenchmarks: borrado filtrado al juego', () => {
       );
       await waitFor(() => expect(result.current.benchmarks).toEqual([]));
       await result.current.removeAllForGame();
-      expect(oyente).toHaveBeenCalled();
+      // Si avisara, la interfaz recargaría «Mis pruebas» para un cambio que no ha ocurrido.
+      expect(oyente).not.toHaveBeenCalled();
     } finally {
       window.removeEventListener(COMPARISONS_CHANGED_EVENT, oyente);
     }
   });
 
-  it('si no había nada que borrar, no molesta a las comparaciones', async () => {
-    // Sin pruebas borradas no puede haber comparaciones huérfanas: recargar la lista sería
-    // ruido, y un aviso de «algo ha cambiado» cuando no cambió nada es desinformar.
-    deleteBenchmarksForGame.mockResolvedValue(0);
+  it('al borrar todo el historial tampoco avisa de cambios en las comparaciones', async () => {
+    deleteAllBenchmarks.mockResolvedValue(undefined);
     const oyente = vi.fn();
     window.addEventListener(COMPARISONS_CHANGED_EVENT, oyente);
     try {
-      const { result } = renderHook(() =>
-        useBenchmarks({ currentAppid: 4623570, currentGameName: 'Deskrawl' })
-      );
+      const { result } = renderHook(() => useBenchmarks({}));
       await waitFor(() => expect(result.current.benchmarks).toEqual([]));
-      await result.current.removeAllForGame();
+      await result.current.removeAll();
       expect(oyente).not.toHaveBeenCalled();
     } finally {
       window.removeEventListener(COMPARISONS_CHANGED_EVENT, oyente);

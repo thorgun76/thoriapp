@@ -5272,9 +5272,7 @@ pub fn delete_benchmark(benchmark_id: String) -> Result<(), String> {
 /// Devuelve cuántas se borraron.
 /// Núcleo de `delete_benchmarks_for_game`, separado para poder probarlo sin disco.
 ///
-/// Devuelve los `id` **exactos** que se van a borrar. Esa lista es la que usa después la
-/// limpieza de comparaciones guardadas: si el borrado y la limpieza calcularan el alcance
-/// por separado, podrían discrepar y dejar comparaciones colgando.
+/// Devuelve los `id` **exactos** que se van a borrar.
 fn ids_a_borrar_del_juego(data: &BenchmarksData, appid: u32, game_name: &str) -> Vec<String> {
     // Criterio **distinto** al de visualización: el borrado en bloque exige identidad
     // acreditada. La ficha puede enseñar una prueba pendiente de acreditar (si no, se
@@ -5289,80 +5287,43 @@ fn ids_a_borrar_del_juego(data: &BenchmarksData, appid: u32, game_name: &str) ->
 
 #[tauri::command]
 pub fn delete_benchmarks_for_game(appid: u32, game_name: String) -> Result<usize, String> {
-    // El cerrojo de benchmarks se suelta al salir de este bloque, **antes** de tocar el de
-    // comparaciones. Tomar los dos a la vez permitiría un interbloqueo con cualquier ruta que
-    // los pida en el orden contrario.
-    let (borradas, ids) = {
-        let _turno = CERROJO_BENCHMARKS.lock().unwrap_or_else(|e| e.into_inner());
-        let mut data = load_benchmarks_data_para_editar()?;
-        // Mismo criterio que la lectura: borrar tiene que borrar exactamente lo que la ventana
-        // estaba enseñando, incluidas las grabaciones antiguas sin appid. Con una clave
-        // `name:` no se borraban, y el botón «Borrar todas» parecía no hacer nada.
-        let ids = ids_a_borrar_del_juego(&data, appid, &game_name);
-        let borradas = ids.len();
-        if borradas == 0 {
-            return Ok(0);
-        }
-        data.benchmarks.retain(|b| !ids.iter().any(|i| i == &b.id));
-        save_benchmarks_data(&data)?;
-        (borradas, ids)
-    };
-    // Las comparaciones guardadas que usaban estas pruebas ya no se pueden abrir: se
-    // limpian junto con ellas para no dejar informes que citan datos que ya no existen.
-    let huerfanas = purgar_comparaciones_por_benchmarks(&ids)?;
-    println!(
-        "[Benchmark] ✅ Se eliminaron {} benchmarks de {} ({} comparaciones huérfanas)",
-        borradas, game_name, huerfanas
-    );
-    Ok(borradas)
-}
-
-/// Quita las comparaciones guardadas que dependen de alguna de las pruebas borradas.
-///
-/// Una comparación guarda copia de las dos pruebas que la formaron. Si se borra una de ellas,
-/// el informe guardado seguiría existiendo y citaría una prueba que ya no está: quien lo abra
-/// no puede comprobar de dónde salen los números. Se elimina en vez de dejarlo mintiendo.
-///
-/// Se compara por `id` de `baseline`/`test`, que es lo único estable para emparejarlas.
-/// Devuelve cuántas se quitaron.
-fn purgar_comparaciones_por_benchmarks(ids_borrados: &[String]) -> Result<usize, String> {
-    if ids_borrados.is_empty() {
+    // C.1.D.1.A: este comando borra **solo** benchmarks. No toca `saved_comparisons.json`.
+    // Las comparaciones guardadas son documentos históricos autónomos: embuten copia
+    // completa de las dos grabaciones, así que siguen siendo legibles y verificables aunque
+    // el historial de benchmarks se vacíe por completo. Antes se purgaban aquí, lo que
+    // destruía informes que el usuario no había pedido eliminar.
+    let _turno = CERROJO_BENCHMARKS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut data = load_benchmarks_data_para_editar()?;
+    // Mismo criterio que la lectura: borrar tiene que borrar exactamente lo que la ventana
+    // estaba enseñando, incluidas las grabaciones antiguas sin appid. Con una clave
+    // `name:` no se borraban, y el botón «Borrar todas» parecía no hacer nada.
+    let ids = ids_a_borrar_del_juego(&data, appid, &game_name);
+    let borradas = ids.len();
+    if borradas == 0 {
         return Ok(0);
     }
-    let _turno = CERROJO_COMPARACIONES
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    // Si el archivo no se puede leer, no se vacía a ciegas: se deja como está y se avisa.
-    let mut data = load_saved_data_para_editar()?;
-    let antes = data.comparisons.len();
-    data.comparisons.retain(|c| {
-        let base = &c.comparison.baseline.id;
-        let test = &c.comparison.test.id;
-        !ids_borrados.iter().any(|i| i == base || i == test)
-    });
-    let quitadas = antes - data.comparisons.len();
-    if quitadas > 0 {
-        save_saved_data(&data)?;
-    }
-    Ok(quitadas)
+    data.benchmarks.retain(|b| !ids.iter().any(|i| i == &b.id));
+    save_benchmarks_data(&data)?;
+    println!(
+        "[Benchmark] ✅ Se eliminaron {} benchmarks de {} (las comparaciones guardadas se conservan)",
+        borradas, game_name
+    );
+    Ok(borradas)
 }
 
 // NUEVO: Comando para borrar todos los benchmarks
 #[tauri::command]
 pub fn delete_all_benchmarks() -> Result<(), String> {
-    // Mismo cuidado que arriba: se suelta un cerrojo antes de tomar el otro.
-    let (count, ids) = {
-        let _turno = CERROJO_BENCHMARKS.lock().unwrap_or_else(|e| e.into_inner());
-        let mut data = load_benchmarks_data_para_editar()?;
-        let ids: Vec<String> = data.benchmarks.iter().map(|b| b.id.clone()).collect();
-        let count = ids.len();
-        data.benchmarks.clear();
-        save_benchmarks_data(&data)?;
-        (count, ids)
-    };
-    // Igual que el borrado por juego: ninguna comparación puede sobrevivir a sus pruebas.
-    purgar_comparaciones_por_benchmarks(&ids)?;
-    println!("[Benchmark] ✅ Se eliminaron {} benchmarks", count);
+    // C.1.D.1.A: igual que el borrado por juego, no toca las comparaciones guardadas.
+    let _turno = CERROJO_BENCHMARKS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut data = load_benchmarks_data_para_editar()?;
+    let count = data.benchmarks.len();
+    data.benchmarks.clear();
+    save_benchmarks_data(&data)?;
+    println!(
+        "[Benchmark] ✅ Se eliminaron {} benchmarks (las comparaciones guardadas se conservan)",
+        count
+    );
     Ok(())
 }
 
@@ -7516,6 +7477,605 @@ pub(crate) fn instantanea_solo_hardware(
 mod tests {
     use super::*;
 
+    /// Cerrojo **único** para todo lo que redirige `THORIAPP_BENCHMARKS_DIR`.
+    ///
+    /// La variable es del proceso, no del hilo: dos módulos de prueba con cerrojos
+    /// distintos no se excluyen entre sí, y un módulo puede cambiar el directorio mientras
+    /// otro está a mitad de operación. El resultado es una prueba que parece verde porque
+    /// escribió en el directorio de otra. Vive aquí, en el padre común, para que cualquier
+    /// uso del almacén aislado pase por **el mismo** cerrojo.
+    pub(super) static CERROJO_ALMACEN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// Variable de entorno que redirige el almacén de benchmarks en pruebas.
+    ///
+    /// Fuera de `cfg(test)` no se consulta (ver `get_benchmarks_dir`): es un mecanismo
+    /// exclusivo de las pruebas, no una vía de configuración del producto.
+    pub(super) const VAR_ALMACEN: &str = "THORIAPP_BENCHMARKS_DIR";
+
+    /// Almacén de benchmarks aislado durante toda la vida del guard.
+    ///
+    /// Reúne en **un solo sitio** las responsabilidades que antes estaban repartidas (y
+    /// duplicadas) entre varios módulos de prueba:
+    ///
+    /// 1. adquiere `CERROJO_ALMACEN`;
+    /// 2. conserva el `Option<OsString>` previo **antes** de tocar el entorno;
+    /// 3. crea su directorio temporal;
+    /// 4. redirige la variable;
+    /// 5. restaura el entorno en `Drop` (corriendo también durante el desenrollado de un
+    ///    pánico);
+    /// 6. borra el directorio;
+    /// 7. suelta el cerrojo, **lo último**.
+    ///
+    /// El aislamiento es **por construcción**: quien tiene un `AlmacenAislado` tiene el
+    /// cerrojo, porque el guard lo posee. No depende de que cada prueba se acuerde de
+    /// tomarlo, ni de que otro mutex la excluya.
+    ///
+    /// # Orden de liberación
+    ///
+    /// Los campos se declaran en el orden en que deben deshacerse: `previo`, `ruta` y, el
+    /// último, `_turno`. En Rust se liberan en orden de declaración, así que el
+    /// `MutexGuard` muere **después** de que `Drop` haya restaurado el entorno y limpiado.
+    /// Deshacer no depende de ese orden —`Drop` lo hace explícitamente—, pero sí de que el
+    /// cerrojo siga tomado mientras se deshace y no se libere antes.
+    ///
+    /// # Qué NO garantiza
+    ///
+    /// El cerrojo solo ordena a quien lo pide. **No** protege de un hilo que lea o escriba
+    /// `THORIAPP_BENCHMARKS_DIR` sin pasar por aquí, ni del código de producción. Tampoco
+    /// sincroniza las variables de entorno de otros dominios (`sessions.json`, Steam,
+    /// `HOME`), que tienen su propio aislamiento.
+    pub(super) struct AlmacenAislado {
+        // Orden significativo: entorno → directorio → cerrojo. Ver la nota de `Drop`.
+        previo: Option<std::ffi::OsString>,
+        ruta: std::path::PathBuf,
+        _turno: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl AlmacenAislado {
+        /// Aísla el almacén en un directorio temporal propio de la prueba.
+        ///
+        /// Si la preparación falla, el pánico se produce **antes** de tocar la variable: el
+        /// valor previo ya está guardado en `previo`, pero la variable todavía apunta a
+        /// donde apuntaba, así que no queda redirección huérfana ni nada que restaurar.
+        pub(super) fn nuevo(prefijo: &str, nombre: &str) -> Self {
+            let turno = CERROJO_ALMACEN.lock().unwrap_or_else(|e| e.into_inner());
+
+            // El valor previo se lee **después** de tener el cerrojo y **antes** de tocar
+            // el entorno: si se leyera antes del cerrojo, otro uso podría haberlo cambiado
+            // entretanto; si se leyera después de redirigir, se fotografiaría el propio
+            // directorio temporal y `Drop` «restauraría» una ruta ya borrada.
+            let previo = std::env::var_os(VAR_ALMACEN);
+
+            let ruta = std::env::temp_dir().join(format!(
+                "{prefijo}{}-{}",
+                nombre,
+                std::process::id()
+            ));
+            // Restos de una ejecución interrumpida no pueden falsear las aserciones.
+            let _ = fs::remove_dir_all(&ruta);
+            fs::create_dir_all(&ruta).expect("crear directorio temporal");
+
+            std::env::set_var(VAR_ALMACEN, &ruta);
+            AlmacenAislado {
+                previo,
+                ruta,
+                _turno: turno,
+            }
+        }
+
+        /// Directorio del almacén aislado.
+        pub(super) fn ruta(&self) -> &std::path::Path {
+            &self.ruta
+        }
+    }
+
+    impl Drop for AlmacenAislado {
+        fn drop(&mut self) {
+            // 1. Entorno: se repone **exactamente** lo que había. Si antes no había nada se
+            //    quita; si había un valor, se restaura. Borrar siempre dejaba al proceso sin
+            //    redirección y hacía que las pruebas siguientes escribieran en el almacén
+            //    real del usuario.
+            match self.previo.take() {
+                Some(anterior) => std::env::set_var(VAR_ALMACEN, anterior),
+                None => std::env::remove_var(VAR_ALMACEN),
+            }
+            // 2. Directorio temporal.
+            let _ = fs::remove_dir_all(std::mem::take(&mut self.ruta));
+            // 3. El cerrojo se suelta aquí, al morir el campo `_turno` al final de `drop`,
+            //    es decir **después** de restaurar el entorno y limpiar.
+        }
+    }
+
+    /// Pruebas del **helper** `AlmacenAislado`, no del dominio.
+    ///
+    /// Las comprobaciones de entorno usan un proceso **hijo** independiente, y no el
+    /// principal de la suite, por un motivo de corrección y no de comodidad: la variable de
+    /// entorno es del proceso entero y `cargo test` ejecuta las pruebas en paralelo. Cualquier
+    /// aserción sobre «lo que queda en el entorno» hecha en el proceso principal depende de
+    /// qué otras pruebas están redirigiendo el almacén en ese instante, y por tanto mediría
+    /// la intromisión ajena tanto como el helper.
+    ///
+    /// # Cómo se ejecutan los hijos
+    ///
+    /// El padre lanza el **mismo binario de pruebas** (`current_exe`) con el nombre de una
+    /// prueba `#[ignore]` de este módulo y `--ignored --exact --nocapture`, y fija el
+    /// entorno del hijo con `env`/`env_remove` **antes** de arrancarlo: el padre nunca
+    /// modifica su propio entorno para preparar un escenario.
+    ///
+    /// La prueba hija sale con código 0 solo si **todas** sus comprobaciones pasaron. Se
+    /// protege contra invocaciones incorrectas (variable de protocolo ausente, escenario
+    /// desconocido) y contra la recursión (el hijo no vuelve a lanzar hijos: el escenario lo
+    /// ejecuta en línea), y nunca devuelve el éxito por defecto: cada rama o comprueba o
+    /// aborta con código distinto de cero.
+    ///
+    /// El padre comprueba el código de salida y la marca final del hijo, recoge el proceso
+    /// siempre —también cuando la espera agota el plazo— y falla en vez de colgarse.
+    mod almacen_aislado {
+        use super::{AlmacenAislado, CERROJO_ALMACEN, VAR_ALMACEN};
+
+        /// Variable por la que el padre le dice al hijo qué escenario ejecutar.
+        const VAR_PROTOCOLO: &str = "THORIAPP_PRUEBA_ALMACEN";
+
+        /// Ruta de un marcador que el escenario del pánico escribe **dentro** del directorio
+        /// temporal, para que el padre pueda comprobar que este se limpió.
+        const VAR_MARCA_PANICO: &str = "THORIAPP_PRUEBA_ALMACEN_MARCA";
+
+        /// Marca que el hijo imprime al terminar todas sus comprobaciones. El padre exige
+        /// código 0 **y** esta marca: un hijo que terminase antes de comprobar nada no la
+        /// escribiría.
+        const FIN: &str = "HIJO-COMPROBADO";
+
+        /// Escenario del hijo que fija el valor previo de la variable.
+        const PREVIO: &str = "previo";
+        /// Escenario del hijo que parte de una variable **ausente**.
+        const AUSENTE: &str = "ausente";
+        /// Escenario del hijo que entra en pánico con el almacén vivo.
+        const PANICO: &str = "panico";
+
+        /// Tiempo máximo de un hijo. Si se agota, se mata, se recoge y la prueba falla.
+        const LIMITE: std::time::Duration = std::time::Duration::from_secs(120);
+
+        /// Nombre completo (tal como lo lista el binario de pruebas) de la prueba hija.
+        const RUTA_HIJA: &str = "benchmarks::tests::almacen_aislado::hijo_aislamiento";
+
+        // ─────────────────────────── Hijo ───────────────────────────
+
+        /// Ejecuta el escenario que le pide el padre y aborta si no puede comprobarlo.
+        ///
+        /// Solo se ejecuta cuando el padre la invoca con `--ignored --exact`, así que no
+        /// forma parte de la suite normal. Pero el padre la lanza y comprueba **en cada
+        /// ejecución** de `almacen_aislado`, de modo que no puede quedarse obsoleta sin que
+        /// alguien lo note.
+        ///
+        /// Si se invoca mal —sin la variable de protocolo, o con un escenario que no
+        /// existe— no devuelve el éxito en silencio: muere con un código distinto de cero
+        /// para que el padre lo detecte.
+        #[test]
+        #[ignore = "proceso hijo de las pruebas de almacen_aislado; lo lanza el padre"]
+        fn hijo_aislamiento() {
+            let escenario = match std::env::var(VAR_PROTOCOLO) {
+                Ok(e) => e,
+                Err(_) => {
+                    eprintln!("invocación incorrecta: falta {VAR_PROTOCOLO}");
+                    std::process::exit(97);
+                }
+            };
+            if let Err(motivo) = ejecutar_escenario(&escenario) {
+                eprintln!("escenario «{escenario}» FALLIDO: {motivo}");
+                std::process::exit(98);
+            }
+
+            // Marca de que **todas** las comprobaciones del escenario pasaron. El padre la
+            // exige junto al código de salida: un hijo que terminase antes de comprobar
+            // nada no la imprimiría.
+            println!("{FIN}:{escenario}");
+        }
+
+        /// Ejecuta el escenario con el código correcto del helper. Devuelve el motivo del
+        /// fallo en vez de entrar en pánico, para que el hijo lo imprima y salga con un
+        /// código distinto de cero.
+        fn ejecutar_escenario(escenario: &str) -> Result<(), String> {
+            // Los escenarios se ejecutan **en línea**: este proceso no lanza hijos, así que
+            // la invocación no puede recurrir sobre sí misma.
+            let ruta = match escenario {
+                PREVIO => escenario_con_valor_previo()?,
+                AUSENTE => escenario_sin_valor_previo()?,
+                PANICO => escenario_tras_panico()?,
+                otro => return Err(format!("escenario desconocido: «{otro}»")),
+            };
+            if ruta.exists() {
+                return Err(format!(
+                    "el directorio temporal {ruta:?} sobrevivió al guard"
+                ));
+            }
+            Ok(())
+        }
+
+        /// Lee la variable **después** de haber destruido el almacén.
+        ///
+        /// Es el punto que da sentido a los escenarios: la restauración se comprueba aquí,
+        /// en el proceso hijo y con el helper ya muerto, no en el proceso principal de la
+        /// suite.
+        fn entorno_tras_el_guard() -> Option<std::ffi::OsString> {
+            std::env::var_os(VAR_ALMACEN)
+        }
+
+        /// Escenario «había un valor»: el almacén restaura **ese** valor, no lo borra.
+        fn escenario_con_valor_previo() -> Result<std::path::PathBuf, String> {
+            let previo = std::env::var_os(VAR_ALMACEN)
+                .ok_or_else(|| format!("el padre debía fijar {VAR_ALMACEN}"))?;
+            let (ruta, dentro) = {
+                let almacen = AlmacenAislado::nuevo("thoriapp-hijo-", PREVIO);
+                let ruta = almacen.ruta().to_path_buf();
+                if !ruta.exists() {
+                    return Err(format!("el almacén aislado no creó {ruta:?}"));
+                }
+                if ruta.as_os_str() == previo.as_os_str() {
+                    return Err("el almacén aislado no redirigió la variable".to_string());
+                }
+                (ruta, std::env::var_os(VAR_ALMACEN))
+            };
+            // A partir de aquí el guard ya no existe.
+            if dentro.as_deref() != Some(ruta.as_os_str()) {
+                return Err("dentro del ámbito la variable no apunta al almacén".to_string());
+            }
+            match entorno_tras_el_guard() {
+                Some(ahora) if ahora == previo => Ok(ruta),
+                Some(ahora) => Err(format!(
+                    "se restauró {ahora:?} en vez del valor previo {previo:?}"
+                )),
+                None => Err("la variable se borró en vez de restaurarse el valor previo".to_string()),
+            }
+        }
+
+        /// Escenario «no había valor»: el almacén **quita** la variable al morir.
+        fn escenario_sin_valor_previo() -> Result<std::path::PathBuf, String> {
+            if std::env::var_os(VAR_ALMACEN).is_some() {
+                return Err(format!(
+                    "el padre debía arrancar el hijo sin {VAR_ALMACEN}"
+                ));
+            }
+            let (ruta, dentro) = {
+                let almacen = AlmacenAislado::nuevo("thoriapp-hijo-", AUSENTE);
+                let ruta = almacen.ruta().to_path_buf();
+                (ruta, std::env::var_os(VAR_ALMACEN))
+            };
+            if dentro.as_deref() != Some(ruta.as_os_str()) {
+                return Err("dentro del ámbito la variable no apunta al almacén".to_string());
+            }
+            match entorno_tras_el_guard() {
+                None => Ok(ruta),
+                Some(ahora) => Err(format!(
+                    "sin valor previo la variable debe quedar ausente, y quedó {ahora:?}"
+                )),
+            }
+        }
+
+        /// Escenario «pánico con el almacén vivo»: la restauración ocurre al desenrollar.
+        fn escenario_tras_panico() -> Result<std::path::PathBuf, String> {
+            let marca = std::env::var_os(VAR_MARCA_PANICO)
+                .map(std::path::PathBuf::from)
+                .ok_or_else(|| format!("el padre debía fijar {VAR_MARCA_PANICO}"))?;
+            let ruta_esperada = std::sync::Arc::new(std::sync::Mutex::new(None));
+            let ruta_del_hilo = ruta_esperada.clone();
+            let pila = std::thread::Builder::new()
+                .name("hijo-panico".to_string())
+                .stack_size(8 * 1024 * 1024)
+                .spawn(move || {
+                    let almacen = AlmacenAislado::nuevo("thoriapp-hijo-", PANICO);
+                    let ruta = almacen.ruta().to_path_buf();
+                    // Marca tangible de que el directorio existía antes del pánico.
+                    std::fs::write(marca, b"vivo").expect("marcador del pánico");
+                    *ruta_del_hilo.lock().unwrap_or_else(|e| e.into_inner()) = Some(ruta);
+                    panic!("pánico controlado con el almacén aislado vivo");
+                })
+                .map_err(|e| format!("no se pudo lanzar el hilo del pánico: {e}"))?;
+
+            // El pánico es **esperado**: su salida no debe teñir la del padre.
+            let anterior = std::panic::take_hook();
+            std::panic::set_hook(Box::new(|_| {}));
+            let resultado = pila.join();
+            std::panic::set_hook(anterior);
+            if resultado.is_ok() {
+                return Err("el hilo debía entrar en pánico y terminó bien".to_string());
+            }
+
+            let ruta = ruta_esperada
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take()
+                .ok_or_else(|| "el hilo no llegó a crear el almacén".to_string())?;
+            if entorno_tras_el_guard().is_some() {
+                return Err("la variable sobrevivió al pánico: no se restauró".to_string());
+            }
+            Ok(ruta)
+        }
+
+        // ─────────────────────────── Padre ───────────────────────────
+
+        /// Hijo ya recogido: estado de salida, salida combinada y duración.
+        struct Hijo {
+            estado: Option<std::process::ExitStatus>,
+            texto: String,
+            duracion: std::time::Duration,
+        }
+
+        /// Lanza el hijo con el escenario pedido, con el entorno fijado **antes** de arrancarlo.
+        ///
+        /// `con_valor` fija `VAR_ALMACEN` con un valor que el hijo debe conservar como previo
+        /// y recuperar; si es `None`, la variable se **quita** del entorno del hijo con
+        /// `env_remove`, que es la única forma de comprobar la restauración de la ausencia.
+        /// El entorno del proceso padre no se toca en ningún momento.
+        ///
+        /// Las **dos** salidas se leen en sendos hilos mientras el hijo corre: sin ellos, un
+        /// hijo parlanchín podría llenar un tubo y bloquearse esperando a que alguien lo
+        /// vacíe. Drenar `stderr` solo al final no basta: el hijo puede llenarlo antes de
+        /// terminar y quedarse bloqueado escribiendo, con lo que nunca terminaría.
+        fn lanzar(
+            escenario: &str,
+            con_valor: Option<&std::path::Path>,
+            marca: Option<&std::path::Path>,
+        ) -> Hijo {
+            let exe = std::env::current_exe().expect("binario de pruebas");
+            let mut cmd = std::process::Command::new(exe);
+            // Nombre completo y `--exact`: el filtro por subcadena ejecutaría también a los
+            // hermanos, que no son hijos.
+            cmd.arg(RUTA_HIJA)
+                .arg("--ignored")
+                .arg("--exact")
+                .arg("--nocapture");
+            cmd.env(VAR_PROTOCOLO, escenario);
+            match con_valor {
+                Some(v) => {
+                    cmd.env(VAR_ALMACEN, v);
+                }
+                None => {
+                    cmd.env_remove(VAR_ALMACEN);
+                }
+            }
+            match marca {
+                Some(m) => {
+                    cmd.env(VAR_MARCA_PANICO, m);
+                }
+                None => {
+                    cmd.env_remove(VAR_MARCA_PANICO);
+                }
+            }
+            cmd.stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped());
+
+            let arranque = std::time::Instant::now();
+            let mut hijo = cmd
+                .spawn()
+                .unwrap_or_else(|e| panic!("no se pudo lanzar el hijo «{escenario}»: {e}"));
+            /// Drena un tubo hasta el final en su propio hilo.
+            fn drenar<T: std::io::Read + Send + 'static>(
+                tubo: Option<T>,
+            ) -> Option<std::thread::JoinHandle<String>> {
+                tubo.map(|mut salida| {
+                    std::thread::spawn(move || {
+                        let mut texto = String::new();
+                        let _ = salida.read_to_string(&mut texto);
+                        texto
+                    })
+                })
+            }
+            let lector_salida = drenar(hijo.stdout.take());
+            let lector_errores = drenar(hijo.stderr.take());
+
+            // Espera acotada. `try_wait` permite recoger el proceso **también** cuando el
+            // plazo se agota: se mata, se espera y la prueba falla en vez de colgarse.
+            let limite = arranque + LIMITE;
+            let estado = loop {
+                match hijo.try_wait() {
+                    Ok(Some(estado)) => break Some(estado),
+                    Ok(None) if std::time::Instant::now() < limite => {
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    Ok(None) => {
+                        let _ = hijo.kill();
+                        let _ = hijo.wait();
+                        break None;
+                    }
+                    Err(e) => {
+                        let _ = hijo.kill();
+                        let _ = hijo.wait();
+                        panic!("el hijo «{escenario}» no se pudo recoger: {e}");
+                    }
+                }
+            };
+            let duracion = arranque.elapsed();
+
+            // Los dos lectores se recogen ya con el hijo terminado y los tubos cerrados.
+            let mut texto = lector_salida
+                .and_then(|h| h.join().ok())
+                .unwrap_or_default();
+            if let Some(errores) = lector_errores.and_then(|h| h.join().ok()) {
+                texto.push_str(&errores);
+            }
+            Hijo {
+                estado,
+                texto,
+                duracion,
+            }
+        }
+
+        /// Exige que el hijo haya terminado bien **y** haya impreso la marca de conformidad.
+        ///
+        /// El código de salida también lo pone el armazón de pruebas cuando todas las pruebas
+        /// del filtro pasan, así que se comprueban las dos cosas: un hijo que terminase sin
+        /// ejecutar el escenario no imprimiría `FIN`. Al fallar se cita su salida, que es
+        /// donde el escenario escribe el motivo.
+        fn comprobar(hijo: Hijo, escenario: &str) {
+            let Hijo {
+                estado,
+                texto,
+                duracion,
+            } = hijo;
+            let Some(estado) = estado else {
+                panic!(
+                    "el hijo «{escenario}» no terminó en {LIMITE:?} (duró {duracion:?}); salida:\n{texto}"
+                );
+            };
+            assert!(
+                estado.success(),
+                "el hijo «{escenario}» falló ({estado:?}) en {duracion:?}; salida:\n{texto}"
+            );
+            assert!(
+                texto.contains(&format!("{FIN}:{escenario}")),
+                "el hijo «{escenario}» terminó bien pero no confirmó las comprobaciones; salida:\n{texto}"
+            );
+        }
+
+        /// Directorio propio del padre para marcadores. Nunca es el almacén del usuario: es
+        /// una carpeta nueva bajo `temp_dir`, y se borra al final de la prueba.
+        fn dir_marcadores(nombre: &str) -> std::path::PathBuf {
+            let ruta = std::env::temp_dir().join(format!(
+                "thoriapp-marcador-{}-{}",
+                nombre,
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&ruta);
+            std::fs::create_dir_all(&ruta).expect("crear marcador");
+            ruta
+        }
+
+        // ─────────────────────── Pruebas del padre ───────────────────────
+
+        /// Con un valor previo: el almacén lo **restaura**, no lo borra.
+        #[test]
+        fn el_hijo_restaura_el_valor_previo() {
+            let marcador = dir_marcadores("previo");
+            let hijo = lanzar(PREVIO, Some(&marcador), None);
+            let _ = std::fs::remove_dir_all(&marcador);
+            comprobar(hijo, PREVIO);
+        }
+
+        /// Sin valor previo: al morir el almacén la variable queda **ausente**.
+        #[test]
+        fn el_hijo_quita_la_variable_si_no_habia_valor_previo() {
+            comprobar(lanzar(AUSENTE, None, None), AUSENTE);
+        }
+
+        /// Pánico con el almacén vivo: el entorno se restaura y el directorio se limpia.
+        #[test]
+        fn el_hijo_restaura_el_entorno_tras_un_panico_y_limpia_el_directorio() {
+            let marcador = dir_marcadores("panico");
+            // El hijo escribe este fichero dentro del directorio temporal antes de entrar en
+            // pánico. Que exista **después** del hijo probaría que la limpieza no ocurrió;
+            // que exista al terminar el padre prueba que el escenario se ejecutó de verdad.
+            let marca = marcador.join("vivo");
+            let hijo = lanzar(PANICO, None, Some(&marca));
+            let llego_a_marcar = marca.exists();
+            let _ = std::fs::remove_dir_all(&marcador);
+
+            comprobar(hijo, PANICO);
+            assert!(
+                llego_a_marcar,
+                "el escenario del pánico debía ejecutarse de verdad y no lo hizo"
+            );
+        }
+
+        /// El cerrojo real **excluye**: con un almacén vivo, otro intento no lo consigue; al
+        /// morir, queda libre.
+        ///
+        /// La contención se acredita con `try_lock` desde otro hilo, no con esperas ni con el
+        /// orden del planificador: el resultado no depende de cuándo se ejecute.
+        #[test]
+        fn el_cerrojo_real_excluye_mientras_el_almacen_vive() {
+            let almacen = AlmacenAislado::nuevo("thoriapp-test-", "exclusion");
+            let ruta = almacen.ruta().to_path_buf();
+            assert!(ruta.exists(), "el almacén aislado creó su directorio");
+
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::scope(|s| {
+                s.spawn(|| {
+                    // Sin `CERROJO_ALMACEN::lock`: si el cerrojo estuviera mal, un `lock`
+                    // dejaría la prueba colgada en vez de decir que la exclusión no existe.
+                    let _ = tx.send(CERROJO_ALMACEN.try_lock().is_ok());
+                });
+                let libre = rx
+                    .recv_timeout(LIMITE)
+                    .expect("el otro hilo debe contestar dentro del plazo");
+                assert!(
+                    !libre,
+                    "el cerrojo estaba libre con un almacén vivo: la exclusión no existe"
+                );
+            });
+
+            drop(almacen);
+            assert!(
+                !ruta.exists(),
+                "el directorio temporal no se limpió al morir el almacén"
+            );
+
+            // El cerrojo vuelve a estar disponible. No se comprueba con un `lock`
+            // bloqueante en otro hilo: si el cerrojo no se soltara, el pánico de la
+            // comprobación no libraría a `thread::scope` de seguir esperando a ese hilo,
+            // que estaría bloqueado para siempre, y la prueba se colgaría en vez de fallar.
+            //
+            // Se sondea con `try_lock`, que no bloquea nunca, dentro de un plazo máximo
+            // efectivo: agotado el plazo, la prueba falla y termina.
+            assert!(
+                concedido_dentro_de(LIMITE),
+                "el cerrojo no vuelve a concederse tras morir el almacén: no se soltó"
+            );
+        }
+
+        /// Acredita que `CERROJO_ALMACEN` **se concede** antes de agotar `plazo`.
+        ///
+        /// Sondea con `try_lock`, que no bloquea, así que esta función siempre termina: o
+        /// consigue el cerrojo, o devuelve `false` al agotarse el plazo. Es lo contrario de
+        /// un `lock` bloqueante, que ante un cerrojo que nunca se suelta no regresa nunca.
+        ///
+        /// Un mutex **envenenado pero adquirido** no es un mutex ocupado: `try_lock` devuelve
+        /// `Poisoned(guard)` con el guard dentro, es decir, el cerrojo **sí está libre** y la
+        /// petición se ha concedido. Tratarlo como «ocupado» confundiría un pánico anterior
+        /// con una pérdida de exclusión. Solo `WouldBlock` significa que sigue tomado.
+        fn concedido_dentro_de(plazo: std::time::Duration) -> bool {
+            let limite = std::time::Instant::now() + plazo;
+            loop {
+                match CERROJO_ALMACEN.try_lock() {
+                    Ok(turno) => {
+                        drop(turno);
+                        return true;
+                    }
+                    // `Poisoned` **trae** el guard: el cerrojo se concedió igualmente.
+                    Err(std::sync::TryLockError::Poisoned(envenenado)) => {
+                        drop(envenenado.into_inner());
+                        return true;
+                    }
+                    Err(std::sync::TryLockError::WouldBlock) => {
+                        if std::time::Instant::now() >= limite {
+                            return false;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                }
+            }
+        }
+
+        /// El nombre que usa el padre existe en el binario de pruebas.
+        ///
+        /// Si alguien renombra o mueve `hijo_aislamiento`, el padre lanzaría un nombre
+        /// inexistente y fallaría por un motivo engañoso. Esta comprobación lo dice tal cual.
+        #[test]
+        fn el_padre_lanza_una_prueba_hija_que_existe() {
+            let exe = std::env::current_exe().expect("binario de pruebas");
+            let salida = std::process::Command::new(exe)
+                .arg("--list")
+                .output()
+                .expect("listar las pruebas del binario");
+            assert!(salida.status.success(), "no se pudo listar las pruebas");
+            let listado = String::from_utf8_lossy(&salida.stdout);
+            assert!(
+                listado.contains(RUTA_HIJA),
+                "no existe la prueba hija «{RUTA_HIJA}»"
+            );
+        }
+    }
+
     /// Carpeta temporal propia por test: los tests son de archivos, así que no
     /// pueden compartir directorio. Se borra antes de usarla para que una
     /// ejecución anterior interrumpida no deje basura que haga fallar asserts
@@ -7535,9 +8095,24 @@ mod tests {
         fs::read_to_string(fixture_log(nombre)).expect("fixture legible")
     }
 
+    /// Directorio temporal con nombre único, **solo** para datos de prueba.
+    ///
+    /// No redirige `THORIAPP_BENCHMARKS_DIR` y no toma `CERROJO_ALMACEN`: se usa para
+    /// archivos que se leen y escriben por ruta explícita (`benchmarks.json`,
+    /// `saved_comparisons.json`, CSVs), no para el almacén global. Lo que sí comparte con
+    /// `AlmacenAislado` es la **garantía de no tocar nunca el almacén del usuario**: el
+    /// directorio se construye bajo `temp_dir()` con un sufijo propio de esta suite, y si
+    /// alguien cambiara la variable de entorno para apuntar aquí fuera, el sufijo delata el
+    /// error en vez de escribir en el historial real.
     pub(crate) fn tmp_dir(name: &str) -> std::path::PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("thoriapp-test-{}-{}", name, std::process::id()));
+        const SUFIJO: &str = "thoriapp-test-";
+        let dir = std::env::temp_dir().join(format!("{SUFIJO}{name}-{}", std::process::id()));
+        assert!(
+            dir.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with(SUFIJO)),
+            "el directorio de prueba debe ser el temporal propio, no el almacén del usuario: {dir:?}"
+        );
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
@@ -12458,41 +13033,22 @@ mod pruebas_aislamiento {
         assert!(!a_borrar.contains(&"x1".to_string()));
     }
 
-    /// 9. Las comparaciones guardadas que dependen de pruebas borradas se limpian.
+    /// 9. **Sustituida por C.1.D.1.A.**
     ///
-    /// El fallo: `delete_benchmarks_for_game` borraba las pruebas y dejaba los informes
-    /// guardados, que siguen citando datos que ya no existen.
+    /// La política anterior —«una comparación guardada se elimina cuando se borra una de sus
+    /// pruebas»— queda derogada por decisión de arquitectura: las comparaciones guardadas
+    /// son documentos históricos autónomos y solo se eliminan con una operación explícita.
+    ///
+    /// Esta prueba comprobaba la política vieja sobre vectores en memoria, sin recorrer
+    /// ningún punto real de borrado. Su cobertura se traslada al módulo
+    /// [`pruebas_independencia_comparaciones`], que ejercita los comandos de producción
+    /// contra un directorio aislado y verifica los bytes del archivo.
     #[test]
     fn s53f_la_purga_quita_solo_las_comparaciones_huerfanas() {
+        // Lo único que sobrevive de la prueba original es lo que **sigue** siendo cierto y
+        // es responsabilidad de este módulo: el alcance del borrado masivo incluye las
+        // pruebas acreditadas de Deskrawl y excluye las de Palworld.
         let h = historial_mixto();
-        let get = |id: &str| h.iter().find(|x| x.id == id).unwrap().clone();
-        let guardada = |id: &str, base: &str, test: &str| SavedComparison {
-            id: id.to_string(),
-            saved_at: String::new(),
-            game_name: String::new(),
-            before_fps: 0.0,
-            after_fps: 0.0,
-            fps_change_percent: 0.0,
-            comparison: BenchmarkComparison {
-                baseline: get(base),
-                test: get(test),
-                fps_change_percent: 0.0,
-                fps_1_percent_change_percent: 0.0,
-                fps_0_1_percent_change_percent: 0.0,
-                frame_time_change_percent: 0.0,
-                conclusion: String::new(),
-                noise_percent: None,
-                within_noise: false,
-                comandos_iguales: None,
-            },
-            evaluacion: None,
-            evaluacion_ilegible: None,
-        };
-        // Una de Palworld (debe sobrevivir) y una de Deskrawl (debe caer).
-        let mut comps = vec![
-            guardada("c_pal", "p1", "p2"),
-            guardada("c_desk", "d1", "d2"),
-        ];
         let ids_borrados = ids_a_borrar_del_juego(
             &BenchmarksData {
                 version: None,
@@ -12502,13 +13058,9 @@ mod pruebas_aislamiento {
             DESKRAWL,
             "Deskrawl",
         );
-        comps.retain(|c| {
-            !ids_borrados
-                .iter()
-                .any(|i| i == &c.comparison.baseline.id || i == &c.comparison.test.id)
-        });
-        assert_eq!(comps.len(), 1);
-        assert_eq!(comps[0].id, "c_pal");
+        assert!(ids_borrados.iter().any(|i| i == "d1"));
+        assert!(ids_borrados.iter().any(|i| i == "d2"));
+        assert!(!ids_borrados.iter().any(|i| i == "p1"));
     }
 }
 
@@ -12894,6 +13446,13 @@ mod pruebas_c2_guardado {
         String::from_utf8(salida.stdout).ok()
     }
 
+    /// Escenario con las rutas del almacén en un directorio temporal propio.
+    ///
+    /// Las pruebas que lo usan reciben las rutas **explícitas** de `vista_previa_evaluada` y
+    /// `guardar_comparacion_evaluada`. Esas funciones toman `CERROJO_BENCHMARKS` por dentro
+    /// (cerrojo de producción, no de esta infraestructura) y leen el archivo por la ruta que
+    /// se les pasa, así que no dependen de `THORIAPP_BENCHMARKS_DIR` ni necesitan el cerrojo
+    /// del almacén.
     pub(crate) fn escenario_c2(nombre: &str) -> (std::path::PathBuf, std::path::PathBuf) {
         let dir = tmp_dir(nombre);
         let ruta_bench = dir.join("benchmarks.json");
@@ -14538,6 +15097,11 @@ mod pruebas_c3_20_historico {
 mod pruebas_grupos_a {
     use super::*;
     use crate::benchmarks::tests::bench;
+
+    // Este módulo **no** toca el almacén: decide sobre grabaciones en memoria
+    // (`resolver_grupos_de_comparacion`, `buscar_unico`, `mismo_juego`). No necesita
+    // directorio temporal ni cerrojo. Si algún día se le añade una prueba que lea o escriba
+    // `THORIAPP_BENCHMARKS_DIR`, debe usar `AlmacenAislado` como cualquier otra.
 
     fn ids(bs: &[&Benchmark]) -> Vec<String> {
         bs.iter().map(|b| b.id.clone()).collect()
@@ -16990,35 +17554,30 @@ mod pruebas_persistencia {
     use crate::sessions::{
         EvidenciaProceso, IdentidadDeSesion, ProcesoObservado, SesionDeEjecucion,
     };
-    use std::sync::Mutex;
+    /// Almacén aislado: el cerrojo, la redirección y su restauración los gestiona el
+    /// helper compartido `tests::AlmacenAislado`. Antes este módulo tenía su propia copia
+    /// con su propio cerrojo, que no excluía a los demás módulos.
+    type DirectorioTemporal = super::tests::AlmacenAislado;
 
-    /// Las pruebas tocan una variable de entorno del proceso, así que no pueden correr en
-    /// paralelo entre sí: se serializan con este cerrojo.
-    static CERROJO: Mutex<()> = Mutex::new(());
+    /// Nombre del prefijo de directorio que usaba este módulo.
+    const PREFIJO: &str = "thoriapp-c1a-";
 
-    struct DirectorioTemporal {
-        ruta: std::path::PathBuf,
-    }
-
-    impl DirectorioTemporal {
-        fn nuevo(nombre: &str) -> Self {
-            let ruta = std::env::temp_dir().join(format!(
-                "thoriapp-c1a-{}-{}",
-                nombre,
-                std::process::id()
-            ));
-            let _ = fs::remove_dir_all(&ruta);
-            fs::create_dir_all(&ruta).expect("crear directorio temporal");
-            std::env::set_var("THORIAPP_BENCHMARKS_DIR", &ruta);
-            DirectorioTemporal { ruta }
-        }
-    }
-
-    impl Drop for DirectorioTemporal {
-        fn drop(&mut self) {
-            std::env::remove_var("THORIAPP_BENCHMARKS_DIR");
-            let _ = fs::remove_dir_all(&self.ruta);
-        }
+    /// Toma `CERROJO_ALMACEN` **sin** crear un almacén aislado, para las dos pruebas que
+    /// trabajan con `sessions.json` y no con el historial de benchmarks.
+    ///
+    /// # Orden de los cerrojos: una sola dirección
+    ///
+    /// El cerrojo del almacén se toma **primero** y los de producción
+    /// (`CERROJO_BENCHMARKS`, dentro de cada comando) **después**. El orden inverso produce
+    /// un abrazo mortal en cuanto dos pruebas lo piden en direcciones opuestas, y ocurre en
+    /// cuanto una prueba llama a un comando y *luego* toma el cerrojo del almacén.
+    ///
+    /// Por eso las pruebas que llaman a `save_benchmark_con` **no** usan este helper: usan
+    /// `sin_comandos`, que toma el cerrojo del almacén antes y lo conserva.
+    fn turno_del_almacen() -> std::sync::MutexGuard<'static, ()> {
+        super::tests::CERROJO_ALMACEN
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
     }
 
     /// Instantánea mínima con un AppID observado en el proceso. Se declara aquí porque el
@@ -17093,7 +17652,12 @@ mod pruebas_persistencia {
     /// Servicio de sesiones aislado: escribe su `sessions.json` en el directorio temporal
     /// de la prueba, nunca en el del usuario.
     /// Fija la respuesta de la lectura de Steam durante la prueba y la retira al salir.
-    struct SteamFijado(Option<crate::steam_launch::OpcionesSteam>);
+    ///
+    /// `LECTURA_STEAM_DE_PRUEBA` es del **proceso**, no del hilo: una prueba que la fija
+    /// cambia lo que otra lee si coinciden en el tiempo. Por eso solo se fija **dentro** de
+    /// `sin_comandos`, es decir con `CERROJO_ALMACEN` ya tomado, que es lo que ordena a todas
+    /// las pruebas del almacén entre sí.
+    struct SteamFijado(());
 
     impl Drop for SteamFijado {
         fn drop(&mut self) {
@@ -17103,19 +17667,32 @@ mod pruebas_persistencia {
 
     fn fijar_steam(v: Option<crate::steam_launch::OpcionesSteam>) -> SteamFijado {
         *LECTURA_STEAM_DE_PRUEBA.lock().unwrap_or_else(|e| e.into_inner()) = Some(v);
-        SteamFijado(None)
+        SteamFijado(())
+    }
+
+    /// Ejecuta `cuerpo` **con el almacén aislado ya en la mano** y devuelve el guard y su
+    /// resultado.
+    ///
+    /// `save_benchmark_con` toma `CERROJO_BENCHMARKS` por dentro. Llamarlo antes de crear el
+    /// `AlmacenAislado` dejaría los dos cerrojos en el orden contrario al de cualquier otra
+    /// prueba, y dos pruebas con direcciones opuestas se bloquearían sin que ninguna
+    /// estuviera haciendo nada mal. Aquí se garantiza el orden único
+    /// `CERROJO_ALMACEN` → `CERROJO_BENCHMARKS`.
+    fn sin_comandos<T>(
+        prefijo: &str,
+        nombre: &str,
+        cuerpo: impl FnOnce(&DirectorioTemporal) -> T,
+    ) -> (DirectorioTemporal, T) {
+        let dir = DirectorioTemporal::nuevo(prefijo, nombre);
+        let valor = cuerpo(&dir);
+        // El guard se devuelve **vivo**: si muriera aquí, el almacén se restauraría antes de
+        // que la prueba terminase de comprobar lo que leyó dentro de él.
+        (dir, valor)
     }
 
     /// §3: la lectura acreditada **correcta** manda sobre un valor previo distinto.
     #[test]
     fn c1b_lectura_steam_acreditada_correcta_manda_sobre_el_valor_previo() {
-        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
-        let _d = DirectorioTemporal::nuevo("steam-ok");
-        let _s = fijar_steam(Some(crate::steam_launch::OpcionesSteam {
-            opciones: "%command% -novid".to_string(),
-            cuenta: "cuenta-de-prueba".to_string(),
-        }));
-
         let mut nueva = base("7DaysToDie", 251570);
         nueva.id = "c1b-steam-ok".to_string();
         let dir_csv =
@@ -17135,23 +17712,29 @@ mod pruebas_persistencia {
             "2026-11-30 15:05:00",
         )]);
 
-        let guardada = save_benchmark_con(
-            &serv,
-            nueva,
-            "perfil".to_string(),
-            "7DaysToDie".to_string(),
-            251570,
-            "gamemoderun %command%".to_string(),
-            None,
-            Some("%command% -viejo".to_string()),
-            None,
-            Some(ContextoDeCaptura {
-                corresponde_al_juego: true,
-                opciones_steam: Some("%command% -del-contexto".to_string()),
-                ..Default::default()
-            }),
-        )
-        .expect("guardado");
+        let (_d, guardada) = sin_comandos(PREFIJO, "steam-ok", |_dir| {
+            let _s = fijar_steam(Some(crate::steam_launch::OpcionesSteam {
+                opciones: "%command% -novid".to_string(),
+                cuenta: "cuenta-de-prueba".to_string(),
+            }));
+            save_benchmark_con(
+                &serv,
+                nueva,
+                "perfil".to_string(),
+                "7DaysToDie".to_string(),
+                251570,
+                "gamemoderun %command%".to_string(),
+                None,
+                Some("%command% -viejo".to_string()),
+                None,
+                Some(ContextoDeCaptura {
+                    corresponde_al_juego: true,
+                    opciones_steam: Some("%command% -del-contexto".to_string()),
+                    ..Default::default()
+                }),
+            )
+            .expect("guardado")
+        });
 
         // La lectura acreditada sustituye al valor previo.
         assert_eq!(guardada.steam_command.as_deref(), Some("%command% -novid"));
@@ -17197,8 +17780,6 @@ mod pruebas_persistencia {
     /// instantánea, para que ambos contratos coincidan.
     #[test]
     fn c1b_el_comando_se_recupera_de_la_foto_cuando_el_editor_no_lo_tiene() {
-        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
-        let _d = DirectorioTemporal::nuevo("comando-foto");
         let serv = servicio_aislado(vec![sesion_con_foto(
             251570,
             "7DaysToDie",
@@ -17213,19 +17794,21 @@ mod pruebas_persistencia {
         nueva.log_path = "7DaysToDie_2026-11-30_15-06-02.csv".to_string();
         nueva.duracion_medida = Some(59.748_483_537);
 
-        let guardada = save_benchmark_con(
-            &serv,
-            nueva,
-            "perfil".to_string(),
-            "7DaysToDie".to_string(),
-            251570,
-            String::new(), // el editor no tenía juego abierto
-            None,
-            None,
-            None,
-            Some(ContextoDeCaptura::default()),
-        )
-        .expect("guardado");
+        let (_d, guardada) = sin_comandos(PREFIJO, "comando-foto", |_dir| {
+            save_benchmark_con(
+                &serv,
+                nueva,
+                "perfil".to_string(),
+                "7DaysToDie".to_string(),
+                251570,
+                String::new(), // el editor no tenía juego abierto
+                None,
+                None,
+                None,
+                Some(ContextoDeCaptura::default()),
+            )
+            .expect("guardado")
+        });
 
         assert_eq!(guardada.launch_command, "mangohud %command%");
         assert_eq!(guardada.origen_comando, OrigenComando::Instantanea);
@@ -17239,8 +17822,6 @@ mod pruebas_persistencia {
     /// vacío: no se inventa ni se toma de la ficha abierta.
     #[test]
     fn c1b_una_foto_de_otro_juego_no_aporta_el_comando() {
-        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
-        let _d = DirectorioTemporal::nuevo("comando-otro-juego");
         // La sesión es de Palworld (1623730); la grabación, de 7DaysToDie (251570).
         let serv = servicio_aislado(vec![sesion_con_foto(
             1623730,
@@ -17254,19 +17835,21 @@ mod pruebas_persistencia {
         nueva.id = "c1b-comando-otro-juego".to_string();
         nueva.asociacion_sesion = Some("verificada".to_string());
 
-        let guardada = save_benchmark_con(
-            &serv,
-            nueva,
-            "perfil".to_string(),
-            "7DaysToDie".to_string(),
-            251570,
-            String::new(),
-            None,
-            None,
-            None,
-            Some(ContextoDeCaptura::default()),
-        )
-        .expect("guardado");
+        let (_d, guardada) = sin_comandos(PREFIJO, "comando-otro-juego", |_dir| {
+            save_benchmark_con(
+                &serv,
+                nueva,
+                "perfil".to_string(),
+                "7DaysToDie".to_string(),
+                251570,
+                String::new(),
+                None,
+                None,
+                None,
+                Some(ContextoDeCaptura::default()),
+            )
+            .expect("guardado")
+        });
 
         assert!(guardada.launch_command.trim().is_empty());
         assert_eq!(guardada.origen_comando, OrigenComando::Desconocido);
@@ -17276,8 +17859,6 @@ mod pruebas_persistencia {
     /// foto válida de la grabación: es justo el caso de cambiar un ajuste tras grabar.
     #[test]
     fn c1b_el_comando_del_editor_posterior_no_prevalece_sobre_la_foto() {
-        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
-        let _d = DirectorioTemporal::nuevo("comando-editor-posterior");
         let serv = servicio_aislado(vec![sesion_con_foto(
             251570,
             "7DaysToDie",
@@ -17292,19 +17873,21 @@ mod pruebas_persistencia {
         nueva.log_path = "7DaysToDie_2026-11-30_15-06-02.csv".to_string();
         nueva.duracion_medida = Some(59.748_483_537);
 
-        let guardada = save_benchmark_con(
-            &serv,
-            nueva,
-            "perfil".to_string(),
-            "7DaysToDie".to_string(),
-            251570,
-            "game-performance %command%".to_string(), // leído al guardar, tras grabar
-            Some(OrigenComando::ComandoActual),
-            None,
-            None,
-            Some(ContextoDeCaptura::default()),
-        )
-        .expect("guardado");
+        let (_d, guardada) = sin_comandos(PREFIJO, "comando-editor-posterior", |_dir| {
+            save_benchmark_con(
+                &serv,
+                nueva,
+                "perfil".to_string(),
+                "7DaysToDie".to_string(),
+                251570,
+                "game-performance %command%".to_string(), // leído al guardar, tras grabar
+                Some(OrigenComando::ComandoActual),
+                None,
+                None,
+                Some(ContextoDeCaptura::default()),
+            )
+            .expect("guardado")
+        });
 
         assert_eq!(guardada.launch_command, "mangohud %command%");
         assert_eq!(guardada.origen_comando, OrigenComando::Instantanea);
@@ -17314,8 +17897,6 @@ mod pruebas_persistencia {
     /// reclasifica: sigue siendo el del editor.
     #[test]
     fn c1b_comando_coincidente_conserva_su_origen_de_editor() {
-        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
-        let _d = DirectorioTemporal::nuevo("comando-coincide");
         let serv = servicio_aislado(vec![sesion_con_foto(
             251570,
             "7DaysToDie",
@@ -17330,19 +17911,21 @@ mod pruebas_persistencia {
         nueva.log_path = "7DaysToDie_2026-11-30_15-06-02.csv".to_string();
         nueva.duracion_medida = Some(59.748_483_537);
 
-        let guardada = save_benchmark_con(
-            &serv,
-            nueva,
-            "perfil".to_string(),
-            "7DaysToDie".to_string(),
-            251570,
-            "mangohud %command%".to_string(),
-            Some(OrigenComando::ComandoActual),
-            None,
-            None,
-            Some(ContextoDeCaptura::default()),
-        )
-        .expect("guardado");
+        let (_d, guardada) = sin_comandos(PREFIJO, "comando-coincide", |_dir| {
+            save_benchmark_con(
+                &serv,
+                nueva,
+                "perfil".to_string(),
+                "7DaysToDie".to_string(),
+                251570,
+                "mangohud %command%".to_string(),
+                Some(OrigenComando::ComandoActual),
+                None,
+                None,
+                Some(ContextoDeCaptura::default()),
+            )
+            .expect("guardado")
+        });
 
         assert_eq!(guardada.launch_command, "mangohud %command%");
         // Sin hueco y con el mismo texto: manda la foto, pero el valor no cambia.
@@ -17353,8 +17936,6 @@ mod pruebas_persistencia {
     /// ejecución observada sigue sin afirmarse.
     #[test]
     fn c1b_el_modo_proton_configurado_llega_a_la_instantanea() {
-        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
-        let _d = DirectorioTemporal::nuevo("proton-foto");
         let serv = servicio_aislado(vec![sesion_con_foto(
             251570,
             "7DaysToDie",
@@ -17369,19 +17950,21 @@ mod pruebas_persistencia {
         nueva.log_path = "7DaysToDie_2026-11-30_15-06-02.csv".to_string();
         nueva.duracion_medida = Some(59.748_483_537);
 
-        let guardada = save_benchmark_con(
-            &serv,
-            nueva,
-            "perfil".to_string(),
-            "7DaysToDie".to_string(),
-            251570,
-            String::new(),
-            None,
-            None,
-            None,
-            Some(ContextoDeCaptura::default()),
-        )
-        .expect("guardado");
+        let (_d, guardada) = sin_comandos(PREFIJO, "proton-foto", |_dir| {
+            save_benchmark_con(
+                &serv,
+                nueva,
+                "perfil".to_string(),
+                "7DaysToDie".to_string(),
+                251570,
+                String::new(),
+                None,
+                None,
+                None,
+                Some(ContextoDeCaptura::default()),
+            )
+            .expect("guardado")
+        });
 
         let snap = guardada.snapshot.expect("instantánea");
         // La foto de `sesion_viva` no trae los campos nuevos: quedan desconocidos, no `false`.
@@ -17394,7 +17977,7 @@ mod pruebas_persistencia {
     /// §B: una foto que **sí** trae los campos los propaga tal cual, con su procedencia.
     #[test]
     fn c1b_la_foto_aporta_proton_y_cambios_sin_guardar() {
-        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = turno_del_almacen();
         let mut sesion = sesion_con_foto(
             251570,
             "7DaysToDie",
@@ -17429,13 +18012,6 @@ mod pruebas_persistencia {
     /// §C: la lectura acreditada durante el guardado deja su **fecha de adquisición**.
     #[test]
     fn c1b_la_lectura_steam_acreditada_lleva_fecha() {
-        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
-        let _d = DirectorioTemporal::nuevo("steam-fecha");
-        let _s = fijar_steam(Some(crate::steam_launch::OpcionesSteam {
-            opciones: "%command% -novid".to_string(),
-            cuenta: "cuenta-de-prueba".to_string(),
-        }));
-
         let mut nueva = base("7DaysToDie", 251570);
         nueva.id = "c1b-steam-fecha".to_string();
         nueva.asociacion_sesion = Some("verificada".to_string());
@@ -17449,19 +18025,25 @@ mod pruebas_persistencia {
             "2026-11-30 15:05:00",
         )]);
 
-        let guardada = save_benchmark_con(
-            &serv,
-            nueva,
-            "perfil".to_string(),
-            "7DaysToDie".to_string(),
-            251570,
-            String::new(),
-            None,
-            None,
-            None,
-            Some(ContextoDeCaptura::default()),
-        )
-        .expect("guardado");
+        let (_d, guardada) = sin_comandos(PREFIJO, "steam-fecha", |_dir| {
+            let _s = fijar_steam(Some(crate::steam_launch::OpcionesSteam {
+                opciones: "%command% -novid".to_string(),
+                cuenta: "cuenta-de-prueba".to_string(),
+            }));
+            save_benchmark_con(
+                &serv,
+                nueva,
+                "perfil".to_string(),
+                "7DaysToDie".to_string(),
+                251570,
+                String::new(),
+                None,
+                None,
+                None,
+                Some(ContextoDeCaptura::default()),
+            )
+            .expect("guardado")
+        });
 
         let snap = guardada.snapshot.expect("instantánea");
         let steam = snap.configuracion.opciones_steam.expect("opciones");
@@ -17473,10 +18055,6 @@ mod pruebas_persistencia {
     /// §C: un valor **histórico** conservado no se fecha retrospectivamente.
     #[test]
     fn c1b_el_valor_steam_historico_no_se_fecha_de_nuevo() {
-        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
-        let _d = DirectorioTemporal::nuevo("steam-historico");
-        let _s = fijar_steam(None); // la lectura acreditada falla
-
         let mut nueva = base("7DaysToDie", 251570);
         nueva.id = "c1b-steam-historico".to_string();
         nueva.asociacion_sesion = Some("verificada".to_string());
@@ -17491,19 +18069,22 @@ mod pruebas_persistencia {
             "2026-11-30 15:05:00",
         )]);
 
-        let guardada = save_benchmark_con(
-            &serv,
-            nueva,
-            "perfil".to_string(),
-            "7DaysToDie".to_string(),
-            251570,
-            String::new(),
-            None,
-            None,
-            None,
-            Some(ContextoDeCaptura::default()),
-        )
-        .expect("guardado");
+        let (_d, guardada) = sin_comandos(PREFIJO, "steam-historico", |_dir| {
+            let _s = fijar_steam(None); // la lectura acreditada falla
+            save_benchmark_con(
+                &serv,
+                nueva,
+                "perfil".to_string(),
+                "7DaysToDie".to_string(),
+                251570,
+                String::new(),
+                None,
+                None,
+                None,
+                Some(ContextoDeCaptura::default()),
+            )
+            .expect("guardado")
+        });
 
         let snap = guardada.snapshot.expect("instantánea");
         let steam = snap.configuracion.opciones_steam.expect("opciones");
@@ -17516,13 +18097,6 @@ mod pruebas_persistencia {
     /// se sustituye por el valor previo ni por el del contexto.
     #[test]
     fn c1b_lectura_steam_acreditada_vacia_no_se_tapa_con_otra_fuente() {
-        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
-        let _d = DirectorioTemporal::nuevo("steam-vacia");
-        let _s = fijar_steam(Some(crate::steam_launch::OpcionesSteam {
-            opciones: String::new(),
-            cuenta: "cuenta-de-prueba".to_string(),
-        }));
-
         let mut nueva = base("7DaysToDie", 251570);
         nueva.id = "c1b-steam-vacia".to_string();
         let dir_csv =
@@ -17542,23 +18116,29 @@ mod pruebas_persistencia {
             "2026-11-30 15:05:00",
         )]);
 
-        let guardada = save_benchmark_con(
-            &serv,
-            nueva,
-            "perfil".to_string(),
-            "7DaysToDie".to_string(),
-            251570,
-            "gamemoderun %command%".to_string(),
-            None,
-            Some("%command% -viejo".to_string()),
-            None,
-            Some(ContextoDeCaptura {
-                corresponde_al_juego: true,
-                opciones_steam: Some("%command% -del-contexto".to_string()),
-                ..Default::default()
-            }),
-        )
-        .expect("guardado");
+        let (_d, guardada) = sin_comandos(PREFIJO, "steam-vacia", |_dir| {
+            let _s = fijar_steam(Some(crate::steam_launch::OpcionesSteam {
+                opciones: String::new(),
+                cuenta: "cuenta-de-prueba".to_string(),
+            }));
+            save_benchmark_con(
+                &serv,
+                nueva,
+                "perfil".to_string(),
+                "7DaysToDie".to_string(),
+                251570,
+                "gamemoderun %command%".to_string(),
+                None,
+                Some("%command% -viejo".to_string()),
+                None,
+                Some(ContextoDeCaptura {
+                    corresponde_al_juego: true,
+                    opciones_steam: Some("%command% -del-contexto".to_string()),
+                    ..Default::default()
+                }),
+            )
+            .expect("guardado")
+        });
 
         assert_eq!(guardada.steam_command.as_deref(), Some(""));
         let snap = guardada.snapshot.expect("instantánea");
@@ -17571,10 +18151,6 @@ mod pruebas_persistencia {
     /// homónimo. Debe quedar **desconocido**, no recuperado.
     #[test]
     fn c1b_lectura_steam_acreditada_fallida_no_recupera_el_contexto() {
-        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
-        let _d = DirectorioTemporal::nuevo("steam-falla");
-        let _s = fijar_steam(None); // fijada: la lectura falló
-
         let mut nueva = base("7DaysToDie", 251570);
         nueva.id = "c1b-steam-falla".to_string();
         let dir_csv =
@@ -17596,23 +18172,26 @@ mod pruebas_persistencia {
             "2026-11-30 15:05:00",
         )]);
 
-        let guardada = save_benchmark_con(
-            &serv,
-            nueva,
-            "perfil".to_string(),
-            "7DaysToDie".to_string(),
-            251570,
-            "gamemoderun %command%".to_string(),
-            None,
-            Some("%command% -del-frontend".to_string()),
-            None,
-            Some(ContextoDeCaptura {
-                corresponde_al_juego: true,
-                opciones_steam: Some("%command% -del-contexto".to_string()),
-                ..Default::default()
-            }),
-        )
-        .expect("guardado");
+        let (_d, guardada) = sin_comandos(PREFIJO, "steam-falla", |_dir| {
+            let _s = fijar_steam(None); // fijada: la lectura falló
+            save_benchmark_con(
+                &serv,
+                nueva,
+                "perfil".to_string(),
+                "7DaysToDie".to_string(),
+                251570,
+                "gamemoderun %command%".to_string(),
+                None,
+                Some("%command% -del-frontend".to_string()),
+                None,
+                Some(ContextoDeCaptura {
+                    corresponde_al_juego: true,
+                    opciones_steam: Some("%command% -del-contexto".to_string()),
+                    ..Default::default()
+                }),
+            )
+            .expect("guardado")
+        });
 
         // El dato aportado por este guardado no se acepta: pudo venir de una lectura por nombre.
         assert_eq!(guardada.steam_command, None);
@@ -17629,8 +18208,6 @@ mod pruebas_persistencia {
     /// su cuenta y le atribuía a ese contexto la fecha de la foto descartada.
     #[test]
     fn c1b_foto_rechazada_no_aporta_la_temporalidad() {
-        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
-        let _d = DirectorioTemporal::nuevo("foto-rechazada");
         let dir_csv =
             std::env::temp_dir().join(format!("thoriapp-c1b-rechazada-{}", std::process::id()));
         let _ = fs::create_dir_all(&dir_csv);
@@ -17666,23 +18243,25 @@ mod pruebas_persistencia {
         });
         let serv = servicio_aislado(vec![ses]);
 
-        let guardada = save_benchmark_con(
-            &serv,
-            nueva,
-            "perfil-del-contexto".to_string(),
-            "7DaysToDie".to_string(),
-            251570,
-            "gamemoderun mangohud %command%".to_string(),
-            None,
-            None,
-            None,
-            Some(ContextoDeCaptura {
-                corresponde_al_juego: true,
-                comando_confirmado: Some("gamemoderun mangohud %command%".to_string()),
-                ..Default::default()
-            }),
-        )
-        .expect("el guardado no debe fallar");
+        let (_d, guardada) = sin_comandos(PREFIJO, "foto-rechazada", |_dir| {
+            save_benchmark_con(
+                &serv,
+                nueva,
+                "perfil-del-contexto".to_string(),
+                "7DaysToDie".to_string(),
+                251570,
+                "gamemoderun mangohud %command%".to_string(),
+                None,
+                None,
+                None,
+                Some(ContextoDeCaptura {
+                    corresponde_al_juego: true,
+                    comando_confirmado: Some("gamemoderun mangohud %command%".to_string()),
+                    ..Default::default()
+                }),
+            )
+            .expect("el guardado no debe fallar")
+        });
 
         let snap = guardada.snapshot.expect("hay instantánea");
         // La foto se descartó: manda el contexto, que se lee al guardar.
@@ -17700,8 +18279,6 @@ mod pruebas_persistencia {
     /// §1: la foto **aceptada** conserva su fecha de adquisición y se clasifica «durante».
     #[test]
     fn c1b_foto_aceptada_conserva_su_fecha_y_es_durante() {
-        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
-        let _d = DirectorioTemporal::nuevo("foto-aceptada");
         let dir_csv =
             std::env::temp_dir().join(format!("thoriapp-c1b-aceptada-{}", std::process::id()));
         let _ = fs::create_dir_all(&dir_csv);
@@ -17735,22 +18312,24 @@ mod pruebas_persistencia {
         });
         let serv = servicio_aislado(vec![ses]);
 
-        let guardada = save_benchmark_con(
-            &serv,
-            nueva,
-            "perfil-del-contexto".to_string(),
-            "7DaysToDie".to_string(),
-            251570,
-            "OTRO COMANDO DEL CONTEXTO %command%".to_string(),
-            None,
-            None,
-            None,
-            Some(ContextoDeCaptura {
-                corresponde_al_juego: true,
-                ..Default::default()
-            }),
-        )
-        .expect("el guardado no debe fallar");
+        let (_d, guardada) = sin_comandos(PREFIJO, "foto-aceptada", |_dir| {
+            save_benchmark_con(
+                &serv,
+                nueva,
+                "perfil-del-contexto".to_string(),
+                "7DaysToDie".to_string(),
+                251570,
+                "OTRO COMANDO DEL CONTEXTO %command%".to_string(),
+                None,
+                None,
+                None,
+                Some(ContextoDeCaptura {
+                    corresponde_al_juego: true,
+                    ..Default::default()
+                }),
+            )
+            .expect("el guardado no debe fallar")
+        });
 
         let snap = guardada.snapshot.expect("hay instantánea");
         assert_eq!(snap.temporalidad, Temporalidad::DuranteLaGrabacion);
@@ -17764,8 +18343,7 @@ mod pruebas_persistencia {
     /// §6: sin configuración registrada no se afirma ni «durante» ni «después».
     #[test]
     fn c1b_sin_configuracion_no_se_afirma_temporalidad() {
-        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
-        let _d = DirectorioTemporal::nuevo("sin-config");
+        let _d = DirectorioTemporal::nuevo(PREFIJO, "sin-config");
 
         let sin_nada = ConfiguracionDeThoriapp::desconocida();
         let mut grabacion = base("7DaysToDie", 251570);
@@ -17781,8 +18359,7 @@ mod pruebas_persistencia {
     /// ventana sea conocida.
     #[test]
     fn c1b_fecha_invalida_no_afirma_temporalidad() {
-        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
-        let _d = DirectorioTemporal::nuevo("fecha-invalida");
+        let _d = DirectorioTemporal::nuevo(PREFIJO, "fecha-invalida");
 
         let mut thoriapp = ConfiguracionDeThoriapp::desconocida();
         thoriapp.origen = OrigenDeLaConfiguracion::FotoDeSesion {
@@ -17807,7 +18384,7 @@ mod pruebas_persistencia {
     /// §5: cada invocación usa una ruta distinta aunque el número de sesiones coincida.
     #[test]
     fn c1b_rutas_de_fixture_distintas_con_el_mismo_numero_de_sesiones() {
-        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = turno_del_almacen();
         let a = servicio_aislado(vec![sesion_viva(1, "A", "2026-11-30 15:00:00", "")]);
         let b = servicio_aislado(vec![sesion_viva(2, "B", "2026-11-30 15:00:00", "")]);
         // La ruta no se expone: se comprueba el efecto observable. Si compartieran fichero,
@@ -17825,8 +18402,6 @@ mod pruebas_persistencia {
     /// contexto del guardado (que es de otro momento).
     #[test]
     fn c1b_en_el_guardado_la_configuracion_no_mezcla_fuentes() {
-        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
-        let _d = DirectorioTemporal::nuevo("mezcla");
         let dir_csv = std::env::temp_dir().join(format!("thoriapp-c1b-mezcla-{}", std::process::id()));
         let _ = fs::create_dir_all(&dir_csv);
         let csv = dir_csv.join("7DaysToDie_2026-11-30_15-06-02.csv");
@@ -17866,19 +18441,21 @@ mod pruebas_persistencia {
         });
         let serv = servicio_aislado(vec![ses]);
 
-        let guardada = save_benchmark_con(
-            &serv,
-            nueva,
-            "perfil-del-contexto".to_string(),
-            "7DaysToDie".to_string(),
-            251570,
-            "OTRO COMANDO DEL CONTEXTO %command%".to_string(),
-            None,
-            None,
-            None,
-            None,
-        )
-        .expect("el guardado no debe fallar");
+        let (_d, guardada) = sin_comandos(PREFIJO, "mezcla", |_dir| {
+            save_benchmark_con(
+                &serv,
+                nueva,
+                "perfil-del-contexto".to_string(),
+                "7DaysToDie".to_string(),
+                251570,
+                "OTRO COMANDO DEL CONTEXTO %command%".to_string(),
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("el guardado no debe fallar")
+        });
 
         let snap = guardada.snapshot.as_ref().expect("hay instantánea");
         let cfg = &snap.configuracion;
@@ -17901,8 +18478,6 @@ mod pruebas_persistencia {
     /// C.1.B integral: una foto de sesión de **otro juego** no se aplica al guardado.
     #[test]
     fn c1b_en_el_guardado_una_foto_de_otro_juego_no_se_usa() {
-        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
-        let _d = DirectorioTemporal::nuevo("otrojuego");
         let dir_csv = std::env::temp_dir().join(format!("thoriapp-c1b-otrojuego-{}", std::process::id()));
         let _ = fs::create_dir_all(&dir_csv);
         let csv = dir_csv.join("7DaysToDie_2026-11-30_15-06-02.csv");
@@ -17930,19 +18505,21 @@ mod pruebas_persistencia {
         });
         let serv = servicio_aislado(vec![ses]);
 
-        let guardada = save_benchmark_con(
-            &serv,
-            nueva,
-            "perfil-1".to_string(),
-            "7DaysToDie".to_string(),
-            251570,
-            "mangohud %command%".to_string(),
-            None,
-            None,
-            None,
-            None,
-        )
-        .expect("el guardado no debe fallar");
+        let (_d, guardada) = sin_comandos(PREFIJO, "otrojuego", |_dir| {
+            save_benchmark_con(
+                &serv,
+                nueva,
+                "perfil-1".to_string(),
+                "7DaysToDie".to_string(),
+                251570,
+                "mangohud %command%".to_string(),
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("el guardado no debe fallar")
+        });
 
         let snap = guardada.snapshot.as_ref().expect("hay instantánea");
         assert_ne!(
@@ -17955,8 +18532,6 @@ mod pruebas_persistencia {
     /// C.1.B integral: sin ventana temporal la temporalidad no se inventa.
     #[test]
     fn c1b_en_el_guardado_sin_ventana_no_se_afirma_temporalidad() {
-        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
-        let _d = DirectorioTemporal::nuevo("sinventana");
         let mut nueva = base("7DaysToDie", 251570);
         nueva.id = "c1b-sinventana".to_string();
         nueva.log_path = "sin-fecha.csv".to_string();
@@ -17968,19 +18543,21 @@ mod pruebas_persistencia {
             "2026-11-30 15:07:02",
             "2026-11-30 15:05:00",
         )]);
-        let guardada = save_benchmark_con(
-            &serv,
-            nueva,
-            "perfil-1".to_string(),
-            "7DaysToDie".to_string(),
-            251570,
-            "mangohud %command%".to_string(),
-            None,
-            None,
-            None,
-            None,
-        )
-        .expect("el guardado no debe fallar");
+        let (_d, guardada) = sin_comandos(PREFIJO, "sinventana", |_dir| {
+            save_benchmark_con(
+                &serv,
+                nueva,
+                "perfil-1".to_string(),
+                "7DaysToDie".to_string(),
+                251570,
+                "mangohud %command%".to_string(),
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("el guardado no debe fallar")
+        });
         let snap = guardada.snapshot.as_ref().expect("hay instantánea");
         assert_eq!(snap.temporalidad, Temporalidad::Desconocida);
     }
@@ -18066,8 +18643,7 @@ mod pruebas_persistencia {
 
     #[test]
     fn al_promover_appid_se_conserva_el_contador_de_la_serie_por_nombre() {
-        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
-        let _d = DirectorioTemporal::nuevo("contador");
+        let _d = DirectorioTemporal::nuevo(PREFIJO, "contador");
 
         // Serie antigua: tres pruebas con `appid` 0, numeradas por nombre, pero cuya
         // **instantánea sí registró el AppID** observado. Esa es la evidencia de que la
@@ -18103,8 +18679,7 @@ mod pruebas_persistencia {
 
     #[test]
     fn el_contador_historico_superior_al_maximo_del_historial_se_respeta() {
-        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
-        let _d = DirectorioTemporal::nuevo("techo");
+        let _d = DirectorioTemporal::nuevo(PREFIJO, "techo");
 
         // El contador dice 7 pero el historial solo conserva la 2 (se borraron pruebas).
         let mut data = historial_vacio();
@@ -18131,8 +18706,7 @@ mod pruebas_persistencia {
 
     #[test]
     fn contadores_de_juegos_distintos_no_se_fusionan() {
-        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
-        let _d = DirectorioTemporal::nuevo("ajenos");
+        let _d = DirectorioTemporal::nuevo(PREFIJO, "ajenos");
 
         let mut data = historial_vacio();
         let mut otro = base("OtroJuego", 0);
@@ -18154,8 +18728,7 @@ mod pruebas_persistencia {
     /// comparación de grupos, y el motivo que se devuelve lo explica.
     #[test]
     fn la_comparacion_rechaza_una_identidad_pendiente() {
-        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
-        let _d = DirectorioTemporal::nuevo("comparar-pendiente");
+        let _d = DirectorioTemporal::nuevo(PREFIJO, "comparar-pendiente");
 
         // Una prueba acreditada y otra con AppID inferido (pendiente).
         let buena = base("7DaysToDie", 251570);
@@ -18188,8 +18761,7 @@ mod pruebas_persistencia {
     /// sea correcta: el bloqueo tiene que estar donde se ejecuta la comparación.
     #[test]
     fn el_resolutor_de_grupos_rechaza_una_identidad_pendiente() {
-        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
-        let _d = DirectorioTemporal::nuevo("resolutor-pendiente");
+        let _d = DirectorioTemporal::nuevo(PREFIJO, "resolutor-pendiente");
 
         let mut buena = base("7DaysToDie", 251570);
         buena.id = "buena".to_string();
@@ -18223,8 +18795,6 @@ mod pruebas_persistencia {
     /// instantánea).
     #[test]
     fn el_guardado_real_no_concede_la_excepcion_historica_a_una_grabacion_nueva() {
-        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
-        let _d = DirectorioTemporal::nuevo("guardado-sin-excepcion");
 
         // Serie antigua por nombre con techo alto, que **no** se debe heredar sin prueba.
         let mut data = historial_vacio();
@@ -18262,19 +18832,21 @@ mod pruebas_persistencia {
         let mut ses = sesion_viva(251570, "7DaysToDie", "2026-11-30 14:50:00", "2026-11-30 14:56:52");
         ses.identidad.origen = crate::sessions::OrigenAppId::InferidoPorNombre;
         let serv = servicio_aislado(vec![ses]);
-        let guardada = save_benchmark_con(
-            &serv,
-            nueva,
-            "perfil-1".to_string(),
-            "7DaysToDie".to_string(),
-            251570,
-            "mangohud %command%".to_string(),
-            None,
-            None,
-            None,
-            None,
-        )
-        .expect("el guardado no debe fallar");
+        let (_d, guardada) = sin_comandos(PREFIJO, "guardado-sin-excepcion", |_dir| {
+            save_benchmark_con(
+                &serv,
+                nueva,
+                "perfil-1".to_string(),
+                "7DaysToDie".to_string(),
+                251570,
+                "mangohud %command%".to_string(),
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("el guardado no debe fallar")
+        });
 
         // El número no puede venir del techo de una serie que no está probado que sea suya.
         assert_eq!(
@@ -18296,8 +18868,7 @@ mod pruebas_persistencia {
     /// y se heredaba un techo ajeno.
     #[test]
     fn un_homonimo_historico_sin_instantanea_tambien_bloquea_la_vinculacion() {
-        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
-        let _d = DirectorioTemporal::nuevo("homonimo-principal");
+        let _d = DirectorioTemporal::nuevo(PREFIJO, "homonimo-principal");
 
         let mut data = historial_vacio();
         // Serie por nombre, sin AppID.
@@ -18335,8 +18906,7 @@ mod pruebas_persistencia {
     /// el nombre, así que no prueba homonimia.
     #[test]
     fn un_contador_ajeno_no_impide_heredar_el_techo_propio() {
-        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
-        let _d = DirectorioTemporal::nuevo("contador-ajeno");
+        let _d = DirectorioTemporal::nuevo(PREFIJO, "contador-ajeno");
 
         let mut data = historial_vacio();
         for n in 1..=3 {
@@ -18368,8 +18938,7 @@ mod pruebas_persistencia {
     /// una única coincidencia no demuestra de quién era, y la contradicción lo impide.
     #[test]
     fn una_serie_contradictoria_no_se_translada_por_una_coincidencia() {
-        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
-        let _d = DirectorioTemporal::nuevo("serie-mixta");
+        let _d = DirectorioTemporal::nuevo(PREFIJO, "serie-mixta");
 
         let mut data = historial_vacio();
         let mut a = base("7DaysToDie", 0);
@@ -18408,8 +18977,7 @@ mod pruebas_persistencia {
     /// compartan numeración. Nada antiguo se renumera.
     #[test]
     fn contadores_de_juegos_homonimos_no_se_fusionan() {
-        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
-        let _d = DirectorioTemporal::nuevo("homonimos");
+        let _d = DirectorioTemporal::nuevo(PREFIJO, "homonimos");
 
         // Serie por nombre del juego "Gemelo", sin AppID en sus instantáneas, y **dos**
         // AppID distintos que reclaman ese mismo nombre en el historial.
@@ -18466,8 +19034,7 @@ mod pruebas_persistencia {
     /// por nombre pertenece a **otro** AppID distinto del suyo.
     #[test]
     fn no_se_vincula_un_contador_por_nombre_de_otro_appid() {
-        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
-        let _d = DirectorioTemporal::nuevo("ajeno-contador");
+        let _d = DirectorioTemporal::nuevo(PREFIJO, "ajeno-contador");
 
         let mut data = historial_vacio();
         let mut b = base("Gemelo", 0);
@@ -18499,8 +19066,6 @@ mod pruebas_persistencia {
     /// variables intermedias.
     #[test]
     fn guardado_integral_promueve_appid_numera_y_anota_tras_persistir() {
-        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
-        let _d = DirectorioTemporal::nuevo("integral");
 
         // Historial previo: dos pruebas del juego **ya bajo su AppID**, con su contador.
         let mut data = historial_vacio();
@@ -18511,7 +19076,6 @@ mod pruebas_persistencia {
             data.benchmarks.push(b);
         }
         data.counters.insert("appid:251570".to_string(), 2);
-        escribir_historial(&data);
 
         // Sesión aislada que observó el AppID 251570 en el entorno del proceso.
         let servicio = servicio_aislado(vec![sesion_viva(
@@ -18527,19 +19091,24 @@ mod pruebas_persistencia {
         nueva.log_path = "/tmp/7DaysToDie_2026-11-30_15-05-00.csv".to_string();
         nueva.duracion_medida = Some(600.0);
 
-        let guardado = save_benchmark_con(
-            &servicio,
-            nueva,
-            String::new(),
-            "7DaysToDie".to_string(),
-            0,
-            String::new(),
-            None,
-            None,
-            None,
-            None,
-        )
-        .expect("guardar");
+        let (_d, guardado) = sin_comandos(PREFIJO, "integral", |_dir| {
+            // El historial de partida se siembra **dentro** del almacén aislado: fuera de
+            // él, `save_benchmarks_data` escribiría en el almacén que hubiera antes.
+            escribir_historial(&data);
+            save_benchmark_con(
+                &servicio,
+                nueva,
+                String::new(),
+                "7DaysToDie".to_string(),
+                0,
+                String::new(),
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("guardar")
+        });
 
         // ---- Lo que quedó EN DISCO -------------------------------------------------
         let data = load_benchmarks_data_para_editar().unwrap();
@@ -18617,13 +19186,9 @@ mod pruebas_persistencia {
     /// existe. Para forzarlo se deja el historial en un estado que no se puede releer.
     #[test]
     fn fallo_de_persistencia_no_deja_anotacion_huerfana() {
-        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
-        let _d = DirectorioTemporal::nuevo("fallo");
 
         // Historial ilegible: las rutas que escriben abortan en vez de partir de una
         // lectura fallida.
-        fs::write(get_benchmarks_file(), b"{ esto no es json valido").expect("sembrar basura");
-
         let servicio = servicio_aislado(vec![sesion_viva(
             251570,
             "7DaysToDie",
@@ -18635,18 +19200,23 @@ mod pruebas_persistencia {
         nueva.log_path = "/tmp/7DaysToDie_2026-11-30_15-05-00.csv".to_string();
         nueva.duracion_medida = Some(600.0);
 
-        let r = save_benchmark_con(
-            &servicio,
-            nueva,
-            String::new(),
-            "7DaysToDie".to_string(),
-            0,
-            String::new(),
-            None,
-            None,
-            None,
-            None,
-        );
+        let (_d, r) = sin_comandos(PREFIJO, "fallo", |_dir| {
+            // La basura se siembra **dentro** del almacén aislado, sobre su historial.
+            fs::write(get_benchmarks_file(), b"{ esto no es json valido")
+                .expect("sembrar basura");
+            save_benchmark_con(
+                &servicio,
+                nueva,
+                String::new(),
+                "7DaysToDie".to_string(),
+                0,
+                String::new(),
+                None,
+                None,
+                None,
+                None,
+            )
+        });
         assert!(r.is_err(), "el guardado tiene que fallar");
 
         let sesion = servicio.sesion("ses_20261130145652").expect("sesión");
@@ -18659,8 +19229,6 @@ mod pruebas_persistencia {
     /// Si la grabación queda fuera del historial tras el recorte, tampoco se anota.
     #[test]
     fn no_se_anota_una_grabacion_que_el_recorte_dejo_fuera() {
-        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
-        let _d = DirectorioTemporal::nuevo("recorte");
 
         // El máximo de pruebas del juego, todas **más recientes** que la que vamos a
         // guardar: al recortar, la nueva (la más antigua por fecha) se descarta.
@@ -18673,7 +19241,6 @@ mod pruebas_persistencia {
             data.benchmarks.push(b);
         }
         data.counters.insert("appid:251570".to_string(), 20);
-        escribir_historial(&data);
 
         let servicio = servicio_aislado(vec![sesion_viva(
             251570,
@@ -18687,19 +19254,22 @@ mod pruebas_persistencia {
         nueva.log_path = "/tmp/7DaysToDie_2026-11-30_15-05-00.csv".to_string();
         nueva.duracion_medida = Some(600.0);
 
-        let guardado = save_benchmark_con(
-            &servicio,
-            nueva,
-            String::new(),
-            "7DaysToDie".to_string(),
-            0,
-            String::new(),
-            None,
-            None,
-            None,
-            None,
-        )
-        .expect("guardar");
+        let (_d, guardado) = sin_comandos(PREFIJO, "recorte", |_dir| {
+            escribir_historial(&data);
+            save_benchmark_con(
+                &servicio,
+                nueva,
+                String::new(),
+                "7DaysToDie".to_string(),
+                0,
+                String::new(),
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("guardar")
+        });
 
         // El contrato: si no sobrevive, no se anota.
         let data = load_benchmarks_data_para_editar().unwrap();
@@ -18717,8 +19287,7 @@ mod pruebas_persistencia {
     /// guardado. Se conserva como `Probable`: se ve, no autoriza borrado masivo.
     #[test]
     fn appid_inferido_no_se_acredita_por_estar_persistido() {
-        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
-        let _d = DirectorioTemporal::nuevo("inferido");
+        let _d = DirectorioTemporal::nuevo(PREFIJO, "inferido");
 
         let mut b = base("7DaysToDie", 251570);
         let mut snap = snapshot_con_appid(251570);
@@ -18757,8 +19326,7 @@ mod pruebas_persistencia {
     /// comparaciones ya guardadas, y etiquetarlos `DeclaradoPorUsuario` sería inventar.
     #[test]
     fn registro_historico_sin_procedencia_conserva_su_comparacion() {
-        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
-        let _d = DirectorioTemporal::nuevo("historico");
+        let _d = DirectorioTemporal::nuevo(PREFIJO, "historico");
 
         // Un registro anterior a C.1.A: AppID principal, **sin instantánea** con
         // procedencia anotada. Es el caso real de cualquier `benchmarks.json` antiguo.
@@ -18798,8 +19366,7 @@ mod pruebas_persistencia {
     /// no autoriza borrado masivo.
     #[test]
     fn asociacion_dudosa_no_autoriza_borrado_masivo_por_nombre() {
-        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
-        let _d = DirectorioTemporal::nuevo("dudosa");
+        let _d = DirectorioTemporal::nuevo(PREFIJO, "dudosa");
 
         for texto in ["probable", "unica_sesion_del_juego"] {
             let mut b = base("7DaysToDie", 0);
@@ -18823,8 +19390,7 @@ mod pruebas_persistencia {
     /// rompería el uso normal de la aplicación.
     #[test]
     fn juego_externo_por_nombre_sigue_siendo_legitimo() {
-        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
-        let _d = DirectorioTemporal::nuevo("externo");
+        let _d = DirectorioTemporal::nuevo(PREFIJO, "externo");
 
         // Sin sesión, sin AppID, sin asociación: el caso normal de un juego no-Steam.
         let b = base("MiJuegoExterno", 0);
@@ -18842,8 +19408,7 @@ mod pruebas_persistencia {
 
     #[test]
     fn guardar_deja_la_instantanea_y_la_asociacion_persistidas() {
-        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
-        let _d = DirectorioTemporal::nuevo("instantanea");
+        let _d = DirectorioTemporal::nuevo(PREFIJO, "instantanea");
         escribir_historial(&historial_vacio());
 
         let mut nueva = base("7DaysToDie", 251570);
@@ -18873,8 +19438,7 @@ mod pruebas_persistencia {
 
     #[test]
     fn sin_sesion_no_se_anota_nada_ni_se_pierde_la_grabacion() {
-        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
-        let _d = DirectorioTemporal::nuevo("sin-sesion");
+        let _d = DirectorioTemporal::nuevo(PREFIJO, "sin-sesion");
         escribir_historial(&historial_vacio());
 
         let mut nueva = base("Deskrawl", 0);
@@ -19039,5 +19603,450 @@ mod pruebas_identidad_real {
             }
             otro => panic!("se esperaba un rechazo por identidad: {otro:?}"),
         }
+    }
+}
+
+/// Independencia de las comparaciones guardadas (C.1.D.1.A).
+///
+/// **Decisión de arquitectura:** una comparación guardada es un documento histórico
+/// autónomo. Embute copia completa de `baseline` y `test`, así que sigue siendo legible y
+/// verificable aunque el historial de benchmarks desaparezca por completo. Solo se elimina
+/// con una operación **explícita** destinada a ello.
+///
+/// El defecto que estas pruebas cierran: `delete_benchmarks_for_game` y
+/// `delete_all_benchmarks` llamaban a `purgar_comparaciones_por_benchmarks` y borraban los
+/// informes, mientras `delete_benchmark` y `trim_history` no. El comportamiento era
+/// inconsistente y destruía datos que el usuario no había pedido eliminar.
+///
+/// A diferencia de la prueba que sustituyen, estas recorren los **comandos de producción**
+/// contra un directorio aislado y comparan los **bytes** de `saved_comparisons.json`.
+#[cfg(test)]
+mod pruebas_independencia_comparaciones {
+    use super::*;
+
+    /// AppIDs reales de los dos juegos que usa el escenario. Se declaran aquí porque las
+    /// constantes homónimas de `pruebas_aislamiento` son privadas a ese módulo y no conviene
+    /// ampliar su visibilidad por una prueba.
+    const DESKRAWL: u32 = 4623570;
+    const PALWORLD: u32 = 1623730;
+
+    /// Almacén aislado: el cerrojo, la redirección y su restauración los gestiona el helper
+    /// compartido `tests::AlmacenAislado`.
+    type DirectorioTemporal = super::tests::AlmacenAislado;
+
+    // El aislamiento lo da el propio `AlmacenAislado`: el cerrojo lo posee el guard y se
+    // conserva mientras viva. Volver a pedirlo aquí sería una segunda adquisición del mismo
+    // mutex, que no es reentrante, y la prueba se quedaría esperándose a sí misma.
+    //
+    // Los comandos de producción que se usan aquí (`delete_benchmark`,
+    // `delete_benchmarks_for_game`, `delete_all_benchmarks`, `save_benchmark_con`…) toman
+    // `CERROJO_BENCHMARKS` por dentro. Como el cerrojo del almacén **ya está tomado**, el
+    // orden es siempre `CERROJO_ALMACEN` → `CERROJO_BENCHMARKS`, el mismo que en cualquier
+    // otra prueba: no hay dos direcciones posibles.
+
+    /// Prefijo de directorio que usaba este módulo.
+    const PREFIJO: &str = "thoriapp-c1d1a-";
+
+    /// Ruta de `saved_comparisons.json` dentro del almacén aislado.
+    fn archivo_comparaciones(dir: &DirectorioTemporal) -> std::path::PathBuf {
+        dir.ruta().join("saved_comparisons.json")
+    }
+
+    /// Grabación mínima con un AppID **acreditado** (snapshot que lo observó en el proceso),
+    /// para que el borrado masivo la considere elegible. `b()` deja `snapshot: None`, y una
+    /// grabación sin snapshot no acredita identidad.
+    fn grabacion(id: &str, appid: u32, nombre: &str, ts: &str) -> Benchmark {
+        let mut x = pruebas_aislamiento::b(id, appid, nombre, ts);
+        x.number = Some(1);
+        x.snapshot = Some(SnapshotConfig {
+            version: 1,
+            identidad: IdentidadInstantanea {
+                appid_real: Some(appid),
+                appid_procedencia: Procedencia::ObservadoEnProceso,
+                benchmark_id: id.to_string(),
+                numero_prueba: Some(1),
+                fecha: ts.to_string(),
+            },
+            configuracion: ConfigInstantanea {
+                comando_confirmado: None,
+                revision_motor: None,
+                opciones_steam: None,
+                perfil_id: None,
+                perfil_nombre: None,
+                cambios_sin_guardar: None,
+                modo_proton: None,
+                ejecucion_verificada: None,
+            },
+            entorno: EntornoInstantanea::default(),
+            hardware_grabacion: None,
+            resumen_mangohud: None,
+            capturado_en: ts.to_string(),
+            posterior_a_la_grabacion: true,
+            temporalidad: Temporalidad::PosteriorALaGrabacion,
+        });
+        x
+    }
+
+    /// Comparación guardada **histórica**: sin evaluación estructurada (`evaluacion: None`),
+    /// que es el estado legítimo de las guardadas antes del bloque C.
+    fn comparacion_sin_evaluacion(
+        id: &str,
+        juego: &str,
+        baseline: Benchmark,
+        test: Benchmark,
+    ) -> SavedComparison {
+        SavedComparison {
+            id: id.to_string(),
+            saved_at: "2026-11-25 12:00:00".to_string(),
+            game_name: juego.to_string(),
+            before_fps: baseline.avg_fps,
+            after_fps: test.avg_fps,
+            fps_change_percent: 0.0,
+            comparison: BenchmarkComparison {
+                baseline,
+                test,
+                fps_change_percent: 0.0,
+                fps_1_percent_change_percent: 0.0,
+                fps_0_1_percent_change_percent: 0.0,
+                frame_time_change_percent: 0.0,
+                conclusion: "histórica".to_string(),
+                noise_percent: None,
+                within_noise: false,
+                comandos_iguales: None,
+            },
+            evaluacion: None,
+            evaluacion_ilegible: None,
+        }
+    }
+
+    /// Escribe el historial y las comparaciones en el directorio aislado.
+    fn sembrar(dir: &DirectorioTemporal, benchmarks: Vec<Benchmark>, comps: Vec<SavedComparison>) {
+        // `save_benchmarks_data` escribe en `get_benchmarks_file()`, que resuelve la variable
+        // de entorno y **no** la ruta que recibe la prueba. Si la variable no apuntara al
+        // almacén aislado —por un cambio en el helper o por un módulo que la redirija sin el
+        // cerrojo—, esto lo diría en vez de escribir en el historial real del usuario.
+        assert_eq!(
+            get_benchmarks_dir().canonicalize().ok(),
+            dir.ruta().canonicalize().ok(),
+            "el almacén global no apunta al directorio aislado de la prueba"
+        );
+        let data = BenchmarksData {
+            version: Some(BENCHMARKS_SCHEMA_VERSION),
+            benchmarks,
+            counters: HashMap::new(),
+        };
+        save_benchmarks_data(&data).expect("sembrar benchmarks");
+        let mut guardadas = vacio();
+        guardadas.version = Some(COMPARISONS_SCHEMA_VERSION);
+        guardadas.comparisons = comps;
+        save_saved_data(&guardadas).expect("sembrar comparaciones");
+        // El archivo tiene que existir de verdad: si no, la comprobación de bytes sería vacía.
+        assert!(archivo_comparaciones(&dir).exists());
+    }
+
+    /// Escenario base: dos juegos con pruebas acreditadas, y una comparación guardada de
+    /// **cada** uno, apuntando a las pruebas que se van a borrar.
+    fn escenario(dir: &DirectorioTemporal) {
+        let d1 = grabacion("d1", DESKRAWL, "Deskrawl", "2026-11-25 10:00:00");
+        let d2 = grabacion("d2", DESKRAWL, "Deskrawl", "2026-11-25 11:00:00");
+        let p1 = grabacion("p1", PALWORLD, "Palworld", "2026-11-24 20:00:00");
+        let p2 = grabacion("p2", PALWORLD, "Palworld", "2026-11-24 21:00:00");
+        sembrar(
+            dir,
+            vec![d1.clone(), d2.clone(), p1.clone(), p2.clone()],
+            vec![
+                comparacion_sin_evaluacion("c_desk", "Deskrawl", d1, d2),
+                comparacion_sin_evaluacion("c_pal", "Palworld", p1, p2),
+            ],
+        );
+    }
+
+    /// El archivo de comparaciones, leído como datos de dominio.
+    ///
+    /// Se usa `try_load_saved_data`, que es la lectura **tolerante** de producción: conserva
+    /// el JSON original de cada registro y los campos que esta versión no conoce.
+    fn comparaciones_en_disco() -> SavedComparisonsData {
+        try_load_saved_data().expect("leer comparaciones")
+    }
+
+    /// 1. Borrar una grabación individual conserva su comparación guardada.
+    #[test]
+    fn c1d1a_borrar_una_grabacion_conserva_su_comparacion() {
+        let dir = DirectorioTemporal::nuevo(PREFIJO, "individual");
+        escenario(&dir);
+        let antes = fs::read(archivo_comparaciones(&dir)).expect("bytes antes");
+
+        delete_benchmark("d1".to_string()).expect("borrar d1");
+
+        // La grabación se fue del historial…
+        let benchs = load_benchmarks_data();
+        assert!(!benchs.benchmarks.iter().any(|b| b.id == "d1"));
+        // …y las comparaciones siguen intactas, byte a byte.
+        let despues = fs::read(archivo_comparaciones(&dir)).expect("bytes después");
+        assert_eq!(antes, despues, "saved_comparisons.json cambió al borrar una grabación");
+        assert_eq!(comparaciones_en_disco().comparisons.len(), 2);
+    }
+
+    /// 2. Borrar las grabaciones de un juego conserva sus comparaciones y las de otros.
+    #[test]
+    fn c1d1a_borrar_las_de_un_juego_conserva_todas_las_comparaciones() {
+        let dir = DirectorioTemporal::nuevo(PREFIJO, "por-juego");
+        escenario(&dir);
+        let antes = fs::read(archivo_comparaciones(&dir)).expect("bytes antes");
+
+        let borradas = delete_benchmarks_for_game(DESKRAWL, "Deskrawl".to_string())
+            .expect("borrar Deskrawl");
+        assert!(borradas > 0, "el escenario debía tener pruebas borrables");
+
+        let despues = fs::read(archivo_comparaciones(&dir)).expect("bytes después");
+        assert_eq!(
+            antes, despues,
+            "borrar el historial de un juego reescribió saved_comparisons.json"
+        );
+        let guardadas = comparaciones_en_disco();
+        assert_eq!(guardadas.comparisons.len(), 2, "se perdió alguna comparación");
+        // La del juego borrado sigue ahí y con sus dos grabaciones embutidas.
+        let c_desk = guardadas
+            .comparisons
+            .iter()
+            .find(|c| c.id == "c_desk")
+            .expect("la comparación de Deskrawl debe conservarse");
+        assert_eq!(c_desk.comparison.baseline.id, "d1");
+        assert_eq!(c_desk.comparison.test.id, "d2");
+    }
+
+    /// 3. Borrar todo el historial conserva todas las comparaciones guardadas.
+    #[test]
+    fn c1d1a_borrar_todo_el_historial_conserva_las_comparaciones() {
+        let dir = DirectorioTemporal::nuevo(PREFIJO, "todo");
+        escenario(&dir);
+        let antes = fs::read(archivo_comparaciones(&dir)).expect("bytes antes");
+
+        delete_all_benchmarks().expect("borrar todo");
+
+        assert!(
+            load_benchmarks_data().benchmarks.is_empty(),
+            "el historial debía quedar vacío"
+        );
+        let despues = fs::read(archivo_comparaciones(&dir)).expect("bytes después");
+        assert_eq!(
+            antes, despues,
+            "borrar todo el historial reescribió saved_comparisons.json"
+        );
+        assert_eq!(comparaciones_en_disco().comparisons.len(), 2);
+    }
+
+    /// 4. La retención de benchmarks conserva las comparaciones guardadas.
+    ///
+    /// Se siembra el tope entero y se guarda una grabación más, que obliga a `trim_history`
+    /// a descartar la más antigua. `trim_history` no toca comparaciones, y esta prueba lo
+    /// fija recorriendo el comando real de guardado.
+    #[test]
+    fn c1d1a_la_retencion_conserva_las_comparaciones() {
+        let dir = DirectorioTemporal::nuevo(PREFIJO, "retencion");
+
+        // Diez grabaciones de Palworld, numeradas y acreditadas.
+        let mut historial: Vec<Benchmark> = (1..=MAX_BENCHMARKS_PER_GAME as u32)
+            .map(|n| {
+                let mut x = grabacion(
+                    &format!("p{n}"),
+                    PALWORLD,
+                    "Palworld",
+                    &format!("2026-11-{:02} 20:00:00", n),
+                );
+                x.number = Some(n);
+                x
+            })
+            .collect();
+        let viejo = historial[0].clone();
+        let nuevo = historial[1].clone();
+        // Una comparación sobre las dos pruebas que la retención va a desplazar.
+        let comp = comparacion_sin_evaluacion("c_ret", "Palworld", viejo, nuevo);
+        sembrar(&dir, std::mem::take(&mut historial), vec![comp]);
+        let antes = fs::read(archivo_comparaciones(&dir)).expect("bytes antes");
+
+        // La grabación 11 obliga a descartar la más antigua (p1).
+        let mut extra = grabacion("p11", PALWORLD, "Palworld", "2026-11-11 20:00:00");
+        extra.number = None;
+        extra.timestamp = "2026-11-11 20:00:00".to_string();
+        save_benchmark_con(
+            crate::sessions_service::servicio(),
+            extra,
+            String::new(),
+            "Palworld".to_string(),
+            PALWORLD,
+            "%command%".to_string(),
+            Some(OrigenComando::Instantanea),
+            None,
+            None,
+            None,
+        )
+        .expect("guardar la prueba 11");
+
+        let benchs = load_benchmarks_data();
+        assert_eq!(benchs.benchmarks.len(), MAX_BENCHMARKS_PER_GAME);
+        assert!(!benchs.benchmarks.iter().any(|b| b.id == "p1"), "la más antigua debía salir");
+        let despues = fs::read(archivo_comparaciones(&dir)).expect("bytes después");
+        assert_eq!(antes, despues, "la retención reescribió saved_comparisons.json");
+        assert_eq!(comparaciones_en_disco().comparisons.len(), 1);
+    }
+
+    /// 5. Las comparaciones conservadas se recargan con sus snapshots y su evaluación.
+    ///
+    /// Cubre las dos formas del contrato persistido: **histórica sin evaluación** y **V2**
+    /// con evaluación estructurada. La V2 se produce por la ruta de producción
+    /// (`evaluacion_individual_de_pruebas`), no se reconstruye a mano.
+    #[test]
+    fn c1d1a_las_comparaciones_conservadas_se_recargan_enteras() {
+        let dir = DirectorioTemporal::nuevo(PREFIJO, "recarga");
+
+        let d1 = grabacion("d1", DESKRAWL, "Deskrawl", "2026-11-25 10:00:00");
+        let d2 = grabacion("d2", DESKRAWL, "Deskrawl", "2026-11-25 11:00:00");
+
+        // Histórica: sin evaluación, con snapshot en las dos grabaciones.
+        let historica = comparacion_sin_evaluacion("c_hist", "Deskrawl", d1.clone(), d2.clone());
+
+        // V2: la evaluación la decide el motor real.
+        let evaluacion = evaluacion_individual_de_pruebas(&d1, &d2, None)
+            .expect("el motor debe evaluar dos grabaciones válidas");
+        let mut con_v2 = comparacion_sin_evaluacion("c_v2", "Deskrawl", d1, d2);
+        con_v2.evaluacion = Some(evaluacion.clone());
+
+        sembrar(
+            &dir,
+            vec![
+                grabacion("d1", DESKRAWL, "Deskrawl", "2026-11-25 10:00:00"),
+                grabacion("d2", DESKRAWL, "Deskrawl", "2026-11-25 11:00:00"),
+            ],
+            vec![historica, con_v2],
+        );
+        let antes = fs::read(archivo_comparaciones(&dir)).expect("bytes antes");
+
+        delete_all_benchmarks().expect("borrar todo el historial");
+
+        let despues = fs::read(archivo_comparaciones(&dir)).expect("bytes después");
+        assert_eq!(antes, despues, "el borrado reescribió las comparaciones");
+
+        // Se releen desde disco sin haber historial de benchmarks.
+        let guardadas = comparaciones_en_disco();
+        assert_eq!(guardadas.comparisons.len(), 2);
+
+        let hist = guardadas
+            .comparisons
+            .iter()
+            .find(|c| c.id == "c_hist")
+            .expect("la histórica debe seguir");
+        assert!(hist.evaluacion.is_none(), "la histórica no debe ganar una evaluación");
+        assert!(
+            hist.comparison.baseline.snapshot.is_some(),
+            "el snapshot del baseline debe conservarse"
+        );
+        assert!(
+            hist.comparison.test.snapshot.is_some(),
+            "el snapshot del test debe conservarse"
+        );
+
+        let v2 = guardadas
+            .comparisons
+            .iter()
+            .find(|c| c.id == "c_v2")
+            .expect("la V2 debe seguir");
+        let leida = v2.evaluacion.as_ref().expect("la evaluación V2 debe conservarse");
+        assert_eq!(
+            serde_json::to_value(leida).unwrap(),
+            serde_json::to_value(&evaluacion).unwrap(),
+            "la evaluación conservada no coincide con la que decidió el motor"
+        );
+        assert!(v2.comparison.baseline.snapshot.is_some());
+        assert!(v2.comparison.test.snapshot.is_some());
+    }
+
+    /// 6. Un archivo de comparaciones ilegible no impide borrar, ni se modifica.
+    ///
+    /// Antes, `delete_all_benchmarks` arrastraba el fallo de lectura de comparaciones y
+    /// abortaba el borrado después de haber borrado el historial. Ahora el borrado no
+    /// depende de ese archivo: ni lo lee.
+    #[test]
+    fn c1d1a_un_archivo_de_comparaciones_ilegible_no_impide_borrar() {
+        let dir = DirectorioTemporal::nuevo(PREFIJO, "ilegible");
+
+        let d1 = grabacion("d1", DESKRAWL, "Deskrawl", "2026-11-25 10:00:00");
+        let d2 = grabacion("d2", DESKRAWL, "Deskrawl", "2026-11-25 11:00:00");
+        sembrar(
+            &dir,
+            vec![d1.clone(), d2.clone()],
+            vec![comparacion_sin_evaluacion("c_desk", "Deskrawl", d1, d2)],
+        );
+
+        // Se corrompe el archivo de comparaciones.
+        let roto = b"{ esto no es json".to_vec();
+        fs::write(archivo_comparaciones(&dir), &roto).expect("corromper");
+
+        // El borrado masivo no se ve afectado.
+        let borradas = delete_benchmarks_for_game(DESKRAWL, "Deskrawl".to_string())
+            .expect("borrar debe funcionar con comparaciones ilegibles");
+        assert!(borradas > 0);
+        assert!(load_benchmarks_data().benchmarks.is_empty());
+
+        // Y el archivo ilegible sigue exactamente como estaba: no se «arregló» a la fuerza.
+        let despues = fs::read(archivo_comparaciones(&dir)).expect("bytes después");
+        assert_eq!(roto, despues, "el borrado reescribió un archivo ilegible");
+    }
+
+    /// 7. Se conservan los contadores y el criterio de identidad del borrado masivo.
+    #[test]
+    fn c1d1a_se_conservan_contadores_e_identidad_del_borrado_masivo() {
+        let _dir = DirectorioTemporal::nuevo(PREFIJO, "contadores");
+
+        // d1/d2 de Deskrawl (acreditadas) y una **pendiente** de acreditar, que no se borra:
+        // su AppID consta, pero la procedencia no lo acredita como identidad (`Pendiente`).
+        let d1 = grabacion("d1", DESKRAWL, "Deskrawl", "2026-11-25 10:00:00");
+        let d2 = grabacion("d2", DESKRAWL, "Deskrawl", "2026-11-25 11:00:00");
+        let mut pendiente = grabacion("d0", DESKRAWL, "Deskrawl", "2026-11-23 19:00:00");
+        pendiente.number = Some(1);
+        if let Some(s) = pendiente.snapshot.as_mut() {
+            s.identidad.appid_procedencia = Procedencia::Inferido;
+        }
+        let mut data = BenchmarksData {
+            version: Some(BENCHMARKS_SCHEMA_VERSION),
+            benchmarks: vec![d1, d2, pendiente],
+            counters: HashMap::new(),
+        };
+        // Contador de la serie de Deskrawl, para comprobar que no se toca.
+        data.counters.insert(game_key(&data.benchmarks[0]), 7);
+        save_benchmarks_data(&data).expect("sembrar");
+
+        delete_benchmarks_for_game(DESKRAWL, "Deskrawl".to_string()).expect("borrar");
+
+        let despues = load_benchmarks_data();
+        // La pendiente de acreditar sobrevive: el criterio de identidad no se relajó.
+        assert!(despues.benchmarks.iter().any(|b| b.id == "d0"));
+        assert!(!despues.benchmarks.iter().any(|b| b.id == "d1"));
+        // El contador monotónico sigue donde estaba.
+        assert_eq!(
+            despues.counters.get(&game_key(&despues.benchmarks[0])),
+            Some(&7),
+            "el borrado masivo no debe reiniciar el contador"
+        );
+    }
+
+    /// 8. Las operaciones explícitas de comparaciones mantienen su comportamiento.
+    #[test]
+    fn c1d1a_las_operaciones_explicitas_de_comparaciones_siguen_funcionando() {
+        let dir = DirectorioTemporal::nuevo(PREFIJO, "explicitas");
+        escenario(&dir);
+        assert_eq!(comparaciones_en_disco().comparisons.len(), 2);
+
+        // Borrar una comparación concreta…
+        delete_comparison("c_desk".to_string()).expect("borrar c_desk");
+        let quedan = comparaciones_en_disco();
+        assert_eq!(quedan.comparisons.len(), 1);
+        assert_eq!(quedan.comparisons[0].id, "c_pal");
+
+        // …y todas, que sí es la operación destinada a ello.
+        delete_all_comparisons().expect("borrar todas");
+        assert!(comparaciones_en_disco().comparisons.is_empty());
+        // El historial de benchmarks no se toca al borrar comparaciones.
+        assert_eq!(load_benchmarks_data().benchmarks.len(), 4);
     }
 }
