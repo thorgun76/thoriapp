@@ -1,6 +1,12 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import { ChevronDown, ClipboardCopy, Hourglass, Info, MonitorPlay } from 'lucide-react';
-import type { Benchmark, ConProcedencia, Procedencia, SesionDeEjecucion } from '../lib/types';
+import type {
+  Benchmark,
+  ConProcedencia,
+  Procedencia,
+  SesionDeEjecucion,
+  SnapshotConfig,
+} from '../lib/types';
 import { etiquetaPrueba } from '../lib/pruebaLabel';
 import { api } from '../lib/api';
 
@@ -25,6 +31,10 @@ import { api } from '../lib/api';
  * «verificado»: describen lo que esos sitios decían cuando se capturó, no lo que se ejecutó
  * durante la grabación. Esa distinción es la razón de que la tarjeta no diga «configuración
  * usada» en ningún momento.
+ *
+ * Leer `LaunchOptions` de Steam **no** acredita ejecución: solo dice qué había configurado.
+ * La única fila que puede hablar de ejecución real es «Ejecución real», y solo cuando algún
+ * registro la acredita.
  */
 
 const ETIQUETA_PROCEDENCIA: Record<Procedencia, string> = {
@@ -112,6 +122,54 @@ export interface InstantaneaCardProps {
   bench: Benchmark | null | undefined;
   /** Copia un texto al portapapeles. Si falta, no se ofrece el botón. */
   onCopy?: (texto: string) => void;
+}
+
+/**
+ * Texto de la temporalidad de la captura, en tres estados.
+ *
+ * Con `posterior_a_la_grabacion` a secas había dos mensajes y ambos podían ser falsos: «true»
+ * mezclaba *posterior* con *desconocida*, y «false» afirmaba que se había capturado durante
+ * la ejecución aunque no hubiera ninguna evidencia de ello (C.1.B, auditoría externa).
+ *
+ * Los registros antiguos no traen `temporalidad`: se interpretan a partir del booleano, que
+ * es lo único que dicen.
+ */
+function textoDeTemporalidad(snap: SnapshotConfig): ReactNode {
+  const estado = snap.temporalidad ?? (snap.posterior_a_la_grabacion ? 'posterior_a_la_grabacion' : 'desconocida');
+
+  // La fecha que se enseña es la de **adquisición de la configuración**, no la de
+  // construcción de la instantánea: `snap.capturado_en` es cuándo se montó el resumen y
+  // puede ser muy posterior. Solo se muestra si consta en el dato de procedencia; nunca se
+  // rellena hacia atrás para un registro histórico.
+  const fechaDeLaConfiguracion = snap.configuracion?.comando_confirmado?.capturado_en ?? null;
+
+  if (estado === 'durante_la_grabacion') {
+    return (
+      <>
+        Configuración capturada <strong>durante</strong> la ejecución
+        {fechaDeLaConfiguracion ? ` (${fechaDeLaConfiguracion})` : ''}. Describe la
+        configuración de este equipo en ese momento; no acredita por sí sola qué argumentos
+        llegó a ejecutar Steam.
+      </>
+    );
+  }
+  if (estado === 'posterior_a_la_grabacion') {
+    return (
+      <>
+        La configuración se capturó al guardar la prueba, <strong>después</strong> de que
+        terminara la grabación
+        {fechaDeLaConfiguracion ? ` (${fechaDeLaConfiguracion})` : ''}. No atestigua qué
+        estuvo activo durante ella.
+      </>
+    );
+  }
+  // `desconocida`: no se afirma nada. Es distinto de «posterior».
+  return (
+    <>
+      No consta cuándo se capturó esta configuración respecto a la grabación. No se puede
+      afirmar que estuviera activa durante ella, ni que fuera posterior.
+    </>
+  );
 }
 
 export function InstantaneaCard({ bench, onCopy }: InstantaneaCardProps) {
@@ -250,8 +308,9 @@ export function InstantaneaCard({ bench, onCopy }: InstantaneaCardProps) {
                   {cfg.comando_confirmado.valor || '(vacío)'}
                 </code>
                 <p className="mt-1.5 text-[var(--text-dim)]">
-                  Es el texto que Thoriapp proponía. No prueba que Steam lo ejecutara: eso lo
-                  dice la línea de Steam.
+                  Es el texto que Thoriapp proponía. No prueba que Steam lo ejecutara: una
+                  lectura de las opciones de Steam tampoco lo prueba, solo dice qué había
+                  configurado.
                 </p>
               </>
             ) : (
@@ -399,17 +458,7 @@ export function InstantaneaCard({ bench, onCopy }: InstantaneaCardProps) {
           <section className="py-3 text-[var(--text-dim)] leading-relaxed">
             <p className="flex items-start gap-1.5">
               <Hourglass className="shrink-0 w-3.5 h-3.5 mt-0.5" />
-              <span>
-                {snap.posterior_a_la_grabacion ? (
-                  <>
-                    La configuración se capturó al guardar la prueba, <strong>después</strong>{' '}
-                    de que terminara la grabación ({snap.capturado_en}). No atestigua qué
-                    estuvo activo durante ella.
-                  </>
-                ) : (
-                  <>Capturada durante la ejecución: {snap.capturado_en}.</>
-                )}
-              </span>
+              <span>{textoDeTemporalidad(snap)}</span>
             </p>
           </section>
 

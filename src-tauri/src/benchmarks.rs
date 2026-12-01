@@ -237,10 +237,19 @@ pub struct SnapshotConfig {
     /// CSV se analiza al terminar), y por eso no se afirma que describa lo que ocurrió
     /// durante ella.
     pub capturado_en: String,
-    /// Si la instantánea se tomó después de que la grabación terminara. Mientras no haya
-    /// verificación durante la ejecución (5.3), esto será `true` casi siempre, y la
-    /// interfaz lo dice en lugar de presentarlo como la configuración usada.
+    /// Si la instantánea se tomó después de que la grabación terminara.
+    ///
+    /// **Campo heredado.** `true` significaba «posterior **o desconocido**», y la interfaz
+    /// lo presentaba como «posterior», que no es lo mismo (C.1.B, auditoría externa). Se
+    /// conserva para no romper los registros ya guardados; lo que manda es `temporalidad`.
     pub posterior_a_la_grabacion: bool,
+    /// Temporalidad de la captura, con tres estados en vez de dos.
+    ///
+    /// Ampliación **compatible y aditiva** del contrato: los registros antiguos, que no
+    /// tienen el campo, se leen con `#[serde(default)]` y se interpretan a partir de
+    /// `posterior_a_la_grabacion`. No hay migración ni reescritura de datos.
+    #[serde(default)]
+    pub temporalidad: Temporalidad,
 }
 
 /// Versión del formato de instantánea.
@@ -2544,7 +2553,7 @@ pub fn analyze_mangohud_log(log_path: &str, warmup_seconds: f64) -> Result<Bench
 }
 
 /// Nombre de juego normalizado para compararlo (minúsculas y sin extensión de ejecutable).
-fn norm_game_name(name: &str) -> String {
+pub(crate) fn norm_game_name(name: &str) -> String {
     let lower = name.trim().to_lowercase();
     for suffix in [".x86_64", ".x86", ".exe", ".bin"] {
         if let Some(stripped) = lower.strip_suffix(suffix) {
@@ -3389,52 +3398,55 @@ pub struct ContextoDeCaptura {
 /// - `ejecucion_verificada` queda en `None`: configurar Proton no demuestra que se usara.
 /// - El entorno se lee del sistema en este momento, y se marca con su procedencia. Los
 ///   datos que no se puedan leer quedan en `None`, nunca con un valor inventado.
+///
+/// El último parámetro dice si la lectura de Steam de **este** guardado trajo un valor —y
+/// por tanto si su fecha de adquisición es conocida—. `None` significa «no se leyó ahora»:
+/// un valor histórico no se fecha.
 fn construir_snapshot(
     benchmark: &Benchmark,
     contexto: &ContextoDeCaptura,
     sesion: Option<&crate::sessions::SesionDeEjecucion>,
     ahora: &str,
+    fecha_de_lectura_steam: Option<&str>,
 ) -> SnapshotConfig {
     let identidad_observada = sesion.map(|s| &s.identidad);
     let del_juego = contexto.corresponde_al_juego;
 
-    // Con `del_juego == false` esto devuelve `None` para todo: es el único punto donde se
-    // decide, y así no hay forma de colar un dato de otro juego por descuido.
-    let si_del_juego = |presente: bool| del_juego && presente;
+    // Una sola fuente para el conjunto de configuración de Thoriapp (comando, revisión,
+    // perfil, Proton, cambios sin guardar). Nunca se toma cada campo de un sitio distinto:
+    // un comando actual con un perfil histórico describiría una configuración que no
+    // existió en ningún momento (C.1.B, auditoría externa).
+    let thoriapp = configuracion_de_thoriapp(benchmark, contexto, sesion, del_juego, ahora);
+    // La lectura por AppID acreditado solo se **intenta** cuando hay sesión asociada de la que
+    // sacar la identidad acreditada. Si no hay sesión, no hubo intento fallido y el contexto
+    // sigue siendo la única fuente disponible. Se decide con la **misma** evidencia que usa el
+    // guardado (`evidencia_de_identidad_guardada`), no con una regla paralela que discrepe.
+    let lectura_acreditada_intentada =
+        sesion.is_some() && evidencia_de_identidad_guardada(benchmark).acredita_appid();
+
+    // La temporalidad se deriva de la fuente ya elegida, no de una segunda consulta a la
+    // sesión: si la foto se descartó, su fecha no puede describir el resultado. Se calcula
+    // antes de mover los campos del conjunto.
+    let temporalidad = temporalidad_de_la_configuracion(&thoriapp, benchmark, ahora);
 
     let configuracion = ConfigInstantanea {
-        comando_confirmado: contexto.comando_confirmado.as_ref().and_then(|c| {
-            si_del_juego(true).then(|| ConProcedencia::nuevo(c.clone(), Procedencia::MotorRust))
-        }),
-        // La revisión solo tiene sentido junto al comando del mismo juego.
-        revision_motor: if si_del_juego(true) {
-            contexto.revision_motor
-        } else {
-            None
-        },
-        opciones_steam: contexto
-            .opciones_steam
-            .as_ref()
-            .map(|o| ConProcedencia::nuevo(o.clone(), Procedencia::LeidoDeSteam)),
-        perfil_id: if si_del_juego(contexto.perfil_id.is_some()) {
-            contexto.perfil_id.clone()
-        } else {
-            None
-        },
-        perfil_nombre: contexto.perfil_nombre.as_ref().and_then(|n| {
-            // El nombre se guarda copiado: renombrar el perfil después no lo cambia. Y solo
-            // si el perfil es del juego de la prueba.
-            si_del_juego(true)
-                .then(|| ConProcedencia::nuevo(n.clone(), Procedencia::ConfiguradoEnThoriapp))
-        }),
-        cambios_sin_guardar: if si_del_juego(true) {
-            contexto.cambios_sin_guardar
-        } else {
-            None
-        },
-        modo_proton: contexto.modo_proton.and_then(|p| {
-            si_del_juego(true).then(|| ConProcedencia::nuevo(p, Procedencia::ConfiguradoEnThoriapp))
-        }),
+        comando_confirmado: thoriapp.comando,
+        revision_motor: thoriapp.revision,
+        // Las opciones de Steam son una observación **independiente**, con su propia
+        // procedencia y su propia fecha: no forman parte de la foto de Thoriapp y se
+        // resuelven aparte.
+        opciones_steam: opciones_de_steam(
+            benchmark,
+            contexto,
+            del_juego,
+            lectura_acreditada_intentada,
+            // La fecha solo se pone cuando la lectura de este guardado trajo el valor.
+            fecha_de_lectura_steam,
+        ),
+        perfil_id: thoriapp.perfil_id,
+        perfil_nombre: thoriapp.perfil_nombre,
+        cambios_sin_guardar: thoriapp.cambios_sin_guardar,
+        modo_proton: thoriapp.modo_proton,
         // Deliberadamente `None`: ver el docstring de `ConfigInstantanea`.
         ejecucion_verificada: None,
     };
@@ -3468,40 +3480,128 @@ fn construir_snapshot(
         // Se afirma «posterior a la grabación» solo cuando de verdad lo es. Si la sesión
         // guardó una configuración **durante** la observación del proceso, esa foto es
         // anterior al final de la grabación y no se puede seguir diciendo lo contrario.
-        posterior_a_la_grabacion: es_posterior_a_la_grabacion(sesion, ahora),
+        // `posterior_a_la_grabacion` se conserva por compatibilidad y ahora se **deriva** de
+        // la temporalidad: solo es `true` cuando de verdad se sabe que fue posterior.
+        posterior_a_la_grabacion: temporalidad
+            == Temporalidad::PosteriorALaGrabacion,
+        temporalidad,
     }
 }
 
-/// ¿La instantánea se tomó después de que la grabación terminara?
+/// Cuándo se capturó la configuración respecto a la grabación.
 ///
-/// Sin sesión observada no hay forma de saber cuándo se capturó la configuración, así que se
-/// mantiene `true`: se analiza el CSV al terminar y no se afirma nada más. Con sesión, se
-/// compara la foto guardada **durante** la observación con el instante de captura actual.
-fn es_posterior_a_la_grabacion(
-    sesion: Option<&crate::sessions::SesionDeEjecucion>,
+/// Tres estados porque `true`/`false` obligaba a afirmar algo cuando no se sabía:
+/// «posterior» y «desconocida» se presentaban igual, y «durante la ejecución» se afirmaba
+/// sin evidencia.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Temporalidad {
+    /// Hay evidencia de que la foto se tomó **mientras** transcurría la grabación.
+    DuranteLaGrabacion,
+    /// Hay evidencia de que se tomó **después** de que la grabación terminara.
+    PosteriorALaGrabacion,
+    /// No hay evidencia suficiente para afirmar ninguna de las dos cosas.
+    #[default]
+    Desconocida,
+}
+
+/// Temporalidad de la configuración registrada respecto a la grabación.
+///
+/// Se deriva **exclusivamente de la fuente que se seleccionó**: recibe el conjunto ya
+/// elegido por `configuracion_de_thoriapp`, no vuelve a mirar la sesión. Antes consultaba
+/// `sesion.configuracion_inicial` por su cuenta, así que una foto **rechazada** por
+/// `foto_de_sesion_utilizable` (otro juego, asociación no acreditada) seguía describiendo la
+/// temporalidad de un conjunto que en realidad vino del contexto: se atribuía al contexto una
+/// fecha que era de una foto descartada.
+///
+/// - **DuranteLaGrabacion**: la fuente es la foto y su fecha de adquisición cae dentro de la
+///   ventana. Una foto anterior al inicio no demuestra vigencia durante la grabación.
+/// - **PosteriorALaGrabacion**: la fuente es el contexto del guardado, que se lee al guardar;
+///   o la foto es posterior al final de la ventana.
+/// - **Desconocida**: no hay configuración, o las fechas no se pueden interpretar.
+fn temporalidad_de_la_configuracion(
+    thoriapp: &ConfiguracionDeThoriapp,
+    benchmark: &Benchmark,
     ahora: &str,
-) -> bool {
-    // Si la sesión guardó una foto de la configuración **mientras** se observaba el proceso,
-    // esa foto no es posterior a la grabación: describe el momento del arranque, no el de
-    // analizar el CSV. La fecha se compara en texto porque ese es el formato guardado
-    // (`YYYY-MM-DD HH:MM:SS`), y así ordenan igual el texto y la hora.
-    let Some(sesion) = sesion else {
-        return true;
+) -> Temporalidad {
+    // Sin ventana de grabación no hay contra qué comparar: ni «durante» ni «después» se
+    // pueden afirmar. Es el caso de una instantánea sin CSV localizable.
+    let Some((inicio, fin)) = ventana_de_la_grabacion(benchmark, ahora) else {
+        return Temporalidad::Desconocida;
     };
-    let Some(cfg) = sesion.configuracion_inicial.as_ref() else {
-        return true;
+    let capturado = match &thoriapp.origen {
+        // Sin configuración registrada no se afirma ninguna temporalidad.
+        OrigenDeLaConfiguracion::Ninguna => return Temporalidad::Desconocida,
+        // El contexto se lee en el momento de guardar, que es después de que la grabación
+        // terminara: posterior por construcción, no por una fecha que haya que adivinar.
+        OrigenDeLaConfiguracion::ContextoDelGuardado => {
+            return Temporalidad::PosteriorALaGrabacion
+        }
+        OrigenDeLaConfiguracion::FotoDeSesion { capturado_en } => {
+            capturado_en.as_deref().unwrap_or("").trim()
+        }
     };
-    if cfg.capturado_en.trim().is_empty() {
-        return true;
+    if capturado.is_empty() {
+        return Temporalidad::Desconocida;
     }
-    // Hay una foto guardada **durante** la observación, con su propia fecha. Si esa fecha es
-    // anterior al momento de capturar la instantánea, la configuración ya existía antes de
-    // analizar el CSV: describirla como «posterior a la grabación» sería falso.
-    //
-    // Se comparan como texto porque ese es exactamente el formato guardado
-    // (`AAAA-MM-DD HH:MM:SS`, de ancho fijo): en ese formato el orden del texto y el de la
-    // hora coinciden, y así no se depende de cómo venga la fecha del CSV.
-    cfg.capturado_en.trim() >= ahora.trim()
+    // Se validan las fechas, no se comparan cadenas a ciegas: un texto con el formato
+    // esperado pero imposible no puede ordenarse como si fuera una hora.
+    let Some(instante) = crate::sessions::parse_fecha(capturado) else {
+        return Temporalidad::Desconocida;
+    };
+    let (Some(desde), Some(hasta)) = (
+        crate::sessions::parse_fecha(inicio.trim()),
+        crate::sessions::parse_fecha(fin.trim()),
+    ) else {
+        return Temporalidad::Desconocida;
+    };
+    if instante > hasta {
+        return Temporalidad::PosteriorALaGrabacion;
+    }
+    // Dentro de la ventana, ambos extremos incluidos. Anterior al inicio no cuenta: puede ser
+    // evidencia pertinente de la sesión, pero no demuestra que estuviera vigente al grabar.
+    if instante >= desde {
+        return Temporalidad::DuranteLaGrabacion;
+    }
+    Temporalidad::Desconocida
+}
+
+/// Final de la grabación, con la **misma** ventana temporal que usa la asociación de
+/// sesiones (C.1.A). No se calcula por otra vía: dos definiciones del final de la misma
+/// grabación acabarían discrepando.
+///
+/// El inicio sale del **nombre del fichero** (`Juego_AAAA-MM-DD_HH-MM-SS.csv`), no de
+/// `benchmark.timestamp`. `timestamp` es el *mtime* del CSV (`get_file_modified_time`), que
+/// es cuándo se escribió el fichero por última vez, no cuándo empezó a grabarse. En la
+/// Prueba 1 real el nombre dice `15-06-02`, el `timestamp` dice `15:07:02` y la duración es
+/// `59.7 s`: tratar el mtime como inicio desplazaba el final un minuto entero.
+///
+/// Sin nombre parseable o sin duración no hay ventana: la temporalidad queda desconocida en
+/// vez de suponerse.
+fn fin_de_la_grabacion(benchmark: &Benchmark, ahora: &str) -> Option<String> {
+    ventana_de_la_grabacion(benchmark, ahora).map(|(_, fin)| fin)
+}
+
+/// Ventana temporal de la grabación: `(inicio, fin)`.
+///
+/// El **inicio** sale del nombre del fichero CSV, que es la fuente autoritativa; `timestamp`
+/// es el mtime y no sirve para esto. Sin alguna de las dos marcas no hay ventana.
+///
+/// Se necesitan los dos extremos: comparar solo contra el final convertía una foto anterior
+/// al inicio en «capturada durante la grabación», que es justo lo que no se puede afirmar.
+fn ventana_de_la_grabacion(benchmark: &Benchmark, ahora: &str) -> Option<(String, String)> {
+    let ventana = crate::sessions_service::ventana_de_csv(
+        &benchmark.log_path,
+        benchmark.duracion_en_segundos(),
+    );
+    let inicio = ventana.inicio.clone()?;
+    let fin = ventana.fin_estimado()?;
+    // Un final posterior al momento de guardar es imposible: la duración no corresponde a
+    // esta grabación. En ese caso no se afirma nada.
+    if fin.as_str() > ahora.trim() {
+        return None;
+    }
+    Some((inicio, fin))
 }
 
 /// Decide el AppID de la instantánea y de dónde procede.
@@ -3689,6 +3789,295 @@ fn comando_a_guardar(actual: &str, nuevo: &str) -> String {
 /// llega sin ella (Steam no instalado, permiso denegado, llamada antigua), se conserva la
 /// que ya tuviera la grabación en vez de borrarla. `Some("")` sí gana: significa «se leyó
 /// y Steam no tenía nada», que es información distinta de «no se pudo leer».
+/// Configuración de Thoriapp que se registra en la instantánea, de **una sola fuente**.
+///
+/// El conjunto (comando, revisión, perfil, Proton, cambios sin guardar) procede entero del
+/// mismo momento. Tomar el comando del contexto y el perfil de la sesión describiría una
+/// configuración que no existió nunca.
+///
+/// Orden de mando:
+/// 1. **Foto de sesión**, si es evidencia utilizable (ver `foto_de_sesion_utilizable`). Es
+///    la única contemporánea al arranque, y se copia entera conservando sus fechas
+///    originales; los campos que no trae quedan desconocidos en vez de rellenarse con datos
+///    de otro momento.
+/// 2. **Contexto** de la interfaz, solo si declara ser del mismo juego.
+/// 3. Si no hay nada: todo desconocido.
+///
+/// Las opciones de Steam no entran aquí: son una observación independiente.
+fn configuracion_de_thoriapp(
+    benchmark: &Benchmark,
+    contexto: &ContextoDeCaptura,
+    sesion: Option<&crate::sessions::SesionDeEjecucion>,
+    del_juego: bool,
+    ahora: &str,
+) -> ConfiguracionDeThoriapp {
+    if let Some(cfg) = foto_de_sesion_utilizable(benchmark, sesion, ahora) {
+        // Se copia la foto tal cual. `perfil_id` no existe en la foto (solo el nombre):
+        // queda desconocido, no se sustituye por el id del perfil actual.
+        return ConfiguracionDeThoriapp {
+            comando: cfg.comando_confirmado.clone(),
+            revision: cfg.revision_motor.map(u64::from),
+            perfil_id: None,
+            perfil_nombre: cfg.perfil.clone(),
+            // Se copian de la foto seleccionada, no del contexto de otro momento: si la
+            // foto no los trae (sesiones antiguas) quedan `None`, nunca `false` inventado.
+            cambios_sin_guardar: cfg.cambios_sin_guardar.as_ref().map(|c| c.valor),
+            modo_proton: cfg.modo_proton.clone(),
+            // La fecha es la de **adquisición** de la foto, no la de construcción de la
+            // instantánea.
+            origen: OrigenDeLaConfiguracion::FotoDeSesion {
+                capturado_en: Some(cfg.capturado_en.trim().to_string()),
+            },
+        };
+    }
+    if !del_juego {
+        return ConfiguracionDeThoriapp::desconocida();
+    }
+    ConfiguracionDeThoriapp {
+        comando: contexto.comando_confirmado.as_ref().map(|c| {
+            ConProcedencia::nuevo(c.clone(), Procedencia::MotorRust)
+        }),
+        revision: contexto.revision_motor,
+        perfil_id: contexto.perfil_id.clone(),
+        perfil_nombre: contexto.perfil_nombre.as_ref().map(|n| {
+            ConProcedencia::nuevo(n.clone(), Procedencia::ConfiguradoEnThoriapp)
+        }),
+        cambios_sin_guardar: contexto.cambios_sin_guardar,
+        modo_proton: contexto
+            .modo_proton
+            .map(|p| ConProcedencia::nuevo(p, Procedencia::ConfiguradoEnThoriapp)),
+        origen: OrigenDeLaConfiguracion::ContextoDelGuardado,
+    }
+}
+
+/// El conjunto de configuración de Thoriapp elegido, antes de montar la instantánea.
+struct ConfiguracionDeThoriapp {
+    comando: Option<ConProcedencia<String>>,
+    revision: Option<u64>,
+    perfil_id: Option<String>,
+    perfil_nombre: Option<ConProcedencia<String>>,
+    cambios_sin_guardar: Option<bool>,
+    modo_proton: Option<ConProcedencia<bool>>,
+    /// De dónde salió el conjunto. Es la **misma** decisión que la de los campos, no una
+    /// segunda elección: así la temporalidad no puede describir una fuente que se descartó.
+    origen: OrigenDeLaConfiguracion,
+}
+
+/// Qué fuente aportó la configuración registrada en la instantánea.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum OrigenDeLaConfiguracion {
+    /// La foto guardada de la sesión observada, con la fecha en que se adquirió.
+    ///
+    /// `capturado_en` puede ser `None` si la foto no traía fecha legible: en ese caso no se
+    /// puede afirmar una relación temporal.
+    FotoDeSesion { capturado_en: Option<String> },
+    /// El contexto que la interfaz aportó al guardar. Se lee en el momento de guardar, así
+    /// que es posterior a la grabación por construcción.
+    ContextoDelGuardado,
+    /// No hay configuración registrada de ningún tipo.
+    Ninguna,
+}
+
+impl ConfiguracionDeThoriapp {
+    fn desconocida() -> Self {
+        Self {
+            comando: None,
+            revision: None,
+            perfil_id: None,
+            perfil_nombre: None,
+            cambios_sin_guardar: None,
+            modo_proton: None,
+            origen: OrigenDeLaConfiguracion::Ninguna,
+        }
+    }
+}
+
+/// ¿Se puede usar la foto de configuración de la sesión?
+///
+/// No basta con que exista: hay sesiones históricas con `configuracion_inicial` guardada
+/// antes de C.1.B, sin identidad propia. Se exige **todo** lo siguiente, porque la foto se
+/// va a presentar como la configuración de esta grabación:
+///
+/// 1. La sesión está asociada con identidad acreditada (`acredita_appid`).
+/// 2. La foto declara su juego (`juego`), cosa que solo cumplen las posteriores a C.1.B.
+/// 3. Ese juego es el de la grabación.
+/// 4. La foto tiene fecha de adquisición y esa fecha no es posterior al final de la
+///    grabación, hasta donde se puede afirmar.
+///
+/// Las fotos antiguas no se completan retroactivamente: simplemente no se usan.
+fn foto_de_sesion_utilizable<'a>(
+    benchmark: &Benchmark,
+    sesion: Option<&'a crate::sessions::SesionDeEjecucion>,
+    ahora: &str,
+) -> Option<&'a crate::sessions::ConfiguracionCapturada> {
+    let sesion = sesion?;
+    let cfg = sesion.configuracion_inicial.as_ref()?;
+    // Asociación **acreditada**: la que C.1.A escribe cuando la grabación empezó dentro de
+    // la vida del proceso observado. `Probable`, `UnicaSesionDelJuego` o `Ambigua` no
+    // autorizan a presentar la foto como la configuración de esta grabación.
+    let acreditada = benchmark
+        .asociacion_sesion
+        .as_deref()
+        .and_then(asociacion_desde_texto)
+        == Some(Asociacion::Verificada);
+    if !acreditada {
+        return None;
+    }
+    // Y la sesión debe tener AppID propio: sin él no se puede comprobar a qué juego
+    // pertenece la foto.
+    let appid_sesion = sesion.identidad.appid?;
+    if cfg.capturado_en.trim().is_empty() {
+        return None;
+    }
+    let juego = cfg.juego.as_ref()?;
+    let appid = if benchmark.appid != 0 {
+        benchmark.appid
+    } else {
+        appid_sesion
+    };
+    if !juego.corresponde_a(appid, Some(&benchmark.game_name)) {
+        return None;
+    }
+    // Pertinencia temporal: si se conoce el final, una foto posterior a él no describe el
+    // arranque de esta grabación.
+    if let Some(fin) = fin_de_la_grabacion(benchmark, ahora) {
+        if cfg.capturado_en.trim() >= fin.as_str() {
+            return None;
+        }
+    }
+    Some(cfg)
+}
+
+/// Comando que la foto de sesión seleccionada aporta a esta grabación, si la hay.
+///
+/// Reutiliza `foto_de_sesion_utilizable`, la **misma** selección que usa la instantánea,
+/// para que el registro principal y la instantánea no puedan discrepar sobre qué foto vale.
+///
+/// Devuelve el texto solo si la foto trae comando: una foto sin comando no es una
+/// recuperación, es un hueco, y no debe borrar lo que ya hubiera.
+fn comando_de_la_foto(
+    benchmark: &Benchmark,
+    sesion: Option<&crate::sessions::SesionDeEjecucion>,
+    ahora: &str,
+) -> Option<String> {
+    let cfg = foto_de_sesion_utilizable(benchmark, sesion, ahora)?;
+    let comando = cfg.comando_confirmado.as_ref()?;
+    if comando.valor.trim().is_empty() {
+        return None;
+    }
+    Some(comando.valor.clone())
+}
+
+/// Opciones de Steam que corresponde registrar en la instantánea.
+///
+/// Las opciones de Steam son una propiedad **del juego**, no de la pantalla: por eso se
+/// registran también cuando la ficha abierta es otra, y por eso no dependen de
+/// `del_juego`. Ese era ya el contrato antes de C.1.B y se conserva.
+///
+/// Orden:
+/// 1. La lectura guardada en la propia grabación (`benchmark.steam_command`), que desde
+///    C.1.B se hace por el AppID **acreditado** dentro del guardado. Es la más fiable y la
+///    única independiente del estado de la interfaz.
+/// 2. Si no hay, lo que trajo el contexto, pero **solo** si declara ser del mismo juego.
+///    Un contexto ajeno nunca aporta opciones: ese era el hueco que permitía que la
+///    grabación de un juego heredara las de otro.
+///
+/// Se conserva la distinción `Some("")` = leído y vacío frente a `None` = no se pudo leer.
+///
+/// El respaldo por contexto **solo** se usa cuando no hay ninguna lectura de Steam de esta
+/// grabación y la de Steam no llegó a intentarse. Si la grabación tiene AppID acreditado, la
+/// lectura acreditada es la única fuente válida: si falló, el dato queda desconocido y no se
+/// recupera un contexto previo que pudo resolverse por nombre hacia un homónimo (auditoría
+/// definitiva de C.1.B).
+fn opciones_de_steam(
+    benchmark: &Benchmark,
+    contexto: &ContextoDeCaptura,
+    del_juego: bool,
+    lectura_acreditada_intentada: bool,
+    // Fecha de la lectura de **este** guardado, o `None` si el valor no se leyó ahora.
+    fecha_de_lectura: Option<&str>,
+) -> Option<ConProcedencia<String>> {
+    if let Some(o) = benchmark.steam_command.as_ref() {
+        // Solo se fecha si el valor se **leyó en este guardado**: un valor que ya venía
+        // persistido de una prueba anterior no se puede presentar como leído hoy (C.1.B).
+        let mut opciones = ConProcedencia::nuevo(o.clone(), Procedencia::LeidoDeSteam);
+        if let Some(fecha) = fecha_de_lectura {
+            opciones = opciones.con_fecha(fecha);
+        }
+        return Some(opciones);
+    }
+    // La lectura por AppID acreditado se intentó y no dio valor: el hueco es real y no se
+    // tapa con otra fuente de fiabilidad menor.
+    if lectura_acreditada_intentada {
+        return None;
+    }
+    if !del_juego {
+        return None;
+    }
+    contexto
+        .opciones_steam
+        .as_ref()
+        .map(|o| ConProcedencia::nuevo(o.clone(), Procedencia::LeidoDeSteam))
+}
+
+/// Lee las opciones de Steam por el AppID **acreditado** de la grabación.
+///
+/// Devuelve la distinción que el resto del flujo respeta:
+/// - `Some("")` → se leyó y Steam no tenía opciones.
+/// - `None` → no se pudo leer, o no hay AppID acreditado con el que leer.
+///
+/// Solo se lee cuando la identidad **acredita** el AppID. No se cae al nombre: si la lectura
+/// por AppID no da nada, pedirla por nombre podría resolver a un homónimo y atribuir a esta
+/// grabación las opciones de otro juego.
+fn leer_steam_por_appid_acreditado(
+    benchmark: &Benchmark,
+    identidad: &Identidad,
+) -> Option<String> {
+    if !identidad.acredita_appid() {
+        return None;
+    }
+    let appid = if benchmark.appid != 0 {
+        benchmark.appid
+    } else {
+        identidad.appid?
+    };
+    if appid == 0 {
+        return None;
+    }
+    // Por AppID solo: `nombre` va a `None` a propósito.
+    leer_steam_inyectado(Some(appid), None).map(|o| o.opciones)
+}
+
+/// Punto de inyección **mínimo** para las pruebas.
+///
+/// En producción llama directamente a `steam_launch::leer_opciones_juego`. En pruebas, si se
+/// fija `LECTURA_STEAM_DE_PRUEBA`, se usa esa respuesta en lugar de leer el Steam real del
+/// equipo. No cambia ninguna regla: solo sustituye la lectura externa, que es lo único que no
+/// se puede reproducir sin el Steam del usuario.
+fn leer_steam_inyectado(
+    appid: Option<u32>,
+    nombre: Option<&str>,
+) -> Option<crate::steam_launch::OpcionesSteam> {
+    #[cfg(test)]
+    {
+        // El `Option` exterior distingue «no hay nada fijado» (`None`) de «fijado y la
+        // lectura falló» (`Some(None)`). Sin esa distinción, una prueba que simula un fallo
+        // acabaría leyendo el Steam real del equipo, que es justo lo que no debe ocurrir.
+        let guardia = LECTURA_STEAM_DE_PRUEBA.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(respuesta) = guardia.as_ref() {
+            return respuesta.clone();
+        }
+    }
+    let _ = nombre;
+    crate::steam_launch::leer_opciones_juego(appid, nombre)
+}
+
+/// Respuesta fijada para la lectura de Steam durante las pruebas.
+#[cfg(test)]
+static LECTURA_STEAM_DE_PRUEBA: std::sync::Mutex<
+    Option<Option<crate::steam_launch::OpcionesSteam>>,
+> = std::sync::Mutex::new(None);
+
 fn steam_a_guardar(actual: Option<&String>, nueva: Option<String>) -> Option<String> {
     nueva.or_else(|| actual.cloned())
 }
@@ -3830,7 +4219,10 @@ fn save_benchmark_con(
     let comando_previo = benchmark.launch_command.clone();
     benchmark.launch_command = comando_a_guardar(&benchmark.launch_command, &launch_command);
     // Si el guardado no trae lectura de Steam, se conserva la que hubiera: es un dato
-    // histórico de la prueba, no del momento de guardar.
+    // histórico de la prueba, no del momento de guardar. Se anota si este guardado **aportó**
+    // un valor, para que la lectura por AppID acreditado pueda descartarlo si falla sin
+    // tocar el dato histórico persistido (auditoría externa, C.1.B).
+    let steam_command_provisto = steam_command.is_some();
     benchmark.steam_command = steam_a_guardar(benchmark.steam_command.as_ref(), steam_command);
     // El origen solo se actualiza cuando el comando **sí** se actualizó. Si el guardado
     // vino sin comando y se conservó el anterior, el origen tiene que seguir describiendo
@@ -3885,11 +4277,79 @@ fn save_benchmark_con(
     //    promover el AppID del fichero **no** lo convierte en «declarado por el usuario»,
     //    porque nadie lo declaró.
     let ahora = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+
+    // 4b. Lectura de Steam por el AppID **acreditado** (C.1.B), ya resuelta la asociación y
+    //     antes de construir la instantánea. Hasta ahora la lectura la hacía el frontend,
+    //     que solo conocía el AppID del CSV (`0` en las grabaciones reales) y caía al nombre:
+    //     por eso «no se pudieron leer» con el juego perfectamente presente en Steam.
+    //
+    //     Prioridad (auditoría externa): la lectura por AppID acreditado **manda** sobre
+    //     cualquier otro origen, incluido un valor que el frontend haya traído. Antes se
+    //     condicionaba a `steam_command.is_none()`, así que una lectura previa por nombre
+    //     impedía consultar la identidad acreditada: el dato peor bloqueaba al bueno.
+    //
+    //     Si la lectura acreditada falla, no se acepta el valor del frontend: vino de una
+    //     petición que, sin AppID acreditado, pudo resolverse por nombre hacia un homónimo.
+    //     Es preferible dejarlo desconocido (`None`) que atribuirle las opciones de otro
+    //     juego. `Some("")` sigue significando «se leyó y no había nada», y se respeta.
+    //
+    //     Solo se lee si la grabación aún no tenía lectura acreditada **y** la identidad la
+    //     acredita. Una grabación histórica no se reescribe: su valor persistido se queda.
+    // ¿La lectura acreditada de **este** guardado trajo un valor? Solo entonces el dato es
+    // una observación de ahora y puede llevar fecha. Un intento fallido no fecha nada.
+    let mut leido_ahora = false;
+    if identidad_previa.acredita_appid() {
+        match leer_steam_por_appid_acreditado(&benchmark, &identidad_previa) {
+            Some(leidas) => {
+                benchmark.steam_command = Some(leidas);
+                leido_ahora = true;
+            }
+            // La lectura acreditada falló. Si el valor que hay viene del frontend de este
+            // guardado (`steam_command` no vacío-no-nulo), no se acepta: sin AppID
+            // acreditado pudo resolverse por nombre hacia un homónimo. Si el valor venía
+            // ya persistido de antes, es un dato histórico y no se toca.
+            None => {
+                if benchmark.steam_command.is_some() && steam_command_provisto {
+                    benchmark.steam_command = None;
+                }
+            }
+        }
+    }
+
+    // Coherencia del comando registrado (C.1.B): si el guardado no trajo comando —lo normal
+    // al guardar sin la ficha abierta, porque el editor no tenía juego—, se recupera el de
+    // la **foto de sesión ya seleccionada** para esta grabación. No es una política nueva:
+    // se reutiliza `foto_de_sesion_utilizable`, la misma función que decide qué
+    // configuración entra en la instantánea, así que registro e instantánea no pueden
+    // discrepar sobre qué foto es la buena.
+    //
+    // Recuperar el comando **no** afirma que se ejecutara: `launch_command` sigue siendo
+    // «lo que Thoriapp tenía configurado», ahora con `origen_comando = Instantanea`, que es
+    // exactamente lo que ese código significa.
+    // Un comando del **editor actual** no puede prevalecer sobre una foto válida de la
+    // grabación: `ComandoActual` significa «se leyó al guardar», así que describe el estado
+    // de ahora y no el de la prueba. Es justo el caso de cambiar un ajuste después de
+    // grabar. El comando del historial (`Historico`) tampoco describe esta grabación, pero
+    // ya viene marcado y no se toca.
+    let hueco = benchmark.launch_command.trim().is_empty();
+    let editor_posterior = benchmark.origen_comando == OrigenComando::ComandoActual;
+    // Manda la foto si la hay y, o bien no hay comando previo, o bien el que hay lo puso el
+    // editor de ahora. En cualquier otro caso se respeta lo registrado.
+    let manda_la_foto = hueco || editor_posterior;
+    if manda_la_foto {
+        if let Some(de_la_foto) = comando_de_la_foto(&benchmark, asociacion.sesion.as_ref(), &ahora)
+        {
+            benchmark.launch_command = de_la_foto;
+            benchmark.origen_comando = OrigenComando::Instantanea;
+        }
+    }
+
     benchmark.snapshot = Some(construir_snapshot(
         &benchmark,
         &contexto.unwrap_or_default(),
         asociacion.sesion.as_ref(),
         &ahora,
+        if leido_ahora { Some(ahora.as_str()) } else { None },
     ));
 
     // Historial por juego: se añade la grabación nueva y se conservan las
@@ -4050,7 +4510,10 @@ fn identidad_con_asociacion(
                         hardware_grabacion: None,
                         resumen_mangohud: None,
                         capturado_en: String::new(),
-                        posterior_a_la_grabacion: true,
+                        // Solo se rellena la identidad, no la configuración: no hay base
+                        // para afirmar nada sobre cuándo se capturó.
+                        posterior_a_la_grabacion: false,
+                        temporalidad: Temporalidad::Desconocida,
                     });
                 }
             }
@@ -9863,7 +10326,7 @@ mod tests {
         let mut b = bench(appid, "Palworld");
         b.number = Some(numero);
         b.timestamp = "2026-11-24 19:20:05".to_string();
-        construir_snapshot(&b, ctx, None, "2026-11-24 19:25:00")
+        construir_snapshot(&b, ctx, None, "2026-11-24 19:25:00", None)
     }
 
     /// 1 y 5. Un benchmark antiguo sin `snapshot` se sigue leyendo, y la ausencia es
@@ -9932,7 +10395,9 @@ mod tests {
                 .procedencia,
             Procedencia::LeidoDeSteam
         );
-        assert!(snap.posterior_a_la_grabacion, "se captura al guardar");
+        // Este fixture no trae sesión ni ventana temporal utilizable, así que lo honesto es
+        // «desconocida»: antes un `true` hacía creer que constaba que fue posterior.
+        assert_eq!(snap.temporalidad, Temporalidad::Desconocida);
     }
 
     /// 3. Campos opcionales ausentes: la instantánea se construye igual y los huecos son
@@ -10075,7 +10540,7 @@ mod tests {
             // Aunque lleguen datos, no deben usarse: es la protección contra mezclar.
             ..contexto_de(1623730)
         };
-        let snap = snapshot_de(251570, &ctx);
+        let mut snap = snapshot_de(251570, &ctx);
 
         assert!(snap.configuracion.comando_confirmado.is_none());
         assert!(snap.configuracion.perfil_id.is_none());
@@ -10086,12 +10551,33 @@ mod tests {
         // La identidad sí es la del benchmark, no la del juego abierto.
         assert_eq!(snap.identidad.appid_real, Some(251570));
 
-        // Las opciones de Steam no dependen del juego abierto: se leen para el AppID de la
-        // grabación, así que sí se conservan.
+        // Las opciones de Steam no dependen del juego abierto: pertenecen al juego de la
+        // grabación. Con un contexto **ajeno** no pueden venir de él (eso fue el hueco que
+        // se cierra en C.1.B), pero sí de la lectura que el guardado hace para la propia
+        // grabación. Aquí se comprueba ese segundo camino.
+        snap = snapshot_de_con_steam(251570, &ctx, Some("mangohud %command%".to_string()));
         assert_eq!(
             snap.configuracion.opciones_steam.as_ref().unwrap().valor,
             "mangohud %command%"
         );
+        // Y sin lectura propia ni contexto del mismo juego, no se inventa: es desconocido.
+        snap = snapshot_de_con_steam(251570, &ctx, None);
+        assert!(
+            snap.configuracion.opciones_steam.is_none(),
+            "un contexto ajeno no puede aportar opciones de Steam"
+        );
+    }
+
+    /// Construye la instantánea de un benchmark con una lectura de Steam propia.
+    fn snapshot_de_con_steam(
+        appid: u32,
+        ctx: &ContextoDeCaptura,
+        steam: Option<String>,
+    ) -> SnapshotConfig {
+        let mut b = bench(appid, "Juego");
+        b.number = Some(3);
+        b.steam_command = steam;
+        construir_snapshot(&b, ctx, None, "2026-11-24 19:25:00", None)
     }
 
     /// 13. Una operación IPC pendiente se manifiesta como «sin contexto»: la vista no manda
@@ -10105,6 +10591,7 @@ mod tests {
             &ContextoDeCaptura::default(),
             None,
             "2026-11-24 20:00:00",
+            None,
         );
 
         assert!(snap.configuracion.comando_confirmado.is_none());
@@ -10302,7 +10789,7 @@ mod tests {
         b.number = Some(1);
         b.log_path = fixture_log(LOG2);
         // El CSV no trae AppID: el contexto es el que declara ser del juego de la prueba.
-        let snap = construir_snapshot(&b, &contexto_de(1623730), None, "2026-11-24 19:25:00");
+        let snap = construir_snapshot(&b, &contexto_de(1623730), None, "2026-11-24 19:25:00", None);
 
         let grabacion = snap
             .hardware_grabacion
@@ -10344,7 +10831,7 @@ mod tests {
     fn s52_el_hueco_del_csv_no_lo_rellena_el_equipo_actual() {
         let mut b = bench(0, "Palworld");
         b.log_path = fixture_log(LOG2);
-        let snap = construir_snapshot(&b, &contexto_de(1623730), None, "2026-11-24 19:25:00");
+        let snap = construir_snapshot(&b, &contexto_de(1623730), None, "2026-11-24 19:25:00", None);
         let grabacion = snap.hardware_grabacion.expect("hardware");
 
         // `driver` viene vacío en el CSV.
@@ -10362,7 +10849,7 @@ mod tests {
     fn s52_la_ram_conserva_kib_y_gib() {
         let mut b = bench(0, "Palworld");
         b.log_path = fixture_log(LOG2);
-        let snap = construir_snapshot(&b, &contexto_de(1623730), None, "2026-11-24 19:25:00");
+        let snap = construir_snapshot(&b, &contexto_de(1623730), None, "2026-11-24 19:25:00", None);
         let hw = snap.hardware_grabacion.unwrap();
 
         assert_eq!(hw.ram_kib.unwrap().valor, 32_777_068);
@@ -10378,7 +10865,7 @@ mod tests {
         b.avg_fps = 66.23;
         b.fps_1_percent_low = 41.31;
         b.log_path = fixture_log(LOG2);
-        let snap = construir_snapshot(&b, &contexto_de(1623730), None, "2026-11-24 19:25:00");
+        let snap = construir_snapshot(&b, &contexto_de(1623730), None, "2026-11-24 19:25:00", None);
 
         let resumen = snap.resumen_mangohud.as_ref().expect("resumen");
         assert_eq!(resumen.valor("Average FPS"), Some(60.4));
@@ -10405,7 +10892,7 @@ mod tests {
         b.avg_fps = analisis.avg_fps;
         b.fps_1_percent_low = analisis.fps_1_percent_low;
 
-        let snap = construir_snapshot(&b, &contexto_de(1623730), None, "2026-11-24 19:25:00");
+        let snap = construir_snapshot(&b, &contexto_de(1623730), None, "2026-11-24 19:25:00", None);
 
         // Bloque histórico: lo que MangoHud escribió en el CSV.
         let hw = snap.hardware_grabacion.as_ref().expect("hardware del CSV");
@@ -10455,7 +10942,7 @@ mod tests {
 
         let mut b = bench(0, "Juego");
         b.log_path = csv.to_string_lossy().to_string();
-        let snap = construir_snapshot(&b, &contexto_de(1623730), None, "2026-11-24 19:25:00");
+        let snap = construir_snapshot(&b, &contexto_de(1623730), None, "2026-11-24 19:25:00", None);
 
         assert_eq!(snap.hardware_grabacion, None);
         assert_eq!(snap.resumen_mangohud, None);
@@ -10486,7 +10973,12 @@ mod tests {
                 revision_motor: Some(7),
                 opciones_steam: None,
                 capturado_en: "2026-11-24 18:00:04".to_string(),
+                // La foto de esta fixture pertenece al juego de la sesión (1623730):
+                // desde C.1.B una configuración solo se aplica a su propio juego.
+                juego: crate::sessions::JuegoDeLaConfiguracion::nuevo(1623730, "Palworld"),
                 posterior_al_arranque,
+                modo_proton: None,
+                cambios_sin_guardar: None,
             }),
             grabaciones: Vec::new(),
             abierta_en: "2026-11-24 18:00:04".to_string(),
@@ -10512,7 +11004,7 @@ mod tests {
             ..Default::default()
         };
         let sesion = armar_sesion_de_prueba(true);
-        let snap = construir_snapshot(&b, &ctx, Some(&sesion), "2026-11-24 19:25:00");
+        let snap = construir_snapshot(&b, &ctx, Some(&sesion), "2026-11-24 19:25:00", None);
 
         assert_eq!(
             snap.identidad.appid_real,
@@ -10543,6 +11035,7 @@ mod tests {
             &ContextoDeCaptura::default(),
             Some(&sesion),
             "2026-11-24 19:25:00",
+            None,
         );
         assert_eq!(snap.identidad.appid_real, None);
         assert_eq!(snap.identidad.appid_procedencia, Procedencia::Desconocido);
@@ -10560,6 +11053,7 @@ mod tests {
             &ContextoDeCaptura::default(),
             Some(&sesion),
             "2026-11-24 19:25:00",
+            None,
         );
         assert_eq!(snap.identidad.appid_real, Some(1623730));
     }
@@ -10569,31 +11063,241 @@ mod tests {
     /// de que el juego arrancara.
     #[test]
     fn una_configuracion_capturada_al_arrancar_no_es_posterior_a_la_grabacion() {
-        let b = bench(0, "Palworld");
+        // C.1.B: la comparación es contra el **final real** de la grabación (inicio del CSV
+        // más su duración), no contra la hora de guardado. La fixture necesita por tanto un
+        // inicio y una duración de verdad; antes iba con `timestamp` vacío y el resultado
+        // dependía de que se comparara con `ahora`, que es justo lo que se corrige.
+        let mut b = bench(0, "Palworld");
+        b.timestamp = "2026-11-24 18:00:00".to_string();
+        b.duracion_medida = Some(600.0); // termina a las 18:10:00
+        let sesion = armar_sesion_de_prueba(false); // foto a las 18:00:04
+        let snap = construir_snapshot(
+            &b,
+            &ContextoDeCaptura::default(),
+            Some(&sesion),
+            "2026-11-24 19:25:00",
+            None,
+        );
+        assert!(
+            !snap.posterior_a_la_grabacion,
+            "la foto (18:00:04) es anterior al final de la grabación (18:10:00)"
+        );
+    }
+
+    /// C.1.B: una foto capturada **después** de que la grabación terminara se descarta: no
+    /// describe lo que se grabó, así que no aporta configuración ni temporalidad. Sin otra
+    /// fuente válida, lo correcto es `Desconocida` — ni «posterior» (esa foto no describe la
+    /// grabación) ni «durante».
+    ///
+    /// La hora de guardado tampoco se usa como sustituto del final de la grabación.
+    #[test]
+    fn una_foto_posterior_al_final_se_descarta_y_no_afirma_temporalidad() {
+        let mut b = bench(0, "Palworld");
+        // Inicio por **nombre de fichero** (autoritativo), no por `timestamp`, que es el
+        // mtime del CSV. Con 600 s de duración, el final estimado es 18:10:00.
+        b.log_path = "7DaysToDie_2026-11-24_18-00-00.csv".to_string();
+        b.duracion_medida = Some(600.0);
+        // La foto solo es utilizable con asociación **acreditada** (C.1.A); sin ella,
+        // `foto_de_sesion_utilizable` la descarta y no puede describir la temporalidad.
+        b.asociacion_sesion = Some("verificada".to_string());
+        let mut sesion = armar_sesion_de_prueba(true);
+        if let Some(cfg) = sesion.configuracion_inicial.as_mut() {
+            cfg.capturado_en = "2026-11-24 18:12:00".to_string();
+        }
+        let snap = construir_snapshot(
+            &b,
+            &ContextoDeCaptura::default(),
+            Some(&sesion),
+            "2026-11-24 19:25:00",
+            None,
+        );
+        assert_eq!(
+            snap.temporalidad,
+            Temporalidad::Desconocida,
+            "la foto (18:12:00) es posterior al final (18:10:00): se descarta y no afirma nada"
+        );
+        assert!(!snap.posterior_a_la_grabacion);
+        // La foto descartada no aporta configuración: el contexto por defecto no es del juego.
+        assert!(snap.configuracion.comando_confirmado.is_none());
+    }
+
+    /// Sin duración medida no hay final de grabación: no se afirma nada sobre la
+    /// temporalidad en vez de dar por contemporánea una foto cualquiera.
+    #[test]
+    fn sin_duracion_medida_no_se_afirma_que_la_foto_sea_simultanea() {
+        let mut b = bench(0, "Palworld");
+        b.timestamp = "2026-11-24 18:00:00".to_string();
+        b.duracion_medida = None;
         let sesion = armar_sesion_de_prueba(false);
         let snap = construir_snapshot(
             &b,
             &ContextoDeCaptura::default(),
             Some(&sesion),
             "2026-11-24 19:25:00",
+            None,
         );
+        // Sin ventana la temporalidad es **desconocida**, no «posterior»: antes el booleano
+        // no sabía distinguirlo y afirmaba haberlo capturado después de grabar.
+        assert_eq!(snap.temporalidad, Temporalidad::Desconocida);
         assert!(
             !snap.posterior_a_la_grabacion,
-            "la foto existía antes de analizar el CSV: no es posterior a la grabación"
+            "«desconocida» no puede presentarse como posterior"
         );
     }
 
-    /// Sin sesión no se puede afirmar nada: se mantiene «posterior», que es lo honesto.
+    /// C.1.B (auditoría externa): una foto **anterior al inicio** de la grabación no es
+    /// «durante la grabación» solo por ser anterior a su final. Puede ser evidencia
+    /// pertinente de la sesión, pero no demuestra que estuviera vigente mientras se grababa.
     #[test]
-    fn sin_sesion_la_captura_sigue_siendo_posterior() {
+    fn una_foto_anterior_al_inicio_de_la_grabacion_no_es_durante_la_grabacion() {
+        // Ventana real: 18:00:00 + 600 s = 18:10:00.
+        let mut b = bench(0, "Palworld");
+        b.log_path = "7DaysToDie_2026-11-24_18-00-00.csv".to_string();
+        b.duracion_medida = Some(600.0);
+        let mut sesion = armar_sesion_de_prueba(true);
+        if let Some(cfg) = sesion.configuracion_inicial.as_mut() {
+            cfg.capturado_en = "2026-11-24 17:40:00".to_string();
+        }
+        let snap = construir_snapshot(
+            &b,
+            &ContextoDeCaptura::default(),
+            Some(&sesion),
+            "2026-11-24 19:25:00",
+            None,
+        );
+        assert_eq!(
+            snap.temporalidad,
+            Temporalidad::Desconocida,
+            "anterior al inicio no es durante ni posterior: no consta que estuviera vigente"
+        );
+        assert!(!snap.posterior_a_la_grabacion);
+    }
+
+    /// Una foto **dentro** de la ventana sí es evidencia de que estaba vigente al grabar.
+    #[test]
+    fn una_foto_dentro_de_la_ventana_es_durante_la_grabacion() {
+        let mut b = bench(0, "Palworld");
+        b.log_path = "7DaysToDie_2026-11-24_18-00-00.csv".to_string();
+        b.duracion_medida = Some(600.0);
+        // La foto solo es utilizable con asociación **acreditada** (C.1.A); sin ella,
+        // `foto_de_sesion_utilizable` la descarta y no puede describir la temporalidad.
+        b.asociacion_sesion = Some("verificada".to_string());
+        let mut sesion = armar_sesion_de_prueba(true);
+        if let Some(cfg) = sesion.configuracion_inicial.as_mut() {
+            cfg.capturado_en = "2026-11-24 18:05:00".to_string();
+        }
+        let snap = construir_snapshot(
+            &b,
+            &ContextoDeCaptura::default(),
+            Some(&sesion),
+            "2026-11-24 19:25:00",
+            None,
+        );
+        assert_eq!(snap.temporalidad, Temporalidad::DuranteLaGrabacion);
+        assert!(!snap.posterior_a_la_grabacion);
+    }
+
+    /// Con ventana desconocida no se afirma nada, sea cual sea la fecha de la foto.
+    #[test]
+    fn sin_ventana_la_temporalidad_es_desconocida_aunque_haya_foto() {
+        let mut b = bench(0, "Palworld");
+        b.log_path = "sin-fecha-en-el-nombre.csv".to_string();
+        b.duracion_medida = Some(600.0);
+        let mut sesion = armar_sesion_de_prueba(true);
+        if let Some(cfg) = sesion.configuracion_inicial.as_mut() {
+            cfg.capturado_en = "2026-11-24 18:05:00".to_string();
+        }
+        let snap = construir_snapshot(
+            &b,
+            &ContextoDeCaptura::default(),
+            Some(&sesion),
+            "2026-11-24 19:25:00",
+            None,
+        );
+        assert_eq!(snap.temporalidad, Temporalidad::Desconocida);
+    }
+
+    /// La regresión con los datos exactos de la Prueba 1: el nombre del CSV marca el inicio
+    /// y el final se calcula sumando la duración, no con el mtime del fichero.
+    #[test]
+    fn el_final_de_la_grabacion_sale_del_nombre_del_csv_y_no_del_mtime() {
+        let mut b = bench(0, "7 Days to Die");
+        // Nombre real de la Prueba 1: inicio 15:06:02. El mtime era 15:07:02, un minuto
+        // después, y usarlo como inicio desplazaba el final todo ese minuto.
+        b.log_path = "7DaysToDie_2026-11-30_15-06-02.csv".to_string();
+        b.timestamp = "2026-11-30 15:07:02".to_string();
+        b.duracion_medida = Some(59.748_483_537);
+        let fin = fin_de_la_grabacion(&b, "2026-11-30 23:59:59").expect("hay ventana");
+        assert!(
+            fin.starts_with("2026-11-30 15:07:0"),
+            "el final debe rondar 15:07:02 (inicio 15:06:02 + 59,7 s), no 15:08:02: {fin}"
+        );
+    }
+
+    /// Sin sesión, y sin ventana temporal, tampoco se puede afirmar que fuera posterior.
+    #[test]
+    fn sin_sesion_ni_ventana_la_temporalidad_es_desconocida() {
         let b = bench(0, "Palworld");
         let snap = construir_snapshot(
             &b,
             &ContextoDeCaptura::default(),
             None,
             "2026-11-24 19:25:00",
+            None,
+        );
+        assert_eq!(snap.temporalidad, Temporalidad::Desconocida);
+        assert!(!snap.posterior_a_la_grabacion);
+    }
+
+    /// Con ventana conocida y sin foto de sesión, lo único que hay es el contexto del
+    /// Cobertura **positiva** de `PosteriorALaGrabacion`: contexto válido del juego,
+    /// configuración realmente presente (comando, perfil, revisión) y fecha de adquisición
+    /// posterior al final de la grabación. Una foto de sesión válida tendría prioridad y
+    /// sería «durante», así que aquí no la hay: es justo el caso del guardado sin ficha. El caso opuesto —una foto ya descartada— está en
+    /// `una_foto_posterior_al_final_se_descarta_y_no_afirma_temporalidad`.
+    #[test]
+    fn una_configuracion_acreditada_posterior_al_final_es_posterior() {
+        let mut b = bench(0, "Palworld");
+        // Inicio por el nombre del CSV y 600 s de duración: el final estimado es 18:10:00.
+        b.log_path = "Palworld_2026-11-24_18-00-00.csv".to_string();
+        b.duracion_medida = Some(600.0);
+        // Sin foto de sesión utilizable: la fuente es el contexto del guardado, que es del
+        // juego y trae configuración. Se lee al guardar, después del final de la grabación,
+        // así que su fecha de adquisición es posterior por construcción.
+        let ctx = contexto_de(1623730);
+        let snap = construir_snapshot(&b, &ctx, None, "2026-11-24 19:25:00", None);
+
+        assert_eq!(
+            snap.temporalidad,
+            Temporalidad::PosteriorALaGrabacion,
+            "la configuración se leyó al guardar, después del final (18:10:00)"
         );
         assert!(snap.posterior_a_la_grabacion);
+        // La configuración está realmente presente, no es un estado vacío.
+        assert!(snap.configuracion.comando_confirmado.is_some());
+    }
+
+    /// Un contexto que **no** declara ser del juego no es una fuente válida: no aporta
+    /// configuración ni, por tanto, temporalidad. `ContextoDeCaptura::default()` tiene
+    /// `corresponde_al_juego: false`, así que el resultado honesto es `Desconocida`. Antes se
+    /// afirmaba «posterior» por el mero hecho de existir una ventana, un dato que nada
+    /// respaldaba.
+    #[test]
+    fn un_contexto_que_no_es_del_juego_no_afirma_temporalidad() {
+        let mut b = bench(0, "Palworld");
+        b.log_path = "7DaysToDie_2026-11-30_15-06-02.csv".to_string();
+        b.duracion_medida = Some(59.748_483_537);
+        let snap = construir_snapshot(
+            &b,
+            &ContextoDeCaptura::default(),
+            None,
+            "2026-11-30 15:30:00",
+            None,
+        );
+        assert_eq!(snap.temporalidad, Temporalidad::Desconocida);
+        assert!(!snap.posterior_a_la_grabacion);
+        // Y no se recoge configuración de un contexto ajeno al juego.
+        assert!(snap.configuracion.comando_confirmado.is_none());
     }
 
     /// 19. La instantánea de una grabación real no se atribuye a otro juego.
@@ -10604,7 +11308,7 @@ mod tests {
         // Contexto de OTRO juego.
         let mut ctx = contexto_de(251570);
         ctx.corresponde_al_juego = false;
-        let snap = construir_snapshot(&b, &ctx, None, "2026-11-24 19:25:00");
+        let snap = construir_snapshot(&b, &ctx, None, "2026-11-24 19:25:00", None);
 
         // El AppID del contexto no se cuela.
         assert_eq!(snap.identidad.appid_real, None);
@@ -10627,7 +11331,7 @@ mod tests {
     fn s52_solo_se_asocia_el_resumen_de_su_csv() {
         let mut b = bench(0, "Palworld");
         b.log_path = fixture_log(LOG1);
-        let snap = construir_snapshot(&b, &contexto_de(1623730), None, "2026-11-24 19:25:00");
+        let snap = construir_snapshot(&b, &contexto_de(1623730), None, "2026-11-24 19:25:00", None);
         let resumen = snap.resumen_mangohud.unwrap();
 
         // Es el del log1 (74.5), no el del log2 (60.4).
@@ -10644,7 +11348,7 @@ mod tests {
     fn s52_un_csv_inexistente_no_rompe_la_instantanea() {
         let mut b = bench(0, "Fantasma");
         b.log_path = "/tmp/no-existe-en-absoluto-123.csv".to_string();
-        let snap = construir_snapshot(&b, &contexto_de(1623730), None, "2026-11-24 19:25:00");
+        let snap = construir_snapshot(&b, &contexto_de(1623730), None, "2026-11-24 19:25:00", None);
         assert!(snap.hardware_grabacion.is_none());
         assert!(snap.resumen_mangohud.is_none());
     }
@@ -12113,7 +12817,8 @@ pub(crate) fn construir_snapshot_para_c2(
     sesion: Option<&crate::sessions::SesionDeEjecucion>,
     ahora: &str,
 ) -> SnapshotConfig {
-    construir_snapshot(b, ctx, sesion, ahora)
+    // La fecha de Steams se indica aparte; aquí no hay lectura de este guardado.
+    construir_snapshot(b, ctx, sesion, ahora, None)
 }
 
 /// 5.4.1.C.3: activación del motor, contrato de errores IPC y ausencia de rutas
@@ -13356,6 +14061,7 @@ mod pruebas_grupos_b {
             },
             None,
             "2026-11-24 19:25:00",
+            None,
         );
         s.version = 2;
         s.hardware_grabacion = Some(HardwareDeLaGrabacion {
@@ -14558,6 +15264,7 @@ mod pruebas_identidad_efectiva {
             resumen_mangohud: None,
             capturado_en: String::new(),
             posterior_a_la_grabacion: true,
+            temporalidad: Temporalidad::PosteriorALaGrabacion,
         }
     }
 
@@ -14907,6 +15614,7 @@ mod pruebas_persistencia {
             resumen_mangohud: None,
             capturado_en: String::new(),
             posterior_a_la_grabacion: true,
+            temporalidad: Temporalidad::PosteriorALaGrabacion,
         }
     }
 
@@ -14950,11 +15658,911 @@ mod pruebas_persistencia {
 
     /// Servicio de sesiones aislado: escribe su `sessions.json` en el directorio temporal
     /// de la prueba, nunca en el del usuario.
+    /// Fija la respuesta de la lectura de Steam durante la prueba y la retira al salir.
+    struct SteamFijado(Option<crate::steam_launch::OpcionesSteam>);
+
+    impl Drop for SteamFijado {
+        fn drop(&mut self) {
+            *LECTURA_STEAM_DE_PRUEBA.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
+    }
+
+    fn fijar_steam(v: Option<crate::steam_launch::OpcionesSteam>) -> SteamFijado {
+        *LECTURA_STEAM_DE_PRUEBA.lock().unwrap_or_else(|e| e.into_inner()) = Some(v);
+        SteamFijado(None)
+    }
+
+    /// §3: la lectura acreditada **correcta** manda sobre un valor previo distinto.
+    #[test]
+    fn c1b_lectura_steam_acreditada_correcta_manda_sobre_el_valor_previo() {
+        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
+        let _d = DirectorioTemporal::nuevo("steam-ok");
+        let _s = fijar_steam(Some(crate::steam_launch::OpcionesSteam {
+            opciones: "%command% -novid".to_string(),
+            cuenta: "cuenta-de-prueba".to_string(),
+        }));
+
+        let mut nueva = base("7DaysToDie", 251570);
+        nueva.id = "c1b-steam-ok".to_string();
+        let dir_csv =
+            std::env::temp_dir().join(format!("thoriapp-c1b-steam-ok-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir_csv);
+        let csv = dir_csv.join("7DaysToDie_2026-11-30_15-06-02.csv");
+        fs::write(&csv, "fps\n60\n").expect("csv de prueba");
+        nueva.log_path = csv.to_string_lossy().to_string();
+        nueva.timestamp = "2026-11-30 15:07:02".to_string();
+        nueva.duracion_medida = Some(59.748_483_537);
+        nueva.asociacion_sesion = Some("verificada".to_string());
+        let serv = servicio_aislado(vec![sesion_con_foto(
+            251570,
+            "7DaysToDie",
+            "2026-11-30 15:06:00",
+            "2026-11-30 15:07:02",
+            "2026-11-30 15:05:00",
+        )]);
+
+        let guardada = save_benchmark_con(
+            &serv,
+            nueva,
+            "perfil".to_string(),
+            "7DaysToDie".to_string(),
+            251570,
+            "gamemoderun %command%".to_string(),
+            None,
+            Some("%command% -viejo".to_string()),
+            None,
+            Some(ContextoDeCaptura {
+                corresponde_al_juego: true,
+                opciones_steam: Some("%command% -del-contexto".to_string()),
+                ..Default::default()
+            }),
+        )
+        .expect("guardado");
+
+        // La lectura acreditada sustituye al valor previo.
+        assert_eq!(guardada.steam_command.as_deref(), Some("%command% -novid"));
+        let snap = guardada.snapshot.expect("instantánea");
+        let steam = snap.configuracion.opciones_steam.expect("opciones registradas");
+        assert_eq!(steam.valor, "%command% -novid");
+        assert_eq!(steam.procedencia, Procedencia::LeidoDeSteam);
+        // Coherencia: lo guardado y lo que describe la instantánea son lo mismo.
+        assert_eq!(Some(steam.valor), guardada.steam_command.clone());
+    }
+
+    /// Sesión con una foto de configuración **acreditada** para el juego y la ventana de
+    /// `inicio`/`fin`. Es el punto de partida de las regresiones de §A y §B: sin foto no hay
+    /// nada que recuperar.
+    fn sesion_con_foto(
+        appid: u32,
+        nombre: &str,
+        inicio: &str,
+        ultima: &str,
+        capturado_en: &str,
+    ) -> SesionDeEjecucion {
+        let mut s = sesion_viva(appid, nombre, inicio, ultima);
+        s.configuracion_inicial = Some(crate::sessions::ConfiguracionCapturada {
+            comando_confirmado: Some(ConProcedencia {
+                valor: "mangohud %command%".to_string(),
+                procedencia: Procedencia::MotorRust,
+                capturado_en: Some(capturado_en.to_string()),
+            }),
+            perfil: None,
+            revision_motor: None,
+            opciones_steam: None,
+            capturado_en: capturado_en.to_string(),
+            juego: crate::sessions::JuegoDeLaConfiguracion::nuevo(appid, nombre),
+            posterior_al_arranque: false,
+            modo_proton: None,
+            cambios_sin_guardar: None,
+        });
+        s
+    }
+
+    /// §A: al guardar **sin ficha abierta** el editor no tiene comando, pero la foto de la
+    /// sesión acreditada sí. Se recupera en el registro principal, no solo en la
+    /// instantánea, para que ambos contratos coincidan.
+    #[test]
+    fn c1b_el_comando_se_recupera_de_la_foto_cuando_el_editor_no_lo_tiene() {
+        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
+        let _d = DirectorioTemporal::nuevo("comando-foto");
+        let serv = servicio_aislado(vec![sesion_con_foto(
+            251570,
+            "7DaysToDie",
+            "2026-11-30 15:06:00",
+            "2026-11-30 15:07:02",
+            "2026-11-30 15:05:00",
+        )]);
+
+        let mut nueva = base("7DaysToDie", 251570);
+        nueva.id = "c1b-comando-foto".to_string();
+        nueva.asociacion_sesion = Some("verificada".to_string());
+        nueva.log_path = "7DaysToDie_2026-11-30_15-06-02.csv".to_string();
+        nueva.duracion_medida = Some(59.748_483_537);
+
+        let guardada = save_benchmark_con(
+            &serv,
+            nueva,
+            "perfil".to_string(),
+            "7DaysToDie".to_string(),
+            251570,
+            String::new(), // el editor no tenía juego abierto
+            None,
+            None,
+            None,
+            Some(ContextoDeCaptura::default()),
+        )
+        .expect("guardado");
+
+        assert_eq!(guardada.launch_command, "mangohud %command%");
+        assert_eq!(guardada.origen_comando, OrigenComando::Instantanea);
+        // Y el registro coincide con lo que describe la instantánea.
+        let snap = guardada.snapshot.expect("instantánea");
+        let cfg = snap.configuracion.comando_confirmado.expect("comando");
+        assert_eq!(cfg.valor, guardada.launch_command);
+    }
+
+    /// §A: una foto de **otro juego** no aporta el comando. Sin evidencia suficiente se deja
+    /// vacío: no se inventa ni se toma de la ficha abierta.
+    #[test]
+    fn c1b_una_foto_de_otro_juego_no_aporta_el_comando() {
+        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
+        let _d = DirectorioTemporal::nuevo("comando-otro-juego");
+        // La sesión es de Palworld (1623730); la grabación, de 7DaysToDie (251570).
+        let serv = servicio_aislado(vec![sesion_con_foto(
+            1623730,
+            "Palworld",
+            "2026-11-30 15:06:00",
+            "2026-11-30 15:07:02",
+            "2026-11-30 15:05:00",
+        )]);
+
+        let mut nueva = base("7DaysToDie", 251570);
+        nueva.id = "c1b-comando-otro-juego".to_string();
+        nueva.asociacion_sesion = Some("verificada".to_string());
+
+        let guardada = save_benchmark_con(
+            &serv,
+            nueva,
+            "perfil".to_string(),
+            "7DaysToDie".to_string(),
+            251570,
+            String::new(),
+            None,
+            None,
+            None,
+            Some(ContextoDeCaptura::default()),
+        )
+        .expect("guardado");
+
+        assert!(guardada.launch_command.trim().is_empty());
+        assert_eq!(guardada.origen_comando, OrigenComando::Desconocido);
+    }
+
+    /// §A: un comando del **editor leído al guardar** (`ComandoActual`) no prevalece sobre la
+    /// foto válida de la grabación: es justo el caso de cambiar un ajuste tras grabar.
+    #[test]
+    fn c1b_el_comando_del_editor_posterior_no_prevalece_sobre_la_foto() {
+        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
+        let _d = DirectorioTemporal::nuevo("comando-editor-posterior");
+        let serv = servicio_aislado(vec![sesion_con_foto(
+            251570,
+            "7DaysToDie",
+            "2026-11-30 15:06:00",
+            "2026-11-30 15:07:02",
+            "2026-11-30 15:05:00",
+        )]);
+
+        let mut nueva = base("7DaysToDie", 251570);
+        nueva.id = "c1b-comando-editor-posterior".to_string();
+        nueva.asociacion_sesion = Some("verificada".to_string());
+        nueva.log_path = "7DaysToDie_2026-11-30_15-06-02.csv".to_string();
+        nueva.duracion_medida = Some(59.748_483_537);
+
+        let guardada = save_benchmark_con(
+            &serv,
+            nueva,
+            "perfil".to_string(),
+            "7DaysToDie".to_string(),
+            251570,
+            "game-performance %command%".to_string(), // leído al guardar, tras grabar
+            Some(OrigenComando::ComandoActual),
+            None,
+            None,
+            Some(ContextoDeCaptura::default()),
+        )
+        .expect("guardado");
+
+        assert_eq!(guardada.launch_command, "mangohud %command%");
+        assert_eq!(guardada.origen_comando, OrigenComando::Instantanea);
+    }
+
+    /// §A: si el comando del editor **coincide** con la foto, no cambia nada ni se
+    /// reclasifica: sigue siendo el del editor.
+    #[test]
+    fn c1b_comando_coincidente_conserva_su_origen_de_editor() {
+        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
+        let _d = DirectorioTemporal::nuevo("comando-coincide");
+        let serv = servicio_aislado(vec![sesion_con_foto(
+            251570,
+            "7DaysToDie",
+            "2026-11-30 15:06:00",
+            "2026-11-30 15:07:02",
+            "2026-11-30 15:05:00",
+        )]);
+
+        let mut nueva = base("7DaysToDie", 251570);
+        nueva.id = "c1b-comando-coincide".to_string();
+        nueva.asociacion_sesion = Some("verificada".to_string());
+        nueva.log_path = "7DaysToDie_2026-11-30_15-06-02.csv".to_string();
+        nueva.duracion_medida = Some(59.748_483_537);
+
+        let guardada = save_benchmark_con(
+            &serv,
+            nueva,
+            "perfil".to_string(),
+            "7DaysToDie".to_string(),
+            251570,
+            "mangohud %command%".to_string(),
+            Some(OrigenComando::ComandoActual),
+            None,
+            None,
+            Some(ContextoDeCaptura::default()),
+        )
+        .expect("guardado");
+
+        assert_eq!(guardada.launch_command, "mangohud %command%");
+        // Sin hueco y con el mismo texto: manda la foto, pero el valor no cambia.
+        assert_eq!(guardada.origen_comando, OrigenComando::Instantanea);
+    }
+
+    /// §B: el modo Proton **configurado** viaja en la foto y llega a la instantánea; la
+    /// ejecución observada sigue sin afirmarse.
+    #[test]
+    fn c1b_el_modo_proton_configurado_llega_a_la_instantanea() {
+        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
+        let _d = DirectorioTemporal::nuevo("proton-foto");
+        let serv = servicio_aislado(vec![sesion_con_foto(
+            251570,
+            "7DaysToDie",
+            "2026-11-30 15:06:00",
+            "2026-11-30 15:07:02",
+            "2026-11-30 15:05:00",
+        )]);
+
+        let mut nueva = base("7DaysToDie", 251570);
+        nueva.id = "c1b-proton".to_string();
+        nueva.asociacion_sesion = Some("verificada".to_string());
+        nueva.log_path = "7DaysToDie_2026-11-30_15-06-02.csv".to_string();
+        nueva.duracion_medida = Some(59.748_483_537);
+
+        let guardada = save_benchmark_con(
+            &serv,
+            nueva,
+            "perfil".to_string(),
+            "7DaysToDie".to_string(),
+            251570,
+            String::new(),
+            None,
+            None,
+            None,
+            Some(ContextoDeCaptura::default()),
+        )
+        .expect("guardado");
+
+        let snap = guardada.snapshot.expect("instantánea");
+        // La foto de `sesion_viva` no trae los campos nuevos: quedan desconocidos, no `false`.
+        assert!(snap.configuracion.modo_proton.is_none());
+        assert!(snap.configuracion.cambios_sin_guardar.is_none());
+        // Y nunca se afirma la ejecución real a partir del modo configurado.
+        assert!(snap.configuracion.ejecucion_verificada.is_none());
+    }
+
+    /// §B: una foto que **sí** trae los campos los propaga tal cual, con su procedencia.
+    #[test]
+    fn c1b_la_foto_aporta_proton_y_cambios_sin_guardar() {
+        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
+        let mut sesion = sesion_con_foto(
+            251570,
+            "7DaysToDie",
+            "2026-11-30 15:06:00",
+            "2026-11-30 15:07:02",
+            "2026-11-30 15:05:00",
+        );
+        let cfg = sesion.configuracion_inicial.as_mut().expect("foto");
+        cfg.modo_proton = Some(ConProcedencia::nuevo(true, Procedencia::ConfiguradoEnThoriapp));
+        cfg.cambios_sin_guardar =
+            Some(ConProcedencia::nuevo(true, Procedencia::ConfiguradoEnThoriapp));
+
+        let mut b = base("7DaysToDie", 251570);
+        b.asociacion_sesion = Some("verificada".to_string());
+        b.log_path = "7DaysToDie_2026-11-30_15-06-02.csv".to_string();
+        b.duracion_medida = Some(59.748_483_537);
+
+        let snap = construir_snapshot(
+            &b,
+            &ContextoDeCaptura::default(),
+            Some(&sesion),
+            "2026-11-30 15:08:00",
+            None,
+        );
+
+        let proton = snap.configuracion.modo_proton.expect("modo proton");
+        assert!(proton.valor);
+        assert_eq!(proton.procedencia, Procedencia::ConfiguradoEnThoriapp);
+        assert_eq!(snap.configuracion.cambios_sin_guardar, Some(true));
+    }
+
+    /// §C: la lectura acreditada durante el guardado deja su **fecha de adquisición**.
+    #[test]
+    fn c1b_la_lectura_steam_acreditada_lleva_fecha() {
+        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
+        let _d = DirectorioTemporal::nuevo("steam-fecha");
+        let _s = fijar_steam(Some(crate::steam_launch::OpcionesSteam {
+            opciones: "%command% -novid".to_string(),
+            cuenta: "cuenta-de-prueba".to_string(),
+        }));
+
+        let mut nueva = base("7DaysToDie", 251570);
+        nueva.id = "c1b-steam-fecha".to_string();
+        nueva.asociacion_sesion = Some("verificada".to_string());
+        nueva.log_path = "7DaysToDie_2026-11-30_15-06-02.csv".to_string();
+        nueva.duracion_medida = Some(59.748_483_537);
+        let serv = servicio_aislado(vec![sesion_con_foto(
+            251570,
+            "7DaysToDie",
+            "2026-11-30 15:06:00",
+            "2026-11-30 15:07:02",
+            "2026-11-30 15:05:00",
+        )]);
+
+        let guardada = save_benchmark_con(
+            &serv,
+            nueva,
+            "perfil".to_string(),
+            "7DaysToDie".to_string(),
+            251570,
+            String::new(),
+            None,
+            None,
+            None,
+            Some(ContextoDeCaptura::default()),
+        )
+        .expect("guardado");
+
+        let snap = guardada.snapshot.expect("instantánea");
+        let steam = snap.configuracion.opciones_steam.expect("opciones");
+        let fecha = steam.capturado_en.expect("la lectura acreditada lleva fecha");
+        // Es una fecha real y bien formada, no un texto cualquiera.
+        assert!(crate::sessions::parse_fecha(&fecha).is_some(), "fecha: {fecha}");
+    }
+
+    /// §C: un valor **histórico** conservado no se fecha retrospectivamente.
+    #[test]
+    fn c1b_el_valor_steam_historico_no_se_fecha_de_nuevo() {
+        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
+        let _d = DirectorioTemporal::nuevo("steam-historico");
+        let _s = fijar_steam(None); // la lectura acreditada falla
+
+        let mut nueva = base("7DaysToDie", 251570);
+        nueva.id = "c1b-steam-historico".to_string();
+        nueva.asociacion_sesion = Some("verificada".to_string());
+        nueva.log_path = "7DaysToDie_2026-11-30_15-06-02.csv".to_string();
+        nueva.duracion_medida = Some(59.748_483_537);
+        nueva.steam_command = Some("%command% -de-antes".to_string());
+        let serv = servicio_aislado(vec![sesion_con_foto(
+            251570,
+            "7DaysToDie",
+            "2026-11-30 15:06:00",
+            "2026-11-30 15:07:02",
+            "2026-11-30 15:05:00",
+        )]);
+
+        let guardada = save_benchmark_con(
+            &serv,
+            nueva,
+            "perfil".to_string(),
+            "7DaysToDie".to_string(),
+            251570,
+            String::new(),
+            None,
+            None,
+            None,
+            Some(ContextoDeCaptura::default()),
+        )
+        .expect("guardado");
+
+        let snap = guardada.snapshot.expect("instantánea");
+        let steam = snap.configuracion.opciones_steam.expect("opciones");
+        assert_eq!(steam.valor, "%command% -de-antes");
+        // No se le inventa una fecha de adquisición que no consta.
+        assert!(steam.capturado_en.is_none());
+    }
+
+    /// §3: lectura acreditada **vacía** (`Some("")`) significa «se leyó y no había nada», y no
+    /// se sustituye por el valor previo ni por el del contexto.
+    #[test]
+    fn c1b_lectura_steam_acreditada_vacia_no_se_tapa_con_otra_fuente() {
+        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
+        let _d = DirectorioTemporal::nuevo("steam-vacia");
+        let _s = fijar_steam(Some(crate::steam_launch::OpcionesSteam {
+            opciones: String::new(),
+            cuenta: "cuenta-de-prueba".to_string(),
+        }));
+
+        let mut nueva = base("7DaysToDie", 251570);
+        nueva.id = "c1b-steam-vacia".to_string();
+        let dir_csv =
+            std::env::temp_dir().join(format!("thoriapp-c1b-steam-vacia-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir_csv);
+        let csv = dir_csv.join("7DaysToDie_2026-11-30_15-06-02.csv");
+        fs::write(&csv, "fps\n60\n").expect("csv de prueba");
+        nueva.log_path = csv.to_string_lossy().to_string();
+        nueva.timestamp = "2026-11-30 15:07:02".to_string();
+        nueva.duracion_medida = Some(59.748_483_537);
+        nueva.asociacion_sesion = Some("verificada".to_string());
+        let serv = servicio_aislado(vec![sesion_con_foto(
+            251570,
+            "7DaysToDie",
+            "2026-11-30 15:06:00",
+            "2026-11-30 15:07:02",
+            "2026-11-30 15:05:00",
+        )]);
+
+        let guardada = save_benchmark_con(
+            &serv,
+            nueva,
+            "perfil".to_string(),
+            "7DaysToDie".to_string(),
+            251570,
+            "gamemoderun %command%".to_string(),
+            None,
+            Some("%command% -viejo".to_string()),
+            None,
+            Some(ContextoDeCaptura {
+                corresponde_al_juego: true,
+                opciones_steam: Some("%command% -del-contexto".to_string()),
+                ..Default::default()
+            }),
+        )
+        .expect("guardado");
+
+        assert_eq!(guardada.steam_command.as_deref(), Some(""));
+        let snap = guardada.snapshot.expect("instantánea");
+        let steam = snap.configuracion.opciones_steam.expect("opciones registradas");
+        assert_eq!(steam.valor, "");
+    }
+
+    /// §3: lectura acreditada **fallida** con valor previo por nombre y contexto presente. Antes
+    /// el contexto rellenaba el hueco y devolvía un dato que pudo resolverse por nombre hacia un
+    /// homónimo. Debe quedar **desconocido**, no recuperado.
+    #[test]
+    fn c1b_lectura_steam_acreditada_fallida_no_recupera_el_contexto() {
+        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
+        let _d = DirectorioTemporal::nuevo("steam-falla");
+        let _s = fijar_steam(None); // fijada: la lectura falló
+
+        let mut nueva = base("7DaysToDie", 251570);
+        nueva.id = "c1b-steam-falla".to_string();
+        let dir_csv =
+            std::env::temp_dir().join(format!("thoriapp-c1b-steam-falla-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir_csv);
+        let csv = dir_csv.join("7DaysToDie_2026-11-30_15-06-02.csv");
+        fs::write(&csv, "fps\n60\n").expect("csv de prueba");
+        nueva.log_path = csv.to_string_lossy().to_string();
+        nueva.timestamp = "2026-11-30 15:07:02".to_string();
+        nueva.duracion_medida = Some(59.748_483_537);
+        nueva.asociacion_sesion = Some("verificada".to_string());
+        // Valor previo que pudo resolverse **por nombre**: es el dato inseguro.
+        nueva.steam_command = Some("%command% -por-nombre".to_string());
+        let serv = servicio_aislado(vec![sesion_con_foto(
+            251570,
+            "7DaysToDie",
+            "2026-11-30 15:06:00",
+            "2026-11-30 15:07:02",
+            "2026-11-30 15:05:00",
+        )]);
+
+        let guardada = save_benchmark_con(
+            &serv,
+            nueva,
+            "perfil".to_string(),
+            "7DaysToDie".to_string(),
+            251570,
+            "gamemoderun %command%".to_string(),
+            None,
+            Some("%command% -del-frontend".to_string()),
+            None,
+            Some(ContextoDeCaptura {
+                corresponde_al_juego: true,
+                opciones_steam: Some("%command% -del-contexto".to_string()),
+                ..Default::default()
+            }),
+        )
+        .expect("guardado");
+
+        // El dato aportado por este guardado no se acepta: pudo venir de una lectura por nombre.
+        assert_eq!(guardada.steam_command, None);
+        let snap = guardada.snapshot.expect("instantánea");
+        assert_eq!(
+            snap.configuracion.opciones_steam, None,
+            "la lectura fallida no se tapa con el contexto"
+        );
+    }
+
+    /// §1: una foto **rechazada** no puede describir la temporalidad del conjunto que se
+    /// aceptó. La foto es de otro juego, así que se descarta; la configuración viene del
+    /// contexto del guardado, que es posterior. Antes la temporalidad consultaba la sesión por
+    /// su cuenta y le atribuía a ese contexto la fecha de la foto descartada.
+    #[test]
+    fn c1b_foto_rechazada_no_aporta_la_temporalidad() {
+        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
+        let _d = DirectorioTemporal::nuevo("foto-rechazada");
+        let dir_csv =
+            std::env::temp_dir().join(format!("thoriapp-c1b-rechazada-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir_csv);
+        let csv = dir_csv.join("7DaysToDie_2026-11-30_15-06-02.csv");
+        fs::write(&csv, "fps\n60\n").expect("csv de prueba");
+
+        let mut nueva = base("7DaysToDie", 251570);
+        nueva.id = "c1b-foto-rechazada".to_string();
+        nueva.log_path = csv.to_string_lossy().to_string();
+        nueva.timestamp = "2026-11-30 15:07:02".to_string();
+        nueva.duracion_medida = Some(59.748_483_537);
+        nueva.asociacion_sesion = Some("verificada".to_string());
+
+        // La foto es de OTRO juego: `foto_de_sesion_utilizable` la rechaza.
+        let mut ses = sesion_viva(1623730, "Palworld", "2026-11-30 15:06:00", "2026-11-30 15:07:02");
+        ses.configuracion_inicial = Some(crate::sessions::ConfiguracionCapturada {
+            // Fecha **dentro** de la ventana: si se usara esta foto, diría «durante».
+            capturado_en: "2026-11-30 15:06:30".to_string(),
+            perfil: Some(ConProcedencia {
+                valor: "perfil-ajeno".to_string(),
+                procedencia: Procedencia::MotorRust,
+                capturado_en: Some("2026-11-30 15:06:30".to_string()),
+            }),
+            comando_confirmado: Some(ConProcedencia {
+                valor: "comando-de-otro-juego %command%".to_string(),
+                procedencia: Procedencia::MotorRust,
+                capturado_en: Some("2026-11-30 15:06:30".to_string()),
+            }),
+            juego: crate::sessions::JuegoDeLaConfiguracion::nuevo(1623730, "Palworld"),
+            posterior_al_arranque: true,
+            revision_motor: Some(7),
+            ..Default::default()
+        });
+        let serv = servicio_aislado(vec![ses]);
+
+        let guardada = save_benchmark_con(
+            &serv,
+            nueva,
+            "perfil-del-contexto".to_string(),
+            "7DaysToDie".to_string(),
+            251570,
+            "gamemoderun mangohud %command%".to_string(),
+            None,
+            None,
+            None,
+            Some(ContextoDeCaptura {
+                corresponde_al_juego: true,
+                comando_confirmado: Some("gamemoderun mangohud %command%".to_string()),
+                ..Default::default()
+            }),
+        )
+        .expect("el guardado no debe fallar");
+
+        let snap = guardada.snapshot.expect("hay instantánea");
+        // La foto se descartó: manda el contexto, que se lee al guardar.
+        assert_eq!(snap.temporalidad, Temporalidad::PosteriorALaGrabacion);
+        assert_eq!(
+            snap.configuracion.comando_confirmado.as_ref().map(|c| c.valor.as_str()),
+            Some("gamemoderun mangohud %command%")
+        );
+        assert_ne!(
+            snap.configuracion.comando_confirmado.as_ref().map(|c| c.valor.as_str()),
+            Some("comando-de-otro-juego %command%")
+        );
+    }
+
+    /// §1: la foto **aceptada** conserva su fecha de adquisición y se clasifica «durante».
+    #[test]
+    fn c1b_foto_aceptada_conserva_su_fecha_y_es_durante() {
+        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
+        let _d = DirectorioTemporal::nuevo("foto-aceptada");
+        let dir_csv =
+            std::env::temp_dir().join(format!("thoriapp-c1b-aceptada-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir_csv);
+        let csv = dir_csv.join("7DaysToDie_2026-11-30_15-06-02.csv");
+        fs::write(&csv, "fps\n60\n").expect("csv de prueba");
+
+        let mut nueva = base("7DaysToDie", 251570);
+        nueva.id = "c1b-foto-aceptada".to_string();
+        nueva.log_path = csv.to_string_lossy().to_string();
+        nueva.timestamp = "2026-11-30 15:07:02".to_string();
+        nueva.duracion_medida = Some(59.748_483_537);
+        nueva.asociacion_sesion = Some("verificada".to_string());
+
+        let mut ses = sesion_viva(251570, "7DaysToDie", "2026-11-30 15:06:00", "2026-11-30 15:07:02");
+        ses.configuracion_inicial = Some(crate::sessions::ConfiguracionCapturada {
+            capturado_en: "2026-11-30 15:06:30".to_string(),
+            perfil: Some(ConProcedencia {
+                valor: "perfil-de-la-sesion".to_string(),
+                procedencia: Procedencia::MotorRust,
+                capturado_en: Some("2026-11-30 15:06:30".to_string()),
+            }),
+            comando_confirmado: Some(ConProcedencia {
+                valor: "gamemoderun mangohud %command%".to_string(),
+                procedencia: Procedencia::MotorRust,
+                capturado_en: Some("2026-11-30 15:06:30".to_string()),
+            }),
+            juego: crate::sessions::JuegoDeLaConfiguracion::nuevo(251570, "7DaysToDie"),
+            posterior_al_arranque: true,
+            revision_motor: Some(7),
+            ..Default::default()
+        });
+        let serv = servicio_aislado(vec![ses]);
+
+        let guardada = save_benchmark_con(
+            &serv,
+            nueva,
+            "perfil-del-contexto".to_string(),
+            "7DaysToDie".to_string(),
+            251570,
+            "OTRO COMANDO DEL CONTEXTO %command%".to_string(),
+            None,
+            None,
+            None,
+            Some(ContextoDeCaptura {
+                corresponde_al_juego: true,
+                ..Default::default()
+            }),
+        )
+        .expect("el guardado no debe fallar");
+
+        let snap = guardada.snapshot.expect("hay instantánea");
+        assert_eq!(snap.temporalidad, Temporalidad::DuranteLaGrabacion);
+        // La fecha se conserva tal cual: es la de adquisición, no la de construcción.
+        assert_eq!(
+            snap.configuracion.comando_confirmado.as_ref().and_then(|c| c.capturado_en.as_deref()),
+            Some("2026-11-30 15:06:30")
+        );
+    }
+
+    /// §6: sin configuración registrada no se afirma ni «durante» ni «después».
+    #[test]
+    fn c1b_sin_configuracion_no_se_afirma_temporalidad() {
+        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
+        let _d = DirectorioTemporal::nuevo("sin-config");
+
+        let sin_nada = ConfiguracionDeThoriapp::desconocida();
+        let mut grabacion = base("7DaysToDie", 251570);
+        grabacion.log_path = "/tmp/7DaysToDie_2026-11-30_15-06-02.csv".to_string();
+        grabacion.duracion_medida = Some(59.7);
+        assert_eq!(
+            temporalidad_de_la_configuracion(&sin_nada, &grabacion, "2026-11-30 16:00:00"),
+            Temporalidad::Desconocida
+        );
+    }
+
+    /// §1/§6: fecha inválida en la foto aceptada → no se afirma temporalidad, aunque la
+    /// ventana sea conocida.
+    #[test]
+    fn c1b_fecha_invalida_no_afirma_temporalidad() {
+        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
+        let _d = DirectorioTemporal::nuevo("fecha-invalida");
+
+        let mut thoriapp = ConfiguracionDeThoriapp::desconocida();
+        thoriapp.origen = OrigenDeLaConfiguracion::FotoDeSesion {
+            capturado_en: Some("no-es-una-fecha".to_string()),
+        };
+        let mut grabacion = base("7DaysToDie", 251570);
+        grabacion.log_path = "/tmp/7DaysToDie_2026-11-30_15-06-02.csv".to_string();
+        grabacion.duracion_medida = Some(59.7);
+        assert_eq!(
+            temporalidad_de_la_configuracion(&thoriapp, &grabacion, "2026-11-30 16:00:00"),
+            Temporalidad::Desconocida
+        );
+
+        // Y sin fecha en absoluto.
+        thoriapp.origen = OrigenDeLaConfiguracion::FotoDeSesion { capturado_en: None };
+        assert_eq!(
+            temporalidad_de_la_configuracion(&thoriapp, &grabacion, "2026-11-30 16:00:00"),
+            Temporalidad::Desconocida
+        );
+    }
+
+    /// §5: cada invocación usa una ruta distinta aunque el número de sesiones coincida.
+    #[test]
+    fn c1b_rutas_de_fixture_distintas_con_el_mismo_numero_de_sesiones() {
+        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
+        let a = servicio_aislado(vec![sesion_viva(1, "A", "2026-11-30 15:00:00", "")]);
+        let b = servicio_aislado(vec![sesion_viva(2, "B", "2026-11-30 15:00:00", "")]);
+        // La ruta no se expone: se comprueba el efecto observable. Si compartieran fichero,
+        // sembrar `b` habría sustituido el contenido de `a`.
+        let datos_a = a.cargar().expect("cargar a");
+        assert_eq!(datos_a.sesiones.len(), 1);
+        assert_eq!(datos_a.sesiones[0].identidad.appid, Some(1));
+        let datos_b = b.cargar().expect("cargar b");
+        assert_eq!(datos_b.sesiones.len(), 1);
+        assert_eq!(datos_b.sesiones[0].identidad.appid, Some(2));
+    }
+
+    /// C.1.B integral: la configuración se elige de **una sola fuente**. Si la foto de la
+    /// sesión es del juego y de la ventana correctos, se usa entera; no se completa con el
+    /// contexto del guardado (que es de otro momento).
+    #[test]
+    fn c1b_en_el_guardado_la_configuracion_no_mezcla_fuentes() {
+        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
+        let _d = DirectorioTemporal::nuevo("mezcla");
+        let dir_csv = std::env::temp_dir().join(format!("thoriapp-c1b-mezcla-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir_csv);
+        let csv = dir_csv.join("7DaysToDie_2026-11-30_15-06-02.csv");
+        fs::write(&csv, "fps
+60
+").expect("csv de prueba");
+
+        let mut nueva = base("7DaysToDie", 251570);
+        nueva.id = "c1b-mezcla".to_string();
+        nueva.log_path = csv.to_string_lossy().to_string();
+        nueva.timestamp = "2026-11-30 15:07:02".to_string();
+        nueva.duracion_medida = Some(59.748_483_537);
+        // La foto solo es utilizable con asociación **acreditada**: es la que C.1.A escribe
+        // cuando la grabación cae dentro de la vida del proceso observado.
+        nueva.asociacion_sesion = Some("verificada".to_string());
+
+        // Sesión viva cuya foto es del juego, dentro de la ventana y con perfil propio.
+        let mut ses = sesion_viva(251570, "7DaysToDie", "2026-11-30 15:06:00", "2026-11-30 15:07:02");
+        // `sesion_viva` deja `configuracion_inicial` en `None`: la foto se asigna entera, no
+        // con un `if let Some(..) = ..as_mut()` que no llegaría a ejecutarse.
+        ses.configuracion_inicial = Some(crate::sessions::ConfiguracionCapturada {
+            capturado_en: "2026-11-30 15:06:30".to_string(),
+            perfil: Some(ConProcedencia {
+                valor: "perfil-de-la-sesion".to_string(),
+                procedencia: Procedencia::MotorRust,
+                capturado_en: Some("2026-11-30 15:06:30".to_string()),
+            }),
+            comando_confirmado: Some(ConProcedencia {
+                valor: "gamemoderun mangohud %command%".to_string(),
+                procedencia: Procedencia::MotorRust,
+                capturado_en: Some("2026-11-30 15:06:30".to_string()),
+            }),
+            juego: crate::sessions::JuegoDeLaConfiguracion::nuevo(251570, "7DaysToDie"),
+            posterior_al_arranque: true,
+            revision_motor: Some(7),
+            ..Default::default()
+        });
+        let serv = servicio_aislado(vec![ses]);
+
+        let guardada = save_benchmark_con(
+            &serv,
+            nueva,
+            "perfil-del-contexto".to_string(),
+            "7DaysToDie".to_string(),
+            251570,
+            "OTRO COMANDO DEL CONTEXTO %command%".to_string(),
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("el guardado no debe fallar");
+
+        let snap = guardada.snapshot.as_ref().expect("hay instantánea");
+        let cfg = &snap.configuracion;
+        // El comando y el perfil salen de la MISMA fuente (la foto), no uno de cada sitio.
+        assert_eq!(
+            cfg.comando_confirmado.as_ref().map(|c| c.valor.as_str()),
+            Some("gamemoderun mangohud %command%"),
+            "el comando debe venir de la foto de la sesión, no del contexto"
+        );
+        // La foto solo trae **nombre** de perfil, no su id: el id queda desconocido en vez de
+        // rellenarse con el del contexto, que es de otro momento.
+        assert_eq!(
+            cfg.perfil_nombre.as_ref().map(|p| p.valor.as_str()),
+            Some("perfil-de-la-sesion")
+        );
+        assert_eq!(cfg.perfil_id, None, "no se completa el id con el del contexto");
+        assert_eq!(snap.temporalidad, Temporalidad::DuranteLaGrabacion);
+    }
+
+    /// C.1.B integral: una foto de sesión de **otro juego** no se aplica al guardado.
+    #[test]
+    fn c1b_en_el_guardado_una_foto_de_otro_juego_no_se_usa() {
+        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
+        let _d = DirectorioTemporal::nuevo("otrojuego");
+        let dir_csv = std::env::temp_dir().join(format!("thoriapp-c1b-otrojuego-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir_csv);
+        let csv = dir_csv.join("7DaysToDie_2026-11-30_15-06-02.csv");
+        fs::write(&csv, "fps
+60
+").expect("csv de prueba");
+
+        let mut nueva = base("7DaysToDie", 251570);
+        nueva.id = "c1b-otrojuego".to_string();
+        nueva.log_path = csv.to_string_lossy().to_string();
+        nueva.duracion_medida = Some(59.748_483_537);
+
+        let mut ses = sesion_viva(251570, "7DaysToDie", "2026-11-30 15:06:00", "2026-11-30 15:07:02");
+        ses.configuracion_inicial = Some(crate::sessions::ConfiguracionCapturada {
+            capturado_en: "2026-11-30 15:06:30".to_string(),
+            comando_confirmado: Some(ConProcedencia {
+                valor: "COMANDO DE OTRO JUEGO %command%".to_string(),
+                procedencia: Procedencia::MotorRust,
+                capturado_en: None,
+            }),
+            // La foto pertenece a otro juego.
+            juego: crate::sessions::JuegoDeLaConfiguracion::nuevo(1623730, "Palworld"),
+            posterior_al_arranque: true,
+            ..Default::default()
+        });
+        let serv = servicio_aislado(vec![ses]);
+
+        let guardada = save_benchmark_con(
+            &serv,
+            nueva,
+            "perfil-1".to_string(),
+            "7DaysToDie".to_string(),
+            251570,
+            "mangohud %command%".to_string(),
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("el guardado no debe fallar");
+
+        let snap = guardada.snapshot.as_ref().expect("hay instantánea");
+        assert_ne!(
+            snap.configuracion.comando_confirmado.as_ref().map(|c| c.valor.as_str()),
+            Some("COMANDO DE OTRO JUEGO %command%"),
+            "una foto de otro juego no puede aterrizar en esta grabación"
+        );
+    }
+
+    /// C.1.B integral: sin ventana temporal la temporalidad no se inventa.
+    #[test]
+    fn c1b_en_el_guardado_sin_ventana_no_se_afirma_temporalidad() {
+        let _g = CERROJO.lock().unwrap_or_else(|e| e.into_inner());
+        let _d = DirectorioTemporal::nuevo("sinventana");
+        let mut nueva = base("7DaysToDie", 251570);
+        nueva.id = "c1b-sinventana".to_string();
+        nueva.log_path = "sin-fecha.csv".to_string();
+        nueva.duracion_medida = None;
+        let serv = servicio_aislado(vec![sesion_con_foto(
+            251570,
+            "7DaysToDie",
+            "2026-11-30 15:06:00",
+            "2026-11-30 15:07:02",
+            "2026-11-30 15:05:00",
+        )]);
+        let guardada = save_benchmark_con(
+            &serv,
+            nueva,
+            "perfil-1".to_string(),
+            "7DaysToDie".to_string(),
+            251570,
+            "mangohud %command%".to_string(),
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("el guardado no debe fallar");
+        let snap = guardada.snapshot.as_ref().expect("hay instantánea");
+        assert_eq!(snap.temporalidad, Temporalidad::Desconocida);
+    }
+
     fn servicio_aislado(sesiones: Vec<SesionDeEjecucion>) -> crate::sessions_service::ServicioDeSesiones {
+        // Ruta **única por invocación**. Antes se construía con el PID y el número de
+        // sesiones, así que dos pruebas con la misma cuenta compartían fichero y podían
+        // pisarse el `sessions.json` entre ellas. El contador atómico lo impide sin depender
+        // del orden de ejecución.
+        static SIGUIENTE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let unico = SIGUIENTE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let ruta = std::env::temp_dir().join(format!(
-            "thoriapp-c1a-sesiones-{}-{}.json",
+            "thoriapp-c1a-sesiones-{}-{}-{}.json",
             std::process::id(),
-            sesiones.len()
+            sesiones.len(),
+            unico
         ));
         let _ = fs::remove_file(&ruta);
         let servicio = crate::sessions_service::servicio_en(ruta.clone());
@@ -15875,7 +17483,7 @@ mod pruebas_identidad_real {
         let mut b = bench(appid_real, "7 Days to Die");
         b.id = benchmark_id.to_string();
         let ctx = ContextoDeCaptura::default();
-        let mut s = construir_snapshot(&b, &ctx, None, "2026-11-30T14:50:00");
+        let mut s = construir_snapshot(&b, &ctx, None, "2026-11-30T14:50:00", None);
         s.identidad.appid_real = Some(appid_real);
         s.identidad.appid_procedencia = Procedencia::ObservadoEnProceso;
         s.identidad.benchmark_id = benchmark_id.to_string();

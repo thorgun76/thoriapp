@@ -785,22 +785,59 @@ async fn fijar_pista_de_juego(nombre: Option<String>) {
 
 /// Guarda la configuración vigente en Thoriapp para poder capturarla con su instante si se
 /// detecta un juego corriendo. La llama el frontend cuando cambia el perfil o el comando.
+/// Traduce el código de procedencia que manda el frontend a `Procedencia`.
+///
+/// Los códigos son los de `Procedencia` en snake_case. Antes, el frontend mandaba «Thoriapp»,
+/// que no era ninguno de ellos y caía en `Desconocido` por el `_`: el comando se guardaba
+/// siempre sin procedencia. Se acepta también ese literal heredado para no cambiar el
+/// significado de lo que ya está en vuelo, pero mapeado a lo que realmente es.
+fn procedencia_del_comando(p: Option<String>) -> benchmarks::Procedencia {
+    match p.as_deref() {
+        Some("motor_rust") => benchmarks::Procedencia::MotorRust,
+        Some("configurado_en_thoriapp") => benchmarks::Procedencia::ConfiguradoEnThoriapp,
+        Some("leido_de_steam") => benchmarks::Procedencia::LeidoDeSteam,
+        Some("declarado_por_usuario") | Some("Thoriapp") => {
+            benchmarks::Procedencia::DeclaradoPorUsuario
+        }
+        _ => benchmarks::Procedencia::Desconocido,
+    }
+}
+
+// La foto de sesión es un único hecho con varias piezas; se mantiene la firma plana que
+// ya usa el IPC del proyecto (igual que `save_benchmark_con`) en vez de reempaquetarla en
+// una estructura que solo movería el problema de sitio.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 async fn fijar_configuracion_de_sesion(
     comando: Option<String>,
     procedencia: Option<String>,
     perfil: Option<String>,
     opciones_steam: Option<String>,
+    // Juego al que pertenece esta foto (C.1.B). `None` = la interfaz no tenía ninguna
+    // ficha abierta; la foto se guarda igualmente, pero sin identidad no se aplicará a
+    // ninguna sesión.
+    appid: Option<u32>,
+    game_name: Option<String>,
+    // Modo «Probar con Proton» **configurado** en ese instante (C.1.B). Es lo que el toggle
+    // decía, no lo que el proceso observado demuestre: son hechos distintos y no se rellenan
+    // uno con el otro. `None` = la interfaz no lo sabía.
+    modo_proton: Option<bool>,
+    // ¿Había cambios sin guardar respecto al perfil cargado? `None` = no consta.
+    cambios_sin_guardar: Option<bool>,
 ) -> Result<(), String> {
     use benchmarks::{ConProcedencia, Procedencia};
-    let proc_de = |p: Option<String>| match p.as_deref() {
-        Some("motor_rust") => Procedencia::MotorRust,
-        Some("configurado_en_thoriapp") => Procedencia::ConfiguradoEnThoriapp,
-        Some("leido_de_steam") => Procedencia::LeidoDeSteam,
-        Some("declarado_por_usuario") => Procedencia::DeclaradoPorUsuario,
-        _ => Procedencia::Desconocido,
-    };
+    use sessions::JuegoDeLaConfiguracion;
+    // Los códigos son los de `Procedencia` en snake_case. Antes, el frontend mandaba
+    // «Thoriapp», que no era ninguno de ellos y caía en `Desconocido` por el `_`: el
+    // comando se guardaba siempre sin procedencia. Se acepta también ese literal heredado
+    // para no cambiar el significado de lo que ya está en vuelo, pero mapeado a lo que
+    // realmente es (lo confirmó el motor de Rust, no un usuario).
+    let proc_de = procedencia_del_comando;
     let ahora = sessions_service::ahora_legible();
+    // La fecha de adquisición es una sola para toda la foto: se toma antes de que
+    // `capturado_en: ahora` consuma el `String`.
+    let fecha_proton = ahora.clone();
+    let fecha_cambios = ahora.clone();
     let cfg = sessions::ConfiguracionCapturada {
         comando_confirmado: comando.map(|v| ConProcedencia {
             valor: v,
@@ -820,7 +857,16 @@ async fn fijar_configuracion_de_sesion(
             capturado_en: Some(ahora.clone()),
         }),
         capturado_en: ahora,
+        juego: JuegoDeLaConfiguracion::nuevo(appid.unwrap_or(0), game_name.as_deref().unwrap_or("")),
         posterior_al_arranque: false,
+        // Misma fecha que el resto de la foto: es el instante de adquisición de todo el
+        // conjunto. Si no vino, el campo queda `None` — no se convierte en `false`.
+        modo_proton: modo_proton.map(|v| {
+            ConProcedencia::nuevo(v, Procedencia::ConfiguradoEnThoriapp).con_fecha(&fecha_proton)
+        }),
+        cambios_sin_guardar: cambios_sin_guardar.map(|v| {
+            ConProcedencia::nuevo(v, Procedencia::ConfiguradoEnThoriapp).con_fecha(&fecha_cambios)
+        }),
     };
     sessions_service::servicio().fijar_configuracion(cfg);
     Ok(())

@@ -966,7 +966,11 @@ impl ServicioDeSesiones {
             identidad,
             ahora,
         );
-        sesion.configuracion_inicial = self.configuracion_de_arranque();
+        sesion.configuracion_inicial = self.configuracion_de_arranque(
+            sesion.identidad.appid.unwrap_or(0),
+            nombre_para_comparar(&sesion.identidad),
+            &sesion.abierta_en,
+        );
         // Se guarda la ejecución **completa**, no solo el representante: es lo que permite
         // que la sesión siga siendo la misma si el representante cambia. Sin esto, el cambio
         // de representante cierra la sesión y abre otra para la misma partida.
@@ -989,14 +993,30 @@ impl ServicioDeSesiones {
     /// la sesión empezó a las 14:16:01 y la config figuraba de las 14:20:30. La marca ya
     /// existía y era correcta; nadie la consultaba al mostrar. Se arregla en la representación
     /// (ver `InstantaneaCard` y `docs/sesiones-de-ejecucion.md`), no duplicando el estado.
-    fn configuracion_de_arranque(&self) -> Option<ConfiguracionCapturada> {
+    fn configuracion_de_arranque(
+        &self,
+        appid: u32,
+        nombre: Option<&str>,
+        abierta_en: &str,
+    ) -> Option<ConfiguracionCapturada> {
         let mut cfg = self
             .configuracion
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()?;
-        cfg.capturado_en = ahora_legible();
-        cfg.posterior_al_arranque = true;
+        // La foto solo se aplica al juego al que dice pertenecer. Antes era **global**: la
+        // primera sesión que se detectara se la quedaba, aunque fuera de otro juego.
+        if !cfg.juego.as_ref().is_some_and(|j| j.corresponde_a(appid, nombre)) {
+            return None;
+        }
+        // `capturado_en` **no** se toca: es la fecha real de adquisición del dato.
+        // Sobrescribirla convertía una configuración antigua en una recién leída.
+        //
+        // Y `posterior_al_arranque` se **deduce** de las fechas, no se pone a mano: una foto
+        // capturada *antes* de que la sesión existiera no es «posterior al arranque», es
+        // anterior al arranque observado. Marcarla incondicionalmente como posterior era una
+        // afirmación temporal que los datos desmentían (C.1.B, auditoría externa).
+        cfg.posterior_al_arranque = es_posterior_a(cfg.capturado_en.trim(), abierta_en.trim());
         Some(cfg)
     }
 
@@ -1012,14 +1032,20 @@ impl ServicioDeSesiones {
     /// inicial» figuraba capturada a las 14:20:30, con la marca en `true` puesta a mano pero
     /// sin que nadie la mirara. Para lo inicial hace falta `configuracion_de_arranque`, que
     /// es la que ya existía **antes** de ver el proceso.
-    fn configuracion_actual(&self, _sesion: &SesionDeEjecucion) -> Option<ConfiguracionCapturada> {
+    fn configuracion_actual(&self, sesion: &SesionDeEjecucion) -> Option<ConfiguracionCapturada> {
         let mut cfg = self
             .configuracion
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()?;
-        cfg.capturado_en = ahora_legible();
+        // Igual que la inicial: solo se aplica a la sesión del juego al que pertenece.
+        let appid = sesion.identidad.appid.unwrap_or(0);
+        let nombre = nombre_para_comparar(&sesion.identidad);
+        if !cfg.juego.as_ref().is_some_and(|j| j.corresponde_a(appid, nombre)) {
+            return None;
+        }
         cfg.posterior_al_arranque = true;
+        // `capturado_en` se conserva: es cuándo se tomó el dato, no cuándo se leyó.
         // `revision_motor` se deja como venga: `None` si el motor no publica revisión
         // estable. No se rellena con un número por llevar la cuenta.
         Some(cfg)
@@ -1333,6 +1359,38 @@ impl ServicioDeSesiones {
 }
 
 /// Fecha legible en el mismo formato que usa el resto de la app.
+/// Nombre con el que comparar la identidad de una sesión con la de una foto de
+/// configuración.
+///
+/// Se prefiere el **comercial** (es el que la interfaz conoce y el que viaja en la foto) y
+/// se cae al observado solo cuando no hay comercial. No se usa ninguno para *acreditar*
+/// identidad: esto decide únicamente a qué juego pertenece una foto.
+/// ¿La foto se capturó **después** de que la sesión se abriera?
+///
+/// Se responde solo cuando las dos fechas se pueden interpretar. Comparar el texto a pelo
+/// funcionaba con el formato `AAAA-MM-DD HH:MM:SS` de ancho fijo, pero convertía una fecha
+/// vacía, inválida o de otro formato en una afirmación temporal arbitraría. Si alguna de las
+/// dos no se puede leer, **no se afirma** que sea posterior: `false`.
+///
+/// La igualdad tampoco es «posterior»: una foto capturada en el mismo instante en que se abrió
+/// la sesión no es posterior a su arranque.
+fn es_posterior_a(capturado_en: &str, abierta_en: &str) -> bool {
+    let Some(capturado) = crate::sessions::parse_fecha(capturado_en) else {
+        return false;
+    };
+    let Some(abierta) = crate::sessions::parse_fecha(abierta_en) else {
+        return false;
+    };
+    capturado > abierta
+}
+
+fn nombre_para_comparar(identidad: &crate::sessions::IdentidadDeSesion) -> Option<&str> {
+    identidad
+        .nombre_comercial
+        .as_deref()
+        .or(identidad.nombre_observado.as_deref())
+}
+
 pub fn ahora_legible() -> String {
     chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string()
 }
@@ -4136,6 +4194,98 @@ mod pruebas_id_de_sesion {
         assert_eq!(
             id_de_sesion("2026-11-26 11:27:45", &ocupados),
             "ses_20261126112745_3"
+        );
+    }
+}
+
+/// C.1.B — la foto de configuración lleva su juego y conserva su fecha de adquisición.
+#[cfg(test)]
+mod pruebas_configuracion_por_juego {
+    use crate::benchmarks::Procedencia;
+    use crate::sessions::JuegoDeLaConfiguracion;
+
+    fn juego(appid: u32, nombre: &str) -> Option<JuegoDeLaConfiguracion> {
+        JuegoDeLaConfiguracion::nuevo(appid, nombre)
+    }
+
+    /// `posterior_al_arranque` se **deduce** de las fechas. Se cubren los cuatro casos que
+    /// el contrato debe distinguir, sobre la función que usa el consumidor real
+    /// (`configuracion_de_arranque`).
+    #[test]
+    fn c1b_posterior_al_arranque_antes_del_inicio_no_es_posterior() {
+        assert!(!super::es_posterior_a("2026-11-30 14:00:00", "2026-11-30 15:06:02"));
+    }
+
+    #[test]
+    fn c1b_posterior_al_arranque_despues_del_inicio_es_posterior() {
+        assert!(super::es_posterior_a("2026-11-30 15:06:30", "2026-11-30 15:06:02"));
+    }
+
+    /// En el mismo instante no es «posterior»: es simultáneo, y no se afirma más.
+    #[test]
+    fn c1b_posterior_al_arranque_con_igualdad_no_es_posterior() {
+        assert!(!super::es_posterior_a("2026-11-30 15:06:02", "2026-11-30 15:06:02"));
+    }
+
+    /// Fecha inválida, vacía o de otro formato: no se puede afirmar la relación temporal.
+    #[test]
+    fn c1b_posterior_al_arranque_con_fecha_invalida_no_se_afirma() {
+        assert!(!super::es_posterior_a("", "2026-11-30 15:06:02"));
+        assert!(!super::es_posterior_a("2026-11-30 15:06:02", ""));
+        assert!(!super::es_posterior_a("no-es-una-fecha", "2026-11-30 15:06:02"));
+        assert!(!super::es_posterior_a("2026-11-30 15:06:02", "tampoco"));
+        // Una fecha válida frente a una inválida no se compara «por texto».
+        assert!(!super::es_posterior_a("zzz", "2026-11-30 15:06:02"));
+    }
+
+    /// La foto pertenece a un juego: no se aplica a otro. Antes era global y la primera
+    /// sesión detectada se la quedaba.
+    #[test]
+    fn la_foto_no_se_aplica_a_otro_juego() {
+        let propio = juego(251570, "7 Days to Die").unwrap();
+        assert!(propio.corresponde_a(251570, Some("7 Days to Die")));
+        // Otro AppID: no corresponde aunque el nombre se parezca.
+        assert!(!propio.corresponde_a(1623730, Some("7 Days to Die")));
+        // Otro nombre con AppID desconocido: tampoco se casa por eliminación.
+        assert!(!propio.corresponde_a(0, Some("Palworld")));
+    }
+
+    /// Coincidencia por nombre cuando el AppID no consta a un lado: es lo único que hay, y
+    /// se acepta solo con igualdad normalizada, no por parecido.
+    #[test]
+    fn la_coincidencia_por_nombre_exige_igualdad() {
+        let propio = juego(0, "7 Days to Die").unwrap();
+        assert!(propio.corresponde_a(0, Some("  7 days to die ")));
+        assert!(!propio.corresponde_a(0, Some("7 Days to Die - Experimental")));
+        assert!(!propio.corresponde_a(0, None));
+    }
+
+    /// Una foto sin juego no puede aplicarse a ninguna sesión: es la garantía de que una
+    /// configuración antigua (guardada sin identidad) no se atribuya a un juego al azar.
+    #[test]
+    fn una_foto_sin_juego_no_corresponde_a_ninguna_sesion() {
+        assert!(JuegoDeLaConfiguracion::nuevo(0, "   ").is_none());
+        let sin_juego: Option<JuegoDeLaConfiguracion> = None;
+        assert!(!sin_juego.as_ref().is_some_and(|j| j.corresponde_a(251570, Some("7 Days to Die"))));
+    }
+
+    /// La procedencia declarada por el usuario debe conservarse, no caer en «desconocida».
+    /// `main.rs` mapeaba «Thoriapp» con `_ => Desconocido`.
+    #[test]
+    fn la_procedencia_del_motor_no_es_desconocida() {
+        // «Thoriapp» es el literal heredado que mandaba `App.tsx`; debe mapearse a lo que
+        // realmente es, no caer en «desconocida».
+        assert_eq!(
+            crate::procedencia_del_comando(Some("Thoriapp".to_string())),
+            Procedencia::DeclaradoPorUsuario
+        );
+        assert_eq!(
+            crate::procedencia_del_comando(Some("motor_rust".to_string())),
+            Procedencia::MotorRust
+        );
+        assert_eq!(
+            crate::procedencia_del_comando(None),
+            Procedencia::Desconocido
         );
     }
 }

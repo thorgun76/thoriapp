@@ -17,14 +17,14 @@ continúa abierta.
 | **5.1 — Almacenamiento e integridad** | **Cerrada** |
 | **5.2 — Instantáneas de configuración** | **Cerrada** (incluye metadatos de MangoHud) |
 | **5.3 — Captura temprana y evidencias de ejecución** | **Cerrada con limitación conocida.** El observador es **experimental y opcional, apagado por defecto**. Compatibilidad **individual validada en el equipo** en Steam, Heroic, Heronite y Lutris (Wine); simultaneidad validada en **Steam + Steam** (Palworld + Deskrawl) y **Lutris + Steam** (Starsector + Deskrawl). **Heroic + Heronite no garantizada** (ver «Limitación conocida»). |
-| 5.4 — Calidad de comparación | **En curso.** 5.4.0 (auditoría estadística) **cerrada**. 5.4.1 dividida en A/B/C; **bloque A cerrado**, **bloque B cerrado** (persistencia de evaluaciones); **C.1 cerrado** (motor puro desconectado de producción); **C.2 cerrado** (integración y persistencia atómica); **C.3 cerrada** (presentación y activación) dentro del alcance acordado, validada en el equipo con datos sintéticos. **5.4.2 (fiabilidad de la comparación de grupos) cerrada en A–E**, con validación visual en cuatro rondas sobre fixtures sintéticos. **5.4.3 en curso**: A (auditoría estadística), B.1 (infraestructura experimental) y **B.2 (experimentación masiva) cerradas**; **B.3 (experimentación definitiva) y B.4 (consolidación) ejecutadas y documentadas** en `docs/evidencia-estadistica-b3-b4.md`; **la metodología estadística aún no está validada con juegos reales** (C–F pendientes). |
+| 5.4 — Calidad de comparación | **En curso.** 5.4.0 (auditoría estadística) **cerrada**. 5.4.1 dividida en A/B/C; **bloque A cerrado**, **bloque B cerrado** (persistencia de evaluaciones); **C.1 cerrado** (motor puro desconectado de producción); **C.2 cerrado** (integración y persistencia atómica); **C.3 cerrada** (presentación y activación) dentro del alcance acordado, validada en el equipo con datos sintéticos. **5.4.2 (fiabilidad de la comparación de grupos) cerrada en A–E**, con validación visual en cuatro rondas sobre fixtures sintéticos. **5.4.3 en curso**: A (auditoría estadística), B.1 (infraestructura experimental) y **B.2 (experimentación masiva) cerradas**; **C.1.A (identidad y atribución) cerrada** y **C.1.B (configuración registrada y trazabilidad) cerrada con validación real**; **B.3 (experimentación definitiva) y B.4 (consolidación) ejecutadas y documentadas** en `docs/evidencia-estadistica-b3-b4.md`; **la metodología estadística aún no está validada con juegos reales** (C–F pendientes). |
 | 6 — Rediseño visual | Pendiente |
 | 7 — (reservada) | Pendiente |
 | **8 — Internacionalización (i18n)** | **Pendiente, no empezada.** Registrada en `docs/planificacion-fases.md`. |
 | **9 — Seguridad y hardening** | **Pendiente, no empezada.** Auditoría avanzada; **no** autoriza a posponer vulnerabilidades conocidas. |
 | **10 — Distribución pública** | **Pendiente, no empezada.** |
 
-## 5.4.3 — Validez estadística (**en curso: A y B.1 cerradas**)
+## 5.4.3 — Validez estadística (**en curso: A, B.1, C.1.A y C.1.B cerradas**)
 
 Objetivo: comprobar si las decisiones estadísticas de comparación de grupos y de benchmarks
 están justificadas, o si el motor decide con márgenes y umbrales que nadie ha validado.
@@ -649,10 +649,149 @@ corrupta ni inválida estadísticamente. No se ha implementado el flujo de confi
 - **Los contadores históricos no se fusionan retroactivamente**: el traslado actúa al numerar
   una grabación nueva, no repara historiales ya inconsistentes. Las colisiones históricas
   irresolubles se conservan y no se renumeran.
-- **C1.B (configuración de Steam), C1.C (hardware) y C1.D (recogida automática) siguen
-  abiertas.** **H3 (identidad de hardware) sigue abierto** y requiere intervención
-  independiente antes del cierre de la fase 5.
+- **C1.B (configuración registrada y trazabilidad) queda cerrada** (ver «5.4.3.C.1.B»).
+  **C1.C (hardware) y C1.D (recogida automática) siguen abiertas.** **H3 (identidad de
+  hardware) sigue abierto** y requiere intervención independiente antes del cierre de la
+  fase 5.
 - No se ha tocado `MIN_RUNS`, márgenes, umbrales ni la metodología estadística.
+
+## 5.4.3.C.1.B — Configuración registrada y trazabilidad (**cerrada**)
+
+Qué configuración consta en cada prueba, de dónde salió y con qué fecha. Cierra la pregunta
+que dejó abierta C.1.A: una grabación podía mostrar un comando que **no** era el suyo, y no
+había forma de distinguir lo confirmado, lo leído de Steam y lo meramente configurado.
+
+### Alcance final
+
+Se distinguen **tres** fuentes de configuración, y cada una conserva su procedencia y su
+fecha de adquisición por separado:
+
+| Fuente | Qué afirma | Qué **no** afirma |
+|---|---|---|
+| `comando_confirmado` (`motor_rust`) | Lo que el motor de Rust confirmó, con su instante | Que se ejecutara tal cual |
+| `opciones_steam` (`leido_de_steam`) | Lo que Steam tenía en opciones de lanzamiento | Que fueran los argumentos realmente ejecutados |
+| Foto de sesión observada | La configuración vista por el observador | Que siguiera activa durante toda la grabación |
+
+Regla que gobierna todo el bloque: **una lectura posterior no demuestra el estado durante la
+grabación**. Por eso `ejecucion_verificada` queda en `null` siempre: configurar Proton no
+prueba que se usara.
+
+### Validación real (CachyOS)
+
+**Prueba 3** (`bench_20261201113352387`) expuso tres inconsistencias: `launch_command` vacío
+con `origen_comando: desconocido` pese a existir comando confirmado; `modo_proton` perdido; y
+`opciones_steam.capturado_en` nulo. Las tres se diagnosticaron sobre el código y los datos
+persistidos, y se corrigieron.
+
+**Prueba 5** (`bench_20261201122239897`, 7 Days to Die, AppID `251570`) confirma las tres
+correcciones con datos persistidos reales:
+
+- `launch_command: mangohud %command%` con `origen_comando: instantanea`.
+- `comando_confirmado` = `mangohud %command%`, `motor_rust`, capturado `12:14:33`.
+- `modo_proton` = `true`, `configurado_en_thoriapp`, capturado `12:14:33`.
+- `opciones_steam` = `leido_de_steam`, capturado `12:22:39` (el instante del guardado).
+- `asociacion_sesion: verificada`, `appid_procedencia: observado_en_proceso`,
+  sesión `ses_20261201121625`.
+- `temporalidad: desconocida`, `posterior_a_la_grabacion: false`,
+  `ejecucion_verificada: null`, `revision_motor: null`, `cambios_sin_guardar: null`.
+
+Cronología: configuración `12:14:33` → sesión `12:16:25` → grabación `12:20:45`–`12:21:45` →
+guardado `12:22:39`. La configuración se capturó **antes** del inicio de la grabación, así
+que `temporalidad: desconocida` es la respuesta correcta, no un defecto: no hay foto tomada
+dentro de la ventana.
+
+### Correcciones realizadas
+
+- **A — Coherencia del comando registrado.** Al guardar sin ficha abierta, el editor no tenía
+  comando y `launch_command` quedaba vacío aunque la foto de sesión sí lo tuviera. Ahora, si
+  el comando entrante está vacío —o su origen es `ComandoActual`, leído al guardar y por
+  tanto posiblemente posterior a la grabación— y existe una foto válida del **mismo** juego,
+  se recupera y `origen_comando` pasa a `Instantanea`. No se introduce una política nueva de
+  prioridad: se reutiliza `foto_de_sesion_utilizable`, la misma función que decide qué
+  configuración entra en la instantánea, para que registro e instantánea no puedan discrepar.
+  La confirmación del frontend se construye con el resultado **persistido** devuelto por el
+  backend, no con los valores que React envió.
+- **B — Modo Proton y cambios sin guardar.** `ConfiguracionCapturada` incorpora exactamente
+  dos campos opcionales, `modo_proton` y `cambios_sin_guardar`, propagados desde React por
+  `fijar_configuracion_de_sesion` y copiados de la foto seleccionada a la instantánea. El
+  toggle de Proton renueva la foto **aunque el comando sea idéntico**. El modo configurado no
+  se rellena nunca desde el proceso observado: son hechos distintos.
+- **C — Fecha de la lectura de Steam.** La lectura acreditada durante el guardado registra su
+  fecha con `ConProcedencia::con_fecha`. Solo se fecha cuando la lectura de **ese** guardado
+  trajo un valor: un dato que ya venía persistido de una prueba anterior no se presenta como
+  leído hoy. Un intento de lectura fallido tampoco fecha nada. La primera versión usaba «se
+  intentó leer» en lugar de «se leyó», y la regresión de valor histórico lo detectó.
+
+### Compatibilidad histórica
+
+Los dos campos nuevos llevan `#[serde(default)]`: una sesión guardada antes de C.1.B se lee
+sin ellos y ambos quedan en `None`, que significa **desconocido**. No se convierte lo ausente
+en `false`. No se migra ni se reescribe nada: las instantáneas históricas son inmutables y no
+se reconstruyen. `revision_motor` sigue en `None` de forma deliberada: copiarlo exigiría
+decidir qué revisión del motor corresponde a una foto, y esa decisión no se ha tomado.
+
+### Limitaciones de procedencia y temporalidad
+
+- **`revision_motor` permanece desconocida.** La foto de sesión la guarda en `None`. No es un
+  hueco por descuido: no se ha establecido qué revisión del motor debe constar en una foto de
+  configuración, así que no se inventa.
+- **`cambios_sin_guardar` tiene cobertura automatizada, pero no queda confirmado por una
+  grabación real.** En la Prueba 5 el valor es `null`, coherente con el flujo, pero no
+  demuestra la propagación en el anfitrión.
+- **La procedencia no es ejecución.** `comando_confirmado` describe lo que el motor confirmó
+  y `opciones_steam` lo que Steam tenía: ninguno de los dos prueba los argumentos realmente
+  ejecutados, ni que la configuración siguiera activa durante toda la grabación. No se afirma
+  lo contrario en ningún punto de la interfaz.
+- **`temporalidad: desconocida` es una respuesta legítima**, no un fallo pendiente: sin
+  ventana que contenga la captura, no se afirma nada.
+
+### Observaciones residuales de auditoría (**no resueltas**)
+
+Registradas para revisión; no se afirma que estén corregidas:
+
+- Posible divergencia del comando de origen **histórico** respecto a la foto seleccionada.
+- Recálculo del criterio de intento de lectura de Steam.
+- Posibilidad de seleccionar un contexto de configuración vacío.
+
+### Incidencias pendientes de C.1.D (**no se interviene aquí**)
+
+- Guardado duplicado del mismo CSV y riesgo para la independencia estadística.
+- Aviso falso de eliminación por alcanzar diez pruebas, reproducido de nuevo al guardar la
+  Prueba 5.
+- Acceso al detalle individual de pruebas históricas.
+- «Mis pruebas» solo muestra comparaciones.
+- Guía de guardado automático incoherente con la opción desactivada.
+- Comparación automática y avisos sin una selección explícita de grupos.
+
+La Prueba 4 duplicada la eliminó el usuario manualmente. La numeración monotónica de la
+Prueba 5 es correcta. Las incidencias **visuales** quedan registradas para la Fase 6.
+
+### Observación de documentación (no introducida por C.1.B)
+
+`docs/IPC_MAP.md` declara «74 comandos, 74 registrados, 70 expuestos» verificados sobre
+`85d640c`. El recuento real del árbol es **77 comandos, 77 registrados y 73 expuestos** en
+`src/lib/api.ts`, y ya era así en `HEAD` antes de esta fase: C.1.B **no añade ningún
+comando**, solo parámetros a `fijar_configuracion_de_sesion`. No se corrige aquí porque
+queda fuera del alcance autorizado; queda registrado para actualizarlo con su commit propio.
+
+### Validación automatizada
+
+Rust **1500** pasan / 0 fallan / **32 ignoradas**; TypeScript **1277** en **82** ficheros;
+**2777** pruebas superadas en total. Clippy `--locked --bins -- -D warnings` sin incidencias,
+`tsc --noEmit`, `vitest`, `npm run build` y `git diff --check` correctos. Los cinco TSV de
+evidencia conservan su SHA-256: `be24d270…`, `5fb2835b…`, `98d86400…`, `81088da6…` y
+`7071090e…`.
+
+**Adaptación estructural aceptada en `stats_b3.rs`**: se mantiene la excepción autorizada
+—una línea de campo más el import—, que mapea `posterior_a_la_grabacion: true` a
+`Temporalidad::PosteriorALaGrabacion`. No se amplía.
+
+### Lo que esta fase **no** demuestra
+
+- No demuestra la detección de juegos en el anfitrión: eso es validación real, y aquí solo se
+  usa como evidencia la que el usuario aportó.
+- No demuestra que la configuración estuviera activa durante la grabación.
+- No cierra C.1.C (hardware), C.1.D (recogida automática) ni H3.
 
 ## 5.4.2 — Fiabilidad de la comparación de grupos (**cerrada A–E**)
 

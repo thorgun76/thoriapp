@@ -923,7 +923,8 @@ export function BenchmarksView({
     // Grabación de un juego que no está abierto: se recupera el último comando que la app
     // registró para ese juego. Se pasa el nombre porque el appid del CSV llega a 0.
     comandoParaJuego: (juego) => api.ultimoComandoRegistrado(juego),
-    // Y lo que Steam tiene puesto de verdad, que es lo que se ejecutó al entrar al juego.
+    // Y lo que Steam tiene **configurado**. No es prueba de lo que se ejecutó: la lectura
+    // de `LaunchOptions` no acredita ejecución.
     // Se manda el nombre porque el AppID del CSV es 0: el backend resuelve por nombre.
     steamParaJuego: (juego) =>
       api.steamLaunchOptionsParaJuego(juego).then((o) => o?.opciones ?? null),
@@ -1138,6 +1139,11 @@ export function BenchmarksView({
     profileName: currentProfileName || undefined,
     expectedSeconds: logDuration ?? undefined,
     at: new Date().toISOString(),
+    // Con qué juego se capturó. Es lo que permite descartar esta foto si la grabación que
+    // aparece es de otro juego: sin esta identidad, la captura de la ficha A se atribuía a
+    // una grabación B (C.1.B, auditoría externa).
+    appid: currentAppid || undefined,
+    gameName: currentGameName || undefined,
   });
 
   const { checkNow, checking } = useLogWatcher({

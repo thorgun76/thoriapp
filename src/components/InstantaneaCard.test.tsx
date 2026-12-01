@@ -262,7 +262,33 @@ describe('equipo de la grabación frente al actual (cierre 5.2)', () => {
     intervalo_muestreo_ms: { valor: 100, procedencia: 'registrado_por_mangohud' },
   } as const;
 
-  it('s52 muestra el bloque de la grabación con su procedencia', () => {
+  // C.1.B: leer `LaunchOptions` de Steam dice qué había configurado, no qué se ejecutó.
+// La tarjeta no puede dejar que esa línea se lea como prueba de ejecución.
+it('c1b la línea de Steam no se presenta como prueba de ejecución', () => {
+  const snap = snapshot();
+  snap.configuracion.ejecucion_verificada = null;
+  render(<InstantaneaCard bench={bench({ snapshot: snap })} />);
+  abrir();
+
+  // Lo que hay configurado en Steam se muestra con su procedencia...
+  expect(screen.getAllByText('mangohud %command%').length).toBeGreaterThan(0);
+  // ...pero no se afirma que se ejecutara.
+  const texto = document.body.textContent ?? '';
+  expect(texto).not.toMatch(/Steam lo ejecutó/i);
+  expect(texto).toMatch(/no prueba que Steam lo ejecutara/i);
+});
+
+// C.1.B: sin evidencia de ejecución, la ejecución real no se da por buena.
+it('c1b sin evidencia de ejecución no se acredita la ejecución real', () => {
+  const snap = snapshot();
+  snap.configuracion.ejecucion_verificada = null;
+  render(<InstantaneaCard bench={bench({ snapshot: snap })} />);
+  abrir();
+  // El texto real de la tarjeta: «Modo de ejecución real: no verificado».
+  expect(document.body.textContent ?? '').toMatch(/no verificado/i);
+});
+
+it('s52 muestra el bloque de la grabación con su procedencia', () => {
     render(<InstantaneaCard bench={bench({ snapshot: snapshot({ hardware_grabacion: grabacion as never }) })} />);
     abrir();
 

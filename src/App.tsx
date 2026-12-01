@@ -645,28 +645,6 @@ function App() {
     actual: motor.comando,
   });
 
-  /**
-   * La configuración vigente se le manda al observador para que, si hay un juego vivo, la
-   * guarde con su instante. No es evidencia de nada: la sesión la marca como **posterior al
-   * arranque**, porque cuando el observador ve el proceso el juego ya lleva rato corriendo.
-   *
-   * Se manda a propósito al cambiar de perfil o al editar el comando, que es justo el
-   * momento en que la memoria podría quedarse con lo anterior. Un fallo no puede romper el
-   * cambio de perfil: el observador se queda con lo último que supo.
-   */
-  useEffect(() => {
-    const comando = motor.comando.trim();
-    api
-      .fijarConfiguracionDeSesion({
-        comando: comando === '' ? null : comando,
-        procedencia: comando === '' ? null : 'Thoriapp',
-        perfil: perfilCargado?.nombre ?? null,
-        opcionesSteam: steam.opciones?.opciones || null,
-      })
-      .catch(() => {
-        // Sin backend no hay observador al que contarle nada.
-      });
-  }, [motor.comando, perfilCargado?.nombre, steam.opciones?.opciones]);
 
 
   /**
@@ -727,6 +705,67 @@ function App() {
   });
 
   /**
+   * Hay cambios sin guardar respecto a la instantánea del perfil cargado.
+   *
+   * Se compara **estado contra estado**, no «si se ha pulsado un toggle»: volver a mano al
+   * valor guardado hace que el aviso desaparezca, y eso es lo que espera cualquiera.
+   */
+  const hasUnsavedChanges = isDirty(instantaneaActual, savedSnapshot);
+
+  /**
+   * La configuración vigente se le manda al observador para que, si hay un juego vivo, la
+   * guarde con su instante. No es evidencia de nada: la sesión la marca como **posterior al
+   * arranque**, porque cuando el observador ve el proceso el juego ya lleva rato corriendo.
+   *
+   * Se manda a propósito al cambiar de perfil o al editar el comando, que es justo el
+   * momento en que la memoria podría quedarse con lo anterior. Un fallo no puede romper el
+   * cambio de perfil: el observador se queda con lo último que supo.
+   */
+  useEffect(() => {
+    const comando = motor.comando.trim();
+    // La foto lleva **su** juego (C.1.B): sin él era global y la primera sesión que se
+    // detectara se la quedaba, aunque fuera de otro juego. Con el motor sin confirmar o sin
+    // ficha abierta no hay identidad, y la foto se guarda sin juego: no se aplicará a
+    // ninguna sesión, en vez de aplicarse a la equivocada.
+    const juego =
+      current && !motor.cargando && motor.ajustesPendientes === null ? current : null;
+    api
+      .fijarConfiguracionDeSesion({
+        comando: comando === '' ? null : comando,
+        // El código que `main.rs` entiende. Antes se mandaba «Thoriapp», que no era ninguna
+        // procedencia válida y se guardaba como desconocida.
+        procedencia: comando === '' ? null : 'motor_rust',
+        perfil: perfilCargado?.nombre ?? null,
+        opcionesSteam: steam.opciones?.opciones || null,
+        appid: juego?.appid ?? null,
+        gameName: juego?.name ?? null,
+        // Modo Proton **configurado**, no observado (C.1.B). Se manda el estado del toggle
+        // tal cual: es un hecho declarado de este instante y no se deduce del proceso.
+        modoProton: forceProton,
+        // Cambios sin guardar respecto al perfil cargado. Sin perfil no hay con qué
+        // comparar, así que no consta.
+        cambiosSinGuardar: perfilCargado ? hasUnsavedChanges : null,
+      })
+      .catch(() => {
+        // Sin backend no hay observador al que contarle nada.
+      });
+    // `juego` cambia al cambiar de ficha: la dependencia es explícita a propósito, para que
+    // cambiar de juego vuelva a mandar la configuración del nuevo.
+  }, [
+    motor.comando,
+    perfilCargado?.nombre,
+    steam.opciones?.opciones,
+    current,
+    motor.cargando,
+    motor.ajustesPendientes,
+    // El toggle de Proton y los cambios sin guardar forman parte de la foto: cambiarlos la
+    // renueva **aunque el comando siga idéntico**. Sin estas dependencias, activar Proton
+    // no se registraba hasta que además cambiara otra cosa (C.1.B).
+    forceProton,
+    hasUnsavedChanges,
+  ]);
+
+  /**
    * Por qué no se puede guardar ahora mismo, o `null` si sí se puede.
    *
    * Guardar mientras el motor tiene una operación en vuelo escribiría una versión que el
@@ -741,14 +780,6 @@ function App() {
     }
     return null;
   };
-
-  /**
-   * Hay cambios sin guardar respecto a la instantánea del perfil cargado.
-   *
-   * Se compara **estado contra estado**, no «si se ha pulsado un toggle»: volver a mano al
-   * valor guardado hace que el aviso desaparezca, y eso es lo que espera cualquiera.
-   */
-  const hasUnsavedChanges = isDirty(instantaneaActual, savedSnapshot);
 
   /**
    * Perfiles del juego abierto, derivados de la colección única de `useProfiles`.

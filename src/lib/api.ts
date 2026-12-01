@@ -702,6 +702,16 @@ export const api = {
     procedencia: string | null;
     perfil: string | null;
     opcionesSteam: string | null;
+    // Juego al que pertenece la foto (C.1.B). `null` = no hay ficha abierta o el motor aún
+    // no ha confirmado: la configuración se guarda sin identidad y no se aplica a ninguna
+    // sesión, en vez de aplicarse a la primera que aparezca.
+    appid?: number | null;
+    gameName?: string | null;
+    // Modo «Probar con Proton» **configurado** (C.1.B): es lo que el toggle dice, no lo que
+    // el proceso demuestre. `null`/ausente = no consta; nunca se convierte en `false`.
+    modoProton?: boolean | null;
+    // ¿Había cambios sin guardar respecto al perfil cargado? `null`/ausente = no consta.
+    cambiosSinGuardar?: boolean | null;
   }) => invoke<void>('fijar_configuracion_de_sesion', cfg),
 };
 

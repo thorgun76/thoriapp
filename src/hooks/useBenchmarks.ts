@@ -20,6 +20,82 @@ export function MismoJuego(a: string, b: string): boolean {
   return norm(a) === norm(b);
 }
 
+/**
+ * Aviso para el usuario sobre de dónde salió el comando registrado.
+ *
+ * Cada origen se dice como es: del historial no es «el de la grabación», y «sin comando» no
+ * es lo mismo que «comando leído al guardar».
+ */
+function avisoDeOrigen(origen: OrigenComando): string {
+  if (origen === 'instantanea') {
+    return '';
+  }
+  if (origen === 'comando_actual') {
+    return ' · Comando tomado del actual, no de la grabación';
+  }
+  if (origen === 'historico') {
+    return ' · Comando tomado del historial del juego, no de esta grabación';
+  }
+  return ' · Sin comando registrado';
+}
+
+/**
+ * ¿La configuración capturada por el observador pertenece a esta grabación?
+ *
+ * `RecordedSetup` viaja con el juego con el que se capturó. Si no lo trae (capturas
+ * anteriores), no puede demostrar pertenencia y no gana a las demás fuentes: es preferible
+ * quedarse sin comando que atribuir a una grabación el de otro juego.
+ *
+ * Si el CSV no trae nombre (viene «Desconocido»), tampoco hay base para afirmarlo.
+ */
+export function instantaneaDeEsteJuego(
+  setup: RecordedSetup | null | undefined,
+  grabacion: { appid: number; game_name: string },
+  currentAppid?: number
+): boolean {
+  const conJuego = setup as (RecordedSetup & { appid?: number; gameName?: string }) | null | undefined;
+  const appidCaptura = conJuego?.appid ?? 0;
+  const nombreCaptura = conJuego?.gameName;
+  // Sin ninguna identidad en la captura no se puede afirmar nada.
+  if (appidCaptura === 0 && !(nombreCaptura && nombreCaptura !== 'Desconocido')) {
+    return false;
+  }
+  return esElMismoJuegoQueLaFicha({
+    appidGrabacion: grabacion.appid || 0,
+    currentAppid: appidCaptura || currentAppid,
+    nombreGrabacion: grabacion.game_name,
+    nombreFicha: nombreCaptura,
+  });
+}
+
+/**
+ * ¿La grabación es del juego que hay abierto en la ficha?
+ *
+ * Se decide con la evidencia de la grabación, no con la ficha abierta. Tener una ficha
+ * abierta no acredita que una grabación sea de ese juego (C.1.B).
+ *
+ * - Si la grabación trae AppID, mandan los números: coinciden o no.
+ * - Si trae AppID 0 (lo normal al analizar un CSV, porque MangoHud no escribe el AppID),
+ *   solo el nombre puede decidirlo, y solo con dos nombres concretos. Un nombre vacío o
+ *   «Desconocido» no afirma pertenencia.
+ */
+export function esElMismoJuegoQueLaFicha(datos: {
+  appidGrabacion: number;
+  currentAppid?: number;
+  nombreGrabacion?: string;
+  nombreFicha?: string;
+}): boolean {
+  const { appidGrabacion, currentAppid, nombreGrabacion, nombreFicha } = datos;
+  if (appidGrabacion > 0) {
+    return !!currentAppid && appidGrabacion === currentAppid;
+  }
+  const utilizable = (n?: string) => !!n && n.trim() !== '' && n !== 'Desconocido';
+  if (!utilizable(nombreGrabacion) || !utilizable(nombreFicha)) {
+    return false;
+  }
+  return MismoJuego(nombreGrabacion as string, nombreFicha as string);
+}
+
 /** Grabaciones que se conservan de cada juego. Debe coincidir con el backend. */
 export const MAX_BENCHMARKS_PER_GAME = 10;
 
@@ -44,7 +120,7 @@ interface UseBenchmarksOptions {
    *
    * Se leen **al guardar** la prueba, no al grabar: Steam no deja saber cuándo cambió el
    * usuario el texto, así que la lectura más cercana a la grabación es la última hecha
-   * antes de guardarla. Es lo que de verdad se ejecutó al entrar al juego, y por eso es el
+   * antes de guardarla. Es lo que Steam tenía configurado, no prueba de lo que se ejecutó:
    * dato que dice con qué argumento se hizo la prueba (el comando del editor puede
    * perfectamente no haber llegado nunca a Steam).
    *
@@ -181,10 +257,31 @@ export function useBenchmarks({
         // sabía cuál era. Ese hueco es exactamente el que después se pintaba como
         // `%command%`, dando a entender «sin ajustes» en una grabación que se hizo con
         // `mesa_glthread=true game-performance mangohud %command%`.
-        const appidGrabacion = currentAppid || benchmark.appid || 0;
+        // El AppID de la grabación es **el suyo**, no el de la ficha abierta (C.1.B). Antes
+        // `currentAppid` iba primero, así que tener abierta una ficha bastaba para tratar la
+        // grabación como si fuera de ese juego: se le pedía el comando a otro juego y, si
+        // coincidía el número, se daba por del mismo. Una ficha abierta no acredita nada
+        // sobre una grabación.
+        //
+        // Al analizar un CSV `benchmark.appid` viene a 0 (MangoHud no escribe el AppID), así
+        // que lo normal es quedarse en 0 y resolver por nombre: es lo honesto.
+        const appidGrabacion = benchmark.appid || 0;
 
-        const deInstantanea = (setup?.command ?? '').trim();
-        let actual = (currentLaunchCommand ?? '').trim();
+        // La captura tomada al pulsar «grabar» solo vale si se tomó con el juego de ESTA
+        // grabación. Antes tenía prioridad incondicional, así que una configuración
+        // capturada con la ficha A abierta se guardaba como la de una grabación B: el texto
+        // del comando viajaba, pero con él no viajaba el juego.
+        //
+        // Se decide con la misma regla que el resto de fuentes, no con una comprobación
+        // aparte. Una captura antigua sin juego no puede demostrar pertenencia: no gana.
+        const deInstantanea = instantaneaDeEsteJuego(setup, benchmark, currentAppid)
+          ? (setup?.command ?? '').trim()
+          : '';
+        // El comando del editor solo es un punto de partida si la grabación es de ese juego.
+        // Antes se inicializaba siempre con él, así que con la ficha A abierta y una grabación
+        // de B se conservaba el comando de A cuando no había forma de preguntar por el de B
+        // (auditoría definitiva de C.1.B).
+        let actual = '';
 
         // Si la grabación no es del juego abierto, el comando del editor no vale: se
         // pregunta por el juego real. Es lo que pasa al grabar desde «Pruebas» sin haber
@@ -194,14 +291,34 @@ export function useBenchmarks({
         // un CSV (MangoHud no escribe el AppID en el fichero). Así que la identidad real es
         // el nombre del juego, que sí viaja en los logros. Comparar solo por appid hacía
         // que esta recuperación no se ejecutara nunca.
-        const mismoJuego =
-          !!appidGrabacion &&
-          appidGrabacion === currentAppid &&
-          (!currentGameName ||
-            !benchmark.game_name ||
-            benchmark.game_name === 'Desconocido' ||
-            MismoJuego(benchmark.game_name, currentGameName));
+        // ¿La grabación es del juego abierto? Se decide con la evidencia de la propia
+        // grabación, nunca dando por hecho que lo es porque haya una ficha abierta:
+        //
+        // - Si la grabación trae AppID y hay ficha, mandan los números.
+        // - Si la grabación trae AppID 0 (lo normal al analizar un CSV), solo el nombre
+        //   puede decidirlo, y solo cuando ambos nombres son concretos. Sin nombre en la
+        //   grabación, o con «Desconocido», no se afirma pertenencia.
+        //
+        // Un `false` no es un error: significa «no puedo afirmar que sea el mismo juego», y
+        // eso lleva a preguntar por el juego real en vez de reutilizar el del editor.
+        const mismoJuego = esElMismoJuegoQueLaFicha({
+          appidGrabacion,
+          currentAppid,
+          nombreGrabacion: benchmark.game_name,
+          nombreFicha: currentGameName,
+        });
 
+        // Si la grabación no es del juego abierto, se pregunta por el juego real. Lo que
+        // devuelve el backend sale del **historial de pruebas**, no de lo que estaba
+        // configurado al grabar: se marca como `historico` y no se presenta como evidencia
+        // contemporánea (C.1.B, auditoría externa).
+        // Solo si la grabación es del juego abierto, el comando del editor describe a ESTE
+        // juego y sirve como referencia.
+        if (mismoJuego) {
+          actual = (currentLaunchCommand ?? '').trim();
+        }
+
+        let vinoDelHistorial = false;
         if (!deInstantanea && !mismoJuego && comandoParaJuego) {
           try {
             actual = (
@@ -210,6 +327,7 @@ export function useBenchmarks({
                 gameName: benchmark.game_name,
               })) ?? ''
             ).trim();
+            vinoDelHistorial = actual !== '';
           } catch {
             actual = '';
           }
@@ -221,17 +339,22 @@ export function useBenchmarks({
         // había ajustes o porque el dato se perdió por el camino.
         const origenComando: OrigenComando = deInstantanea
           ? 'instantanea'
-          : actual
-            ? 'comando_actual'
-            : 'desconocido';
+          : !actual
+            ? 'desconocido'
+            : vinoDelHistorial
+              ? 'historico'
+              : 'comando_actual';
 
-        // Lo que Steam tiene configurado de verdad. Se lee aquí, junto al guardado, porque
-        // es el único sitio donde se conoce el AppID de la grabación (el CSV no lo trae).
+        // Lo que Steam tiene configurado. El CSV no trae AppID, así que aquí solo se puede
+        // preguntar por el juego de la grabación cuando ese AppID se conoce por la propia
+        // grabación; **no** se usa el de la ficha abierta (C.1.B).
         //
-        // Es lo que responde a «¿con qué argumento hice esta prueba?»: el comando del
-        // editor puede no haber llegado nunca a Steam (se copia a mano), y cuando la
-        // instantánea sale vacía el editor devuelve `%command%`, que no dice nada. Si la
-        // lectura falla, la prueba se guarda sin dato: `null` no es `''`.
+        // La lectura que de verdad importa la hace el backend al guardar, por el AppID
+        // **acreditado** en ese momento (`save_benchmark_con`), que es el único que puede
+        // demostrar a qué juego pertenece. Esta llamada es una comodidad para cuando el
+        // AppID ya viene resuelto; si no lo viene, se manda 0 y el backend decide.
+        //
+        // Si la lectura falla, la prueba se guarda sin dato: `null` no es `''`.
         let steamCommand: string | null = null;
         try {
           steamCommand = steamParaJuego
@@ -265,7 +388,7 @@ export function useBenchmarks({
           // Sin pista el backend sigue funcionando; solo pierde ese desempate.
         }
 
-        await api.saveBenchmark({
+        const guardada = await api.saveBenchmark({
           benchmark,
           profileId: '',
           gameName,
@@ -277,23 +400,23 @@ export function useBenchmarks({
           contexto,
         });
 
-        // Aviso cuando el comando no vino de la instantánea de la grabación: el usuario
-        // debe saber que ese dato es el de ahora, no necesariamente el de la prueba.
-        const avisoOrigen =
-          origenComando === 'instantanea'
-            ? ''
-            : origenComando === 'comando_actual'
-              ? ' · Comando tomado del actual, no de la grabación'
-              : ' · Sin comando registrado';
+        // El aviso se construye con lo que el backend **persistió**, no con lo que React
+        // envió: el backend puede recuperar el comando de la foto de sesión (C.1.B) y
+        // entonces el mensaje diría «sin comando registrado» sobre una prueba que sí lo
+        // tiene. `guardada` es el registro definitivo.
+        const comandoFinal = (guardada?.launch_command ?? '').trim();
+        const origenFinal: OrigenComando =
+          guardada?.origen_comando ?? (comandoFinal ? origenComando : 'desconocido');
+        const avisoOrigen = avisoDeOrigen(origenFinal);
 
         // El backend conserva las últimas MAX_BENCHMARKS_PER_GAME grabaciones de cada
         // juego; el mensaje solo explica en qué punto de la serie queda esta.
         const count = benchmarks.length;
         // Se dice de dónde salió el comando cuando no fue de la instantánea: es la
         // diferencia entre «esta prueba se grabó así» y «el comando se leyó al guardar».
-        if (origenComando !== 'instantanea') {
+        if (origenFinal !== 'instantanea') {
           console.info(
-            `[benchmark] comando registrado desde ${origenComando}: "${comandoRegistrado}"`
+            `[benchmark] comando registrado desde ${origenFinal}: "${comandoFinal}"`
           );
         }
         if (count === 0) {

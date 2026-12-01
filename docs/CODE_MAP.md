@@ -458,12 +458,29 @@ Fotografía inmutable por prueba: identidad, configuración y entorno declarado.
   `ConfigInstantanea`, `EntornoInstantanea`, `HardwareDeLaGrabacion`, `ResumenOriginal`,
   `ConProcedencia`, `Procedencia`, `SNAPSHOT_SCHEMA_VERSION`. Detección del entorno actual en
   `src-tauri/src/hw.rs::detect`.
-- **IPC**: dentro de `save_benchmark` / `load_benchmarks`; no hay comando propio.
+- **Procedencia de la configuración (C.1.B)**: en `benchmarks.rs` —
+  `Temporalidad`, `OrigenDeLaConfiguracion`, `JuegoDeLaConfiguracion`,
+  `ConfiguracionDeThoriapp`, `configuracion_de_thoriapp` (única fuente de qué configuración
+  se registra), `foto_de_sesion_utilizable`, `ventana_de_la_grabacion`, `fin_de_la_grabacion`,
+  `temporalidad_de_la_configuracion`, `procedencia_del_comando`, `opciones_de_steam`
+  (`Procedencia::LeidoDeSteam` + fecha de la lectura de **este** guardado),
+  `comando_de_la_foto` (recupera el comando de la foto ya seleccionada, sin política nueva) y
+  `construir_snapshot`. La foto almacenada es `sessions::ConfiguracionCapturada`, que incluye
+  `modo_proton` y `cambios_sin_guardar` (`Option<ConProcedencia<bool>>`, `serde(default)`:
+  ausente = desconocido, nunca `false`). `revision_motor` queda deliberadamente en `None`.
+- **IPC**: dentro de `save_benchmark` / `load_benchmarks`; no hay comando propio. La foto de
+  sesión entra por `fijar_configuracion_de_sesion` (ver más abajo).
 - **Contrato TS**: `src/lib/types.ts::SnapshotConfig`, `IdentidadInstantanea`,
   `ConfigInstantanea`, `EntornoInstantanea`, `HardwareDeLaGrabacion`, `ResumenOriginal`,
-  `ConProcedencia`, `Procedencia`.
-- **Hook/UI**: `src/hooks/useBenchmarks.ts` → `src/components/InstantaneaCard.tsx`.
+  `ConProcedencia`, `Procedencia`, `Temporalidad`.
+- **Hook/UI**: `src/hooks/useBenchmarks.ts` (`avisoDeOrigen`: traduce el origen del comando,
+  y usa el resultado **persistido** por el backend, no lo que envió React) →
+  `src/components/InstantaneaCard.tsx` (`textoDeTemporalidad`; la fecha que se muestra es la
+  de **adquisición** del comando, no la de construcción de la instantánea).
 - **Tests**: `components/InstantaneaCard.test.tsx` · `hw.rs::tests`, `mangohud.rs::tests` ·
+  `benchmarks.rs::pruebas_persistencia` (regresiones `c1b_*`: recuperación del comando desde
+  la foto, comando de editor posterior, foto de otro juego, recuento de Proton y cambios sin
+  guardar, fecha de la lectura de Steam y no-refechado del valor histórico) ·
   guardas de datos: `src/lib/hardwareData.test.ts` (valida `src-tauri/games.json` contra los
   tags de `hw.rs`) y `src/lib/origen.test.ts` (valida `sufijoOrigen`/`textoComando` de
   `BenchmarksView`) **sin módulo fuente propio** — no borrar como «huérfanos» ·
@@ -535,7 +552,10 @@ Arquitectura y garantías: `docs/sesiones-de-ejecucion.md`.
   `src-tauri/src/fixtures_procesos.rs` (topologías de `/proc` de prueba).
 - **IPC**: `estado_observador`, `configurar_observador`, `listar_sesiones`,
   `sesion_de_benchmark`, `asignar_juego_a_sesion`, `fijar_pista_de_juego`,
-  `fijar_configuracion_de_sesion`. Todos en `main.rs`.
+  `fijar_configuracion_de_sesion`. Todos en `main.rs`. Este último lleva la foto completa:
+  `comando`, `procedencia`, `perfil`, `opciones_steam`, `appid`, `game_name`, y —desde
+  C.1.B— `modo_proton` y `cambios_sin_guardar` (`Option<bool>`; `None` = no consta, no se
+  convierte en `false`).
 - **Cliente**: `api.estadoObservador`, `configurarObservador`, `listarSesiones`,
   `sesionDeBenchmark`, `asignarJuegoASesion`, `fijarPistaDeJuego`,
   `fijarConfiguracionDeSesion`.

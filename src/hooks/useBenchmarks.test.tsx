@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, renderHook, waitFor } from '@testing-library/react';
 import type { Benchmark } from '../lib/types';
+import { esElMismoJuegoQueLaFicha } from './useBenchmarks';
 
 const analyzeMangohudLog = vi.fn();
 const isLogAlreadySaved = vi.fn();
@@ -67,9 +68,14 @@ describe('useBenchmarks: comando registrado', () => {
     await waitFor(() => expect(result.current.benchmarks).toEqual([]));
 
     // La instantánea iba con otro comando (el usuario cambió de perfil después).
+    //
+    // Se declara el juego con el que se capturó: desde C.1.B una captura sin juego no
+    // puede demostrar pertenencia y no gana a las demás fuentes.
     await result.current.analyze('/tmp/log.csv', '', 0, {
       command: 'gamemoderun %command%',
       at: '2026-11-23T15:10:13Z',
+      appid: 1623730,
+      gameName: 'Palworld',
     });
 
     expect(saveBenchmark.mock.calls[0][0].launchCommand).toBe('gamemoderun %command%');
@@ -107,6 +113,14 @@ describe('useBenchmarks: comando registrado', () => {
 
   it('informa de dónde salió el comando, para poder auditarlo', async () => {
     const notify = vi.fn();
+    // El aviso se construye con lo que el backend persiste (C.1.B), así que el doble tiene
+    // que devolver lo mismo que habría guardado: sin foto de sesión que recuperar, el
+    // comando es el del editor y el origen lo declara así.
+    saveBenchmark.mockResolvedValue({
+      ...bench(),
+      launch_command: PALWORLD,
+      origen_comando: 'comando_actual',
+    });
     const { result } = renderHook(() =>
       useBenchmarks({ currentAppid: 1623730, currentLaunchCommand: PALWORLD, onNotify: notify })
     );
@@ -118,6 +132,49 @@ describe('useBenchmarks: comando registrado', () => {
 
     const msg = notify.mock.calls.map((c) => String(c[0])).join(' | ');
     expect(msg).toMatch(/comando tomado del actual, no de la grabación/i);
+  });
+
+  /**
+   * C.1.B: la confirmación tiene que describir lo que el backend **persistió**, no lo que
+   * React envió. Si el backend recupera el comando de la foto de sesión, el mensaje no
+   * puede seguir diciendo «sin comando registrado» sobre una prueba que sí lo tiene.
+   */
+  it('la confirmación usa el comando persistido, no el enviado', async () => {
+    const notify = vi.fn();
+    // El backend devuelve la prueba ya con comando y origen de instantánea, aunque React
+    // haya mandado el comando vacío (es lo que pasa al guardar sin la ficha abierta).
+    saveBenchmark.mockResolvedValue({
+      ...bench(),
+      launch_command: PALWORLD,
+      origen_comando: 'instantanea',
+    });
+    const { result } = renderHook(() =>
+      useBenchmarks({ currentAppid: 1623730, currentGameName: 'Palworld', onNotify: notify })
+    );
+    await waitFor(() => expect(result.current.benchmarks).toEqual([]));
+
+    await result.current.analyze('/tmp/log.csv', '', 0, { command: '', at: 'x' });
+
+    const msg = notify.mock.calls.map((c) => String(c[0])).join(' | ');
+    expect(msg).not.toMatch(/sin comando registrado/i);
+  });
+
+  it('sin comando persistido, la confirmación sí lo dice', async () => {
+    const notify = vi.fn();
+    saveBenchmark.mockResolvedValue({
+      ...bench(),
+      launch_command: '',
+      origen_comando: 'desconocido',
+    });
+    const { result } = renderHook(() =>
+      useBenchmarks({ currentAppid: 1623730, currentGameName: 'Palworld', onNotify: notify })
+    );
+    await waitFor(() => expect(result.current.benchmarks).toEqual([]));
+
+    await result.current.analyze('/tmp/log.csv', '', 0, null);
+
+    const msg = notify.mock.calls.map((c) => String(c[0])).join(' | ');
+    expect(msg).toMatch(/sin comando registrado/i);
   });
 
   /**
@@ -155,6 +212,31 @@ describe('useBenchmarks: comando registrado', () => {
     expect(comandoParaJuego).toHaveBeenCalledWith({ appid: 1623730, gameName: 'Palworld' });
     expect(saveBenchmark.mock.calls[0][0].launchCommand).toBe(PALWORLD);
     expect(saveBenchmark.mock.calls[0][0].appid).toBe(1623730);
+  });
+
+  it('con la ficha de A abierta y una grabación de B sin callback, no se cuela el comando de A', async () => {
+    // Auditoría definitiva de C.1.B: `actual` se inicializaba siempre con el comando del
+    // editor. Si la grabación es de otro juego y no hay forma de preguntar por el suyo, el
+    // comando de A sobrevivía y se guardaba como si fuera el de B.
+    analyzeMangohudLog.mockResolvedValue({ ...bench(), appid: 1623730, game_name: 'Palworld' });
+
+    const { result } = renderHook(() =>
+      useBenchmarks({
+        currentAppid: 251570, // ficha de A abierta (7 Days to Die)
+        currentGameName: '7 Days to Die',
+        currentLaunchCommand: 'comando-de-A %command%',
+        // Sin `comandoParaJuego`: no hay a quién preguntar por B.
+      })
+    );
+    await waitFor(() => expect(result.current.benchmarks).toEqual([]));
+
+    await result.current.analyze('/tmp/log.csv', '', 0, null);
+
+    const guardado = saveBenchmark.mock.calls[0][0];
+    expect(guardado.launchCommand).not.toBe('comando-de-A %command%');
+    expect(guardado.launchCommand ?? '').toBe('');
+    // Y no se presenta como si hubiera comando de este juego.
+    expect(guardado.origenComando).not.toBe('comando_actual');
   });
 
   it('sin juego abierto y con appid 0, pregunta por el nombre del juego', async () => {
@@ -252,6 +334,8 @@ describe('useBenchmarks: comando registrado', () => {
     await result.current.analyze('/tmp/log.csv', '', 0, {
       command: 'gamemoderun %command%',
       at: 'x',
+      appid: 1623730,
+      gameName: 'Palworld',
     });
 
     expect(saveBenchmark.mock.calls[0][0].launchCommand).toBe('gamemoderun %command%');
@@ -270,6 +354,25 @@ describe('useBenchmarks: comando registrado', () => {
 });
 
 describe('useBenchmarks: lo que dice Steam', () => {
+  // C.1.B: la lectura de Steam se pide por el AppID **de la grabación**, no por el de la
+  // ficha abierta. Antes, con el CSV en appid 0, se preguntaba por el juego de la ficha y
+  // sus opciones acababan atribuidas a la grabación.
+  it('no pide las opciones de Steam con el AppID de la ficha abierta', async () => {
+    analyzeMangohudLog.mockResolvedValue({ ...bench(), appid: 0, game_name: 'Palworld' });
+    const steamParaJuego = vi.fn().mockResolvedValue(PALWORLD);
+
+    const { result } = renderHook(() =>
+      useBenchmarks({ currentAppid: 1623730, currentLaunchCommand: '%command%', steamParaJuego })
+    );
+    await waitFor(() => expect(result.current.benchmarks).toEqual([]));
+
+    await result.current.analyze('/tmp/log.csv', '', 0, { command: '', at: 'x' });
+
+    // Lo que se manda es el AppID de la grabación (0), no el de la ficha (1623730). El
+    // nombre sí puede viajar: es la única pista real cuando falta el número.
+    expect(steamParaJuego).toHaveBeenCalledWith({ appid: 0, gameName: 'Palworld' });
+  });
+
   it('guarda las opciones de Steam de la grabación', async () => {
     analyzeMangohudLog.mockResolvedValue({ ...bench(), appid: 0, game_name: 'Palworld' });
     const steamParaJuego = vi.fn().mockResolvedValue(PALWORLD);
@@ -284,8 +387,9 @@ describe('useBenchmarks: lo que dice Steam', () => {
       at: 'x',
     });
 
-    // El editor no sabía nada (`''`), pero Steam sí: es el dato que da sentido a la prueba.
-    expect(steamParaJuego).toHaveBeenCalledWith({ appid: 1623730, gameName: 'Palworld' });
+    // Steam se consulta por el AppID de la grabación: al analizar un CSV es 0, y entonces
+    // solo el nombre identifica el juego.
+    expect(steamParaJuego).toHaveBeenCalledWith({ appid: 0, gameName: 'Palworld' });
     expect(saveBenchmark.mock.calls[0][0].steamCommand).toBe(PALWORLD);
   });
 
@@ -535,5 +639,65 @@ describe('useBenchmarks: borrado filtrado al juego', () => {
     } finally {
       window.removeEventListener(COMPARISONS_CHANGED_EVENT, oyente);
     }
+  });
+});
+
+// C.1.B (hallazgo 1.4): tener una ficha abierta no acredita que una grabación sea de ese
+// juego. La pertenencia se decide con la evidencia de la grabación.
+describe('C.1.B: pertenencia de la grabación al juego abierto', () => {
+  it('con AppID de grabación mandan los números', () => {
+    expect(
+      esElMismoJuegoQueLaFicha({
+        appidGrabacion: 1623730,
+        currentAppid: 1623730,
+        nombreGrabacion: 'Palworld',
+        nombreFicha: 'Palworld',
+      })
+    ).toBe(true);
+    // Mismo nombre, AppID distinto: no es el mismo juego. El número manda.
+    expect(
+      esElMismoJuegoQueLaFicha({
+        appidGrabacion: 1623730,
+        currentAppid: 251570,
+        nombreGrabacion: 'Palworld',
+        nombreFicha: 'Palworld',
+      })
+    ).toBe(false);
+  });
+
+  it('sin AppID de grabación solo decide el nombre, y solo si es concreto', () => {
+    expect(
+      esElMismoJuegoQueLaFicha({
+        appidGrabacion: 0,
+        currentAppid: 1623730,
+        nombreGrabacion: 'Palworld',
+        nombreFicha: 'Palworld',
+      })
+    ).toBe(true);
+    // Un nombre «Desconocido» no afirma pertenencia: es ausencia de dato.
+    expect(
+      esElMismoJuegoQueLaFicha({
+        appidGrabacion: 0,
+        currentAppid: 1623730,
+        nombreGrabacion: 'Desconocido',
+        nombreFicha: 'Palworld',
+      })
+    ).toBe(false);
+    // Sin nombre en la grabación tampoco.
+    expect(
+      esElMismoJuegoQueLaFicha({ appidGrabacion: 0, currentAppid: 1623730, nombreFicha: 'Palworld' })
+    ).toBe(false);
+  });
+
+  it('una ficha abierta no convierte en propia una grabación de otro juego', () => {
+    // Es el caso real: ficha de 7 Days to Die abierta mientras se analiza un CSV de Palworld.
+    expect(
+      esElMismoJuegoQueLaFicha({
+        appidGrabacion: 0,
+        currentAppid: 251570,
+        nombreGrabacion: 'Palworld',
+        nombreFicha: '7 Days to Die',
+      })
+    ).toBe(false);
   });
 });

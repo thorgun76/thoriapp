@@ -90,9 +90,12 @@ export interface GameRules {
  * - `instantanea`: tomado al detectar la grabación. Es el bueno.
  * - `comando_actual`: la instantánea estaba vacía y se usó el comando del editor al
  *   guardar. Puede no ser el de la grabación.
+ * - `historico`: no había nada del juego abierto y el texto sale del **historial de
+ *   pruebas** de ese juego. Es una referencia de lo que se usó *alguna vez*, no evidencia
+ *   de lo que se usó en esta grabación, y así se presenta (C.1.B).
  * - `desconocido`: no había ningún comando; la prueba queda como «no registrado».
  */
-export type OrigenComando = 'instantanea' | 'comando_actual' | 'desconocido';
+export type OrigenComando = 'instantanea' | 'comando_actual' | 'historico' | 'desconocido';
 
 /**
  * Opciones de lanzamiento leídas de Steam (`userdata/<id>/config/localconfig.vdf`).
@@ -323,6 +326,13 @@ export interface SnapshotConfig {
   capturado_en: string;
   /** Se tomó después de terminar la grabación: no afirma qué estuvo activo durante ella. */
   posterior_a_la_grabacion: boolean;
+  /**
+   * Temporalidad de la captura, con tres estados. Ampliación compatible: los registros
+   * antiguos no traen el campo y se interpretan a partir de `posterior_a_la_grabacion`.
+   *
+   * `desconocida` no es «posterior»: significa que no hay evidencia temporal.
+   */
+  temporalidad?: 'durante_la_grabacion' | 'posterior_a_la_grabacion' | 'desconocida';
 }
 
 /**
@@ -883,6 +893,15 @@ export interface RecordedSetup {
   expectedSeconds?: number;
   /** Cuándo se pulsó grabar, en ISO. */
   at: string;
+  /**
+   * Juego al que pertenecía la configuración capturada (C.1.B).
+   *
+   * Sin esto, una configuración capturada con la ficha A abierta se atribuía a una grabación
+   * B, porque lo único que viajaba era el texto del comando. Ausente en capturas antiguas:
+   * en ese caso no se puede afirmar pertenencia y la captura no gana al resto de fuentes.
+   */
+  appid?: number;
+  gameName?: string;
 }
 
 /**

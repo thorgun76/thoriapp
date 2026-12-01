@@ -287,13 +287,85 @@ pub struct ConfiguracionCapturada {
     /// Texto de `LaunchOptions` que Steam tenía en ese momento.
     pub opciones_steam: Option<ConProcedencia<String>>,
     /// Cuándo se tomó esta foto (`YYYY-MM-DD HH:MM:SS`).
+    ///
+    /// Es la fecha **real de adquisición** del dato, no la de incorporación a una sesión
+    /// (C.1.B). Una configuración capturada a las 18:00 y asignada a una sesión a las 18:05
+    /// conserva las 18:00: si se reescribiera, una foto antigua pasaría por recién leída.
     pub capturado_en: String,
+    /// Juego al que pertenece esta foto: AppID y nombre, tal como los conocía la interfaz.
+    ///
+    /// Sin esto, la configuración era **global**: `fijar_configuracion` guardaba una sola y
+    /// la sesión que se detectara después se la quedaba, fuera del juego que fuera. Con
+    /// identidad propia, una foto solo se aplica al juego al que dice pertenecer.
+    ///
+    /// `None` en configuraciones guardadas antes de C.1.B: no se les inventa identidad
+    /// retrospectivamente, y por eso no se aplican a ninguna sesión.
+    #[serde(default)]
+    pub juego: Option<JuegoDeLaConfiguracion>,
     /// ¿La foto se tomó **después** de que arrancara el proceso observado?
     ///
     /// Si es `true`, la configuración describe lo que había puesto más tarde, no
     /// necesariamente lo que se usó al arrancar. La interfaz no debe presentarla como
     /// «comando de arranque».
     pub posterior_al_arranque: bool,
+    /// ¿Estaba activado «Probar con Proton» cuando se tomó la foto? (C.1.B)
+    ///
+    /// Es el modo **configurado**, no la ejecución observada: que el toggle estuviera
+    /// puesto no demuestra que el juego corriera bajo Proton, y viceversa. Un proceso
+    /// observado bajo Proton no rellena este campo.
+    ///
+    /// `None` en fotos guardadas antes de este cambio: se desconoce, y un dato ausente no
+    /// se convierte en `false`.
+    #[serde(default)]
+    pub modo_proton: Option<ConProcedencia<bool>>,
+    /// ¿Había cambios sin guardar respecto al perfil cargado cuando se tomó la foto?
+    ///
+    /// `None` si no consta o si no había perfil cargado; no se presume `false`.
+    #[serde(default)]
+    pub cambios_sin_guardar: Option<ConProcedencia<bool>>,
+}
+
+/// Identidad del juego al que pertenece una configuración capturada (C.1.B).
+///
+/// Es lo que la **interfaz** sabía cuando tomó la foto: el juego seleccionado en la
+/// biblioteca. No es evidencia de identidad de ninguna grabación —de eso se encarga C.1.A—
+/// sino el alcance de la foto: a qué juego se puede aplicar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JuegoDeLaConfiguracion {
+    /// AppID de la ficha abierta. `0` = no se conocía.
+    #[serde(default)]
+    pub appid: u32,
+    /// Nombre de la ficha abierta, normalizado para comparar.
+    #[serde(default)]
+    pub nombre: String,
+}
+
+impl JuegoDeLaConfiguracion {
+    pub fn nuevo(appid: u32, nombre: &str) -> Option<Self> {
+        let nombre = crate::benchmarks::norm_game_name(nombre);
+        if appid == 0 && nombre.is_empty() {
+            return None;
+        }
+        Some(Self { appid, nombre })
+    }
+
+    /// ¿Esta foto corresponde al juego indicado?
+    ///
+    /// Se exige coincidencia **única y positiva**: mismo AppID cuando ambos lo conocen, o
+    /// mismo nombre normalizado. Si no hay forma de afirmarlo, no corresponde: una foto sin
+    /// identidad acreditada no se le asigna a un juego por descarte.
+    pub fn corresponde_a(&self, appid: u32, nombre: Option<&str>) -> bool {
+        if self.appid != 0 && appid != 0 {
+            return self.appid == appid;
+        }
+        let Some(suyo) = (!self.nombre.is_empty()).then_some(self.nombre.as_str()) else {
+            return false;
+        };
+        let Some(ajeno) = nombre.map(crate::benchmarks::norm_game_name) else {
+            return false;
+        };
+        !ajeno.is_empty() && suyo == ajeno
+    }
 }
 
 // ==================== RASGOS DE PROCESO (entrada del puerto) ====================
@@ -1973,7 +2045,10 @@ mod tests {
             revision_motor: None,
             opciones_steam: None,
             capturado_en: "2026-11-24 18:05:00".into(),
+            juego: None,
             posterior_al_arranque: true,
+            modo_proton: None,
+            cambios_sin_guardar: None,
         };
         // La marca existe para que la interfaz no lo llame "comando de arranque".
         assert!(cfg.posterior_al_arranque);

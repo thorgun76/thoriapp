@@ -2515,7 +2515,7 @@ fn benchmark_sintetico(
     use crate::benchmarks::{
         ConfigInstantanea, EntornoInstantanea, HardwareDeLaGrabacion, IdentidadInstantanea,
         MetodologiaCalculo, OrigenComando, Procedencia as ProcedenciaDato, SnapshotConfig,
-        SNAPSHOT_SCHEMA_VERSION,
+        Temporalidad, SNAPSHOT_SCHEMA_VERSION,
     };
 
     // Comando y hardware: lo único que distingue `Incompatibles`. En los otros dos casos
@@ -2610,6 +2610,10 @@ fn benchmark_sintetico(
             resumen_mangohud: None,
             capturado_en: "1970-01-01 00:00:00".to_string(),
             posterior_a_la_grabacion: true,
+            // Adaptación estructural autorizada (C.1.B): el fixture declaraba
+            // `posterior_a_la_grabacion: true`, es decir «capturada después de grabar».
+            // `PosteriorALaGrabacion` es exactamente esa intención, no una reinterpretación.
+            temporalidad: Temporalidad::PosteriorALaGrabacion,
         }),
         noise_percent: None,
     }

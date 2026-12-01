@@ -58,6 +58,8 @@ export function comandoPegable(b: Benchmark | null | undefined): string | null {
 export function sufijoOrigen(b: Benchmark): string {
   if (b.origen_comando === 'instantanea') return '';
   if (b.origen_comando === 'comando_actual') return ' (leído al guardar, no al grabar)';
+  // Del historial de pruebas del juego: es lo que se usó alguna vez, no lo de esta grabación.
+  if (b.origen_comando === 'historico') return ' (del historial, no de esta grabación)';
   // `undefined` = prueba guardada antes de que existiera el campo. No se puede afirmar
   // que su comando saliera de la grabación, así que se marca igual que `desconocido`.
   return ' (origen desconocido)';
