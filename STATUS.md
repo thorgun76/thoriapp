@@ -1,9 +1,9 @@
 # Estado del proyecto
 
-Última actualización: **5.4.3.B.3–B.4 documentadas** (experimentación definitiva y
-consolidación estadística, todo sintético). **5.4.3 no está cerrada**: faltan C–F y la
-validación con juegos reales. La limitación de 5.3 (simultaneidad Heroic + Heronite)
-continúa abierta.
+Última actualización: **5.4.3.C.1.D.1.B documentada** (guardado transaccional de benchmarks,
+integración frontend, sesiones y concurrencia), con **validación real en CachyOS 12/12**.
+El bloque **no está cerrado oficialmente**: falta commit, push y CI verde. La limitación de 5.3
+(simultaneidad Heroic + Heronite) continúa abierta.
 
 ## Fases
 
@@ -17,7 +17,7 @@ continúa abierta.
 | **5.1 — Almacenamiento e integridad** | **Cerrada** |
 | **5.2 — Instantáneas de configuración** | **Cerrada** (incluye metadatos de MangoHud) |
 | **5.3 — Captura temprana y evidencias de ejecución** | **Cerrada con limitación conocida.** El observador es **experimental y opcional, apagado por defecto**. Compatibilidad **individual validada en el equipo** en Steam, Heroic, Heronite y Lutris (Wine); simultaneidad validada en **Steam + Steam** (Palworld + Deskrawl) y **Lutris + Steam** (Starsector + Deskrawl). **Heroic + Heronite no garantizada** (ver «Limitación conocida»). |
-| 5.4 — Calidad de comparación | **En curso.** 5.4.0 (auditoría estadística) **cerrada**. 5.4.1 dividida en A/B/C; **bloque A cerrado**, **bloque B cerrado** (persistencia de evaluaciones); **C.1 cerrado** (motor puro desconectado de producción); **C.2 cerrado** (integración y persistencia atómica); **C.3 cerrada** (presentación y activación) dentro del alcance acordado, validada en el equipo con datos sintéticos. **5.4.2 (fiabilidad de la comparación de grupos) cerrada en A–E**, con validación visual en cuatro rondas sobre fixtures sintéticos. **5.4.3 en curso**: A (auditoría estadística), B.1 (infraestructura experimental) y **B.2 (experimentación masiva) cerradas**; **C.1.A (identidad y atribución) cerrada** y **C.1.B (configuración registrada y trazabilidad) cerrada con validación real**; **B.3 (experimentación definitiva) y B.4 (consolidación) ejecutadas y documentadas** en `docs/evidencia-estadistica-b3-b4.md`; **la metodología estadística aún no está validada con juegos reales** (C–F pendientes). |
+| 5.4 — Calidad de comparación | **En curso.** 5.4.0 (auditoría estadística) **cerrada**. 5.4.1 dividida en A/B/C; **bloque A cerrado**, **bloque B cerrado** (persistencia de evaluaciones); **C.1 cerrado** (motor puro desconectado de producción); **C.2 cerrado** (integración y persistencia atómica); **C.3 cerrada** (presentación y activación) dentro del alcance acordado, validada en el equipo con datos sintéticos. **5.4.2 (fiabilidad de la comparación de grupos) cerrada en A–E**, con validación visual en cuatro rondas sobre fixtures sintéticos. **5.4.3 en curso**: A (auditoría estadística), B.1 (infraestructura experimental) y **B.2 (experimentación masiva) cerradas**; **C.1.A (identidad y atribución) cerrada** y **C.1.B (configuración registrada y trazabilidad) cerrada con validación real**; **B.3 (experimentación definitiva) y B.4 (consolidación) ejecutadas y documentadas** en `docs/evidencia-estadistica-b3-b4.md`; **C.1.D.1.B (guardado transaccional, sesiones y concurrencia) implementada y validada en el equipo, pendiente solo de cierre oficial**; **la metodología estadística aún no está validada con juegos reales** (C–F pendientes). |
 | 6 — Rediseño visual | Pendiente |
 | 7 — (reservada) | Pendiente |
 | **8 — Internacionalización (i18n)** | **Pendiente, no empezada.** Registrada en `docs/planificacion-fases.md`. |
@@ -400,6 +400,212 @@ validación real— en **`docs/evidencia-estadistica-b3-b4.md`**.
 **Ninguna decisión de producto se ha tomado aquí.** `MIN_RUNS`, márgenes, elegibilidad y
 veredictos quedan **como están**; los cambios son candidatos no aprobados. **H3 (identidad de
 hardware) sigue abierto y requiere intervención independiente antes del cierre de la fase 5.**
+
+## 5.4.3.C.1.D.1.B — Guardado transaccional, sesiones y concurrencia (**implementada y validada localmente; cierre oficial pendiente**)
+
+Bloque de fiabilidad de la **persistencia de benchmarks** y del **observador de sesiones**.
+Implementación, auditoría técnica y validación real han terminado; **falta commit, push y CI
+verde**, así que el bloque **no se declara cerrado**. No se ha modificado la versión (v1.2.0)
+ni ningún formato persistido.
+
+### Guardado transaccional de benchmarks
+
+- **Rust es la autoridad del resultado.** El guardado devuelve `ResultadoDeGuardado`, con tres
+  desenlaces **terminales**: `Guardada { grabacion, expulsadas, total_tras_guardar }`,
+  `Duplicada { existente }` y `FueraDeRetencion`. El frontend no deduce el desenlace: lo lee.
+- **Errores técnicos separados de los terminales.** Un fallo de E/S, de lectura o de validación
+  sale como `Err`; no es un cuarto estado y no se disfraza de rechazo.
+- **Duplicados por ruta dentro de la sección crítica.** El criterio único es `ruta_de_origen`
+  (la ruta del CSV normalizada) y se evalúa **ya con el cerrojo tomado**, sobre el estado
+  releído. No se compara por métricas, ni por `id`, ni por contenido: dos grabaciones distintas
+  en la misma zona dan cifras casi idénticas, y no se guardan hashes.
+- **Carga estricta del historial.** Si el historial no se puede leer, no se escribe encima: se
+  devuelve el error en lugar de partir de un estado vacío.
+- **Retención máxima de diez** grabaciones por clave histórica de juego
+  (`MAX_BENCHMARKS_PER_GAME = 10`).
+- **La retención se planifica antes de consumir numeración.** Se decide qué se expulsaría
+  *antes* de asignar número, para que un rechazo no queme un número.
+- **Las expulsiones que viajan al frontend son las reales.** `expulsadas` refleja lo que de
+  verdad se retiró, que puede ser más de una si la clave ya venía con exceso.
+- **Rechazo sin efectos** sobre el historial de benchmarks: no escribe el historial, no consume
+  numeración, no recorta y no anota una grabación guardada. **No implica** que nada se haya
+  escrito: el refresco de evidencia de sesiones puede haberse persistido de forma
+  independiente, porque no forma parte de la misma transacción.
+- **Valores numéricos no persistibles** (no finitos) se rechazan antes de escribir.
+- **Escritura atómica** (`.tmp` + `rename` + `sync_dir`): la escritura temporal seguida de
+  `rename` da **sustitución atómica** del archivo —quien lo lea ve el anterior o el nuevo,
+  nunca uno a medias—. La sincronización del directorio es de **mejor esfuerzo** y `sync_dir`
+  no es portable (en plataformas donde no se puede abrir el directorio como archivo no hace
+  nada). **No se garantiza durabilidad absoluta ante un corte eléctrico**: el `fsync` del
+  temporal reduce el riesgo, pero no convierte la operación en una transacción con un punto de
+  confirmación recuperable. **Límite**: protege el fichero, no coordina dos instancias de la app sobre el
+  mismo `config_dir` (deuda de fase 9; los cerrojos son de proceso).
+- **Las comparaciones guardadas son independientes** del historial de grabaciones: recortar
+  benchmarks no altera `saved_comparisons.json`.
+- **Sin migraciones, renumeración ni deduplicación por contenido.** No se reescribe historial
+  antiguo ni se fusionan grabaciones parecidas.
+
+### Integración frontend
+
+- El frontend **consume el resultado tipado** de Rust (`ResultadoDeGuardado` en `types.ts`).
+- La **comprobación previa de duplicados deja de ser autoridad** del guardado. El IPC
+  `is_log_already_saved` **permanece disponible por compatibilidad**, pero **se ha retirado del
+  flujo de guardado auditado**: ya no se consulta antes de guardar, y quien decide el duplicado
+  es la transacción en Rust, dentro de la sección crítica. Antes el precheck podía discrepar de
+  la decisión real.
+- Los **avisos derivan del resultado real**: guardado con expulsión, duplicado o fuera de
+  retención.
+- Las **notas se conservan** ante rechazo o error, y se limpian **solo tras guardado exitoso**.
+- **Éxito de persistencia y fallo posterior de actualización del historial se distinguen**: que
+  el historial no se refresque no convierte un guardado correcto en un fallo de guardado.
+- El **callback del watcher se adapta a los resultados terminales** en lugar de interpretar
+  códigos de error.
+- **No se afirma que C.1.D.1.C esté completa ni que toda la persistencia del watcher esté
+  reparada.** El alcance es el guardado, no la persistencia completa del watcher.
+
+### Sesiones y concurrencia
+
+**Pérdida de anotaciones e identidad por actualizaciones concurrentes.** Se reprodujo y se
+reparó: una pasada del observador podía **sobrescribir anotaciones o identidad confirmada
+persistidas concurrentemente** por otras operaciones, al escribir sobre un estado leído antes.
+Ahora las pasadas se **serializan** y la transacción trabaja sobre el **estado actualizado**, no
+sobre una copia previa.
+
+**Orden de adquisición de cerrojos** (acíclico, y se prohíbe el inverso):
+
+```text
+CERROJO_BENCHMARKS → CERROJO_DE_PASADAS → CERROJO_SESIONES → CACHE / configuracion
+```
+
+`CERROJO_ALMACEN` existe solo en pruebas. Nadie que sostenga `CACHE` o `configuracion` pide
+`CERROJO_SESIONES`.
+
+**Exploración fuera del cerrojo de persistencia.** El escaneo de `/proc` ocurre **fuera** de
+`CERROJO_SESIONES`; las comprobaciones puntuales de vida del proceso ocurren **dentro**. Así no
+se mantiene el cerrojo durante una lectura larga del sistema de ficheros.
+
+**Adopción de procesos de otra ejecución del mismo AppID.** Un proceso de una segunda ejecución
+del mismo juego podía adoptarse como continuación de la primera. La adopción exige ahora
+`es_grupo_de_la_sesion` **y** `mismo_arbol` (el árbol topológico del lanzamiento), no solo que
+coincida el AppID.
+
+**Tres conceptos que se mantienen separados:** identidad del juego (qué juego es), vida del
+proceso (sigue existiendo) y pertenencia a una ejecución (es *esta* partida). Confundirlos fue
+la causa de los defectos anteriores.
+
+**Refresco de evidencia bajo demanda.** Cuando una asociación es `Probable` **solo** por
+cobertura temporal insuficiente —y eso es resoluble observando ahora— se refresca la evidencia.
+Reutiliza `evaluar_asociacion`, la **autoridad única** de asociación e impedimento: no duplica
+la regla. Si el impedimento es otro (visibilidad perdida, arranque desconocido, duración
+desconocida, ya `Verificada`), **no se escanea**. La evidencia temporal es **real**: no se
+amplían márgenes ni se inventa continuidad. `MARGEN_ASOCIACION_SEGUNDOS` no cambia.
+
+**La marca de cobertura se toma al comenzar la observación**, antes del escaneo, de modo que
+ningún proceso recibe cobertura posterior al instante en que se empezó a mirar. La prueba
+automatizada **no distingue** antes/después del escaneo (resolución de segundos); el orden se
+sostiene por auditoría directa del código.
+
+**Exclusividad de atribución entre sesiones abiertas.** Un grupo solo se atribuye si es el
+único compatible con la sesión **y** no es compatible con ninguna otra sesión **abierta**,
+incluidas las que no necesitan refresco. La decisión se toma antes de mutar nada, así que no
+depende del orden del vector.
+
+**Comportamiento conservador ante ambigüedad y errores.** Ante varios grupos compatibles, grupo
+compartido, cierre concurrente o fallo de persistencia, **se abstiene**: no acredita y deja la
+sesión como estaba.
+
+**Límite de los efectos independientes.** Las anotaciones de sesión y el guardado del benchmark
+no forman una transacción única: si el guardado se rechaza o falla después, los efectos ya
+aplicados sobre sesiones pueden haberse producido. **No hay garantía de atomicidad entre ambos.**
+
+**Lo que esto NO garantiza.** No es una garantía universal de ausencia de carreras: los
+cerrojos son **intraproceso**, y el refresco no se ha medido bajo contención real. Tampoco es
+identidad perfecta: `mismo_arbol` acepta solapamiento de un solo miembro, y una sesión cerrada
+compatible no bloquea el refresco (intencionado).
+
+### Infraestructura de pruebas estadísticas (B4)
+
+- **Carrera reproducida:** invocaciones concurrentes de la infraestructura B4 compartían la
+  misma ruta temporal y se pisaban.
+- **Directorios exclusivos por invocación** (`create_dir` exclusivo) y **limpieza RAII**
+  (`DirectorioDePrueba`), que borra también al salir por error.
+- **Regresiones de concurrencia y de salida anticipada** añadidas.
+- **Sin cambios en producción estadística, metodología, umbrales ni resultados experimentales:**
+  es aislamiento de pruebas, no de cálculo.
+
+### Validación automatizada consolidada
+
+Resultados de la **última validación integral** de este bloque (no es una ejecución nueva ni la
+CI del futuro commit):
+
+- Rust: **1635 superadas, 33 ignoradas, 0 fallos** en cada ejecución; 5 ejecuciones con 2 hilos,
+  3 con 4 hilos y 3 con paralelismo predeterminado. Total acumulado **17 985 pruebas superadas**.
+- Vitest: **1359 pruebas en 83 archivos**, correcto. `tsc --noEmit`, build de frontend, Clippy
+  estricto y `git diff --check`: correctos.
+- Los cinco TSV estadísticos conservan sus SHA-256 consolidados.
+
+Las 33 ignoradas **no son un aprobado**: son exclusiones deliberadas y justificadas que no
+cuentan como evidencia de lo que excluyen.
+
+### Validación real en CachyOS
+
+Realizada por el usuario y supervisada externamente, sobre una **copia experimental aislada**.
+**12 de 12 escenarios funcionales aprobados**: historial, guardado manual, duplicado manual,
+recogida automática, duplicado entre automática y manual, retención, rechazo fuera de retención,
+fallo controlado de escritura, recuperación y reintento, persistencia tras reiniciar, integridad
+y apertura de comparaciones modernas e históricas, e integridad de datos originales y respaldo.
+
+Evidencia relevante (Deskrawl, AppID 4623570):
+
+- Pruebas acreditadas **5 a 14** antes de comprobar la retención. La Prueba 15 se guardó y se
+  expulsó **exclusivamente** la Prueba 5; el historial global quedó 24 → 24 sin tocar otras
+  grabaciones.
+- Reintento de la Prueba 5 antigua: **rechazo específico fuera de retención**, historial
+  idéntico byte a byte.
+- Fallo de escritura controlado mediante directorio en la ruta temporal: error **EISDIR**,
+  historial intacto. Retirado el bloqueo, se guardó como **Prueba 16** y se expulsó
+  exclusivamente la Prueba 6. Numeración **sin saltos** tras rechazo y fallo.
+- Historial definitivo acreditado de Deskrawl: **pruebas 7 a 16**; cinco grabaciones pendientes de
+  identidad conservadas.
+- Tras reiniciar: 24 grabaciones intactas y **siete comparaciones** conservadas.
+- Palworld 12/13 histórica abierta **sin reconstruir** evaluación moderna. 7DaysToDie 3/5 moderna
+  abierta con evaluación estructurada conservada (+1,7 %, «Sin cambio — No concluyente»).
+- Datos originales y respaldo verificados por manifiestos SHA-256, sin diferencias.
+
+SHA-256 finales: `benchmarks.json` `0be2deec5541fe530b81d6dcfa3a2cece678fb7125817d1771fd14634a8655e1`;
+`saved_comparisons.json` `8b40fa133f6c6b10732329e737b47981a5408b3e2848ded25895d98d7b3a6947`.
+
+**Límites de esta validación:** las seis nuevas grabaciones acreditadas (10–15) y la 16 se
+guardaron **después** de las correcciones de identidad; eso **no demuestra** que todas
+necesitaran el refresco bajo demanda. **No se verificaron visualmente todas las transiciones de
+limpieza de notas**: la Prueba 16 conserva las notas del intento fallido, y existe cobertura
+automatizada de las transiciones.
+
+### Deuda registrada, no implementada
+
+**C.1.D.1.C:** auditar persistencia y recuperación del watcher; evaluar la preferencia de activar
+por defecto el guardado automático sin importaciones iniciales inesperadas; discrepancia entre la
+duración mostrada y una configuración de MangoHud modificada externamente; indicador de
+grabación ausente en el diseño horizontal de MangoHud (observado en 0.8.4-1+; **no imponer un
+diseño al usuario**).
+
+**C.1.D.2:** eliminar comparaciones automáticas y avisos de identidad derivados de comparaciones
+no solicitadas.
+
+**C.1.D.3 y D.4:** claridad de identidad pendiente y numeración histórica; revisión de avisos de
+guardado y errores demasiado técnicos; puntuación redundante en el aviso de guardado con
+expulsión y comando no registrado.
+
+**Fase 6:** selector de juego con fondo blanco y texto casi ilegible en tema oscuro (confirmado
+por captura real). La revisión UX global sigue en su fase.
+
+Se **conservan** las limitaciones técnicas ya auditadas (ver «Limitaciones conocidas»); no se
+convierten en tareas autorizadas por este bloque.
+
+### Estado del cierre
+
+**Implementación y validación local completadas.** El bloque queda **pendiente de cierre
+oficial** mediante commit, push y CI verde. **No se marca como cerrado.**
 
 ## 5.4.3.C.1.A — Identidad y atribución segura (**implementada y corregida dos veces; sin cerrar**)
 

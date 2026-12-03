@@ -465,6 +465,50 @@ export interface Benchmark {
   muestras_temporales?: MuestrasTemporales | null;
 }
 
+/**
+ * Grabación que la retención retiró del historial al guardar otra de su misma clave.
+ *
+ * Espeja `GrabacionExpulsada` de `benchmarks.rs`: la expulsión la decide Rust, no una
+ * cuenta de la lista en TypeScript. `number` es `Option<u32>` en Rust ⇒ `null` cuando la
+ * grabación expulsada es anterior a la numeración.
+ */
+export interface GrabacionExpulsada {
+  id: string;
+  number: number | null;
+  game_name: string;
+  timestamp: string;
+}
+
+/**
+ * Resultado de guardar una grabación.
+ *
+ * Espeja `ResultadoDeGuardado` de `benchmarks.rs` (`#[serde(tag = "estado")]`):
+ *
+ * - `guardada`: persistida y presente en el historial tras la retención. `expulsadas` son
+ *   **las expulsiones reales** de su propia clave (puede haber más de una) y
+ *   `total_tras_guardar` son las que quedan.
+ * - `duplicada`: esa misma ruta ya estaba guardada. No se escribió nada.
+ * - `fuera_de_retencion`: válida, pero su fecha la deja fuera de las más recientes. No se
+ *   escribió nada.
+ *
+ * El **fallo técnico** no es un cuarto estado: viaja como rechazo de la promesa
+ * (`Err(String)` en Rust), igual que el resto de rutas de escritura.
+ */
+export type ResultadoDeGuardado =
+  | {
+      estado: 'guardada';
+      grabacion: Benchmark;
+      expulsadas: GrabacionExpulsada[];
+      total_tras_guardar: number;
+    }
+  | {
+      estado: 'duplicada';
+      existente: Benchmark;
+    }
+  | {
+      estado: 'fuera_de_retencion';
+    };
+
 /** Serie temporal de una grabación (frametime medio por muestra). */
 export interface MuestrasTemporales {
   /** Frametime de cada muestra, en milisegundos. */

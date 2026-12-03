@@ -104,6 +104,40 @@ de `generate_handler!` en `main.rs`, y un método en `src/lib/api.ts`.
 | `get_proton_pulse_reports` | `proton_pulse.rs` | `getProtonPulseReports` |
 | `get_runtime_env_command` | `preflight.rs` | `getRuntimeEnv` |
 
+### Contrato de retorno de `save_benchmark` (C.1.D.1.B)
+
+El **nombre del comando y sus argumentos no cambian**. Lo que cambió es lo que **devuelve**:
+el contrato anterior devolvía un `Benchmark` en caso de éxito, sin distinguir explícitamente los
+resultados de negocio que ahora representa `ResultadoDeGuardado`. No hay comandos nuevos, así
+que el recuento global de arriba **no se toca**.
+
+- **Rust es la autoridad del resultado.** El comando
+  `benchmarks::save_benchmark(benchmark, profile_id, game_name, appid, launch_command,
+  origen_comando, steam_command, notes, contexto)` devuelve
+  `Result<ResultadoDeGuardado, String>`. El frontend **no deduce** el desenlace ni lo
+  reimplementa: `api.saveBenchmark` lo devuelve tal cual, sin transformarlo.
+- **Discriminado por `estado`**, con `#[serde(tag = "estado", rename_all = "snake_case")]`
+  en Rust y una unión discriminada equivalente en `types.ts`. Los campos van en `snake_case`.
+- **Errores técnicos separados de los resultados terminales.** Un fallo de E/S, de lectura o
+  de validación viaja como `Err(String)` —en TypeScript, rechazo de la promesa— y **no** es un
+  cuarto estado. Los tres estados son desenlaces de negocio:
+
+| `estado` | Campos exactos | Qué significa |
+|---|---|---|
+| `guardada` | `grabacion: Benchmark`, `expulsadas: GrabacionExpulsada[]`, `total_tras_guardar: number` | Persistida y presente en el historial tras aplicar la retención. |
+| `duplicada` | `existente: Benchmark` | Esa misma ruta ya estaba guardada. No se escribió, no se numeró ni se recortó nada. |
+| `fuera_de_retencion` | *(sin campos)* | Grabación válida cuya fecha la deja fuera de las más recientes de su clave. No se escribió, no se numeró ni se recortó nada. |
+
+- **`expulsadas` son expulsiones reales** de su propia clave: puede haber **más de una** si la
+  clave ya venía con exceso. Cada `GrabacionExpulsada` lleva `id`, `number` (`Option<u32>`),
+  `game_name` y `timestamp`.
+- **`total_tras_guardar`** son las grabaciones de esa clave que quedan en el historial.
+- **Wrapper**: `api.saveBenchmark(p: SaveBenchmarkPayload)` invoca `save_benchmark` y se tipa
+  como `invoke<ResultadoDeGuardado>`. Envía `benchmark`, `profileId`, `gameName`, `appid`,
+  `launchCommand`, `origenComando` (por defecto `'desconocido'`), `steamCommand` (por defecto
+  `null`), `notes` y `contexto` (por defecto `null`). El desenlace lo decide Rust; el wrapper no
+  lo reinterpreta.
+
 ### Excepciones verificadas
 
 | Comando | Estado | Comprobación |

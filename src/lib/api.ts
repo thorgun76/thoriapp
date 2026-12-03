@@ -34,6 +34,7 @@ import type {
   SesionDeEjecucion,
   EstadoObservador,
   EstadoDeComparabilidad,
+  ResultadoDeGuardado,
 } from './types';
 
 /** Forma cruda que devuelve el backend `scan_external_launchers`. */
@@ -565,7 +566,10 @@ export const api = {
   analyzeMangohudLog: (logPath: string, warmupSeconds: number) =>
     invoke<Benchmark>('analyze_mangohud_log_command', { logPath, warmupSeconds }),
   saveBenchmark: (p: SaveBenchmarkPayload) =>
-    invoke<Benchmark>('save_benchmark', {
+    // Devuelve el **desenlace del guardado**, no la grabación: Rust distingue guardada,
+    // duplicada y fuera de retención (`ResultadoDeGuardado`). Un fallo técnico llega como
+    // rechazo de la promesa, no como un cuarto estado. El wrapper no transforma nada.
+    invoke<ResultadoDeGuardado>('save_benchmark', {
       benchmark: p.benchmark,
       profileId: p.profileId,
       gameName: p.gameName,

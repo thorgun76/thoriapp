@@ -1155,11 +1155,17 @@ export function BenchmarksView({
     // que el usuario tiene puesto ahora, y la comparación diría que no cambió nada.
     captureSetup: capturarSetup,
     process: async (log, setup) => {
-      const saved = await analyze(log.path, '', warmup, setup);
-      if (saved) {
+      const resultado = await analyze(log.path, '', warmup, setup);
+      // C.1.D.1.B: el booleano significa «desenlace terminal confirmado», no «se escribió
+      // algo nuevo». Un duplicado o una candidata fuera de retención están resueltos (no
+      // hay nada que reintentar), así que la grabación se da por recogida; solo un `null`
+      // (fallo técnico o resultado no reconocido) queda sin confirmar. `ultimaRecogida`
+      // describe la última grabación **nueva** guardada, así que no se toca en los demás
+      // casos: pisaría la anterior sin haber guardado nada.
+      if (resultado?.estado === 'guardada') {
         setUltimaRecogida(`${log.program} · ${log.timestamp}`);
       }
-      return saved;
+      return resultado !== null;
     },
     onError: (msg) => notify(msg),
   });
@@ -1195,8 +1201,13 @@ export function BenchmarksView({
   const analyzeLog = async () => {
     // También el guardado manual necesita la instantánea: antes se pasaba `undefined` y
     // se caía al comando "actual" en el momento de guardar, que no es el de la grabación.
-    const saved = await analyze(logPath, notes, warmup, capturarSetup());
-    if (saved) setNotes('');
+    const resultado = await analyze(logPath, notes, warmup, capturarSetup());
+    // Las notas se limpian solo si de verdad se guardó. Ante duplicada, fuera de retención
+    // o fallo técnico se conservan: el texto describe la grabación que el usuario sigue
+    // teniendo delante. El desenlace ya lo cuenta `useBenchmarks`; aquí no se duplica.
+    if (resultado?.estado === 'guardada') {
+      setNotes('');
+    }
   };
 
   const changeWarmup = (seconds: number) => {

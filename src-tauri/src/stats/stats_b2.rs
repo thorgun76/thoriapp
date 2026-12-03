@@ -2660,6 +2660,63 @@ pub const INTERVALO_REPRESENTATIVO_S: f64 = 0.100;
 mod pruebas_manifiesto_real {
     use super::*;
 
+    /// Directorio temporal **exclusivo por invocación**, con limpieza RAII.
+    ///
+    /// El defecto que corrige: `ejecutar_b4` nombraba el directorio con `celda.id` y el PID,
+    /// así que dos invocaciones concurrentes de la **misma** celda (varios tests B4 la piden)
+    /// compartían ruta, se borraban los ficheros entre sí y producían fallos intermitentes.
+    /// Además, los retornos tempranos con `?` saltaban la limpieza final.
+    ///
+    /// Propiedades:
+    /// - **Exclusividad real**: `create_dir` falla si la ruta existe, así que nunca se
+    ///   reutiliza un directorio ajeno ni se borra nada preexistente para «hacerse sitio».
+    /// - **Único por invocación**: un contador atómico del proceso distingue invocaciones
+    ///   concurrentes dentro del mismo proceso, cosa que el PID no hacía. **No** se usa el
+    ///   identificador del hilo: dos invocaciones del mismo hilo deben aislarse también.
+    /// - **RAII**: el `Drop` limpia en cualquier salida, incluidos los retornos con `?`.
+    ///
+    /// No se añade `tempfile`: solo está en el árbol como dependencia transitiva y usarlo
+    /// exigiría declarar una `dev-dependency`, algo fuera del alcance de esta corrección.
+    struct DirectorioDePrueba {
+        ruta: std::path::PathBuf,
+    }
+
+    /// Contador de invocaciones del proceso. Cada `DirectorioDePrueba` toma un valor distinto,
+    /// de modo que dos invocaciones simultáneas de la misma celda nunca comparten ruta.
+    static INVOCACIONES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+    impl DirectorioDePrueba {
+        /// Crea un directorio exclusivo para `etiqueta` dentro del temporal del sistema.
+        ///
+        /// Se reintenta un número acotado de veces por si otra invocación ya hubiera tomado el
+        /// nombre; nunca se elimina un directorio existente para ocupar su sitio.
+        fn nueva(etiqueta: &str) -> Option<Self> {
+            use std::sync::atomic::Ordering;
+            let pid = std::process::id();
+            for _ in 0..64 {
+                let n = INVOCACIONES.fetch_add(1, Ordering::Relaxed);
+                let ruta = std::env::temp_dir().join(format!("b4-{etiqueta}-{pid}-{n}"));
+                // `create_dir` es exclusivo: si existe, no lo tocamos y probamos otro nombre.
+                match std::fs::create_dir(&ruta) {
+                    Ok(()) => return Some(Self { ruta }),
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                    Err(_) => return None,
+                }
+            }
+            None
+        }
+
+        fn ruta(&self) -> &std::path::Path {
+            &self.ruta
+        }
+    }
+
+    impl Drop for DirectorioDePrueba {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.ruta);
+        }
+    }
+
     /// Reanudación estricta en la **ruta definitiva B2D**: una cabecera con huella de código
     /// incompatible se rechaza **antes** de ejecutar nada, y el fichero queda **intacto**.
     ///
@@ -6182,14 +6239,10 @@ mod pruebas_manifiesto_real {
     /// `Control` es privado a B.1 y su contrato no se amplía: se usa `ejecutar`, que es la
     /// misma puerta que emplea la comprobacion de extremo a extremo.
     fn ejecutar_b4(celda: &CeldaManifiesto) -> Option<ResultadoDeCelda> {
-        let dir = std::env::temp_dir().join(format!(
-            "b4-{}-{}",
-            celda.id,
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).ok()?;
-        let ruta = dir.join("b4.tsv");
+        // Directorio exclusivo de **esta** invocación; se limpia al salir del ámbito, también
+        // por los retornos tempranos con `?`.
+        let dir = DirectorioDePrueba::nueva(&celda.id)?;
+        let ruta = dir.ruta().join("b4.tsv");
         let cfg = configuracion_b2d(FaseB2d::B4);
         let fichero = FicheroDeResultados::nueva(ruta);
         let proc = procedencia_del_experimento();
@@ -6205,7 +6258,7 @@ mod pruebas_manifiesto_real {
         .ok()?;
         let (_h, _m, completadas) = fichero.leer_completadas().ok()?;
         let r = completadas.get(&id)?.clone();
-        let _ = std::fs::remove_dir_all(&dir);
+        // La limpieza la hace el `Drop` de `dir`.
         Some(r)
     }
 
@@ -6394,6 +6447,111 @@ mod pruebas_manifiesto_real {
                 "{id}: duracion nominal {nominal} s, se declararon 40 s"
             );
         }
+    }
+
+    /// **Aislamiento concurrente del directorio de trabajo de `ejecutar_b4`.**
+    ///
+    /// Regresión del defecto: el directorio se nombraba con `celda.id` y el PID, así que dos
+    /// invocaciones concurrentes de la **misma** celda compartían ruta y se borraban los
+    /// ficheros entre sí. Aquí se demuestra con **sincronización determinista** (barrera de
+    /// dos hilos), sin `sleep` ni dependencia del planificador:
+    ///
+    /// 1. Dos hilos toman a la vez un directorio para la **misma** etiqueta de celda.
+    /// 2. Cada uno escribe un fichero propio y espera en la barrera: ninguno puede avanzar
+    ///    hasta que el otro también ha escrito, así que ambos coexisten de verdad.
+    /// 3. Tras la barrera, cada uno comprueba que **su** fichero sigue ahí (no se lo ha
+    ///    llevado el otro) y que las rutas son distintas.
+    /// 4. Al limpiar uno, el otro sigue intacto.
+    #[test]
+    fn b4_dos_invocaciones_concurrentes_aislan_su_directorio() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::{Arc, Barrier};
+
+        let barrera = Arc::new(Barrier::new(2));
+        let ya_registrado = Arc::new(Barrier::new(2));
+        let etiqueta = "b4-intervalo-100ms";
+
+        let mut hilos = Vec::new();
+        for n in 0..2u32 {
+            let barrera = Arc::clone(&barrera);
+            let ya_registrado = Arc::clone(&ya_registrado);
+            hilos.push(std::thread::spawn(move || {
+                let dir = DirectorioDePrueba::nueva(etiqueta).expect("directorio exclusivo");
+                let ruta = dir.ruta().to_path_buf();
+
+                // Cada invocación escribe su propio fichero dentro de su directorio.
+                let propio = ruta.join(format!("marca-{n}.txt"));
+                std::fs::write(&propio, b"vivo").expect("escribir marca");
+
+                // Ambas escrituras deben ser simultáneas antes de mirar nada.
+                barrera.wait();
+                let ve_el_suyo = propio.exists();
+                ya_registrado.wait();
+                (ruta, ve_el_suyo)
+            }));
+        }
+
+        let (ruta_a, vivo_a) = hilos.remove(0).join().expect("hilo A");
+        let (ruta_b, vivo_b) = hilos.remove(0).join().expect("hilo B");
+
+        // Cada invocación obtuvo su propio directorio, aunque pidiera la misma celda.
+        assert_ne!(
+            ruta_a, ruta_b,
+            "dos invocaciones de la misma celda deben tener directorios distintos"
+        );
+        // Y ninguno perdió su fichero por culpa del otro.
+        assert!(vivo_a, "la invocación A perdió su fichero: {}", ruta_a.display());
+        assert!(vivo_b, "la invocación B perdió su fichero: {}", ruta_b.display());
+
+        // Limpieza RAII: al soltar uno, el otro directorio no se ve afectado.
+        let a = DirectorioDePrueba::nueva(etiqueta).expect("directorio A");
+        let b = DirectorioDePrueba::nueva(etiqueta).expect("directorio B");
+        let ruta_a2 = a.ruta().to_path_buf();
+        let ruta_b2 = b.ruta().to_path_buf();
+        std::fs::write(a.ruta().join("a.txt"), b"a").expect("escribir a");
+        std::fs::write(b.ruta().join("b.txt"), b"b").expect("escribir b");
+        drop(a);
+        assert!(!ruta_a2.exists(), "el directorio liberado debe limpiarse");
+        assert!(
+            ruta_b2.exists() && ruta_b2.join("b.txt").exists(),
+            "limpiar un directorio no debe afectar al otro"
+        );
+        drop(b);
+        assert!(!ruta_b2.exists(), "el directorio debe limpiarse al salir del ámbito");
+    }
+
+    /// El guard limpia también cuando se abandona el ámbito por un camino anticipado (el
+    /// equivalente al retorno con `?` de `ejecutar_b4`, que antes dejaba el directorio).
+    #[test]
+    fn b4_el_directorio_se_limpia_al_abandonar_anticipadamente() {
+        fn abandonar(etiqueta: &str) -> Option<std::path::PathBuf> {
+            let dir = DirectorioDePrueba::nueva(etiqueta)?;
+            let ruta = dir.ruta().to_path_buf();
+            std::fs::write(ruta.join("parcial.tsv"), b"x").ok()?;
+            // Salida anticipada con `?`: el `Drop` debe limpiar igualmente.
+            let _nada: u32 = "no-es-un-numero".parse().ok()?;
+            Some(ruta)
+        }
+
+        let rastro = abandonar("b4-salida-anticipada");
+        assert!(rastro.is_none(), "la función de prueba debe salir por el camino anticipado");
+
+        // Ningún directorio de esa etiqueta debe sobrevivir en el temporal del sistema.
+        let prefijo = format!("b4-b4-salida-anticipada-{}", std::process::id());
+        let sobrantes: Vec<_> = std::fs::read_dir(std::env::temp_dir())
+            .expect("leer el temporal")
+            .filter_map(Result::ok)
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with(&prefijo)
+            })
+            .collect();
+        assert!(
+            sobrantes.is_empty(),
+            "el directorio debe limpiarse en la salida anticipada; sobraron: {:?}",
+            sobrantes.iter().map(|e| e.path()).collect::<Vec<_>>()
+        );
     }
 
     /// **B4: calentamiento** excluye exactamente lo declarado y el resto sigue midiendo.

@@ -1099,6 +1099,13 @@ pub struct ObservadorSimulado {
     pub escaneo: EscaneoDeProcesos,
     pub vivos: Vec<String>,
     pub clave_viva: Option<String>,
+    /// Cuántas veces se pidió un escaneo. Permite demostrar que un camino **no** escanea,
+    /// no solo que su resultado final es el esperado: mirar la asociación no distingue
+    /// «no se escaneó» de «se escaneó para nada».
+    ///
+    /// Instrumentación **de pruebas**: queda fuera del binario de producción.
+    #[cfg(test)]
+    pub escaneos: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl ObservadorSimulado {
@@ -1111,6 +1118,8 @@ impl ObservadorSimulado {
             },
             vivos: Vec::new(),
             clave_viva: None,
+            #[cfg(test)]
+            escaneos: Default::default(),
         }
     }
 
@@ -1124,12 +1133,23 @@ impl ObservadorSimulado {
             },
             vivos: Vec::new(),
             clave_viva: None,
+            #[cfg(test)]
+            escaneos: Default::default(),
         }
+    }
+
+    /// Marcador compartido, para leer el contador desde la prueba.
+    #[cfg(test)]
+    pub fn contador(&self) -> std::sync::Arc<std::sync::atomic::AtomicU64> {
+        self.escaneos.clone()
     }
 }
 
 impl ObservadorDeProcesos for ObservadorSimulado {
     fn escanear(&self) -> EscaneoDeProcesos {
+        #[cfg(test)]
+        self.escaneos
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.escaneo.clone()
     }
 

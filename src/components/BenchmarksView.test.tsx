@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { BenchmarksView } from './BenchmarksView';
+// El sondeo del guardado automático tiene su propio periodo: se importa para avanzar los
+// temporizadores simulados exactamente una pasada, sin acoplarse a un número a mano.
+import { POLL_MS } from '../hooks/useLogWatcher';
 
 // El backend no existe en los tests: se simula lo que devuelven los comandos.
 vi.mock('../lib/api', () => ({
@@ -29,6 +32,26 @@ vi.mock('../lib/api', () => ({
     deleteBenchmarksForGame: vi.fn().mockResolvedValue(3),
     deleteAllBenchmarks: vi.fn().mockResolvedValue(undefined),
     deleteBenchmark: vi.fn().mockResolvedValue(undefined),
+    // C.1.D.1.B: el guardado devuelve el desenlace que decide Rust. Por defecto, una
+    // grabación guardada: es lo que esperaba el contrato antiguo (devolvía el Benchmark).
+    analyzeMangohudLog: vi.fn().mockResolvedValue({
+      id: 'nuevo',
+      game_name: 'Palworld',
+      appid: 0,
+      launch_command: '',
+    }),
+    saveBenchmark: vi.fn().mockResolvedValue({
+      estado: 'guardada',
+      grabacion: { id: 'nuevo', game_name: 'Palworld', appid: 0, launch_command: '', number: 1 },
+      expulsadas: [],
+      total_tras_guardar: 1,
+    }),
+    fijarPistaDeJuego: vi.fn().mockResolvedValue(undefined),
+    ultimoComandoRegistrado: vi.fn().mockResolvedValue(null),
+    steamLaunchOptionsParaJuego: vi.fn().mockResolvedValue(null),
+    // Guardado automático: por defecto no hay grabaciones nuevas en la carpeta.
+    scanNewMangohudLogs: vi.fn().mockResolvedValue([]),
+    markLogsProcessed: vi.fn().mockResolvedValue(undefined),
     // Identidad resuelta por Rust. Por defecto, todo comparable: es lo que hacían estas
     // pruebas antes de que la comparación dependiera del mapa de identidades. Los tests que
     // necesitan una grabación pendiente lo sobreescriben.
@@ -616,5 +639,238 @@ describe('BenchmarksView · desplegable de juego para comparar grupos', () => {
 
     await screen.findByText('Comparar grupos de pruebas');
     expect(screen.queryByLabelText('Juego')).toBeNull();
+  });
+});
+
+/**
+ * C.1.D.1.B: los dos consumidores de `analyze` en la vista.
+ *
+ * Estas pruebas ejercitan el código de producción: se rellena la ruta, se escribe una nota,
+ * se pulsa el botón real y se activa el interruptor real del guardado automático. No se
+ * replica en un helper la lógica que se pretende verificar; solo se prepara la respuesta de
+ * `save_benchmark`, que es lo que decide Rust.
+ */
+describe('C.1.D.1.B: consumidores de analyze', () => {
+  const NOTA = 'Nota escrita por el usuario';
+
+  // Aislamiento: el `beforeEach` general llama a `vi.clearAllMocks()`, que borra las
+  // llamadas pero **no** las implementaciones. Una prueba que rechaza el análisis dejaría
+  // el mock roto para las siguientes, que entonces nunca llegarían a `saveBenchmark`.
+  // `mockReset` (y no `clearAllMocks` global, que afectaría a las pruebas anteriores)
+  // elimina además respuestas pendientes de `mockResolvedValueOnce`.
+  beforeEach(() => {
+    (api.analyzeMangohudLog as ReturnType<typeof vi.fn>).mockReset();
+    (api.analyzeMangohudLog as ReturnType<typeof vi.fn>).mockResolvedValue({
+      id: 'nuevo',
+      game_name: 'Palworld',
+      appid: 0,
+      launch_command: '',
+    });
+    (api.saveBenchmark as ReturnType<typeof vi.fn>).mockReset();
+    (api.saveBenchmark as ReturnType<typeof vi.fn>).mockResolvedValue({
+      estado: 'guardada',
+      grabacion: { id: 'nuevo', game_name: 'Palworld', appid: 0, launch_command: '', number: 1 },
+      expulsadas: [],
+      total_tras_guardar: 1,
+    });
+    (api.fijarPistaDeJuego as ReturnType<typeof vi.fn>).mockReset();
+    (api.fijarPistaDeJuego as ReturnType<typeof vi.fn>).mockResolvedValue(undefined);
+    (api.ultimoComandoRegistrado as ReturnType<typeof vi.fn>).mockReset();
+    (api.ultimoComandoRegistrado as ReturnType<typeof vi.fn>).mockResolvedValue(null);
+    (api.steamLaunchOptionsParaJuego as ReturnType<typeof vi.fn>).mockReset();
+    (api.steamLaunchOptionsParaJuego as ReturnType<typeof vi.fn>).mockResolvedValue(null);
+    (api.scanNewMangohudLogs as ReturnType<typeof vi.fn>).mockReset();
+    (api.scanNewMangohudLogs as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+    (api.markLogsProcessed as ReturnType<typeof vi.fn>).mockReset();
+    (api.markLogsProcessed as ReturnType<typeof vi.fn>).mockResolvedValue(undefined);
+  });
+
+  const guardada = {
+    estado: 'guardada' as const,
+    grabacion: { id: 'nuevo', game_name: 'Palworld', appid: 0, launch_command: '', number: 1 },
+    expulsadas: [],
+    total_tras_guardar: 1,
+  };
+  const duplicada = {
+    estado: 'duplicada' as const,
+    existente: { id: 'previo', game_name: 'Palworld', appid: 0, launch_command: '', number: 3 },
+  };
+  const fuera = { estado: 'fuera_de_retencion' as const };
+
+  const preparar = (respuesta: unknown) => {
+    (api.saveBenchmark as ReturnType<typeof vi.fn>).mockResolvedValue(respuesta);
+    (api.loadBenchmarks as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+    (api.loadBenchmarksForGame as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+  };
+
+  /** Rellena la ruta y la nota, y pulsa «Analizar y guardar benchmark». */
+  const analizarAMano = async () => {
+    render(<BenchmarksView />);
+    // La ruta es el campo de texto que no es el de notas; se localiza por el placeholder
+    // de la nota para no depender del orden de los inputs.
+    const boton = await screen.findByRole('button', { name: /Analizar y guardar benchmark/i });
+    const inputs = screen.getAllByRole('textbox');
+    const campoRuta = inputs.find((i) => (i as HTMLInputElement).placeholder !== 'Ej: Con game-performance activado');
+    const campoNota = screen.getByPlaceholderText('Ej: Con game-performance activado');
+    if (campoRuta) fireEvent.change(campoRuta, { target: { value: '/tmp/log.csv' } });
+    fireEvent.change(campoNota, { target: { value: NOTA } });
+    fireEvent.click(boton);
+    await waitFor(() => expect(api.saveBenchmark).toHaveBeenCalled());
+    return campoNota as HTMLInputElement;
+  };
+
+  it('manual, guardada: limpia las notas', async () => {
+    preparar(guardada);
+    const campoNota = await analizarAMano();
+    await waitFor(() => expect(campoNota.value).toBe(''));
+  });
+
+  /** Espera al aviso que `useBenchmarks` emite para el desenlace indicado. */
+  const esperarAviso = async (texto: string | RegExp) => {
+    await screen.findByText(texto);
+  };
+
+  it('manual, duplicada: conserva las notas', async () => {
+    preparar(duplicada);
+    const campoNota = await analizarAMano();
+    // Se espera al aviso del desenlace: sin esto la comprobación correría mientras el
+    // guardado sigue pendiente y pasaría por casualidad.
+    await esperarAviso('Esta grabación ya está guardada como Prueba 3.');
+    expect(campoNota.value).toBe(NOTA);
+  });
+
+  it('manual, fuera de retención: conserva las notas', async () => {
+    preparar(fuera);
+    const campoNota = await analizarAMano();
+    await esperarAviso(
+      'No se guardó: queda fuera de las grabaciones más recientes de este juego.'
+    );
+    expect(campoNota.value).toBe(NOTA);
+  });
+
+  it('manual, fallo técnico: conserva las notas', async () => {
+    (api.analyzeMangohudLog as ReturnType<typeof vi.fn>).mockRejectedValue('CSV ilegible');
+    render(<BenchmarksView />);
+    const boton = await screen.findByRole('button', { name: /Analizar y guardar benchmark/i });
+    const inputs = screen.getAllByRole('textbox');
+    const campoRuta = inputs.find((i) => (i as HTMLInputElement).placeholder !== 'Ej: Con game-performance activado');
+    const campoNota = screen.getByPlaceholderText('Ej: Con game-performance activado') as HTMLInputElement;
+    if (campoRuta) fireEvent.change(campoRuta, { target: { value: '/tmp/log.csv' } });
+    fireEvent.change(campoNota, { target: { value: NOTA } });
+    fireEvent.click(boton);
+
+    // El aviso del fallo prueba que el análisis ya se intentó y terminó.
+    await esperarAviso('No se pudo guardar la grabación: CSV ilegible');
+    expect(campoNota.value).toBe(NOTA);
+    // Sin guardado no hay registro que anotar.
+    expect(api.saveBenchmark).not.toHaveBeenCalled();
+  });
+
+  /** Activa el guardado automático y devuelve lo que hizo con un log encontrado. */
+  const recoger = async (respuesta: unknown, log: { path: string; program: string; timestamp: string }) => {
+    preparar(respuesta);
+    (api.scanNewMangohudLogs as ReturnType<typeof vi.fn>).mockResolvedValue([log]);
+    render(<BenchmarksView />);
+    const interruptor = await screen.findByRole('switch', {
+      name: /Guardar las grabaciones automáticamente/i,
+    });
+    fireEvent.click(interruptor);
+    return interruptor;
+  };
+
+  const LOG = { path: '/tmp/Palworld_2026-12-01_10-00-00.csv', program: 'Palworld', timestamp: '2026-12-01 10:00:00' };
+  // Texto exacto que pinta la vista: programa y marca de tiempo de la grabación.
+  const ULTIMA_DE_LOG = `${LOG.program} · ${LOG.timestamp}`;
+
+  it('automático, guardada: procesa el log y anota la última recogida', async () => {
+    await recoger(guardada, LOG);
+
+    await waitFor(() => expect(api.markLogsProcessed).toHaveBeenCalledWith([LOG.path]));
+    // La marca de tiempo distingue esta grabación de cualquier otra del mismo juego.
+    expect(await screen.findByText(ULTIMA_DE_LOG)).toBeTruthy();
+  });
+
+  it('automático, duplicada: se da por recogida sin anotar última recogida', async () => {
+    await recoger(duplicada, LOG);
+
+    // Terminal: consta como procesada, no se reintenta.
+    await waitFor(() => expect(api.markLogsProcessed).toHaveBeenCalledWith([LOG.path]));
+    // Y el desenlace ya se anunció: la comprobación negativa no corre en paralelo.
+    await esperarAviso('Esta grabación ya está guardada como Prueba 3.');
+    expect(screen.queryByText(/última guardada:/i)).toBeNull();
+  });
+
+  it('automático, fuera de retención: se da por recogida sin anotar última recogida', async () => {
+    await recoger(fuera, LOG);
+
+    await waitFor(() => expect(api.markLogsProcessed).toHaveBeenCalledWith([LOG.path]));
+    await esperarAviso(
+      'No se guardó: queda fuera de las grabaciones más recientes de este juego.'
+    );
+    expect(screen.queryByText(/última guardada:/i)).toBeNull();
+  });
+
+  it('automático, fallo técnico: no se marca como procesada', async () => {
+    preparar(guardada);
+    (api.saveBenchmark as ReturnType<typeof vi.fn>).mockRejectedValue('disco lleno');
+    (api.scanNewMangohudLogs as ReturnType<typeof vi.fn>).mockResolvedValue([LOG]);
+    render(<BenchmarksView />);
+    const interruptor = await screen.findByRole('switch', {
+      name: /Guardar las grabaciones automáticamente/i,
+    });
+    fireEvent.click(interruptor);
+
+    // El aviso del watcher solo se emite cuando la pasada terminó sin procesar nada.
+    await esperarAviso(
+      `No se pudo guardar "${ULTIMA_DE_LOG}". No se volverá a intentar hasta que reinicies la app.`
+    );
+    // Un fallo técnico no está confirmado: no se da por procesado ni se anuncia.
+    expect(api.markLogsProcessed).not.toHaveBeenCalled();
+    expect(screen.queryByText(/última guardada:/i)).toBeNull();
+  });
+
+  it('automático, duplicada después de una guardada: no pisa la última recogida', async () => {
+    // Temporizadores simulados: el watcher vuelve a mirar cada POLL_MS, y una espera real
+    // de cinco segundos no es aceptable en una prueba. Se restaura siempre al final.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      preparar(guardada);
+      (api.scanNewMangohudLogs as ReturnType<typeof vi.fn>).mockResolvedValue([LOG]);
+
+      render(<BenchmarksView />);
+      const interruptor = await screen.findByRole('switch', {
+        name: /Guardar las grabaciones automáticamente/i,
+      });
+      fireEvent.click(interruptor);
+
+      // 1) Primera recogida: guardada.
+      await waitFor(() => expect(api.markLogsProcessed).toHaveBeenCalledWith([LOG.path]));
+      expect(await screen.findByText(ULTIMA_DE_LOG)).toBeTruthy();
+
+      // 2) Segunda ruta distinta, con desenlace duplicada.
+      const SEGUNDO = {
+        path: '/tmp/OtroPrograma_2026-12-01_11-00-00.csv',
+        program: 'OtroPrograma',
+        timestamp: '2026-12-01 11:00:00',
+      };
+      (api.saveBenchmark as ReturnType<typeof vi.fn>).mockResolvedValue(duplicada);
+      (api.scanNewMangohudLogs as ReturnType<typeof vi.fn>).mockResolvedValue([SEGUNDO]);
+
+      // 3) Una pasada completa del sondeo.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(POLL_MS);
+      });
+
+      // 4) La segunda grabación también queda procesada…
+      await waitFor(() => expect(api.markLogsProcessed).toHaveBeenCalledWith([SEGUNDO.path]));
+      await esperarAviso('Esta grabación ya está guardada como Prueba 3.');
+
+      // …pero la última recogida sigue siendo la primera: no se guardó nada nuevo.
+      expect(screen.getByText(ULTIMA_DE_LOG)).toBeTruthy();
+      expect(screen.queryByText(/OtroPrograma/)).toBeNull();
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+    }
   });
 });

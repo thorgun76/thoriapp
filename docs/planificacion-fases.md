@@ -23,6 +23,19 @@ presentación, porque lo primero no puede plegarse a lo segundo.
 
 ### Reservado para 5.4 — fiabilidad de los datos
 
+**Sub-bloques abiertos tras C.1.D.1.B** (registrados, **no autorizados** por este documento):
+
+- **C.1.D.1.C** — auditar persistencia y recuperación del watcher; evaluar la preferencia de
+  activar por defecto el guardado automático sin provocar importaciones iniciales inesperadas;
+  discrepancia entre la duración mostrada por Thoriapp y una configuración de MangoHud
+  modificada externamente; indicador de grabación ausente en el diseño horizontal de MangoHud
+  (observado en 0.8.4-1+; **no imponer un diseño al usuario**).
+- **C.1.D.2** — eliminar comparaciones automáticas y avisos de identidad derivados de
+  comparaciones no solicitadas.
+- **C.1.D.3 y D.4** — claridad de identidad pendiente y numeración histórica; revisión de avisos
+  de guardado y errores demasiado técnicos; puntuación redundante en el aviso de guardado con
+  expulsión y comando no registrado.
+
 Todo esto toca **cómo se mide y qué se puede afirmar**, no cómo se pinta:
 
 1. **Fiabilidad estadística**: tamaños de muestra, dispersión, cuándo una serie de pruebas
@@ -95,6 +108,8 @@ Pendientes visuales ya detectados que caen aquí (registrados, sin tocar):
 - Etiqueta «Planificador de CPU».
 - El formulario de benchmarks es demasiado alto y «Analizar y guardar» queda lejos.
 - Aprovechamiento del espacio horizontal.
+- **Selector de juego con fondo blanco y texto casi ilegible en tema oscuro**, confirmado por
+  captura real. La revisión UX global sigue siendo de esta fase; no se corrige aquí.
 
 ### Asistente de benchmarks
 

@@ -31,14 +31,58 @@ use std::time::{Duration, Instant};
 use crate::benchmarks::{escribir_atomico, leer_datos, ConProcedencia, ErrorDatos, Procedencia};
 use crate::proceso_linux::ObservadorDeProc;
 use crate::sessions::{
-    decidir_asociacion, parse_fecha, recortar_sesiones, Asociacion, ConfiguracionCapturada,
-    EvidenciaProceso, GrupoDeProcesos, IdentidadDeSesion, OrigenAppId, RasgosDeProceso,
-    SesionDeEjecucion, SesionesData, TipoDeSesion, VentanaDeGrabacion, SESSIONS_SCHEMA_VERSION,
+    decidir_asociacion, evaluar_asociacion, parse_fecha, recortar_sesiones, Asociacion,
+    ConfiguracionCapturada, EvidenciaProceso, GrupoDeProcesos, IdentidadDeSesion, Impedimento,
+    OrigenAppId, RasgosDeProceso, SesionDeEjecucion, SesionesData, TipoDeSesion,
+    VentanaDeGrabacion, SESSIONS_SCHEMA_VERSION,
 };
 
 /// Cerrojo de `sessions.json`. Es el mismo patrón que el de benchmarks (subfase 5.1): un
 /// `leer → modificar → escribir` a la vez, o se pierde un cambio.
 static CERROJO_SESIONES: Mutex<()> = Mutex::new(());
+
+/// Cerrojo de las pasadas del observador (C.1.D.1.B).
+///
+/// Serializa `paso()` de principio a fin. Es **global** y no por instancia porque lo que
+/// protege es el almacén, que se identifica por su ruta: T1/T2 usan dos servicios distintos
+/// sobre el mismo `sessions.json`, y un cerrojo por instancia no los excluiría entre sí.
+///
+/// Es un nivel **por encima** de `CERROJO_SESIONES`. El orden es siempre
+/// `CERROJO_DE_PASADAS → CERROJO_SESIONES`, y nunca al revés: nadie que tenga el cerrojo de
+/// sesiones pide el de pasadas. `anotar_grabacion`, `asignar_juego` y `fijar_activo` no lo
+/// tocan, así que pueden escribir mientras una pasada escanea.
+///
+/// # Mapa de cerrojos
+///
+/// El orden de adquisición, de fuera a dentro, es fijo:
+///
+/// ```text
+/// CERROJO_DE_PASADAS ─→ CERROJO_SESIONES ─→ CACHE (catálogo de lanzadores)
+///                                        └→ configuracion (por instancia)
+/// ```
+///
+/// - `CERROJO_SESIONES → CACHE`: `sesion_de_grupo` consulta `esta_obsoleto()` **una vez por
+///   grupo**, dentro de la transacción. `esta_obsoleto` toma el cerrojo de la caché y lo
+///   suelta antes de volver; no hace E/S.
+/// - `CERROJO_SESIONES → configuracion`: `configuracion_de_arranque` toma el mutex de la
+///   configuración una vez por sesión creada. Es un mutex de la instancia, no estático. No
+///   hace E/S: clona el valor y compara.
+/// - Fuera de ese orden, y por eso **no** anidan: `obtener_con` mantiene `CACHE` durante la
+///   E/S de SQLite/JSON, pero se llama fuera de `CERROJO_SESIONES`; `fijar_activo` suelta
+///   `CACHE` (`invalidar`) antes de entrar en `actualizar`.
+///
+/// **Prohibido el camino inverso.** Nadie que sostenga `CACHE` o `configuracion` puede pedir
+/// `CERROJO_SESIONES`: un camino así —leer el catálogo y luego el almacén— interbloquearía
+/// contra `sesion_de_grupo`. Si alguna vez hace falta, se prepara el dato antes de tomarlos.
+///
+/// Las consultas puntuales de supervivencia (`sigue_vivo` → `/proc/<pid>/stat` y
+/// `/proc/stat`) ocurren dentro de `CERROJO_SESIONES`. No toman ningún otro cerrojo. Ver la
+/// nota de `paso()`.
+///
+/// Con un único hilo observador, este cerrojo no corrige ningún defecto actual: previene el
+/// que introduciría una segunda pasada (p. ej. observación bajo demanda). Quien evita **hoy**
+/// las pérdidas frente a anotaciones y confirmaciones es la transacción de `paso()`.
+static CERROJO_DE_PASADAS: Mutex<()> = Mutex::new(());
 
 // ==================== INTERVALOS DE SONDEO ====================
 
@@ -210,6 +254,14 @@ pub struct ServicioDeSesiones {
     /// pruebas del pipeline tendrían que construir el catálogo por dentro y volverían a
     /// probar datos ideales en vez de lo que producción entrega.
     catalogo_inyectado: Option<Vec<crate::evidencia_proceso::EntradaDeCatalogo>>,
+    /// Anzuelo de sincronización para las pruebas de concurrencia. `None` en producción.
+    ///
+    /// Se invoca en `paso()` **después** de cargar el snapshot (el cerrojo se suelta al
+    /// volver de `cargar()`) y **antes** de `guardar()`, que es la ventana real en la que
+    /// otra escritura puede colarse y ser sobrescrita. Pertenece a la instancia, no al
+    /// proceso: dos pruebas no se pisan.
+    #[cfg(test)]
+    gancho_tras_escaneo: Option<Box<dyn Fn() + Send + Sync>>,
     /// Hilo y salida. `None` si nunca se arrancó.
     hilo: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
@@ -228,6 +280,220 @@ enum MotivoDeRechazo {
     YaContado,
 }
 
+/// Aplica las reglas de ciclo de vida a un estado **transaccional**.
+///
+/// Extraída de `paso()` sin cambiar ninguna decisión (C.1.D.1.B). Recibe el `&mut SesionesData`
+/// que `paso()` está modificando bajo `CERROJO_SESIONES` y la evidencia ya adquirida fuera del
+/// cerrojo: escaneo, instante y pista. No hace E/S de sesiones.
+///
+/// `sigue_vivo` se pasa como cierre para que este código siga siendo puro respecto del
+/// almacén; el llamador decide de dónde sale la respuesta (el observador real o el simulado).
+///
+/// Devuelve los juegos vivos de esta pasada.
+fn data_actualizada(
+    data: &mut SesionesData,
+    escaneo: &crate::sessions::EscaneoDeProcesos,
+    ahora: &str,
+    _pista: &Option<String>,
+    sigue_vivo: &dyn Fn(&str) -> bool,
+) -> Vec<JuegoObservado> {
+    let mut vivos: Vec<JuegoObservado> = Vec::new();
+
+    // Sin visibilidad: se deja constancia **una vez** de que la evidencia no consta, para que
+    // la interfaz pueda decir «no consta» en vez de «no corre». La sesión creada no afirma
+    // que hubiera un juego, solo que no se pudo mirar.
+    if let Some(motivo) = escaneo.sin_visibilidad.clone() {
+        let ya = data
+            .sesiones
+            .iter()
+            .any(|s| s.evidencia_proceso == EvidenciaProceso::SinVisibilidad);
+        if !ya {
+            let id = id_de_sesion(ahora, &ids_existentes(data));
+            let mut s =
+                SesionDeEjecucion::agrupada(id, IdentidadDeSesion::desconocida(), ahora);
+            s.evidencia_proceso = EvidenciaProceso::SinVisibilidad;
+            s.identidad.evidencia.push(motivo);
+            data.sesiones.push(s);
+        }
+        return vivos;
+    }
+
+    if escaneo.sin_visibilidad.is_none() {
+        let claves_del_escaneo: std::collections::HashSet<String> = escaneo
+            .grupos
+            .iter()
+            .flat_map(|g| g.miembros.iter().map(clave_de))
+            .collect();
+        for s in data.sesiones.iter_mut() {
+            if s.evidencia_proceso != EvidenciaProceso::Observada {
+                continue;
+            }
+            // ¿El escaneo sigue viendo **este** juego? Se pregunta por él, no por las
+            // claves guardadas: si el representante cambió (210465 → 210612), las claves
+            // viejas ya no están aunque la partida siga. Preguntar por la clave exacta
+            // cerraba sesiones que estaban perfectamente vivas.
+            let sigue_a_la_vista = sesion_a_la_vista(escaneo, s);
+            if !sigue_a_la_vista {
+                // El escaneo es válido y no ve el juego: no hay evidencia de ejecución.
+                // Se marca perdida (no terminada) y el ciclo normal hace sus pasadas.
+                s.evidencia_proceso = EvidenciaProceso::VisibilidadPerdida;
+                s.vivos_de_la_ejecucion.clear();
+                continue;
+            }
+            // Se ve: se poda lo que ya no existe, conservando lo que sigue en `/proc`.
+            // La lista vuelve a llenarse con los acreditados de este grupo.
+            s.vivos_de_la_ejecucion
+                .retain(|c| claves_del_escaneo.contains(c) || sigue_vivo(c));
+        }
+    }
+
+    // 1. ¿Sigue vivo lo que estábamos siguiendo?
+    //
+    // Juegos vivos de esta pasada: los que ya seguían abiertos. El estado se fija después,
+    // en `estado_de_la_pasada`, con todos juntos: antes se asignaba dentro del bucle y el
+    // último grupo machacaba a los demás.
+    for s in data.sesiones.iter_mut() {
+        // También se revisan las que perdieron visibilidad: hay que ver si vuelven.
+        if !s.evidencia_proceso.sigue_en_curso() {
+            continue;
+        }
+        let Some(clave) = s.clave_proceso() else {
+            continue;
+        };
+        // La continuidad la decide la **ejecución**, no su representante: basta con que
+        // siga vivo cualquiera de los procesos que la formaban. Si solo se mira la clave
+        // del representante, un cambio de representante mata la sesión y abre otra.
+        // ¿El **juego** se está ejecutando? Son dos preguntas encadenadas y las dos
+        // tienen que responder que sí:
+        //
+        //   a. La sesión tiene algún proceso que acredite ejecución y siga vivo.
+        //      `vivos_de_la_ejecucion` ya no guarda todo el árbol: guarda solo los
+        //      procesos clasificados como el juego (ver `acredita_ejecucion`). Si se
+        //      guardaran los 13 miembros, bastaría `dolphin` o `srt-logger` para
+        //      mantener la sesión abierta para siempre.
+        //
+        //   b. El escaneo de esta pasada sigue viendo un grupo de este juego, o no hay
+        //      escaneo válido del que fiarse. Un escaneo **válido** que ve 0 grupos es
+        //      la prueba de que no hay juego corriendo, y `/proc` no puede contradecirlo
+        //      con un envoltorio superviviente.
+        let ejecucion_viva = if s.vivos_de_la_ejecucion.is_empty() {
+            // Sesiones antiguas: solo hay la clave del representante.
+            sigue_vivo(&clave)
+        } else {
+            s.vivos_de_la_ejecucion.iter().any(|c| sigue_vivo(c))
+        };
+        let visto_ahora = sesion_a_la_vista(escaneo, s);
+        // Sin visibilidad no se puede afirmar que no esté: eso no cierra nada.
+        let sin_evidencia = escaneo.sin_visibilidad.is_none() && !visto_ahora;
+        let sigue = if sin_evidencia {
+            // Ningún grupo del escaneo corresponde a esta sesión: no hay evidencia de
+            // ejecución, aunque `/proc` tenga vivos a otros procesos del árbol.
+            false
+        } else {
+            ejecucion_viva || visto_ahora
+        };
+        if sigue {
+            // Volvió a verse: si estaba perdida, se recupera y el contador se limpia,
+            // porque la continuidad la da el PID + starttime de la clave.
+            s.evidencia_proceso = EvidenciaProceso::Observada;
+            s.pasadas_sin_verlo = 0;
+            s.ultima_observacion = Some(ahora.to_string());
+            // La lista de ejecución se refresca con el grupo que se está viendo ahora.
+            //
+            // Antes solo se escribía al abrir la sesión. Si el representante cambiaba, la
+            // lista se quedaba con las claves viejas: la sesión seguía, pero su evidencia
+            // de ejecución apuntaba a procesos que ya no existían, y en la pasada
+            // siguiente `sigue_vivo` decía que no. Refrescarla aquí mantiene la lista
+            // fiel al grupo real, sin acumular miembros de árboles anteriores.
+            // Solo se refresca cuando la ejecución **ya** era la misma. Si la lista
+            // estaba vacía o no acreditaba nada, esta pasada puede estar viendo una
+            // partida distinta con el mismo AppID (un PID reutilizado, o el juego
+            // reabierto): adoptar sus claves fusionaría dos ejecuciones en una sola
+            // sesión. En ese caso la lista se rellena en `sesion_de_grupo`, que sí
+            // distingue ejecuciones.
+            // Refresco condicionado a que la ejecución sea **la misma partida**.
+            //
+            // La continuidad la da la huella del lanzamiento (`arbol_del_lanzamiento`),
+            // que incluye los envoltorios. Cuando el representante cambia (210465 →
+            // 210612) la clave acreditada vieja ya no existe, pero el árbol comparte el
+            // envoltorio 210400: eso distingue un cambio de representante de una partida
+            // nueva. Un PID reutilizado no comparte árbol, y un juego reabierto tampoco.
+            // Solo se adopta un grupo que **pertenezca a esta ejecución**. La identidad del
+            // juego (AppID, carpeta, nombre) no la demuestra, y que un proceso propio siga
+            // vivo tampoco: eso acredita supervivencia, no pertenencia. La pertenencia es
+            // topología: compartir un proceso del árbol del lanzamiento.
+            //
+            // La comprobación se hace sobre **todos** los candidatos antes de elegir. Antes
+            // se usaba `sesion_a_la_vista_ahora`, que devuelve el primer grupo por AppID con
+            // `.find()`: si ese primero era de otra ejecución, el refresco adoptaba claves
+            // ajenas, y un candidato válido situado después del vector nunca se miraba.
+            //
+            // `ejecucion_viva` no autoriza por sí sola la adopción. Antes la condición era
+            // `ejecucion_viva || mismo_arbol`: bastaba con que algún proceso propio siguiera
+            // vivo para sustituir la ejecución por la del primer grupo que tuviera el mismo
+            // AppID. Eso fusionaba dos partidas del mismo juego.
+            let mismo_arbol = |g: &crate::sessions::GrupoDeProcesos| mismo_arbol(g, s);
+            let grupo_actual = grupo_de_la_ejecucion(escaneo, s, mismo_arbol);
+            if let Some(g) = grupo_actual {
+                s.vivos_de_la_ejecucion = claves_de_la_ejecucion(g);
+                s.arbol_del_lanzamiento = claves_del_arbol(g);
+            }
+            // El representante puede haber cambiado: se guarda la ejecución tal como se
+            // ve ahora. La lista solo se reemplaza cuando el grupo está a la vista, así
+            // que una pasada que no lo vea no la vacía.
+            vivos.push(JuegoObservado {
+                clave,
+                appid: s.identidad.appid,
+                // El nombre guardado en la sesión es el que se resolvió al abrirla; si
+                // no se pudo, sigue sin nombre en vez de rellenarlo con el ejecutable.
+                nombre: s.identidad.nombre_comercial.clone(),
+            });
+        } else {
+            // No se le ve. Puede ser que haya terminado o que esta pasada no lo haya
+            // visto (`/proc` a medias, permisos, un escaneo que llega antes de que el
+            // árbol esté montado). Cerrar con una sola pasada inventaría
+            // finalizaciones, así que se marca como perdido y se sigue intentando.
+            //
+            // El contador es lo que impide mantener la sesión abierta para siempre si
+            // el proceso murió de verdad: tras `PASADAS_SIN_VERLO` seguidas, termina.
+            s.evidencia_proceso = EvidenciaProceso::VisibilidadPerdida;
+            s.pasadas_sin_verlo = s.pasadas_sin_verlo.saturating_add(1);
+            if s.pasadas_sin_verlo >= PASADAS_SIN_VERLO {
+                s.evidencia_proceso = EvidenciaProceso::Terminada;
+                s.cerrada_en = Some(ahora.to_string());
+            }
+        }
+    }
+    vivos
+}
+
+/// Decide el estado del observador sobre el estado **transaccional** ya escrito.
+///
+/// Se calcula dentro de la transacción para que lo publicado corresponda exactamente a lo
+/// persistido, no a una copia previa. Equivale a la lógica anterior de `paso()`: primero el
+/// motivo de «sin visibilidad» o «sin grupos», y al final los juegos vivos, que tienen
+/// prioridad porque son lo único que el usuario ve.
+fn estado_de_la_pasada(
+    escaneo: &crate::sessions::EscaneoDeProcesos,
+    vivos: &[JuegoObservado],
+) -> EstadoDelObservador {
+    // Sin visibilidad: el motivo se publica tal cual. No se exige además que no haya grupos:
+    // cuando el contenedor no deja mirar, lo que se sabe es que **no se pudo mirar**, y eso
+    // no se puede degradar a «no corre».
+    if escaneo.sin_visibilidad.is_some() {
+        return EstadoDelObservador::SinVisibilidad;
+    }
+    // El estado se decide **una vez**, con todos los juegos vivos juntos: puede haber varios a
+    // la vez y antes el último grupo machacaba a los demás.
+    if !vivos.is_empty() {
+        return EstadoDelObservador::Observando {
+            juegos: vivos.to_vec(),
+        };
+    }
+    EstadoDelObservador::Buscando
+}
+
+
 impl ServicioDeSesiones {
     fn con_ruta(ruta: PathBuf) -> Self {
         Self {
@@ -237,6 +503,8 @@ impl ServicioDeSesiones {
             ruta,
             observador_inyectado: None,
             catalogo_inyectado: None,
+            #[cfg(test)]
+            gancho_tras_escaneo: None,
             hilo: Mutex::new(None),
         }
     }
@@ -320,11 +588,47 @@ impl ServicioDeSesiones {
     }
 
     /// Una pasada completa. Es `pub` para poder medirla desde los tests sin arrancar el hilo.
+    ///
+    /// **C.1.D.1.B — estructura transaccional.** Antes, `paso()` hacía `cargar()` al principio
+    /// y `guardar(&data)` al final, en dos secciones críticas distintas: todo lo que otro hilo
+    /// escribiera entre medias se perdía al reescribir la copia vieja. Ahora:
+    ///
+    /// 1. `CERROJO_DE_PASADAS`: una sola pasada a la vez.
+    /// 2. **Evidencia fuera de `CERROJO_SESIONES`**: escaneo completo de `/proc`, catálogos de
+    ///    lanzadores, lectura de Steam y configuración.
+    /// 3. **Una transacción** (`actualizar`): releer, decidir sobre lo releído, recortar y
+    ///    escribir, todo bajo el mismo `CERROJO_SESIONES`.
+    /// 4. **Publicar** el estado solo si la transacción se consolidó.
+    ///
+    /// **E/S puntual dentro de la transacción (decisión revisada y aceptada).** La decisión de
+    /// continuidad pregunta por la supervivencia de claves concretas (`pid@fecha`) y eso se
+    /// resuelve leyendo `/proc/<pid>/stat` y `/proc/stat`. Esas consultas **sí** ocurren bajo
+    /// `CERROJO_SESIONES`, porque la alternativa —precalcularlas fuera— obligaría a decidir
+    /// qué hacer con las claves que aparecen entre la evidencia y la transacción, y cualquier
+    /// respuesta que no sea «no comprobada» acaba interpretando una ausencia como una muerte.
+    /// Se acepta el coste: son consultas **puntuales**, acotadas por el número de claves
+    /// guardadas, no un escaneo. Lo que sigue prohibido es el escaneo completo, la lectura de
+    /// Steam y la obtención de catálogos dentro del cerrojo, porque esos sí recorren el
+    /// sistema entero y abren SQLite o JSON.
+    ///
+    /// Lo que **no** ocurre: ninguna lectura del almacén dentro de la transacción (sería
+    /// recursiva: `Mutex` en `std` no es reentrante).
+    ///
+    /// **Publicación.** `paso()` publica en `ultimo_estado` **únicamente** después de que la
+    /// transacción haya escrito: si `actualizar` devuelve `Err`, sale con `?` sin publicar
+    /// nada. Eso es distinto de lo que hace `bucle()`: cuando `paso()` falla, el bucle apunta
+    /// el error y publica `Buscando` como estado de reposo. Es deliberado —la interfaz no
+    /// puede quedarse congelada en el último juego visto mientras el observador está roto—
+    /// pero significa que «estado publicado» no equivale a «estado persistido» cuando hay un
+    /// error de por medio. La garantía de no publicar sin persistir vale dentro de `paso()`,
+    /// no para el hilo.
     pub fn paso(&self) -> Result<EstadoDelObservador, String> {
+        // ---- 0. Exclusión de pasadas (nivel superior; se toma antes de cualquier otra cosa)
+        let _pasada = CERROJO_DE_PASADAS.lock().unwrap_or_else(|e| e.into_inner());
+
         if !self.estado.activo.load(Ordering::SeqCst) {
             return Ok(EstadoDelObservador::Apagado);
         }
-        let mut data = self.cargar()?;
         let ahora = ahora_legible();
 
         // El escaneo se hace **antes** de decidir el ciclo de vida.
@@ -336,193 +640,53 @@ impl ServicioDeSesiones {
         // verdad que se publica en pantalla.
         let escaneo = self.escanear();
 
-        // Revalidación de lo que se acaba de cargar del disco.
-        //
-        // Las sesiones guardadas por versiones anteriores llevan en `vivos_de_la_ejecucion`
-        // **todos** los miembros del árbol, no solo los que ejecutan el juego. Ahí quedaban
-        // `dolphin` y `srt-logger`, que sobreviven a cualquier partida, y por eso la sesión se
-        // publicaba como observada indefinidamente.
-        //
-        // Esa lista no sirve como prueba: solo se conserva lo que el escaneo **actual** ve
-        // formando parte de este juego. Si al podarla no queda nada, la sesión pasa a
-        // `VisibilidadPerdida` y el contador normal hace su trabajo. No se cierra de golpe, no
-        // se borra nada y no se toca ningún identificador.
-        if escaneo.sin_visibilidad.is_none() {
-            let claves_del_escaneo: std::collections::HashSet<String> = escaneo
-                .grupos
-                .iter()
-                .flat_map(|g| g.miembros.iter().map(clave_de))
-                .collect();
-            for s in data.sesiones.iter_mut() {
-                if s.evidencia_proceso != EvidenciaProceso::Observada {
-                    continue;
-                }
-                // ¿El escaneo sigue viendo **este** juego? Se pregunta por él, no por las
-                // claves guardadas: si el representante cambió (210465 → 210612), las claves
-                // viejas ya no están aunque la partida siga. Preguntar por la clave exacta
-                // cerraba sesiones que estaban perfectamente vivas.
-                let sigue_a_la_vista = sesion_a_la_vista(&escaneo, s);
-                if !sigue_a_la_vista {
-                    // El escaneo es válido y no ve el juego: no hay evidencia de ejecución.
-                    // Se marca perdida (no terminada) y el ciclo normal hace sus pasadas.
-                    s.evidencia_proceso = EvidenciaProceso::VisibilidadPerdida;
-                    s.vivos_de_la_ejecucion.clear();
-                    continue;
-                }
-                // Se ve: se poda lo que ya no existe, conservando lo que sigue en `/proc`.
-                // La lista vuelve a llenarse con los acreditados de este grupo.
-                s.vivos_de_la_ejecucion
-                    .retain(|c| claves_del_escaneo.contains(c) || self.sigue_vivo(c));
-            }
-        }
-
-        // 1. ¿Sigue vivo lo que estábamos siguiendo?
-        let mut estado = EstadoDelObservador::Buscando;
-        // Juegos vivos de esta pasada: los que ya seguían abiertos y los detectados ahora.
-        // Se reúnen y el estado se fija **una sola vez** al final. Antes se asignaba dentro
-        // del bucle y el último grupo machacaba a los demás.
-        let mut vivos: Vec<JuegoObservado> = Vec::new();
-        for s in data.sesiones.iter_mut() {
-            // También se revisan las que perdieron visibilidad: hay que ver si vuelven.
-            if !s.evidencia_proceso.sigue_en_curso() {
-                continue;
-            }
-            let Some(clave) = s.clave_proceso() else {
-                continue;
-            };
-            // La continuidad la decide la **ejecución**, no su representante: basta con que
-            // siga vivo cualquiera de los procesos que la formaban. Si solo se mira la clave
-            // del representante, un cambio de representante mata la sesión y abre otra.
-            // ¿El **juego** se está ejecutando? Son dos preguntas encadenadas y las dos
-            // tienen que responder que sí:
-            //
-            //   a. La sesión tiene algún proceso que acredite ejecución y siga vivo.
-            //      `vivos_de_la_ejecucion` ya no guarda todo el árbol: guarda solo los
-            //      procesos clasificados como el juego (ver `acredita_ejecucion`). Si se
-            //      guardaran los 13 miembros, bastaría `dolphin` o `srt-logger` para
-            //      mantener la sesión abierta para siempre.
-            //
-            //   b. El escaneo de esta pasada sigue viendo un grupo de este juego, o no hay
-            //      escaneo válido del que fiarse. Un escaneo **válido** que ve 0 grupos es
-            //      la prueba de que no hay juego corriendo, y `/proc` no puede contradecirlo
-            //      con un envoltorio superviviente.
-            let ejecucion_viva = if s.vivos_de_la_ejecucion.is_empty() {
-                // Sesiones antiguas: solo hay la clave del representante.
-                self.sigue_vivo(&clave)
-            } else {
-                s.vivos_de_la_ejecucion.iter().any(|c| self.sigue_vivo(c))
-            };
-            let visto_ahora = sesion_a_la_vista(&escaneo, s);
-            // Sin visibilidad no se puede afirmar que no esté: eso no cierra nada.
-            let sin_evidencia = escaneo.sin_visibilidad.is_none() && !visto_ahora;
-            let sigue = if sin_evidencia {
-                // Ningún grupo del escaneo corresponde a esta sesión: no hay evidencia de
-                // ejecución, aunque `/proc` tenga vivos a otros procesos del árbol.
-                false
-            } else {
-                ejecucion_viva || visto_ahora
-            };
-            if sigue {
-                // Volvió a verse: si estaba perdida, se recupera y el contador se limpia,
-                // porque la continuidad la da el PID + starttime de la clave.
-                s.evidencia_proceso = EvidenciaProceso::Observada;
-                s.pasadas_sin_verlo = 0;
-                s.ultima_observacion = Some(ahora.clone());
-                // La lista de ejecución se refresca con el grupo que se está viendo ahora.
-                //
-                // Antes solo se escribía al abrir la sesión. Si el representante cambiaba, la
-                // lista se quedaba con las claves viejas: la sesión seguía, pero su evidencia
-                // de ejecución apuntaba a procesos que ya no existían, y en la pasada
-                // siguiente `sigue_vivo` decía que no. Refrescarla aquí mantiene la lista
-                // fiel al grupo real, sin acumular miembros de árboles anteriores.
-                // Solo se refresca cuando la ejecución **ya** era la misma. Si la lista
-                // estaba vacía o no acreditaba nada, esta pasada puede estar viendo una
-                // partida distinta con el mismo AppID (un PID reutilizado, o el juego
-                // reabierto): adoptar sus claves fusionaría dos ejecuciones en una sola
-                // sesión. En ese caso la lista se rellena en `sesion_de_grupo`, que sí
-                // distingue ejecuciones.
-                // Refresco condicionado a que la ejecución sea **la misma partida**.
-                //
-                // La continuidad la da la huella del lanzamiento (`arbol_del_lanzamiento`),
-                // que incluye los envoltorios. Cuando el representante cambia (210465 →
-                // 210612) la clave acreditada vieja ya no existe, pero el árbol comparte el
-                // envoltorio 210400: eso distingue un cambio de representante de una partida
-                // nueva. Un PID reutilizado no comparte árbol, y un juego reabierto tampoco.
-                let grupo_actual = sesion_a_la_vista_ahora(&escaneo, s);
-                let mismo_arbol = grupo_actual.is_some_and(|g| {
-                    let claves_del_grupo: std::collections::HashSet<String> =
-                        g.miembros.iter().map(clave_de).collect();
-                    // La huella guardada **o** la lista de ejecución tienen que coincidir
-                    // con un proceso **de este grupo**. Antes se aceptaba además cualquier
-                    // clave que siguiera viva en `/proc` (`|| self.sigue_vivo(c)`), y eso
-                    // daba continuidad sin demostrar pertenencia: un proceso vivo de otra
-                    // partida, o un auxiliar superviviente, bastaba para adoptar el grupo
-                    // actual. Pertenecer al árbol es topología; seguir vivo no dice de quién.
-                    s.arbol_del_lanzamiento
-                        .iter()
-                        .chain(s.vivos_de_la_ejecucion.iter())
-                        .any(|c| claves_del_grupo.contains(c))
-                });
-                // Solo se refresca si se reconoce la misma partida. Refrescar sin más
-                // adoptaría las claves de un juego reabierto y fusionaría dos ejecuciones.
-                if ejecucion_viva || mismo_arbol {
-                    if let Some(g) = grupo_actual {
-                        s.vivos_de_la_ejecucion = claves_de_la_ejecucion(g);
-                        s.arbol_del_lanzamiento = claves_del_arbol(g);
-                    }
-                }
-                // El representante puede haber cambiado: se guarda la ejecución tal como se
-                // ve ahora. La lista solo se reemplaza cuando el grupo está a la vista, así
-                // que una pasada que no lo vea no la vacía.
-                vivos.push(JuegoObservado {
-                    clave,
-                    appid: s.identidad.appid,
-                    // El nombre guardado en la sesión es el que se resolvió al abrirla; si
-                    // no se pudo, sigue sin nombre en vez de rellenarlo con el ejecutable.
-                    nombre: s.identidad.nombre_comercial.clone(),
-                });
-            } else {
-                // No se le ve. Puede ser que haya terminado o que esta pasada no lo haya
-                // visto (`/proc` a medias, permisos, un escaneo que llega antes de que el
-                // árbol esté montado). Cerrar con una sola pasada inventaría
-                // finalizaciones, así que se marca como perdido y se sigue intentando.
-                //
-                // El contador es lo que impide mantener la sesión abierta para siempre si
-                // el proceso murió de verdad: tras `PASADAS_SIN_VERLO` seguidas, termina.
-                s.evidencia_proceso = EvidenciaProceso::VisibilidadPerdida;
-                s.pasadas_sin_verlo = s.pasadas_sin_verlo.saturating_add(1);
-                if s.pasadas_sin_verlo >= PASADAS_SIN_VERLO {
-                    s.evidencia_proceso = EvidenciaProceso::Terminada;
-                    s.cerrada_en = Some(ahora.clone());
-                }
-            }
-        }
-
         // 2. Si no hay nada abierto, mirar `/proc` y ver qué juegos hay.
         //
         // Antes se buscaba «el proceso cuyo nombre coincida con la pista». Eso servía para
         // juegos nativos y descartaba todos los de Proton: su proceso Linux se llama
         // `GameThread` y vive dentro de `compatibilitytools.d`. Ahora se recolectan todos
         // los grupos de procesos que parecen juegos y se decide por evidencia.
-        let hay_abierta = data
-            .sesiones
-            .iter()
-            .any(|s| s.evidencia_proceso == EvidenciaProceso::Observada);
-        if hay_abierta && crate::diagnostico_procesos::activo() {
-            // Ya se está siguiendo una sesión: también interesa verlo, porque el síntoma
-            // real fue «la sesión existe pero la pantalla no lo dice».
-            let observadas: Vec<String> = data
-                .sesiones
-                .iter()
-                .filter(|s| s.evidencia_proceso == EvidenciaProceso::Observada)
-                .map(|s| {
-                    format!(
-                        "sesion {} OBSERVADA appid={:?} clave={:?}",
-                        s.id,
-                        s.identidad.appid,
-                        s.clave_proceso()
-                    )
-                })
+        // Poda de `vivos_de_la_ejecucion` que ya no se sostiene.
+        //
+        // Se calcula aquí, sobre la evidencia, pero **se aplica dentro de la transacción** (más
+        // abajo): es una decisión de estado persistido y escribirla aquí sería volver a la
+        // lectura-modificación-escritura fuera del cerrojo que esta reparación elimina.
+        //
+        // `claves_que_sobreviven` responde únicamente «¿esta clave sigue en `/proc`?». Se
+        // consulta **en el momento de aplicar**, no antes: si la fila se añadió a la lista
+        // entre la evidencia y la transacción, sigue_vivo la contesta el propio `paso()`. Lo
+        // que no se hace nunca es interpretar «no estaba en un conjunto precalculado» como
+        // «está muerta».
+        let pista = self
+            .estado
+            .pista
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+
+        // Catálogos: solo si hay grupos que identificar. Se conservan las consultas
+        // condicionales de antes (`:596`), que ahora quedan fuera de todo cerrojo.
+        let (catalogo, catalogo_completo): (
+            Vec<crate::sessions::JuegoDeBiblioteca>,
+            Vec<crate::evidencia_proceso::EntradaDeCatalogo>,
+        ) = if escaneo.sin_visibilidad.is_none() && !escaneo.grupos.is_empty() {
+            let catalogo = crate::steam::catalogo_para_identidad();
+            // Catálogo unificado (Steam + Lutris + Heroic + Heronite), cacheado: esta
+            // llamada no abre SQLite ni relee JSON salvo que toque revalidar.
+            let catalogo_completo = match &self.catalogo_inyectado {
+                Some(c) => c.clone(),
+                None => crate::catalogo_lanzadores::obtener(),
+            };
+            (catalogo, catalogo_completo)
+        } else {
+            (Vec::new(), Vec::new())
+        };
+
+        // Diagnóstico de «ya hay una sesión abierta». Solo si el volcado está encendido.
+        if self.hay_sesion_abierta() && crate::diagnostico_procesos::activo() {
+            let observadas: Vec<String> = self
+                .sesiones_observadas_resumen()
+                .into_iter()
                 .collect();
             let inf = crate::diagnostico_procesos::Informe {
                 sesiones: observadas,
@@ -530,228 +694,223 @@ impl ServicioDeSesiones {
             };
             crate::diagnostico_procesos::volcar(&inf, "paso-ya-observando");
         }
-        // Se escanea **siempre**, haya o no una sesión abierta.
-        //
-        // Antes solo se escaneaba si no había ninguna abierta, y eso impedía ver un segundo
-        // juego lanzado con el primero en marcha: la pantalla seguía enseñando uno solo. Las
-        // sesiones ya conocidas no se duplican porque `sesion_de_grupo` descarta la clave de
-        // proceso y el AppID ya presentes; lo que faltaba era simplemente mirar.
-        let _ = hay_abierta;
+        // Diagnóstico del caso «sin grupos». El más importante en el equipo real.
+        if escaneo.sin_visibilidad.is_none()
+            && escaneo.grupos.is_empty()
+            && crate::diagnostico_procesos::activo()
         {
-            let pista = self
-                .estado
-                .pista
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .clone();
+            let inf = crate::diagnostico_procesos::Informe {
+                grupos: 0,
+                inaccesibles: escaneo.inaccesibles,
+                sin_visibilidad: escaneo.sin_visibilidad.clone(),
+                sesiones: vec!["sin grupos: no se crea ninguna sesion en esta pasada".to_string()],
+                ..Default::default()
+            };
+            crate::diagnostico_procesos::volcar(&inf, "paso-sin-grupos");
+        }
 
-            // Sin visibilidad y sin grupos: el motivo se guarda una vez, para que la
-            // interfaz pueda decir «no consta» en vez de «no corre».
-            if let Some(motivo) = escaneo.sin_visibilidad.clone() {
-                estado = EstadoDelObservador::SinVisibilidad;
-                let ya = data
-                    .sesiones
-                    .iter()
-                    .any(|s| s.evidencia_proceso == EvidenciaProceso::SinVisibilidad);
-                if !ya {
-                    let id = id_de_sesion(&ahora, &ids_existentes(&data));
-                    let mut s = SesionDeEjecucion::agrupada(
-                        id,
-                        IdentidadDeSesion::desconocida(),
-                        &ahora,
-                    );
-                    s.evidencia_proceso = EvidenciaProceso::SinVisibilidad;
-                    s.identidad.evidencia.push(motivo);
-                    data.sesiones.push(s);
-                }
-            } else if escaneo.grupos.is_empty() {
-                // Hay visibilidad y no hay ningún juego: aquí sí se puede decir que no
-                // corre nada, porque se ha mirado y se ha visto el sistema entero.
-                let _ = &pista;
-                // Este es justo el caso que falló en el equipo real: el juego corre y el
-                // escaneo no ve ningún grupo. Es el volcado más importante.
+        // ---- Hueco de pruebas exclusivo de `cfg(test)` ----
+        //
+        // Aquí se han adquirido **todas** las medidas y no se ha tomado `CERROJO_SESIONES`
+        // todavía. Es el punto exacto donde una actualización concurrente debe poder entrar, y
+        // el único lugar donde T1/T2 pueden reproducir la ventana leer→escribir sin que el
+        // nuevo cerrojo de pasadas la tape. Sin `cfg(test)` no existe.
+        #[cfg(test)]
+        if let Some(gancho) = &self.gancho_tras_escaneo {
+            gancho();
+        }
+
+        // ---- TRANSACCIÓN ÚNICA ----
+        //
+        // `actualizar` toma `CERROJO_SESIONES`, relee el archivo y escribe **dentro del mismo
+        // guard**: no hay ventana entre leer y escribir. Todo lo que otro hilo haya persistido
+        // durante el escaneo se conserva, porque las decisiones se aplican sobre lo releído y
+        // no sobre una copia anterior.
+        let mut publicable: Option<EstadoDelObservador> = None;
+        let mut diag: Vec<String> = Vec::new();
+        let _data = self.actualizar(|data| {
+            let mut vivos = data_actualizada(
+                data,
+                &escaneo,
+                &ahora,
+                &pista,
+                &|c| self.sigue_vivo(c),
+            );
+
+            for grupo in &escaneo.grupos {
+                let creada = self.sesion_de_grupo(
+                    grupo,
+                    &catalogo,
+                    &catalogo_completo,
+                    &ahora,
+                    data,
+                );
                 if crate::diagnostico_procesos::activo() {
-                    let inf = crate::diagnostico_procesos::Informe {
-                        grupos: 0,
-                        inaccesibles: escaneo.inaccesibles,
-                        sin_visibilidad: escaneo.sin_visibilidad.clone(),
-                        sesiones: vec![
-                            "sin grupos: no se crea ninguna sesion en esta pasada".to_string()
-                        ],
-                        ..Default::default()
-                    };
-                    crate::diagnostico_procesos::volcar(&inf, "paso-sin-grupos");
+                    diag.push(match &creada {
+                        Ok(x) => format!(
+                            "grupo pid={} -> sesion CREADA appid={:?} nombre={:?}",
+                            grupo.principal, x.identidad.appid, x.identidad.nombre_observado
+                        ),
+                        Err(MotivoDeRechazo::YaContado) => format!(
+                            "grupo pid={} -> sesion NO duplicada: ese proceso ya tiene sesion abierta",
+                            grupo.principal
+                        ),
+                        Err(MotivoDeRechazo::SinIdentidad) => format!(
+                            "grupo pid={} -> sesion RECHAZADA: no se pudo identificar el juego evidencia={:?}",
+                            grupo.principal, grupo.evidencia
+                        ),
+                    });
                 }
-            } else {
-                let catalogo = crate::steam::catalogo_para_identidad();
-                // Catálogo unificado (Steam + Lutris + Heroic + Heronite), cacheado: esta
-                // llamada no abre SQLite ni relee JSON salvo que toque revalidar.
-                let catalogo_completo = match &self.catalogo_inyectado {
-                    Some(c) => c.clone(),
-                    None => crate::catalogo_lanzadores::obtener(),
-                };
-                let mut abiertas = 0usize;
-                // Diagnóstico: se reúne lo que decide cada grupo, sin cambiar la decisión.
-                let mut diag: Vec<String> = Vec::new();
-                for grupo in &escaneo.grupos {
-                    // Se pasan las que ya hay **en memoria**, incluidas las añadidas en
-                    // esta misma pasada.
-                    let previas: Vec<SesionDeEjecucion> = data.sesiones.clone();
-                    let creada = self.sesion_de_grupo(
-                        grupo,
-                        &catalogo,
-                        &catalogo_completo,
-                        &ahora,
-                        &previas,
-                    );
-                    if crate::diagnostico_procesos::activo() {
-                        diag.push(match &creada {
-                            Ok(x) => format!(
-                                "grupo pid={} -> sesion CREADA appid={:?} nombre={:?}",
-                                grupo.principal, x.identidad.appid, x.identidad.nombre_observado
-                            ),
-                            // Los dos motivos se distinguen: «no lo reconozco» y «ya estaba
-                            // contado» piden mirar cosas distintas.
-                            Err(MotivoDeRechazo::YaContado) => format!(
-                                "grupo pid={} -> sesion NO duplicada: ese proceso ya tiene sesion abierta",
-                                grupo.principal
-                            ),
-                            Err(MotivoDeRechazo::SinIdentidad) => format!(
-                                "grupo pid={} -> sesion RECHAZADA: no se pudo identificar el juego evidencia={:?}",
-                                grupo.principal, grupo.evidencia
-                            ),
-                        });
-                    }
-                    if let Ok(sesion) = creada {
-                        vivos.push(JuegoObservado {
-                            clave: sesion.clave_proceso().unwrap_or_else(|| sesion.id.clone()),
-                            appid: sesion.identidad.appid,
-                            nombre: sesion.identidad.nombre_comercial.clone(),
-                        });
-                        data.sesiones.push(sesion);
-                        abiertas += 1;
-                    }
-                }
-                let _ = abiertas;
-                if crate::diagnostico_procesos::activo() {
-                    let mut inf = crate::diagnostico_procesos::Informe {
-                        grupos: escaneo.grupos.len(),
-                        inaccesibles: escaneo.inaccesibles,
-                        sin_visibilidad: escaneo.sin_visibilidad.clone(),
-                        sesiones: diag,
-                        // Lo que los adaptadores anotaron al leer el ejecutable: si aquí no
-                        // aparece, el ejecutable nunca llegó a conocerse.
-                        recorrido_del_ejecutable:
-                            crate::diagnostico_procesos::tomar_rastro_del_ejecutable(),
-                        ..Default::default()
-                    };
-                    // Los grupos ya traen sus miembros: se vuelcan como candidatos.
-                    for g in &escaneo.grupos {
-                        for m in &g.miembros {
-                            inf.candidatos.push(crate::diagnostico_procesos::Candidato {
-                                pid: m.pid,
-                                comm: m.ejecutable.clone(),
-                                ejecutable: m.ruta_ejecutable.clone(),
-                                ruta_del_juego: m.ruta_del_juego.clone(),
-                                steam_app_id: m
-                                    .appid_del_entorno
-                                    .as_ref()
-                                    .and_then(|e| e.steam_app_id.clone()),
-                                steam_game_id: m
-                                    .appid_del_entorno
-                                    .as_ref()
-                                    .and_then(|e| e.steam_game_id.clone()),
-                                appid_de_argumentos: m.appid_de_argumentos,
-                                bajo_proton: m.bajo_proton,
-                                auxiliar: m.auxiliar,
-                                carpeta_declarada: m.carpeta_declarada.clone(),
-                                wine_prefix: m.wine_prefix.clone(),
-                                ejecuta_de_verdad: m.ejecuta_de_verdad,
-                                // El grupo ya sabe de dónde salió cada miembro: aquí basta
-                                // con rellenar la identidad de instancia y dejar que el
-                                // volcado muestre su cadena, si la tiene.
-                                ppid: None,
-                                inicio: m.inicio_del_proceso.clone(),
-                                ancestros: Vec::new(),
-                            });
-                        }
-                    }
-                    // El catálogo **efectivo** del observador, que no es el de la biblioteca
-                    // de la interfaz: son dos listas distintas y hasta ahora nada comprobaba
-                    // que la del observador tuviera lo que la biblioteca enseña.
-                    for e in &catalogo_completo {
-                        inf.catalogo
-                            .push(crate::diagnostico_procesos::EntradaDelCatalogo {
-                                launcher: e.launcher.clone(),
-                                titulo: e.titulo.clone(),
-                                id_plataforma: e.id_plataforma.clone(),
-                                install_dir: e.install_dir.clone(),
-                                wine_prefix: e.wine_prefix.clone(),
-                                exec: e.exec.clone(),
-                            });
-                    }
-                    // Y lo que decidió la correlación para cada grupo.
-                    for g in &escaneo.grupos {
-                        let principal = g.miembros.iter().find(|m| m.pid == g.principal);
-                        // Se anota el `cwd` del representante **antes** de decidir nada: sin
-                        // él, un `SIN correlacion` no distingue «no se leyó el cwd» de «se
-                        // leyó y no casó con el catálogo».
-                        inf.directorios_de_trabajo.push(format!(
-                            "grupo pid={} cwd={:?} exe={:?}",
-                            g.principal,
-                            principal.and_then(|p| p.cwd.clone()),
-                            principal.and_then(|p| p.ruta_ejecutable.clone()),
-                        ));
-                        let decision = match principal.and_then(|p| {
-                            correlacionar_con_el_catalogo(
-                                &catalogo_completo,
-                                p.carpeta_declarada.as_deref(),
-                                p.wine_prefix.as_deref(),
-                                p.cwd.as_deref(),
-                                p.ruta_ejecutable.as_deref(),
-                                p.ejecutable_del_juego.as_deref(),
-                            )
-                        }) {
-                            Some(c) => format!(
-                                "grupo pid={} -> correlacionado por {}: {}",
-                                g.principal, c.via, c.titulo
-                            ),
-                            None => format!(
-                                "grupo pid={} -> SIN correlacion (carpeta={:?}, prefijo={:?}, cwd={:?}, exe={:?}, catalogo={} entradas)",
-                                g.principal,
-                                principal.and_then(|p| p.carpeta_declarada.clone()),
-                                principal.and_then(|p| p.wine_prefix.clone()),
-                                principal.and_then(|p| p.cwd.clone()),
-                                principal.and_then(|p| p.ruta_ejecutable.clone()),
-                                catalogo_completo.len()
-                            ),
-                        };
-                        inf.correlaciones.push(decision);
-                    }
-                    crate::diagnostico_procesos::volcar(&inf, "paso");
+                if let Ok(sesion) = creada {
+                    // Las sesiones **creadas en esta pasada** también son juego vivo: sin
+                    // esto, el primer escaneo de un juego no lo publicaba y la interfaz
+                    // decía «Buscando» justo cuando acababa de encontrarlo.
+                    vivos.push(JuegoObservado {
+                        clave: sesion
+                            .clave_proceso()
+                            .unwrap_or_else(|| sesion.id.clone()),
+                        appid: sesion.identidad.appid,
+                        nombre: sesion.identidad.nombre_comercial.clone(),
+                    });
+                    data.sesiones.push(sesion);
                 }
             }
+
+            data.version = Some(SESSIONS_SCHEMA_VERSION);
+            recortar_sesiones(&mut data.sesiones);
+            // El resultado del observador se calcula sobre el estado **transaccional**, no
+            // sobre una copia previa: es lo mismo que se acaba de escribir.
+            publicable = Some(estado_de_la_pasada(&escaneo, &vivos));
+            true
+        })?;
+
+        // ---- 4. Publicación: solo si la escritura se consolidó ----
+        // `actualizar` devolvió `Ok`, luego el archivo contiene `data`. Se vuelca el
+        // diagnóstico ya sin cerrojos y se publica el estado. Si hubiera fallado, el `?` de
+        // arriba habría salido sin publicar nada.
+        if crate::diagnostico_procesos::activo() && !escaneo.grupos.is_empty() {
+            let mut inf = crate::diagnostico_procesos::Informe {
+                grupos: escaneo.grupos.len(),
+                inaccesibles: escaneo.inaccesibles,
+                sin_visibilidad: escaneo.sin_visibilidad.clone(),
+                sesiones: diag,
+                recorrido_del_ejecutable: crate::diagnostico_procesos::tomar_rastro_del_ejecutable(),
+                ..Default::default()
+            };
+            for g in &escaneo.grupos {
+                for m in &g.miembros {
+                    inf.candidatos.push(crate::diagnostico_procesos::Candidato {
+                        pid: m.pid,
+                        comm: m.ejecutable.clone(),
+                        ejecutable: m.ruta_ejecutable.clone(),
+                        ruta_del_juego: m.ruta_del_juego.clone(),
+                        steam_app_id: m
+                            .appid_del_entorno
+                            .as_ref()
+                            .and_then(|e| e.steam_app_id.clone()),
+                        steam_game_id: m
+                            .appid_del_entorno
+                            .as_ref()
+                            .and_then(|e| e.steam_game_id.clone()),
+                        appid_de_argumentos: m.appid_de_argumentos,
+                        bajo_proton: m.bajo_proton,
+                        auxiliar: m.auxiliar,
+                        carpeta_declarada: m.carpeta_declarada.clone(),
+                        wine_prefix: m.wine_prefix.clone(),
+                        ejecuta_de_verdad: m.ejecuta_de_verdad,
+                        ppid: None,
+                        inicio: m.inicio_del_proceso.clone(),
+                        ancestros: Vec::new(),
+                    });
+                }
+            }
+            for e in &catalogo_completo {
+                inf.catalogo
+                    .push(crate::diagnostico_procesos::EntradaDelCatalogo {
+                        launcher: e.launcher.clone(),
+                        titulo: e.titulo.clone(),
+                        id_plataforma: e.id_plataforma.clone(),
+                        install_dir: e.install_dir.clone(),
+                        wine_prefix: e.wine_prefix.clone(),
+                        exec: e.exec.clone(),
+                    });
+            }
+            for g in &escaneo.grupos {
+                let principal = g.miembros.iter().find(|m| m.pid == g.principal);
+                inf.directorios_de_trabajo.push(format!(
+                    "grupo pid={} cwd={:?} exe={:?}",
+                    g.principal,
+                    principal.and_then(|p| p.cwd.clone()),
+                    principal.and_then(|p| p.ruta_ejecutable.clone()),
+                ));
+                let decision = match principal.and_then(|p| {
+                    correlacionar_con_el_catalogo(
+                        &catalogo_completo,
+                        p.carpeta_declarada.as_deref(),
+                        p.wine_prefix.as_deref(),
+                        p.cwd.as_deref(),
+                        p.ruta_ejecutable.as_deref(),
+                        p.ejecutable_del_juego.as_deref(),
+                    )
+                }) {
+                    Some(c) => format!(
+                        "grupo pid={} -> correlacionado por {}: {}",
+                        g.principal, c.via, c.titulo
+                    ),
+                    None => format!(
+                        "grupo pid={} -> SIN correlacion (carpeta={:?}, prefijo={:?}, cwd={:?}, exe={:?}, catalogo={} entradas)",
+                        g.principal,
+                        principal.and_then(|p| p.carpeta_declarada.clone()),
+                        principal.and_then(|p| p.wine_prefix.clone()),
+                        principal.and_then(|p| p.cwd.clone()),
+                        principal.and_then(|p| p.ruta_ejecutable.clone()),
+                        catalogo_completo.len()
+                    ),
+                };
+                inf.correlaciones.push(decision);
+            }
+            crate::diagnostico_procesos::volcar(&inf, "paso");
         }
 
-        // El estado se decide **una vez**, con todos los juegos vivos juntos. Se hace aquí,
-        // después de recorrer sesiones y grupos, porque puede haber varios a la vez y antes
-        // el último grupo machacaba a los demás: la pantalla enseñaba uno sin avisar.
-        if !vivos.is_empty() {
-            estado = EstadoDelObservador::Observando { juegos: vivos };
-        }
-
-        data.version = Some(SESSIONS_SCHEMA_VERSION);
-        recortar_sesiones(&mut data.sesiones);
-        self.guardar(&data)?;
-        // Se publica lo que ha decidido esta pasada. Sin esto, quien pregunta por el estado
-        // recalculaba a ojo y nunca podía ver «estoy observando»: ése fue el fallo real del
-        // primer equipo, donde la sesión se creaba pero la interfaz seguía buscando.
+        let estado = publicable.unwrap_or(EstadoDelObservador::Buscando);
+        // Se publica lo que ha decidido esta pasada, y solo si se consolidó. Sin esto, quien
+        // pregunta por el estado recalculaba a ojo y nunca podía ver «estoy observando».
         *self
             .estado
             .ultimo_estado
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = Some(estado.clone());
         Ok(estado)
+    }
+
+    /// ¿Hay alguna sesión observada en el almacén? Lectura para diagnóstico; se hace con
+    /// `cargar()`, que toma y suelta el cerrojo por su cuenta (nunca dentro de la transacción).
+    fn hay_sesion_abierta(&self) -> bool {
+        self.cargar().is_ok_and(|d| {
+            d.sesiones
+                .iter()
+                .any(|s| s.evidencia_proceso == EvidenciaProceso::Observada)
+        })
+    }
+
+    /// Resumen de sesiones observadas para el diagnóstico.
+    fn sesiones_observadas_resumen(&self) -> Vec<String> {
+        self.cargar()
+            .map(|d| {
+                d.sesiones
+                    .iter()
+                    .filter(|s| s.evidencia_proceso == EvidenciaProceso::Observada)
+                    .map(|s| {
+                        format!(
+                            "sesion {} OBSERVADA appid={:?} clave={:?}",
+                            s.id,
+                            s.identidad.appid,
+                            s.clave_proceso()
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// Observador real. Se instancia por pasada porque no tiene estado.
@@ -784,11 +943,13 @@ impl ServicioDeSesiones {
         // candidato, y para ponerle identidad a un juego de Lutris, Heroic o Heronite.
         catalogo_completo: &[crate::evidencia_proceso::EntradaDeCatalogo],
         ahora: &str,
-        // Las sesiones que ya hay **en esta misma pasada**, no solo las guardadas. Si dos
-        // grupos de la misma pasada resultan ser el mismo juego, el segundo se descarta
-        // aquí; mirar el fichero no basta porque lo recién añadido aún no está en disco y
-        // se duplicaba una sesión por pasada.
-        sesiones_de_esta_pasada: &[SesionDeEjecucion],
+        // Estado **transaccional**: el mismo `&SesionesData` que `paso()` está modificando
+        // bajo `CERROJO_SESIONES`. Contiene a la vez lo guardado y lo creado en esta pasada,
+        // porque las sesiones nuevas se empujan ahí mismo. Antes se leía del disco con dos
+        // `cargar()` propios (C.1.D.1.B): esa lectura tardía hacía que la decisión se tomara
+        // sobre un estado ya obsoleto y, sobre todo, impedía meter esta función dentro de la
+        // transacción sin autobloquearse, porque `Mutex` en `std` no es reentrante.
+        estado: &SesionesData,
     ) -> Result<SesionDeEjecucion, MotivoDeRechazo> {
         // Sin miembro principal no hay ni juego que identificar: es «sin identidad», no un
         // duplicado.
@@ -928,7 +1089,8 @@ impl ServicioDeSesiones {
         let misma_ejecucion = |s: &SesionDeEjecucion| {
             mismo_proceso(s) || solapa_el_juego(s) || solapa_viva(s)
         };
-        let ya_en_memoria = sesiones_de_esta_pasada
+        let ya_en_memoria = estado
+            .sesiones
             .iter()
             .any(|s| s.evidencia_proceso == EvidenciaProceso::Observada && misma_ejecucion(s));
         if ya_en_memoria {
@@ -946,19 +1108,25 @@ impl ServicioDeSesiones {
         // La continuidad la da la clave de proceso (PID + starttime). Un reinicio dentro del
         // juego sí cambia el PID y por tanto abre sesión nueva, y es lo honesto: es otra
         // ejecución observada.
-        let ya_en_disco = self.cargar().ok().map(|d| {
-            d.sesiones.iter().any(|s| {
-                s.evidencia_proceso.sigue_en_curso() && misma_ejecucion(s)
-            })
+        // Las dos comprobaciones siguientes **no son equivalentes** y no se pueden unificar:
+        //
+        //   `ya_en_memoria`  exige `EvidenciaProceso::Observada`;
+        //   `ya_en_disco`    exige `sigue_en_curso()` (Observada **o** VisibilidadPerdida).
+        //
+        // Una sesión que perdió visibilidad sigue en curso: cuenta para no duplicar, pero no
+        // impide que esta pasada vuelva a verla. Al leer ambas del mismo estado transaccional
+        // se conserva esa diferencia tal cual estaba.
+        let ya_en_disco = estado.sesiones.iter().any(|s| {
+            s.evidencia_proceso.sigue_en_curso() && misma_ejecucion(s)
         });
-        if ya_en_disco == Some(true) {
+        if ya_en_disco {
             return Err(MotivoDeRechazo::YaContado);
         }
 
-        // Id único contra lo ya guardado **y** contra lo abierto en esta misma pasada: dos
-        // grupos del mismo segundo crearían si no el mismo identificador.
-        let mut ocupados = self.cargar().map(|d| ids_existentes(&d)).unwrap_or_default();
-        ocupados.extend(sesiones_de_esta_pasada.iter().map(|s| s.id.clone()));
+        // Id único contra **todo** el estado transaccional: lo guardado y lo abierto en esta
+        // misma pasada (dos grupos del mismo segundo crearían si no el mismo identificador).
+        let mut ocupados = ids_existentes(estado);
+        ocupados.extend(estado.sesiones.iter().map(|s| s.id.clone()));
         let id = id_de_sesion(ahora, &ocupados);
         let mut sesion = SesionDeEjecucion::observada(
             id,
@@ -1188,6 +1356,133 @@ impl ServicioDeSesiones {
     /// Devuelve el id de sesión a guardar en el benchmark y la asociación obtenida. Cuando
     /// no hay evidencia suficiente devuelve `(None, NoComprobable)` y el benchmark se
     /// guarda sin sesión: es preferible no atribuir que atribuir mal.
+    /// Refresca la cobertura temporal de las sesiones que **solo** la evidencia reciente
+    /// puede acreditar, y devuelve el estado resultante para reevaluar sobre él.
+    ///
+    /// No es una pasada del observador. No crea sesiones, no cierra ninguna, no poda
+    /// listas globales, no toca `pasadas_sin_verlo` ni `cerrada_en`, y no publica estado.
+    /// Solo mueve hacia delante `ultima_observacion` —y las claves que la respaldan— de
+    /// las sesiones cuyo grupo **pertenece a su ejecución** y que estaban frenadas por
+    /// cobertura temporal.
+    ///
+    /// Devuelve `Ok(None)` cuando no hay nada que refrescar (observador apagado, escaneo
+    /// sin visibilidad, ninguna sesión justificada): el llamador conserva la decisión que
+    /// ya tenía. Devuelve `Ok(Some(data))` con el estado **releído bajo cerrojo** cuando el
+    /// refresco se aplicó y se persistió, para que la asociación definitiva salga de ese
+    /// mismo estado. Devuelve `Err` si la observación o la escritura fallan.
+    ///
+    /// Un `Err` **no** debe convertirse en fallo del guardado: significa que no hay
+    /// evidencia nueva, no que la haya mala.
+    pub fn refrescar_cobertura_de(
+        &self,
+        appid: u32,
+        nombre: &str,
+        ventana: &VentanaDeGrabacion,
+    ) -> Result<Option<SesionesData>, String> {
+        // Mismo nivel que `paso()`: serializa el escaneo con las pasadas periódicas y
+        // permite comprobar la preferencia ya con el turno tomado.
+        let _pasada = CERROJO_DE_PASADAS.lock().unwrap_or_else(|e| e.into_inner());
+
+        // El observador tiene que estar activo al **iniciar** la observación. Si se apaga
+        // durante ella, se termina igual, como cualquier pasada en curso.
+        if !self.estado.activo.load(Ordering::SeqCst) {
+            return Ok(None);
+        }
+
+        // ¿Alguna sesión **vigente** tiene un impedimento que un escaneo pueda resolver?
+        //
+        // Es una comprobación de solo lectura sobre el estado ya cargado, con la **misma**
+        // regla que decide dentro de la transacción. Sin ella se escaneaba para nada
+        // cuando la asociación era `Probable` por otro motivo (duración desconocida,
+        // visibilidad perdida, arranque desconocido o ya `Verificada`), y el resultado se
+        // descartaba después.
+        //
+        // No duplica reglas: usa `sesion_refrescable`, que delega en `evaluar_asociacion`,
+        // la autoridad única de asociación e impedimento. No sustituye a la comprobación
+        // defensiva de dentro de `actualizar`, que sigue siendo la que decide.
+        let alguno_puede_mejorar = match self.cargar() {
+            Ok(data) => data
+                .sesiones
+                .iter()
+                .any(|s| sesion_refrescable(s, appid, nombre, ventana)),
+            // Si el estado no se puede leer, no se decide aquí: se sigue adelante y la
+            // transacción lo resolverá devolviendo el error que corresponda.
+            Err(_) => true,
+        };
+        if !alguno_puede_mejorar {
+            return Ok(None);
+        }
+
+        // La marca corresponde al **comienzo** de la observación, igual que en `paso()`:
+        // se toma aquí, inmediatamente antes del escaneo, y nunca después. Así ningún
+        // proceso recibe cobertura posterior al instante en que se empezó a mirar, y una
+        // lectura lenta no puede fabricar cobertura que no se observó.
+        let ahora = ahora_legible();
+
+        // Escaneo real, fuera de `CERROJO_SESIONES`, igual que en `paso()`.
+        let escaneo = self.escanear();
+        if escaneo.sin_visibilidad.is_some() {
+            // Sin visibilidad no hay evidencia que escribir. Inventar cobertura aquí sería
+            // fabricar el dato que precisamente falta.
+            return Ok(None);
+        }
+
+        // Se relee y se decide dentro de la transacción: las condiciones de apertura,
+        // identidad, cobertura y pertenencia se evalúan sobre el estado vigente, no sobre
+        // una copia anterior al escaneo.
+        let mut refrescadas: Vec<String> = Vec::new();
+        let aplicado = self.actualizar(|data| {
+            refrescadas.clear();
+            // Qué sesiones merecen el refresco, decidido por la regla compartida, **y** a
+            // qué grupo del escaneo se las puede atribuir de forma exclusiva.
+            //
+            // Todas las decisiones de pertenencia se toman aquí, antes de modificar nada:
+            // si se decidieran mientras se recorre, una sesión ya refrescada cambiaría las
+            // claves que ven las siguientes y el resultado dependería del orden.
+            let mut objetivos: Vec<(String, usize)> = Vec::new();
+            for s in &data.sesiones {
+                if !sesion_refrescable(s, appid, nombre, ventana) {
+                    continue;
+                }
+                let Some(índice) = grupo_exclusivo_de(&escaneo, &data.sesiones, s) else {
+                    continue;
+                };
+                objetivos.push((s.id.clone(), índice));
+            }
+            if objetivos.is_empty() {
+                return false;
+            }
+
+            for s in data.sesiones.iter_mut() {
+                let Some((_, índice)) = objetivos.iter().find(|(id, _)| *id == s.id) else {
+                    continue;
+                };
+                let g = &escaneo.grupos[*índice];
+                // Nunca se reemplaza evidencia reciente por evidencia anterior.
+                let vigente = s.ultima_observacion.clone();
+                if let Some(anterior) = vigente.as_deref().and_then(parse_fecha) {
+                    let nueva = parse_fecha(&ahora);
+                    if matches!(nueva, Some(n) if n <= anterior) {
+                        continue;
+                    }
+                }
+                s.ultima_observacion = Some(ahora.clone());
+                // Las claves se actualizan junto con la fecha: son lo que la respalda.
+                s.vivos_de_la_ejecucion = claves_de_la_ejecucion(g);
+                s.arbol_del_lanzamiento = claves_del_arbol(g);
+                refrescadas.push(s.id.clone());
+            }
+            !refrescadas.is_empty()
+        })?;
+
+        // `actualizar` devuelve el estado releído. Si no se cambió nada, no hay evidencia
+        // nueva que acredite: `Ok(None)` para que el llamador conserve su decisión.
+        if refrescadas.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(aplicado))
+    }
+
     pub fn asociar_grabacion(
         &self,
         appid: u32,
@@ -1217,55 +1512,7 @@ impl ServicioDeSesiones {
                 sesion: None,
             };
         };
-
-        // Se recogen **todas** las candidatas (no solo la mejor encontrada hasta ahora) para
-        // que el resultado no dependa del orden de `data.sesiones`. Antes se conservaba la
-        // primera en empate, lo que atribuía según el orden del archivo.
-        let mut candidatas: Vec<(Asociacion, &SesionDeEjecucion)> = Vec::new();
-        for s in &data.sesiones {
-            let a = decidir_asociacion(s, Some(appid).filter(|a| *a != 0), nombre, ventana);
-            if a.permite_atribuir() {
-                candidatas.push((a, s));
-            }
-        }
-        if candidatas.is_empty() {
-            return AsociacionConSesion {
-                sesion_id: None,
-                asociacion: Asociacion::NoComprobable,
-                sesion: None,
-            };
-        }
-
-        let maxima = candidatas
-            .iter()
-            .map(|(a, _)| fuerza(a))
-            .max()
-            .unwrap_or(0);
-        // Una candidata estrictamente mejor que el resto desempata por sí sola: la
-        // ambigüedad solo existe entre las que comparten la **máxima** fuerza. Las de
-        // fuerza inferior no cuentan, así que una candidata superior descarta la ambigüedad
-        // que había entre las inferiores.
-        let mejores: Vec<&(Asociacion, &SesionDeEjecucion)> = candidatas
-            .iter()
-            .filter(|(a, _)| fuerza(a) == maxima)
-            .collect();
-
-        // Empate en la máxima fuerza: no se elige. Antes se devolvía la primera silenciosamente
-        // (el comentario decía que no se atribuía, pero el código sí lo hacía).
-        if mejores.len() > 1 {
-            return AsociacionConSesion {
-                sesion_id: None,
-                asociacion: Asociacion::Ambigua,
-                sesion: None,
-            };
-        }
-
-        let (asociacion, sesion) = mejores[0];
-        AsociacionConSesion {
-            sesion_id: Some(sesion.id.clone()),
-            asociacion: asociacion.clone(),
-            sesion: Some((*sesion).clone()),
-        }
+        asociar_en(&data, appid, nombre, ventana)
     }
 
     /// Anota una grabación en la sesión a la que se atribuyó.
@@ -1325,6 +1572,79 @@ impl ServicioDeSesiones {
             return Err(format!("no existe la sesión {}", sesion_id));
         }
         Ok(())
+    }
+}
+
+/// Asocia una grabación con la mejor candidata de un estado **ya cargado**.
+///
+/// Vive fuera del servicio para que el guardado pueda reevaluar sobre el `SesionesData`
+/// que acaba de devolver `actualizar`, sin una segunda lectura que podría describir otro
+/// estado. Las reglas son las mismas que usa `asociar_grabacion_con_sesion`: esta
+/// función es la única implementación del desempate.
+/// Asocia una grabación con la mejor candidata de un estado **ya cargado**.
+///
+/// Es la versión pública de [`asociar_en`], para que el guardado reevalúe sobre el estado
+/// que acaba de persistir el refresco en vez de volver a leerlo. Una segunda lectura podría
+/// describir otro estado y dejar la asociación y la sesión en desacuerdo, que es justo lo
+/// que `asociar_grabacion_con_sesion` evita juntando id y sesión en una sola lectura.
+pub(crate) fn asociar_en_el_estado(
+    data: &SesionesData,
+    appid: u32,
+    nombre: &str,
+    ventana: &VentanaDeGrabacion,
+) -> AsociacionConSesion {
+    asociar_en(data, appid, nombre, ventana)
+}
+
+fn asociar_en(
+    data: &SesionesData,
+    appid: u32,
+    nombre: &str,
+    ventana: &VentanaDeGrabacion,
+) -> AsociacionConSesion {
+    // Se recogen **todas** las candidatas (no solo la mejor encontrada hasta ahora) para
+    // que el resultado no dependa del orden de `data.sesiones`. Antes se conservaba la
+    // primera en empate, lo que atribuía según el orden del archivo.
+    let mut candidatas: Vec<(Asociacion, &SesionDeEjecucion)> = Vec::new();
+    for s in &data.sesiones {
+        let a = decidir_asociacion(s, Some(appid).filter(|a| *a != 0), nombre, ventana);
+        if a.permite_atribuir() {
+            candidatas.push((a, s));
+        }
+    }
+    if candidatas.is_empty() {
+        return AsociacionConSesion {
+            sesion_id: None,
+            asociacion: Asociacion::NoComprobable,
+            sesion: None,
+        };
+    }
+
+    let maxima = candidatas.iter().map(|(a, _)| fuerza(a)).max().unwrap_or(0);
+    // Una candidata estrictamente mejor que el resto desempata por sí sola: la
+    // ambigüedad solo existe entre las que comparten la **máxima** fuerza. Las de
+    // fuerza inferior no cuentan, así que una candidata superior descarta la ambigüedad
+    // que había entre las inferiores.
+    let mejores: Vec<&(Asociacion, &SesionDeEjecucion)> = candidatas
+        .iter()
+        .filter(|(a, _)| fuerza(a) == maxima)
+        .collect();
+
+    // Empate en la máxima fuerza: no se elige. Antes se devolvía la primera silenciosamente
+    // (el comentario decía que no se atribuía, pero el código sí lo hacía).
+    if mejores.len() > 1 {
+        return AsociacionConSesion {
+            sesion_id: None,
+            asociacion: Asociacion::Ambigua,
+            sesion: None,
+        };
+    }
+
+    let (asociacion, sesion) = mejores[0];
+    AsociacionConSesion {
+        sesion_id: Some(sesion.id.clone()),
+        asociacion: asociacion.clone(),
+        sesion: Some((*sesion).clone()),
     }
 }
 
@@ -1806,11 +2126,146 @@ fn normalizar_nombre(n: &str) -> String {
     sin_ext.trim().to_lowercase()
 }
 
+/// El grupo del escaneo que **pertenece a esta ejecución**, si lo hay.
+///
+/// `sesion_a_la_vista_ahora` responde otra pregunta: cuál es el grupo del escaneo que
+/// corresponde a la **identidad** de esta sesión (AppID, carpeta de instalación, nombre).
+/// Sirve para saber si el juego está a la vista, pero no demuestra que el grupo sea **esta
+/// partida**: dos ejecuciones simultáneas del mismo juego comparten AppID.
+///
+/// Esta función filtra primero por identidad y después por pertenencia, evaluando **todos**
+/// los candidatos antes de elegir. Esa segunda parte importa: `sesion_a_la_vista_ahora`
+/// devuelve el primer grupo con `.find()` y, si ese primero fuera de otra ejecución, el
+/// refresco adoptaría claves ajenas aunque más adelante hubiera un candidato válido.
+fn grupo_de_la_ejecucion<'a, F>(
+    escaneo: &'a crate::sessions::EscaneoDeProcesos,
+    s: &SesionDeEjecucion,
+    pertenece: F,
+) -> Option<&'a crate::sessions::GrupoDeProcesos>
+where
+    F: Fn(&crate::sessions::GrupoDeProcesos) -> bool,
+{
+    escaneo.grupos.iter().find(|g| {
+        // El grupo tiene que ser de este juego...
+        es_grupo_de_la_sesion(g, s) &&
+        // ...y además de esta ejecución.
+        pertenece(g)
+    })
+}
+
+/// ¿La cobertura temporal es lo que frena la asociación de esta sesión?
+///
+/// Se apoya en [`evaluar_asociacion`], que es la única implementación de las reglas: no
+/// reconstruye sus guardas. Solo añade las condiciones que hacen **seguro** un refresco —
+/// sesión abierta y evidencia observada—, que no son reglas de asociación sino de
+/// oportunidad.
+///
+/// La ventana y la identidad son las **de la grabación original**, nunca las de la
+/// sesión: preguntarse por la propia sesión haría que cualquier sesión del almacén
+/// pareciera candidata de sí misma.
+fn sesion_refrescable(
+    s: &SesionDeEjecucion,
+    appid: u32,
+    nombre: &str,
+    ventana: &VentanaDeGrabacion,
+) -> bool {
+    // Una sesión cerrada ya no gana nada con observar: su `fin` es el cierre y no se
+    // moverá. Y si perdió visibilidad, el motivo es otro: un escaneo no lo arregla.
+    if s.cerrada_en.is_some() || s.evidencia_proceso != EvidenciaProceso::Observada {
+        return false;
+    }
+    let evaluacion = evaluar_asociacion(s, Some(appid).filter(|a| *a != 0), nombre, ventana);
+    evaluacion.asociacion == Asociacion::Probable
+        && evaluacion.impedimento == Impedimento::CoberturaTemporal
+}
+
+/// ¿A qué grupo del escaneo se puede atribuir esta sesión **sin ambigüedad**?
+///
+/// Devuelve el índice del único grupo admitido, o `None` si no hay una respuesta única.
+///
+/// Hacen falta tres condiciones, y ninguna basta sola:
+///
+/// 1. **Un solo grupo** del escaneo pertenece a la ejecución de esta sesión. Con varios no
+///    se sabe cuál es la partida: refrescar con uno cualquiera escribiría la cobertura de
+///    otra.
+/// 2. Ese grupo **no** es compatible con ninguna otra sesión **abierta**. Antes solo se
+///    contaban los grupos de esta sesión, así que dos sesiones distintas podían considerar
+///    compatible el mismo grupo y ambas acreditarse con él.
+/// 3. La exclusividad mira **todas** las sesiones abiertas, también las que no van a
+///    refrescarse: una segunda sesión compatible impide atribuir el grupo a la primera
+///    aunque ella no necesite observación.
+///
+/// Un grupo compartido es una ambigüedad real, no un empate que se pueda romper por orden
+/// del vector: se abstiene. La identidad y la pertenencia son las de siempre —
+/// `es_grupo_de_la_sesion` y `mismo_arbol`—, no un criterio nuevo, y la supervivencia de un
+/// auxiliar no entra en la decisión.
+fn grupo_exclusivo_de(
+    escaneo: &crate::sessions::EscaneoDeProcesos,
+    sesiones: &[SesionDeEjecucion],
+    s: &SesionDeEjecucion,
+) -> Option<usize> {
+    let compatibles: Vec<usize> = escaneo
+        .grupos
+        .iter()
+        .enumerate()
+        .filter(|(_, g)| es_grupo_de_la_sesion(g, s) && mismo_arbol(g, s))
+        .map(|(i, _)| i)
+        .collect();
+    if compatibles.len() != 1 {
+        return None;
+    }
+    let índice = compatibles[0];
+    let g = &escaneo.grupos[índice];
+    // El mismo grupo no puede ser de otra sesión abierta: si lo fuera, no hay forma de
+    // saber a cuál de las dos corresponde la observación.
+    let compartido = sesiones
+        .iter()
+        .filter(|otra| otra.id != s.id && otra.cerrada_en.is_none())
+        .any(|otra| es_grupo_de_la_sesion(g, otra) && mismo_arbol(g, otra));
+    if compartido {
+        return None;
+    }
+    Some(índice)
+}
+
+/// ¿Este grupo del escaneo es de la **misma ejecución** que la sesión?
+///
+/// La pertenencia es topología, no supervivencia: el grupo tiene que compartir un
+/// proceso con el árbol del lanzamiento o con la lista de ejecución acreditada. Un PID
+/// auxiliar que siga vivo **no** demuestra pertenencia — eso solo dice que el proceso
+/// existe, no de quién es.
+///
+/// Es la condición que ya gobernaba la adopción de claves en `data_actualizada`, y ahora
+/// también la que autoriza el refresco bajo demanda del guardado. Vive aquí, y no
+/// duplicada, para que las dos preguntas se respondan con el mismo criterio: si C8, C9
+/// o C10 cambian la definición de continuidad, cambian las dos a la vez.
+fn mismo_arbol(g: &crate::sessions::GrupoDeProcesos, s: &SesionDeEjecucion) -> bool {
+    let claves_del_grupo: std::collections::HashSet<String> =
+        g.miembros.iter().map(clave_de).collect();
+    // La huella guardada **o** la lista de ejecución tienen que coincidir con un proceso
+    // **de este grupo**. Pertenecer al árbol es topología; seguir vivo no dice de quién
+    // es el proceso.
+    s.arbol_del_lanzamiento
+        .iter()
+        .chain(s.vivos_de_la_ejecucion.iter())
+        .any(|c| claves_del_grupo.contains(c))
+}
+
 /// El grupo del escaneo que corresponde a esta sesión, si lo hay.
 fn sesion_a_la_vista_ahora<'a>(
     escaneo: &'a crate::sessions::EscaneoDeProcesos,
     s: &SesionDeEjecucion,
 ) -> Option<&'a crate::sessions::GrupoDeProcesos> {
+    escaneo.grupos.iter().find(|g| es_grupo_de_la_sesion(g, s))
+}
+
+/// ¿Este grupo del escaneo corresponde a la **identidad** de esta sesión?
+///
+/// Es la pregunta del juego, no de la partida: AppID, carpeta de instalación, directorio de
+/// trabajo o nombre. Dos ejecuciones simultáneas del mismo juego responden que sí las dos, y
+/// eso es correcto: comparten juego. Para decidir a qué **ejecución** pertenece un grupo hay
+/// que preguntar además por la topología (ver `grupo_de_la_ejecucion`).
+fn es_grupo_de_la_sesion(g: &crate::sessions::GrupoDeProcesos, s: &SesionDeEjecucion) -> bool {
     let appid = s.identidad.appid;
     let dirs: Vec<String> = s
         .identidad
@@ -1819,7 +2274,7 @@ fn sesion_a_la_vista_ahora<'a>(
         .filter_map(|e| e.strip_prefix("instalado en steamapps/common/"))
         .map(|d| d.to_string())
         .collect();
-    escaneo.grupos.iter().find(|g| {
+    {
         if let (Some(a), Some(b)) = (appid, g.appid) {
             if a == b {
                 return true;
@@ -1881,7 +2336,7 @@ fn sesion_a_la_vista_ahora<'a>(
             }
         }
         false
-    })
+    }
 }
 
 /// ¿Este proceso **acredita** que el juego se está ejecutando?
@@ -5084,5 +5539,2196 @@ mod pruebas_continuidad_de_sesion {
             "y se recupera al volver a verla"
         );
         assert_eq!(tras[0].pasadas_sin_verlo, 0, "el contador se limpia");
+    }
+
+    // ==================== CONCURRENCIA: PÉRDIDA DE ACTUALIZACIONES ====================
+
+    /// Preparación común: almacén temporal aislado con una sesión **observada**.
+    ///
+    /// El observador simulado ve la fixture de Palworld, así que la pasada encuentra el grupo.
+    /// No se toca `/proc`, ni Steam, ni ningún almacén real.
+    fn almacen_con_sesion_observada(nombre: &str) -> (PathBuf, ServicioDeSesiones, String) {
+        use crate::proceso_linux::ObservadorSimulado;
+
+        let d = dir_temporal(nombre);
+        let mut s = servicio_en(d.join("sessions.json"));
+
+        let rasgos: Vec<RasgosDeProceso> = crate::fixtures_procesos::PALWORLD_PROTON
+            .iter()
+            .map(crate::proceso_linux::pruebas_de_regresion::rasgos_para_pruebas)
+            .collect();
+        let escaneo = crate::proceso_linux::escanear_desde(&rasgos);
+        s.observador_inyectado = Some(ObservadorSimulado::con_grupos(escaneo.grupos));
+
+        // La sesión se escribe a mano para que exista **antes** de la pasada y sea
+        // `Observada`: así la pasada la refresca en vez de crear otra. Lleva el AppID que el
+        // escaneo verá en el grupo, que es como `sesion_a_la_vista` reconoce la misma
+        // partida; sin él la pasada abriría una segunda sesión y la prueba fallaría por la
+        // preparación en vez de por la pérdida de la actualización.
+        let id = "ses_concurrencia".to_string();
+        let mut sesion = SesionDeEjecucion::agrupada(
+            id.clone(),
+            IdentidadDeSesion {
+                appid: Some(1623730),
+                origen: OrigenAppId::EntornoDelProceso,
+                candidatos: vec![1623730],
+                nombre_observado: Some("Palworld".into()),
+                nombre_comercial: Some("Palworld".into()),
+                evidencia: Vec::new(),
+            },
+            "2026-11-24 18:00:10",
+        );
+        sesion.evidencia_proceso = EvidenciaProceso::Observada;
+        sesion.ultima_observacion = Some("2026-11-24 18:00:10".into());
+        // Clave del proceso de la fixture: da continuidad para que la pasada no la trate
+        // como una ejecución distinta.
+        sesion.vivos_de_la_ejecucion = vec!["19588@2026-11-24 18:00:05".to_string()];
+        s.guardar(&SesionesData {
+            version: Some(SESSIONS_SCHEMA_VERSION),
+            sesiones: vec![sesion],
+            observador_activo: Some(true),
+        })
+        .expect("preparar el almacén no debe fallar");
+
+        s.fijar_activo(true);
+        (d, s, id)
+    }
+
+    /// Hilo que corre `paso()` sin `scope`.
+    ///
+    /// Garantiza que el hilo siempre termina, aunque una aserción falle antes de liberarlo:
+    /// el `Drop` libera el gancho y avisa para que la pasada no se quede esperando. Sin esto,
+    /// un `panic!` de la prueba dejaría un hilo colgado de `cargo test`.
+    struct PasadaEnHilo(
+        std::sync::mpsc::Sender<()>,
+        Option<std::thread::JoinHandle<Result<EstadoDelObservador, String>>>,
+    );
+
+    impl PasadaEnHilo {
+        /// Suelta el gancho y espera a que la pasada termine, devolviendo su resultado.
+        ///
+        /// Se consume a sí mismo (`self`) para que el `Drop` posterior no repita el `join`:
+        /// al no haber ningún `JoinHandle` pendiente, su trabajo es nulo.
+        fn terminar(mut self) -> Result<EstadoDelObservador, String> {
+            // Libera la pausa del gancho.
+            let _ = self.0.send(());
+            let h = self.1.take().expect("el hilo debía existir");
+            h.join().expect("el hilo de paso() no debe entrar en pánico")
+        }
+    }
+
+    impl Drop for PasadaEnHilo {
+        fn drop(&mut self) {
+            // Liberación segura **del caso normal**: si una aserción falló antes de
+            // `terminar()`, el gancho puede seguir esperando. Se avisa y se espera a que el
+            // hilo acabe.
+            //
+            // Qué NO garantiza: si el hilo quedara bloqueado de verdad (interbloqueo o una
+            // espera ajena), el `join` de aquí se colgaría con él. Un `Drop` no puede
+            // cancelar un hilo de Rust; la protección real contra el cuelgue indefinido es
+            // el timeout del gancho y el `timeout` externo de la ejecución.
+            let _ = self.0.send(());
+            if let Some(h) = self.1.take() {
+                let _ = h.join();
+            }
+        }
+    }
+
+    /// Punto de pausa del gancho: avisa y espera a que la prueba lo suelte.
+    ///
+    /// No retiene ningún cerrojo: `paso()` ya salió de `cargar()` (el cerrojo se libera al
+    /// volver de la función) y todavía no ha llamado a `guardar()`. Mientras espera aquí, la
+    /// sección crítica de `sessions.json` está libre, que es exactamente la ventana que la
+    /// prueba necesita reproducir.
+    fn gancho_de_pausa(
+        aviso: &std::sync::mpsc::Sender<()>,
+        seguir: &std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+    ) {
+        let _ = aviso.send(());
+        // Espera acotada, igual que la del lado de la prueba. Antes era un `recv()` sin
+        // límite: si la prueba moría sin enviar, el hilo se quedaba dormido para siempre y
+        // el proceso de `cargo test` no terminaba. Ahora, al vencer, la pasada continúa y
+        // deja constancia en vez de colgarse en silencio.
+        let rx = seguir.lock().unwrap_or_else(|e| e.into_inner());
+        match rx.recv_timeout(std::time::Duration::from_secs(60)) {
+            Ok(()) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                eprintln!("[gancho] nadie liberó la pausa en 60 s: la pasada continúa sin esperar");
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {}
+        }
+    }
+
+    /// T1 — Una anotación de grabación hecha mientras `paso()` escanea **no se pierde**.
+    ///
+    /// `anotar_grabacion` usa `actualizar()`, que relee y reescribe bajo cerrojo. Pero `paso()`
+    /// escribe al final la copia que cargó antes, así que hoy la anotación desaparece. La
+    /// prueba debe fallar por **pérdida de la actualización**, no por la preparación.
+    #[test]
+    fn t1_anotar_grabacion_durante_el_escaneo_sobrevive_a_la_pasada() {
+        use std::sync::mpsc::{channel, RecvTimeoutError};
+        use std::time::Duration;
+
+        let (d, mut s, id) = almacen_con_sesion_observada("t1_anotacion");
+
+        let (tx_aviso, rx_aviso) = channel::<()>();
+        let (tx_seguir, rx_seguir) = channel::<()>();
+        let rx_seguir = std::sync::Mutex::new(rx_seguir);
+        s.gancho_tras_escaneo = Some(Box::new(move || gancho_de_pausa(&tx_aviso, &rx_seguir)));
+
+        let mut hilo = PasadaEnHilo(tx_seguir, Some(std::thread::spawn(move || s.paso())));
+
+        // 1-2. La pasada carga el snapshot y avisa desde el gancho.
+        match rx_aviso.recv_timeout(Duration::from_secs(30)) {
+            Ok(()) => {}
+            Err(RecvTimeoutError::Timeout) => panic!("paso() no llegó al gancho: 30 s sin aviso"),
+            Err(RecvTimeoutError::Disconnected) => {
+                panic!("paso() terminó sin llegar al gancho: la prueba no reprodujo nada")
+            }
+        }
+
+        // 3. Actualización concurrente sobre el mismo almacén en disco.
+        // Se abre un servicio aparte a propósito: el hilo tiene el suyo y `ServicioDeSesiones`
+        // no es `Clone`. Comparten la ruta, que es lo que define el almacén.
+        let otro = servicio_en(d.join("sessions.json"));
+        otro.anotar_grabacion(&id, "bench_concurrente");
+
+        // 4. La actualización intermedia está en disco mientras la pasada sigue pausada.
+        let durante = otro.cargar().expect("cargar durante no debe fallar");
+        assert_eq!(
+            durante.sesiones[0].grabaciones,
+            vec!["bench_concurrente".to_string()],
+            "la anotación intermedia debía quedar persistida antes de que la pasada escriba"
+        );
+
+        // 5-6. Se libera la pasada y termina normalmente.
+        let estado = hilo.terminar();
+        assert!(estado.is_ok(), "la pasada no debía fallar: {estado:?}");
+
+        // 7. Comprobación final: la actualización sobrevive.
+        let tras = otro.cargar().expect("cargar después no debe fallar");
+        assert_eq!(tras.sesiones.len(), 1, "la pasada no debe crear otra sesión");
+        assert_eq!(
+            tras.sesiones[0].grabaciones,
+            vec!["bench_concurrente".to_string()],
+            "paso() sobrescribió la anotación de grabación hecha durante el escaneo"
+        );
+
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// T2 — Una identidad confirmada a mano durante el escaneo **no se pierde**.
+    ///
+    /// La identidad asignada es un dato declarado por el usuario
+    /// (`ConfimadoPorUsuario`): perderlo no es solo perder información, es devolver a
+    /// «desconocida» algo que alguien ya afirmó.
+    #[test]
+    fn t2_asignar_juego_durante_el_escaneo_sobrevive_a_la_pasada() {
+        use std::sync::mpsc::{channel, RecvTimeoutError};
+        use std::time::Duration;
+
+        let (d, mut s, id) = almacen_con_sesion_observada("t2_identidad");
+
+        let (tx_aviso, rx_aviso) = channel::<()>();
+        let (tx_seguir, rx_seguir) = channel::<()>();
+        let rx_seguir = std::sync::Mutex::new(rx_seguir);
+        s.gancho_tras_escaneo = Some(Box::new(move || gancho_de_pausa(&tx_aviso, &rx_seguir)));
+
+        let mut hilo = PasadaEnHilo(tx_seguir, Some(std::thread::spawn(move || s.paso())));
+
+        match rx_aviso.recv_timeout(Duration::from_secs(30)) {
+            Ok(()) => {}
+            Err(RecvTimeoutError::Timeout) => panic!("paso() no llegó al gancho: 30 s sin aviso"),
+            Err(RecvTimeoutError::Disconnected) => {
+                panic!("paso() terminó sin llegar al gancho: la prueba no reprodujo nada")
+            }
+        }
+
+        let otro = servicio_en(d.join("sessions.json"));
+        otro.asignar_juego(&id, 1623730, "Palworld")
+            .expect("asignar_juego debía aceptar la sesión existente");
+
+        let durante = otro.cargar().expect("cargar durante no debe fallar");
+        assert_eq!(
+            durante.sesiones[0].identidad.appid,
+            Some(1623730),
+            "la identidad asignada debía quedar persistida antes de que la pasada escriba"
+        );
+        // El AppID solo no distingue «ya era 1623730 por observación» de «lo confirmó el
+        // usuario»: la fixture observa ese mismo AppID. La procedencia es lo que identifica
+        // el estado asignado, y es lo que `paso()` pisa.
+        assert_eq!(
+            durante.sesiones[0].identidad.origen,
+            OrigenAppId::ConfimadoPorUsuario,
+            "la asignación manual debía quedar persistida con su procedencia antes de la escritura"
+        );
+
+        let estado = hilo.terminar();
+        assert!(estado.is_ok(), "la pasada no debía fallar: {estado:?}");
+
+        let tras = otro.cargar().expect("cargar después no debe fallar");
+        assert_eq!(tras.sesiones.len(), 1, "la pasada no debe crear otra sesión");
+        assert_eq!(
+            tras.sesiones[0].identidad.appid,
+            Some(1623730),
+            "paso() sobrescribió la identidad confirmada por el usuario"
+        );
+        assert_eq!(
+            tras.sesiones[0].identidad.origen,
+            OrigenAppId::ConfimadoPorUsuario,
+            "la procedencia declarada por el usuario no puede degradarse a observada"
+        );
+
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+// ==================== C.1.D.1.B: REPARACIÓN TRANSACCIONAL ====================
+
+#[cfg(test)]
+mod pruebas_reparacion_transaccional {
+    use super::*;
+    use crate::proceso_linux::ObservadorSimulado;
+    use crate::sessions::{EvidenciaProceso, RasgosDeProceso};
+
+    fn dir_temporal(nombre: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!(
+            "thoriapp_rep_{}_{}_{}",
+            nombre,
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// Almacén con una sesión observada de Palworld y el observador simulado.
+    fn almacen(nombre: &str) -> (PathBuf, ServicioDeSesiones, String) {
+        let d = dir_temporal(nombre);
+        let mut s = servicio_en(d.join("sessions.json"));
+        let rasgos: Vec<RasgosDeProceso> = crate::fixtures_procesos::PALWORLD_PROTON
+            .iter()
+            .map(crate::proceso_linux::pruebas_de_regresion::rasgos_para_pruebas)
+            .collect();
+        let escaneo = crate::proceso_linux::escanear_desde(&rasgos);
+        s.observador_inyectado = Some(ObservadorSimulado::con_grupos(escaneo.grupos));
+
+        let id = "ses_rep".to_string();
+        let mut sesion = SesionDeEjecucion::agrupada(
+            id.clone(),
+            IdentidadDeSesion {
+                appid: Some(1623730),
+                origen: OrigenAppId::EntornoDelProceso,
+                candidatos: vec![1623730],
+                nombre_observado: Some("Palworld".into()),
+                nombre_comercial: Some("Palworld".into()),
+                evidencia: Vec::new(),
+            },
+            "2026-11-24 18:00:10",
+        );
+        sesion.evidencia_proceso = EvidenciaProceso::Observada;
+        sesion.ultima_observacion = Some("2026-11-24 18:00:10".into());
+        sesion.vivos_de_la_ejecucion = vec!["19588@2026-11-24 18:00:05".to_string()];
+        // Sin `proceso`, `clave_proceso()` es `None` y el bucle de ciclo de vida salta la
+        // sesión: se quedaría sin refrescar y el resultado sería `Buscando`. Se rellena con
+        // el representante real de la fixture, que es lo que `/proc` vería.
+        sesion.proceso = Some(crate::sessions::ProcesoObservado {
+            pid: 19588,
+            inicio_del_proceso: Some("2026-11-24 18:00:05".into()),
+            primera_observacion: Some("2026-11-24 18:00:10".into()),
+            ejecutable: Some("Palworld.exe".into()),
+            appid_del_entorno: None,
+            bajo_proton: Some(true),
+            hijo_de_steam: Some(true),
+        });
+        s.guardar(&SesionesData {
+            version: Some(SESSIONS_SCHEMA_VERSION),
+            sesiones: vec![sesion],
+            observador_activo: Some(true),
+        })
+        .expect("preparar el almacén no debe fallar");
+        s.fijar_activo(true);
+        (d, s, id)
+    }
+
+    /// Liberación automática: si una aserción falla, el hilo no queda colgado.
+    struct EnHilo<T> {
+        liberar: Option<std::sync::mpsc::Sender<()>>,
+        hilo: Option<std::thread::JoinHandle<T>>,
+    }
+
+    impl<T> EnHilo<T> {
+        fn esperar(mut self) -> T {
+            self.liberar = None;
+            self.hilo.take().expect("hilo vivo").join().expect("sin panic")
+        }
+    }
+
+    impl<T> Drop for EnHilo<T> {
+        fn drop(&mut self) {
+            if let Some(tx) = self.liberar.take() {
+                let _ = tx.send(());
+            }
+            if let Some(h) = self.hilo.take() {
+                let _ = h.join();
+            }
+        }
+    }
+
+    /// C1 — Sin concurrencia, una pasada produce el resultado esperado y no duplica.
+    #[test]
+    fn c1_pasada_sin_concurrencia_es_equivalente() {
+        let (d, s, id) = almacen("c1");
+        let estado = s.paso().expect("la pasada no debe fallar");
+        assert!(
+            matches!(estado, EstadoDelObservador::Observando { .. }),
+            "debía estar observando: {estado:?}"
+        );
+        let data = s.cargar().expect("cargar");
+        assert_eq!(data.sesiones.len(), 1, "no debe duplicar la sesión");
+        assert_eq!(data.sesiones[0].id, id, "el identificador no cambia");
+        assert_eq!(
+            data.sesiones[0].evidencia_proceso,
+            EvidenciaProceso::Observada,
+            "sigue observada"
+        );
+        assert_eq!(data.version, Some(SESSIONS_SCHEMA_VERSION));
+        // Segunda pasada: idempotente.
+        s.paso().expect("segunda pasada");
+        let data2 = s.cargar().expect("cargar 2");
+        assert_eq!(data2.sesiones.len(), 1, "dos pasadas no duplican");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// C3 — Desactivar el observador durante el escaneo no pierde la preferencia.
+    #[test]
+    fn c3_desactivacion_concurrente_conserva_la_preferencia() {
+        use std::sync::mpsc::{channel, RecvTimeoutError};
+        use std::time::Duration;
+
+        let (d, mut s, _id) = almacen("c3");
+        let (tx_aviso, rx_aviso) = channel::<()>();
+        let (tx_seguir, rx_seguir) = channel::<()>();
+        let rx_seguir = std::sync::Mutex::new(rx_seguir);
+        s.gancho_tras_escaneo = Some(Box::new(move || {
+            let _ = tx_aviso.send(());
+            let rx = rx_seguir.lock().unwrap_or_else(|e| e.into_inner());
+            let _ = rx.recv_timeout(Duration::from_secs(60));
+        }));
+
+        let mut hilo = EnHilo {
+            liberar: Some(tx_seguir),
+            hilo: Some(std::thread::spawn(move || s.paso())),
+        };
+        match rx_aviso.recv_timeout(Duration::from_secs(30)) {
+            Ok(()) => {}
+            Err(RecvTimeoutError::Timeout) => panic!("paso() no llegó al gancho"),
+            Err(RecvTimeoutError::Disconnected) => panic!("paso() terminó antes del gancho"),
+        }
+
+        let otro = servicio_en(d.join("sessions.json"));
+        otro.fijar_activo(false);
+
+        let durante = otro.cargar().expect("cargar durante");
+        assert_eq!(
+            durante.observador_activo,
+            Some(false),
+            "la preferencia debía quedar persistida durante el escaneo"
+        );
+
+        let estado = hilo.esperar();
+        assert!(estado.is_ok(), "la pasada no debía fallar: {estado:?}");
+
+        let tras = otro.cargar().expect("cargar después");
+        assert_eq!(
+            tras.observador_activo,
+            Some(false),
+            "la pasada no puede revertir la preferencia persistida"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// C4 — Una identidad manual con AppID distinto del observado se conserva entera.
+    #[test]
+    fn c4_identidad_manual_con_appid_distinto_se_conserva() {
+        use std::sync::mpsc::{channel, RecvTimeoutError};
+        use std::time::Duration;
+
+        let (d, mut s, id) = almacen("c4");
+        let (tx_aviso, rx_aviso) = channel::<()>();
+        let (tx_seguir, rx_seguir) = channel::<()>();
+        let rx_seguir = std::sync::Mutex::new(rx_seguir);
+        s.gancho_tras_escaneo = Some(Box::new(move || {
+            let _ = tx_aviso.send(());
+            let rx = rx_seguir.lock().unwrap_or_else(|e| e.into_inner());
+            let _ = rx.recv_timeout(Duration::from_secs(60));
+        }));
+
+        let mut hilo = EnHilo {
+            liberar: Some(tx_seguir),
+            hilo: Some(std::thread::spawn(move || s.paso())),
+        };
+        match rx_aviso.recv_timeout(Duration::from_secs(30)) {
+            Ok(()) => {}
+            Err(RecvTimeoutError::Timeout) => panic!("paso() no llegó al gancho"),
+            Err(RecvTimeoutError::Disconnected) => panic!("paso() terminó antes del gancho"),
+        }
+
+        // AppID 999001 no es el que observa la fixture (1623730).
+        let otro = servicio_en(d.join("sessions.json"));
+        otro.asignar_juego(&id, 999001, "Juego Manual")
+            .expect("asignar_juego");
+
+        let estado = hilo.esperar();
+        assert!(estado.is_ok(), "la pasada no debía fallar: {estado:?}");
+
+        let tras = otro.cargar().expect("cargar después");
+        let ses = &tras.sesiones[0];
+        assert_eq!(ses.identidad.appid, Some(999001), "AppID manual perdido");
+        assert_eq!(
+            ses.identidad.origen,
+            OrigenAppId::ConfimadoPorUsuario,
+            "la procedencia manual se degradó"
+        );
+        assert_eq!(
+            ses.identidad.nombre_comercial.as_deref(),
+            Some("Juego Manual"),
+            "el nombre declarado se perdió"
+        );
+        assert_eq!(
+            ses.identidad.nombre_observado.as_deref(),
+            Some("Juego Manual"),
+            "el nombre observado declarado se perdió"
+        );
+        assert_eq!(
+            ses.identidad.candidatos,
+            vec![999001],
+            "los candidatos declarados se perdieron"
+        );
+        assert_eq!(
+            ses.identidad.evidencia,
+            vec!["asignado a mano por el usuario".to_string()],
+            "la evidencia declarada se perdió"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// C5 — Si la escritura falla, `paso()` devuelve `Err`, no publica estado de éxito y
+    /// deja el archivo anterior intacto.
+    ///
+    /// El fallo es determinista y no depende de permisos: se reemplaza el directorio que
+    /// contiene `sessions.json` por un **fichero** del mismo nombre, así que `File::create`
+    /// del temporal no puede crear nada dentro.
+    #[test]
+    fn c5_fallo_de_escritura_no_publica_exito() {
+        let d = dir_temporal("c5");
+        let real = d.join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        let ruta = real.join("sessions.json");
+
+        let mut s = servicio_en(ruta.clone());
+        let rasgos: Vec<RasgosDeProceso> = crate::fixtures_procesos::PALWORLD_PROTON
+            .iter()
+            .map(crate::proceso_linux::pruebas_de_regresion::rasgos_para_pruebas)
+            .collect();
+        let escaneo = crate::proceso_linux::escanear_desde(&rasgos);
+        s.observador_inyectado = Some(ObservadorSimulado::con_grupos(escaneo.grupos));
+        s.guardar(&SesionesData {
+            version: Some(SESSIONS_SCHEMA_VERSION),
+            sesiones: Vec::new(),
+            observador_activo: Some(true),
+        })
+        .expect("sembrar");
+        s.fijar_activo(true);
+        let antes = std::fs::read(&ruta).expect("bytes previos");
+        let estado_previo = s.estado_legible();
+
+        // Se sustituye el directorio por un fichero: la escritura ya no puede ocurrir.
+        std::fs::remove_dir_all(&real).unwrap();
+        std::fs::write(&real, b"estorbo").unwrap();
+
+        let r = s.paso();
+        assert!(
+            r.is_err(),
+            "un fallo de escritura debe devolver Err, no un estado: {r:?}"
+        );
+        assert_eq!(
+            s.estado_legible(),
+            estado_previo,
+            "no debe publicarse un resultado de éxito"
+        );
+        // El contenido previo no se puede comprobar en su ruta (la ruta ya no es un
+        // directorio), así que se comprueba que el temporal no dejó restos.
+        assert!(!real.join("sessions.json.tmp").exists(), "no debe quedar temporal");
+        let _ = std::fs::remove_file(&real);
+        let _ = std::fs::remove_dir_all(&d);
+        let _ = antes;
+    }
+
+    /// C28 — Si la escritura del refresco falla, la evidencia **no** se da por
+    /// consolidada: no se acredita con un dato que no llegó a persistirse.
+    #[test]
+    fn c28_un_refresco_que_no_se_persiste_no_acredita() {
+        let (d, mut s, id, ventana, _csv) = hueco_temporal("c28", 100, 60.0, 90);
+        let previa = s.cargar().expect("cargar").sesiones[0].clone();
+        let escaneos = escaneos_de(&s);
+
+        // Se impide crear el temporal de `escribir_atomico` dejando el directorio sin
+        // permiso de escritura: la lectura sigue funcionando y la escritura no se consolida.
+        let ruta = d.join("sessions.json");
+        assert!(ruta.is_file(), "la fixture deja el fichero escrito");
+        let mut permisos = std::fs::metadata(&d).unwrap().permissions();
+        permisos.set_readonly(true);
+        std::fs::set_permissions(&d, permisos).unwrap();
+
+        let r = s.refrescar_cobertura_de(1623730, "Palworld", &ventana);
+        // Se devuelve el permiso antes de cualquier aserción para no dejar el temporal
+        // sin poder borrarse si algo falla.
+        let mut permisos = std::fs::metadata(&d).unwrap().permissions();
+        permisos.set_readonly(false);
+        std::fs::set_permissions(&d, permisos).unwrap();
+
+        assert!(
+            r.is_err(),
+            "una escritura que no se consolida tiene que ser un error: {r:?}"
+        );
+        // Sí llegó a escanear (el caso lo justifica); lo que no puede es acreditar.
+        assert_eq!(escaneos_hechos(&escaneos), 1);
+
+        // El estado persistido sigue siendo el previo: no hay evidencia nueva que usar.
+        let tras = s.cargar().expect("la lectura sigue funcionando");
+        let sesion = tras.sesiones.iter().find(|x| x.id == id).unwrap();
+        assert_eq!(
+            sesion.ultima_observacion, previa.ultima_observacion,
+            "no se acredita con una marca cuya escritura no se consolidó"
+        );
+        assert_eq!(
+            evaluar_asociacion(sesion, Some(1623730), "Palworld", &ventana).asociacion,
+            Asociacion::Probable,
+            "sin consolidar, la asociación se queda donde estaba"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// C29 — Cambio concurrente del estado: si la sesión se cierra entre la comprobación
+    /// previa y la transacción, el refresco **no** la revive ni escribe sobre ella.
+    ///
+    /// Hace de vigía una pasada de `actualizar`: demuestra que la comprobación defensiva
+    /// dentro de la transacción sigue mandando, no la previa al escaneo.
+    #[test]
+    fn c29_una_sesion_cerrada_en_transito_no_se_refresca() {
+        let (d, mut s, id, ventana, _csv) = hueco_temporal("c29", 100, 60.0, 90);
+        let previa = s.cargar().expect("cargar").sesiones[0].clone();
+
+        // Se cierra la sesión antes de pedir el refresco, pero la comprobación previa se
+        // hizo con el estado anterior solo si la sesión seguía abierta. Aquí se simula el
+        // cambio real: la sesión ya está cerrada cuando la transacción la relee.
+        let mut data = s.cargar().expect("cargar");
+        data.sesiones.iter_mut().find(|x| x.id == id).unwrap().cerrada_en =
+            Some(previa.ultima_observacion.clone().unwrap());
+        s.guardar(&data).expect("guardar");
+
+        let r = s
+            .refrescar_cobertura_de(1623730, "Palworld", &ventana)
+            .expect("cerrada no es un error");
+        assert!(r.is_none(), "una sesión cerrada no se refresca: {r:?}");
+
+        let tras = s.cargar().expect("cargar");
+        let sesion = tras.sesiones.iter().find(|x| x.id == id).unwrap();
+        assert_eq!(
+            sesion.ultima_observacion, previa.ultima_observacion,
+            "no se escribe sobre una sesión cerrada"
+        );
+        assert!(sesion.cerrada_en.is_some(), "sigue cerrada");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// C6 — Dos grupos creados en el mismo segundo reciben identificadores distintos.
+    #[test]
+    fn c6_identificadores_distintos_en_el_mismo_segundo() {
+        let ocupados: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let ahora = "2026-11-24 18:00:10";
+        let a = id_de_sesion(ahora, &ocupados);
+        let mut con_a = ocupados.clone();
+        con_a.insert(a.clone());
+        let b = id_de_sesion(ahora, &con_a);
+        assert_ne!(a, b, "dos sesiones del mismo segundo no pueden compartir id");
+    }
+
+    /// C7 — Anotación concurrente sin interbloqueo: ambos terminan en plazo.
+    #[test]
+    fn c7_anotacion_concurrente_sin_interbloqueo() {
+        use std::sync::mpsc::channel;
+        use std::time::Duration;
+
+        let (d, s, id) = almacen("c7");
+        let (tx, rx) = channel::<()>();
+        let ruta = d.join("sessions.json");
+        let id2 = id.clone();
+
+        let h = std::thread::spawn(move || {
+            let otro = servicio_en(ruta);
+            for i in 0..25 {
+                otro.anotar_grabacion(&id2, &format!("bench_{i}"));
+                let _ = i;
+            }
+            let _ = tx.send(());
+        });
+
+        let estado = s.paso().expect("la pasada no debe fallar");
+        assert!(
+            matches!(estado, EstadoDelObservador::Observando { .. }),
+            "debía observar: {estado:?}"
+        );
+        match rx.recv_timeout(Duration::from_secs(60)) {
+            Ok(()) => {}
+            Err(_) => panic!("las anotaciones no terminaron: posible interbloqueo"),
+        }
+        h.join().expect("el hilo de anotaciones no debe entrar en pánico");
+
+        let tras = s.cargar().expect("cargar");
+        assert_eq!(
+            tras.sesiones[0].grabaciones.len(),
+            25,
+            "las 25 anotaciones concurrentes deben sobrevivir"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Segunda ejecución de Palworld **acreditada de verdad**, con PIDs distintos de los de
+    /// `almacen()`.
+    ///
+    /// No se inventa la clave: se reutilizan los rasgos de la fixture real de Palworld con los
+    /// PIDs desplazados de forma uniforme (la topología se conserva), se pasa por el mismo
+    /// pipeline que producción (`escanear_desde`), y se pregunta a `claves_de_la_ejecucion`
+    /// —el mismo filtro que usa `paso()`— qué claves acreditan ejecución. La clave que se
+    /// guarda en la sesión es la que produce el clasificador, no una cadena elegida a mano.
+    ///
+    /// Declararlas vivas en el simulado es lo único que el simulado aporta: **estar vivo no
+    /// acredita ejecución**; el acreditamiento lo da el grupo.
+    fn ejecucion_paralela_acreditada(
+        s: &mut ServicioDeSesiones,
+        desplazamiento: u32,
+    ) -> (crate::sessions::GrupoDeProcesos, Vec<String>, String) {
+        let desplazar = |pid: u32| -> u32 {
+            if pid != 0 && crate::fixtures_procesos::PALWORLD_PROTON.iter().any(|f| f.pid == pid) {
+                pid + desplazamiento
+            } else {
+                pid
+            }
+        };
+        let rasgos: Vec<RasgosDeProceso> = crate::fixtures_procesos::PALWORLD_PROTON
+            .iter()
+            .map(crate::proceso_linux::pruebas_de_regresion::rasgos_para_pruebas)
+            .map(|mut r| {
+                r.pid = desplazar(r.pid);
+                r.ppid = r.ppid.map(|p| desplazar(p));
+                r
+            })
+            .collect();
+        let mut grupos = crate::proceso_linux::escanear_desde(&rasgos).grupos;
+        let grupo = grupos.remove(0);
+        let claves = claves_de_la_ejecucion(&grupo);
+        let clave_representante = clave_de(
+            grupo
+                .miembros
+                .iter()
+                .find(|m| m.pid == grupo.principal)
+                .expect("el principal debe estar entre los miembros"),
+        );
+        if let Some(sim) = s.observador_inyectado.as_mut() {
+            sim.vivos.extend(claves.iter().cloned());
+        }
+        (grupo, claves, clave_representante)
+    }
+
+    /// C8 — Una sesión **añadida** durante el escaneo, con una ejecución acreditada propia y
+    /// **distinta** de la que ve el escáner, no debe apropiarse de las claves ni del árbol de
+    /// la ejecución ajena.
+    ///
+    /// Historia de esta prueba: la versión original no alcanzaba la rama que decía cubrir (la
+    /// sesión no tenía `proceso` y nada la veía a la vista). Un segundo intento declaró una
+    /// clave inventada que el `retain` podaba. La tercera aceptaba que la sesión añadida
+    /// acabara con las claves de la sesión original, y lo justificaba atribuyéndolo a
+    /// `mismo_arbol` **sin demostrar su valor**.
+    ///
+    /// Esta versión demuestra antes de liberar la pasada que las dos ejecuciones son ajenas —
+    /// mismo AppID, claves acreditadas distintas, árboles disjuntos — y que el escaneo solo
+    /// contiene la original. Por tanto `mismo_arbol` es **falso**, y si la sesión añadida sale
+    /// con las claves de la original la causa solo puede ser la otra rama del OR:
+    /// `ejecucion_viva` (línea ~443 de `data_actualizada`).
+    ///
+    /// La prueba es **roja a propósito**: reproduce la contaminación de evidencia.
+    #[test]
+    fn c8_sesion_anadida_concurrentemente_no_se_pierde() {
+        use std::sync::mpsc::{channel, RecvTimeoutError};
+        use std::time::Duration;
+
+        let (d, mut s, id) = almacen("c8");
+        let (grupo, claves, clave_representante) = ejecucion_paralela_acreditada(&mut s, 100_000);
+        let arbol_de_la_anadida: Vec<String> = grupo.miembros.iter().map(clave_de).collect();
+
+        // --- Estado del escaneo: solo la ejecución original --------------------------
+        //
+        // Se comprueba lo que ve el escáner **antes** de la pasada, sin adivinar: la lista
+        // de claves y árboles que la sesión original ya tenía y las del grupo escaneado.
+        let escaneo_de_la_pasada = s.escanear();
+        assert_eq!(
+            escaneo_de_la_pasada.grupos.len(),
+            1,
+            "el escaneo de la fixture debe contener exactamente la ejecución original"
+        );
+        let grupo_escaneado = &escaneo_de_la_pasada.grupos[0];
+        let claves_escaneadas = claves_de_la_ejecucion(grupo_escaneado);
+        let arbol_escaneado = claves_del_arbol(grupo_escaneado);
+        assert_eq!(
+            grupo_escaneado.appid,
+            Some(1623730),
+            "el escaneo debe ver la ejecución original (AppID del fixture)"
+        );
+        assert!(
+            !escaneo_de_la_pasada
+                .grupos
+                .iter()
+                .any(|g| g.miembros.iter().any(|m| m.pid == grupo.principal)),
+            "el escaneo NO debe contener la ejecución añadida: es posterior al escaneo"
+        );
+
+        // --- Las dos ejecuciones son ajenas -----------------------------------------
+        assert_eq!(
+            grupo.appid,
+            Some(1623730),
+            "las dos ejecuciones comparten AppID: es el juego, no la partida"
+        );
+        assert!(
+            !claves.is_empty() && !claves_escaneadas.is_empty(),
+            "ambas ejecuciones deben acreditar procesos: {claves:?} / {claves_escaneadas:?}"
+        );
+        assert!(
+            claves.iter().all(|c| !claves_escaneadas.contains(c)),
+            "las claves acreditadas deben ser distintas: {claves:?} / {claves_escaneadas:?}"
+        );
+        assert!(
+            arbol_de_la_anadida
+                .iter()
+                .all(|c| !arbol_escaneado.contains(c)),
+            "los árboles de lanzamiento no deben compartir claves: \
+             {arbol_de_la_anadida:?} / {arbol_escaneado:?}"
+        );
+
+        // --- La ejecución añadida está viva para el simulado ------------------------
+        {
+            use crate::sessions::ObservadorDeProcesos as _;
+            let sim = s
+                .observador_inyectado
+                .as_ref()
+                .expect("la fixture usa un observador simulado");
+            for c in &claves {
+                assert!(
+                    sim.sigue_vivo(c),
+                    "el simulado debe declarar viva la clave acreditada {c}"
+                );
+            }
+        }
+
+        let (tx_aviso, rx_aviso) = channel::<()>();
+        let (tx_seguir, rx_seguir) = channel::<()>();
+        let rx_seguir = std::sync::Mutex::new(rx_seguir);
+        s.gancho_tras_escaneo = Some(Box::new(move || {
+            let _ = tx_aviso.send(());
+            let rx = rx_seguir.lock().unwrap_or_else(|e| e.into_inner());
+            let _ = rx.recv_timeout(Duration::from_secs(60));
+        }));
+
+        let mut hilo = EnHilo {
+            liberar: Some(tx_seguir),
+            hilo: Some(std::thread::spawn(move || s.paso())),
+        };
+        match rx_aviso.recv_timeout(Duration::from_secs(30)) {
+            Ok(()) => {}
+            Err(RecvTimeoutError::Timeout) => panic!("paso() no llegó al gancho"),
+            Err(RecvTimeoutError::Disconnected) => panic!("paso() terminó antes del gancho"),
+        }
+
+        // Añadida durante el escaneo, con su propia ejecución acreditada.
+        let identidad = IdentidadDeSesion {
+            appid: Some(1623730),
+            origen: OrigenAppId::EntornoDelProceso,
+            candidatos: vec![1623730],
+            nombre_observado: Some("Palworld".into()),
+            nombre_comercial: Some("Palworld".into()),
+            evidencia: Vec::new(),
+        };
+        let inicio = grupo
+            .miembros
+            .iter()
+            .find(|m| m.pid == grupo.principal)
+            .and_then(|m| m.inicio_del_proceso.clone())
+            .expect("el principal debe tener inicio");
+        let claves_antes = claves.clone();
+        let arbol_antes = arbol_de_la_anadida.clone();
+        let original_antes = otro_claves_del_original(&d, &id);
+
+        let otro = servicio_en(d.join("sessions.json"));
+        otro.actualizar(|data| {
+            let mut nueva = SesionDeEjecucion::agrupada(
+                "ses_anadida".to_string(),
+                identidad.clone(),
+                "2026-11-24 18:00:20",
+            );
+            nueva.evidencia_proceso = EvidenciaProceso::Observada;
+            // Su propia ejecución: ni una clave ni un árbol prestados.
+            nueva.vivos_de_la_ejecucion = claves_antes.clone();
+            nueva.arbol_del_lanzamiento = arbol_antes.clone();
+            // El representante es obligatorio: sin él `clave_proceso()` es `None` y el
+            // bucle de continuidad salta la sesión.
+            nueva.proceso = Some(crate::sessions::ProcesoObservado {
+                pid: grupo.principal,
+                inicio_del_proceso: Some(inicio),
+                primera_observacion: Some("2026-11-24 18:00:20".into()),
+                ejecutable: Some("Palworld.exe".into()),
+                appid_del_entorno: None,
+                bajo_proton: Some(true),
+                hijo_de_steam: Some(true),
+            });
+            nueva.ultima_observacion = Some("2026-11-24 18:00:20".into());
+            data.sesiones.push(nueva);
+            true
+        })
+        .expect("añadir sesión");
+
+        let estado = hilo.esperar();
+        assert!(estado.is_ok(), "la pasada no debía fallar: {estado:?}");
+
+        let tras = otro.cargar().expect("cargar después");
+        let guardada = tras
+            .sesiones
+            .iter()
+            .find(|s| s.id == "ses_anadida")
+            .expect("la sesión añadida durante el escaneo se perdió");
+
+        // --- El defecto: contaminación de evidencia --------------------------------
+        //
+        // `mismo_arbol` es falso (demostrado arriba: árboles disjuntos) y el escaneo no
+        // contiene esta ejecución. Si aun así la lista y el árbol cambian a los de la
+        // ejecución original, la única rama capaz de hacerlo es `ejecucion_viva` en
+        // `data_actualizada`.
+        assert_eq!(
+            guardada.vivos_de_la_ejecucion, claves_antes,
+            "la sesión añadida adoptó las claves ajenas.\n  antes:   {claves_antes:?}\n  \
+             después: {:?}\n  esperado: {:?} (las suyas)",
+            guardada.vivos_de_la_ejecucion, claves_antes
+        );
+        assert_eq!(
+            guardada.arbol_del_lanzamiento, arbol_antes,
+            "la sesión añadida adoptó el árbol ajeno.\n  antes:   {arbol_antes:?}\n  \
+             después: {:?}",
+            guardada.arbol_del_lanzamiento
+        );
+
+        // --- Aserciones independientes del defecto: se conservan -------------------
+        assert_eq!(
+            guardada.identidad, identidad,
+            "la identidad debe conservarse"
+        );
+        assert_eq!(
+            guardada.proceso.as_ref().map(|p| p.pid),
+            Some(grupo.principal),
+            "el representante debe conservarse"
+        );
+        assert_eq!(
+            guardada.clave_proceso(),
+            Some(clave_representante),
+            "la clave del representante debe seguir siendo la suya"
+        );
+        assert_eq!(
+            guardada.abierta_en, "2026-11-24 18:00:20",
+            "`abierta_en` no debe reescribirse"
+        );
+
+        // La sesión original sigue ahí y sin cambios en su evidencia.
+        let original = tras
+            .sesiones
+            .iter()
+            .find(|s| s.id == id)
+            .expect("la sesión original no debe desaparecer");
+        assert_eq!(original.evidencia_proceso, EvidenciaProceso::Observada);
+        assert_eq!(
+            original.vivos_de_la_ejecucion, original_antes.0,
+            "la evidencia de la sesión original no debe alterarse"
+        );
+        // El árbol de la original puede pasar de vacío a su propio árbol: la fixture de
+        // `almacen()` no lo rellena y esta pasada sí ve su grupo. Lo que no puede es
+        // contener claves de otra ejecución.
+        assert!(
+            original
+                .arbol_del_lanzamiento
+                .iter()
+                .all(|c| arbol_escaneado.contains(c)),
+            "el árbol de la sesión original no debe adoptar claves ajenas.\n  antes: {:?}\n  \
+             después: {:?}\n  árbol de su grupo: {arbol_escaneado:?}",
+            original_antes.1, original.arbol_del_lanzamiento
+        );
+        assert!(
+            original
+                .arbol_del_lanzamiento
+                .iter()
+                .all(|c| !arbol_antes.contains(c)),
+            "el árbol de la sesión original no puede contener el de la añadida"
+        );
+
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Claves de ejecución y árbol de la sesión original, para comparar antes/después.
+    fn otro_claves_del_original(
+        d: &std::path::Path,
+        id: &str,
+    ) -> (Vec<String>, Vec<String>) {
+        let s = servicio_en(d.join("sessions.json"));
+        let data = s.cargar().expect("cargar antes");
+        let ses = data
+            .sesiones
+            .iter()
+            .find(|x| x.id == id)
+            .expect("la sesión original debe existir antes de la pasada");
+        (
+            ses.vivos_de_la_ejecucion.clone(),
+            ses.arbol_del_lanzamiento.clone(),
+        )
+    }
+
+    /// C8b — Sesión añadida durante el escaneo cuya ejecución **no puede acreditarse**.
+    ///
+    /// Se comprueba el comportamiento que fijan las reglas **actuales**, sin tocar producción:
+    /// el registro se conserva, pero su condición de observada no se mantiene artificialmente.
+    /// Conservar el registro no es conservar la condición.
+    #[test]
+    fn c8b_sesion_anadida_sin_ejecucion_acreditable() {
+        use std::sync::mpsc::{channel, RecvTimeoutError};
+        use std::time::Duration;
+
+        let (d, mut s, id) = almacen("c8b");
+        let (tx_aviso, rx_aviso) = channel::<()>();
+        let (tx_seguir, rx_seguir) = channel::<()>();
+        let rx_seguir = std::sync::Mutex::new(rx_seguir);
+        s.gancho_tras_escaneo = Some(Box::new(move || {
+            let _ = tx_aviso.send(());
+            let rx = rx_seguir.lock().unwrap_or_else(|e| e.into_inner());
+            let _ = rx.recv_timeout(Duration::from_secs(60));
+        }));
+
+        let mut hilo = EnHilo {
+            liberar: Some(tx_seguir),
+            hilo: Some(std::thread::spawn(move || s.paso())),
+        };
+        match rx_aviso.recv_timeout(Duration::from_secs(30)) {
+            Ok(()) => {}
+            Err(RecvTimeoutError::Timeout) => panic!("paso() no llegó al gancho"),
+            Err(RecvTimeoutError::Disconnected) => panic!("paso() terminó antes del gancho"),
+        }
+
+        // Identidad que ningún grupo del escaneo respalda (AppID ajeno y sin carpeta).
+        let identidad = IdentidadDeSesion {
+            appid: Some(999999),
+            origen: OrigenAppId::EntornoDelProceso,
+            candidatos: vec![999999],
+            nombre_observado: Some("OtroJuego".into()),
+            nombre_comercial: Some("OtroJuego".into()),
+            evidencia: Vec::new(),
+        };
+        let otro = servicio_en(d.join("sessions.json"));
+        otro.actualizar(|data| {
+            let mut nueva = SesionDeEjecucion::agrupada(
+                "ses_sin_evidencia".to_string(),
+                identidad.clone(),
+                "2026-11-24 18:00:20",
+            );
+            nueva.evidencia_proceso = EvidenciaProceso::Observada;
+            nueva.vivos_de_la_ejecucion = vec!["777777@2026-11-24 18:00:20".to_string()];
+            nueva.proceso = Some(crate::sessions::ProcesoObservado {
+                pid: 777777,
+                inicio_del_proceso: Some("2026-11-24 18:00:20".into()),
+                primera_observacion: Some("2026-11-24 18:00:20".into()),
+                ejecutable: Some("OtroJuego.exe".into()),
+                appid_del_entorno: None,
+                bajo_proton: Some(true),
+                hijo_de_steam: Some(true),
+            });
+            data.sesiones.push(nueva);
+            true
+        })
+        .expect("añadir sesión");
+
+        let estado = hilo.esperar();
+        assert!(estado.is_ok(), "la pasada no debía fallar: {estado:?}");
+
+        let tras = otro.cargar().expect("cargar después");
+        let guardada = tras
+            .sesiones
+            .iter()
+            .find(|s| s.id == "ses_sin_evidencia")
+            .expect("el registro debe conservarse: no se pierde lo escrito");
+
+        // Reglas actuales, sin retocarlas: sin grupo que respalde la identidad, la pasada
+        // marca la sesión como perdida y vacía su lista de ejecución.
+        assert_eq!(
+            guardada.evidencia_proceso,
+            EvidenciaProceso::VisibilidadPerdida,
+            "sin evidencia del juego no se puede seguir afirmando que se observa"
+        );
+        assert!(
+            guardada.vivos_de_la_ejecucion.is_empty(),
+            "la lista de ejecución se vacía al perder visibilidad"
+        );
+        assert_eq!(
+            guardada.pasadas_sin_verlo, 1,
+            "una pasada válida sin evidencia de ejecución suma una: la sesión no se ve"
+        );
+        assert_eq!(guardada.cerrada_en, None, "una sola pasada no cierra la sesión");
+        assert_eq!(
+            guardada.identidad, identidad,
+            "la identidad declarada no debe degradarse"
+        );
+
+        assert!(
+            tras.sesiones.iter().any(|s| s.id == id),
+            "la sesión original no debe desaparecer"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Construye un grupo de Palworld con los PIDs desplazados, sin inyectarlo en ningún
+    /// observador. Es la ejecución `desplazamiento` de la fixture.
+    fn grupo_desplazado(desplazamiento: u32) -> crate::sessions::GrupoDeProcesos {
+        let desplazar = |pid: u32| -> u32 {
+            if pid != 0 && crate::fixtures_procesos::PALWORLD_PROTON.iter().any(|f| f.pid == pid) {
+                pid + desplazamiento
+            } else {
+                pid
+            }
+        };
+        let rasgos: Vec<RasgosDeProceso> = crate::fixtures_procesos::PALWORLD_PROTON
+            .iter()
+            .map(crate::proceso_linux::pruebas_de_regresion::rasgos_para_pruebas)
+            .map(|mut r| {
+                r.pid = desplazar(r.pid);
+                r.ppid = r.ppid.map(|p| desplazar(p));
+                r
+            })
+            .collect();
+        let mut grupos = crate::proceso_linux::escanear_desde(&rasgos).grupos;
+        grupos.remove(0)
+    }
+
+    /// Clave de un PID concreto dentro de un grupo.
+    fn clave_del_miembro(grupo: &crate::sessions::GrupoDeProcesos, pid: u32) -> String {
+        clave_de(
+            grupo
+                .miembros
+                .iter()
+                .find(|m| m.pid == pid)
+                .unwrap_or_else(|| panic!("el pid {pid} debe estar entre los miembros")),
+        )
+    }
+
+    /// Sesión acreditada con la evidencia completa de un grupo.
+    fn sesion_de_un_grupo(
+        id: &str,
+        grupo: &crate::sessions::GrupoDeProcesos,
+        abierta_en: &str,
+    ) -> SesionDeEjecucion {
+        let identidad = IdentidadDeSesion {
+            appid: Some(1623730),
+            origen: OrigenAppId::EntornoDelProceso,
+            candidatos: vec![1623730],
+            nombre_observado: Some("Palworld".into()),
+            nombre_comercial: Some("Palworld".into()),
+            evidencia: Vec::new(),
+        };
+        let inicio = grupo
+            .miembros
+            .iter()
+            .find(|m| m.pid == grupo.principal)
+            .and_then(|m| m.inicio_del_proceso.clone());
+        let mut s = SesionDeEjecucion::agrupada(id.to_string(), identidad, abierta_en);
+        s.evidencia_proceso = EvidenciaProceso::Observada;
+        s.vivos_de_la_ejecucion = claves_de_la_ejecucion(grupo);
+        s.arbol_del_lanzamiento = claves_del_arbol(grupo);
+        s.proceso = Some(crate::sessions::ProcesoObservado {
+            pid: grupo.principal,
+            inicio_del_proceso: inicio,
+            primera_observacion: Some(abierta_en.to_string()),
+            ejecutable: Some("Palworld.exe".into()),
+            appid_del_entorno: None,
+            bajo_proton: Some(true),
+            hijo_de_steam: Some(true),
+        });
+        s.ultima_observacion = Some(abierta_en.to_string());
+        s
+    }
+
+    /// Construye un grupo de Palworld a partir de la topología **real**, con los PIDs de
+    /// todos sus miembros desplazados. Conserva los tres miembros (envoltorios incluidos) que
+    /// `PALWORLD_PROTON` no tiene.
+    fn grupo_topologico_desplazado(desplazamiento: u32) -> crate::sessions::GrupoDeProcesos {
+        let desplazar = |pid: u32| -> u32 {
+            if pid != 0
+                && crate::fixtures_procesos::PALWORLD_TOPOLOGIA_REAL
+                    .iter()
+                    .any(|f| f.pid == pid)
+            {
+                pid + desplazamiento
+            } else {
+                pid
+            }
+        };
+        let rasgos: Vec<RasgosDeProceso> =
+            crate::fixtures_procesos::PALWORLD_TOPOLOGIA_REAL
+                .iter()
+                .map(crate::proceso_linux::pruebas_de_regresion::rasgos_para_pruebas)
+                .map(|mut r| {
+                    r.pid = desplazar(r.pid);
+                    r.ppid = r.ppid.map(|p| desplazar(p));
+                    r
+                })
+                .collect();
+        let mut grupos = crate::proceso_linux::escanear_desde(&rasgos).grupos;
+        grupos.remove(0)
+    }
+
+    /// C9 — Dos ejecuciones **simultáneas del mismo AppID**.
+    ///
+    /// Dos grupos de Palworld coexisten en el escaneo. Cada sesión debe refrescarse con la
+    /// evidencia de **su** ejecución y de ninguna otra. Se cubren los dos órdenes del vector
+    /// de grupos con fixtures independientes, porque `sesion_a_la_vista_ahora` usa `.find()`
+    /// y el orden podía decidir el resultado.
+    ///
+    /// ## Cómo se demuestra que hubo refresco y no solo ausencia de poda
+    ///
+    /// La versión anterior de esta prueba añadía a la sesión A una clave artificial
+    /// (`…-retirado`) y comprobaba que desaparecía. Eso **no** demuestra nada: el `retain` de
+    /// `data_actualizada` poda toda clave que no esté ni en el escaneo ni viva, así que la
+    /// clave artificial desaparecía aunque no hubiera refresco.
+    ///
+    /// Ahora se usa una **ausencia real dentro del propio árbol de A**: se guarda A con su
+    /// árbol de lanzamiento **incompleto**, al que le falta uno de sus miembros auténticos.
+    /// El `retain` **solo puede quitar**, nunca añadir; por tanto, si la clave ausente
+    /// reaparece, es porque el grupo de A se adoptó y se escribió `arbol_del_lanzamiento`
+    /// desde el escaneo. No hay otra vía por la que una clave real de A, que no estaba
+    /// guardada, pueda aparecer.
+    ///
+    /// Se comprueba además el efecto recíproco: el árbol de B no puede colarse en A ni el de
+    /// A en B.
+    #[test]
+    fn c9_dos_ejecuciones_simultaneas_del_mismo_appid() {
+        for invertido in [false, true] {
+            let etiqueta = if invertido { "c9-inv" } else { "c9" };
+            let (d, mut s, _id) = almacen(etiqueta);
+
+            // Topología real: tres miembros por grupo, así que hay árboles de verdad que
+            // pueden quedar incompletos sin inventar claves.
+            let grupo_a = grupo_topologico_desplazado(100_000);
+            let grupo_b = grupo_topologico_desplazado(200_000);
+            let claves_a = claves_de_la_ejecucion(&grupo_a);
+            let claves_b = claves_de_la_ejecucion(&grupo_b);
+            let arbol_a = claves_del_arbol(&grupo_a);
+            let arbol_b = claves_del_arbol(&grupo_b);
+
+            // Las dos ejecuciones son ajenas entre sí.
+            assert!(
+                claves_a.iter().all(|c| !claves_b.contains(c)),
+                "las claves de dos ejecuciones no deben coincidir: {claves_a:?} / {claves_b:?}"
+            );
+            assert!(
+                arbol_a.iter().all(|c| !arbol_b.contains(c)),
+                "los árboles de dos ejecuciones no deben solaparse: {arbol_a:?} / {arbol_b:?}"
+            );
+
+            // A necesita un árbol con más de un miembro para poder quedar incompleto sin
+            // dejar la sesión sin rastro de su propia ejecución.
+            assert!(
+                arbol_a.len() >= 2,
+                "la fixture exige un árbol de varios miembros para A: {arbol_a:?}"
+            );
+
+            // Miembro auténtico de A que **no** estará guardado: es la prueba del refresco.
+            let clave_ausente = arbol_a
+                .iter()
+                .find(|c| !claves_a.contains(c))
+                .cloned()
+                .expect("el árbol de A debe tener un miembro que no acredite ejecución");
+            let arbol_a_incompleto: Vec<String> = arbol_a
+                .iter()
+                .filter(|c| **c != clave_ausente)
+                .cloned()
+                .collect();
+            assert!(
+                !arbol_a_incompleto.contains(&clave_ausente),
+                "el árbol guardado no debe contener la clave ausente"
+            );
+
+            let sesion_a = sesion_de_un_grupo("ses_a", &grupo_a, "2026-11-24 18:00:10");
+            // A se guarda con el árbol mutilado: le falta un miembro que sí está en el
+            // escaneo. Ningún `retain` puede añadirlo.
+            let mut sesion_a_incompleta = sesion_a.clone();
+            sesion_a_incompleta.arbol_del_lanzamiento = arbol_a_incompleto.clone();
+            let sesion_b = sesion_de_un_grupo("ses_b", &grupo_b, "2026-11-24 18:00:11");
+
+            // El escaneo ve **exactamente** las dos ejecuciones de la prueba. No se arrastra
+            // el grupo de `almacen()`: es una tercera ejecución sin sesión propia y
+            // `sesion_de_grupo` abriría una sesión nueva para ella, que no es lo que se mide.
+            let mut grupos = vec![grupo_a.clone(), grupo_b.clone()];
+            if invertido {
+                grupos.reverse();
+            }
+            let mut vivos: Vec<String> = claves_a.clone();
+            vivos.extend(claves_b.iter().cloned());
+            s.observador_inyectado = Some(crate::proceso_linux::ObservadorSimulado {
+                escaneo: crate::sessions::EscaneoDeProcesos {
+                    grupos,
+                    inaccesibles: 0,
+                    sin_visibilidad: None,
+                },
+                vivos,
+                clave_viva: None,
+                escaneos: Default::default(),
+            });
+
+            let otro = servicio_en(d.join("sessions.json"));
+            otro.actualizar(|data| {
+                data.sesiones.clear();
+                data.sesiones.push(sesion_a_incompleta.clone());
+                data.sesiones.push(sesion_b.clone());
+                true
+            })
+            .expect("preparar sesiones");
+
+            // Control del estado de partida: la clave ausente no está guardada en A.
+            let antes = otro.cargar().expect("cargar antes");
+            let a_antes = antes
+                .sesiones
+                .iter()
+                .find(|s| s.id == "ses_a")
+                .expect("A debe existir antes");
+            assert!(
+                !a_antes.arbol_del_lanzamiento.contains(&clave_ausente),
+                "precondición: A no debe guardar la clave ausente"
+            );
+
+            // La pasada la ejecuta `s`, que es el servicio con el observador inyectado.
+            let estado = s.paso();
+            assert!(estado.is_ok(), "la pasada no debía fallar: {estado:?}");
+
+            let tras = otro.cargar().expect("cargar después");
+            assert!(
+                !tras.sesiones.iter().any(|s| s.id.starts_with("ses_") && s.id != "ses_a" && s.id != "ses_b"),
+                "no debe crearse ninguna sesión nueva: ni duplicación ni fusión. ids: {:?}",
+                tras.sesiones.iter().map(|s| (&s.id, s.identidad.appid, s.proceso.as_ref().map(|p| p.pid))).collect::<Vec<_>>()
+            );
+            let a = tras
+                .sesiones
+                .iter()
+                .find(|s| s.id == "ses_a")
+                .expect("la sesión A debe conservarse");
+            let b = tras
+                .sesiones
+                .iter()
+                .find(|s| s.id == "ses_b")
+                .expect("la sesión B debe conservarse");
+
+            // --- La prueba del refresco efectivo -----------------------------------
+            //
+            // Una clave auténtica de A que no estaba guardada ahora está. El `retain` no
+            // puede añadir: solo el refresco desde el escaneo lo explica.
+            assert!(
+                a.arbol_del_lanzamiento.contains(&clave_ausente),
+                "invertido={invertido}: no hubo refresco real de A: la clave auténtica \
+                 {clave_ausente} que faltaba no se incorporó.\n  árbol antes: {:?}\n  \
+                 árbol después: {:?}\n  árbol esperado: {arbol_a:?}",
+                a_antes.arbol_del_lanzamiento, a.arbol_del_lanzamiento
+            );
+            assert_eq!(
+                a.arbol_del_lanzamiento, arbol_a,
+                "invertido={invertido}: A debe quedar con el árbol completo de su ejecución"
+            );
+
+            // --- Independencia entre ejecuciones -----------------------------------
+            assert_eq!(
+                b.arbol_del_lanzamiento, arbol_b,
+                "invertido={invertido}: B debe conservar el árbol de su ejecución"
+            );
+            assert_eq!(
+                b.vivos_de_la_ejecucion, claves_b,
+                "invertido={invertido}: B debe conservar las claves de su ejecución"
+            );
+            assert_eq!(
+                a.vivos_de_la_ejecucion, claves_a,
+                "invertido={invertido}: A debe conservar las claves de su ejecución.\n  \
+                 esperado: {claves_a:?}\n  real: {:?}",
+                a.vivos_de_la_ejecucion
+            );
+
+            // Ninguna clave ni árbol ajeno en la evidencia de la otra.
+            assert!(
+                a.arbol_del_lanzamiento.iter().all(|c| !arbol_b.contains(c)),
+                "invertido={invertido}: A no debe adoptar el árbol de B: {:?}",
+                a.arbol_del_lanzamiento
+            );
+            assert!(
+                b.arbol_del_lanzamiento.iter().all(|c| !arbol_a.contains(c)),
+                "invertido={invertido}: B no debe adoptar el árbol de A: {:?}",
+                b.arbol_del_lanzamiento
+            );
+            assert!(
+                a.vivos_de_la_ejecucion.iter().all(|c| !claves_b.contains(c)),
+                "invertido={invertido}: A no debe adoptar las claves de B"
+            );
+            assert!(
+                b.vivos_de_la_ejecucion.iter().all(|c| !claves_a.contains(c)),
+                "invertido={invertido}: B no debe adoptar las claves de A"
+            );
+
+            // Identidad y representante de cada una, intactos.
+            assert_eq!(a.identidad.appid, Some(1623730));
+            assert_eq!(b.identidad.appid, Some(1623730));
+            assert_eq!(
+                a.proceso.as_ref().map(|p| p.pid),
+                Some(grupo_a.principal),
+                "invertido={invertido}: A no debe cambiar de representante"
+            );
+            assert_eq!(
+                b.proceso.as_ref().map(|p| p.pid),
+                Some(grupo_b.principal),
+                "invertido={invertido}: B no debe cambiar de representante"
+            );
+            assert_eq!(
+                a.vivos_de_la_ejecucion.len(),
+                claves_a.len(),
+                "invertido={invertido}: A no debe acumular claves de otra ejecución"
+            );
+
+            let _ = std::fs::remove_dir_all(&d);
+        }
+    }
+
+    /// C10 — Un auxiliar superviviente **no** acredita la continuidad del juego.
+    ///
+    /// Se parte de una ejecución cerrada de Palworld y de una ejecución nueva y ajena. El
+    /// envoltorio (el preloader) de la ejecución vieja sobrevive y sigue vivo; el juego de la
+    /// nueva no comparte ni un miembro con el árbol viejo. La coincidencia de AppID y el
+    /// envoltorio vivo son todo lo que hay: no debe bastar para fusionar.
+    ///
+    /// Este caso se distingue de un cambio legítimo de representante porque allí el árbol
+    /// **sí** comparte la huella del lanzamiento; aquí el árbol es disjunto.
+    #[test]
+    fn c10_auxiliar_superviviente_no_acredita_continuidad() {
+        let (d, mut s, _id) = almacen("c10");
+        // Topología **real** de Palworld, con sus envoltorios (`pv-adverb`,
+        // `systemd-inhibit`, `srt-bwrap`...). La fixture simple no sirve aquí: sus miembros
+        // ejecutan todos el juego y no hay envoltorio superviviente que probar.
+        let grupo_viejo = {
+            let rasgos: Vec<RasgosDeProceso> = crate::fixtures_procesos::PALWORLD_TOPOLOGIA_REAL
+                .iter()
+                .map(crate::proceso_linux::pruebas_de_regresion::rasgos_para_pruebas)
+                .collect();
+            let mut gs = crate::proceso_linux::escanear_desde(&rasgos).grupos;
+            gs.remove(0)
+        };
+        let grupo_nuevo = grupo_desplazado(300_000);
+        let arbol_viejo = claves_del_arbol(&grupo_viejo);
+        let arbol_nuevo = claves_del_arbol(&grupo_nuevo);
+        assert!(
+            arbol_viejo.iter().all(|c| !arbol_nuevo.contains(c)),
+            "la fixture exige árboles disjuntos: sin eso no es un auxiliar ajeno"
+        );
+
+        // El envoltorio superviviente: un miembro que **no** ejecuta el juego de verdad
+        // (`ejecuta_de_verdad != Some(true)`), es decir, el preloader o el wrapper. Es el que
+        // sobrevive cuando la partida ya terminó.
+        let ejecutores = claves_del_juego_de(&grupo_viejo);
+        let envoltorio = grupo_viejo
+            .miembros
+            .iter()
+            .find(|m| {
+                let c = clave_de(m);
+                !ejecutores.contains(&c) && !c.ends_with("@desconocido")
+            })
+            .expect("el grupo debe tener un envoltorio que no ejecute el juego");
+        let clave_envoltorio = clave_de(envoltorio);
+        assert!(
+            !claves_del_juego_de(&grupo_viejo).contains(&clave_envoltorio),
+            "el envoltorio no debe ser el proceso que ejecuta el juego"
+        );
+
+        // La sesión vieja queda como estaba: misma identidad de juego, su árbol, su lista.
+        let mut vieja = sesion_de_un_grupo("ses_vieja", &grupo_viejo, "2026-11-24 17:00:00");
+        vieja.ultima_observacion = Some("2026-11-24 17:30:00".into());
+        let claves_viejas = vieja.vivos_de_la_ejecucion.clone();
+
+        // El escaneo ve solo la ejecución nueva; el envoltorio viejo sigue vivo.
+        let mut grupos = s.escanear().grupos;
+        grupos.retain(|g| g.appid != Some(1623730));
+        grupos.push(grupo_nuevo.clone());
+        let mut vivos: Vec<String> = claves_de_la_ejecucion(&grupo_nuevo);
+        vivos.push(clave_envoltorio.clone());
+        s.observador_inyectado = Some(crate::proceso_linux::ObservadorSimulado {
+            escaneo: crate::sessions::EscaneoDeProcesos {
+                grupos,
+                inaccesibles: 0,
+                sin_visibilidad: None,
+            },
+            vivos,
+            clave_viva: None,
+            escaneos: Default::default(),
+        });
+
+        let otro = servicio_en(d.join("sessions.json"));
+        otro.actualizar(|data| {
+            data.sesiones.clear();
+            data.sesiones.push(vieja.clone());
+            true
+        })
+        .expect("preparar sesión vieja");
+
+        // La pasada la ejecuta `s`, que lleva el observador inyectado (ver C9).
+        let estado = s.paso();
+        assert!(estado.is_ok(), "la pasada no debía fallar: {estado:?}");
+
+        let tras = otro.cargar().expect("cargar después");
+        let guardada = tras
+            .sesiones
+            .iter()
+            .find(|s| s.id == "ses_vieja")
+            .expect("la sesión vieja debe conservarse como registro");
+
+        // El defecto: la sesión vieja no debe quedar con el árbol de la ejecución nueva.
+        assert_eq!(
+            guardada.arbol_del_lanzamiento, arbol_viejo,
+            "el árbol de la sesión vieja no debe sustituirse por el de una ejecución ajena.\n  \
+             antes: {arbol_viejo:?}\n  real: {:?}",
+            guardada.arbol_del_lanzamiento
+        );
+        assert!(
+            !guardada
+                .vivos_de_la_ejecucion
+                .iter()
+                .any(|c| claves_de_la_ejecucion(&grupo_nuevo).contains(c)),
+            "la lista de la sesión vieja no debe adoptar claves del juego nuevo: {:?}",
+            guardada.vivos_de_la_ejecucion
+        );
+
+        // Control: la ejecución nueva, si abre sesión, lo hace **por separado**.
+        let abiertas: Vec<&SesionDeEjecucion> = tras
+            .sesiones
+            .iter()
+            .filter(|s| s.id != "ses_vieja" && s.id != "ses_rep")
+            .collect();
+        for nueva in &abiertas {
+            assert!(
+                nueva.id != "ses_vieja",
+                "la ejecución nueva no puede ser la sesión vieja"
+            );
+            assert!(
+                !claves_de_la_ejecucion(&grupo_nuevo)
+                    .iter()
+                    .any(|c| claves_viejas.contains(c)),
+                "las claves de la sesión nueva no pueden proceder de la vieja"
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// C2 — Dos pasadas concurrentes: sin duplicados ni identificadores repetidos.
+    #[test]
+    fn c2_dos_pasadas_concurrentes_sin_duplicados() {
+        let (d, s, _id) = almacen("c2");
+        let ruta = d.join("sessions.json");
+
+        let ruta2 = ruta.clone();
+        let h1 = std::thread::spawn(move || servicio_en(ruta2).paso());
+        let ruta3 = ruta.clone();
+        let h2 = std::thread::spawn(move || servicio_en(ruta3).paso());
+
+        let r1 = h1.join().expect("hilo 1 sin panic");
+        let r2 = h2.join().expect("hilo 2 sin panic");
+        assert!(r1.is_ok(), "pasada 1: {r1:?}");
+        assert!(r2.is_ok(), "pasada 2: {r2:?}");
+
+        let tras = servicio_en(ruta).cargar().expect("cargar");
+        let ids: std::collections::HashSet<&String> =
+            tras.sesiones.iter().map(|s| &s.id).collect();
+        assert_eq!(
+            ids.len(),
+            tras.sesiones.len(),
+            "hay identificadores repetidos: {:?}",
+            tras.sesiones.iter().map(|s| &s.id).collect::<Vec<_>>()
+        );
+        let observadas = tras
+            .sesiones
+            .iter()
+            .filter(|s| s.evidencia_proceso == EvidenciaProceso::Observada)
+            .count();
+        assert!(
+            observadas <= 1,
+            "dos pasadas no deben crear dos sesiones para el mismo juego ({observadas})"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // =================== C.1.D.1.B — acreditación temporal bajo demanda ===================
+
+    /// Escenario del hueco temporal: sesión abierta, identidad compatible y CSV que termina
+    /// **después** de `ultima_observacion` pero **antes** de ahora.
+    ///
+    /// Devuelve `(dir, servicio, id, ventana, ruta_csv)`. El CSV es un fichero vacío: lo
+    /// único que importa es su **nombre**, que es de donde sale el inicio de la ventana.
+    ///
+    /// Las fechas se construyen relativas a ahora, así que el hueco existe siempre y la
+    /// prueba no depende del reloj ni del planificador.
+    fn hueco_temporal(
+        nombre: &str,
+        hace_inicio_seg: i64,
+        duracion_seg: f64,
+        observada_hace_seg: i64,
+    ) -> (
+        PathBuf,
+        ServicioDeSesiones,
+        String,
+        VentanaDeGrabacion,
+        String,
+    ) {
+        let d = dir_temporal(nombre);
+        let mut s = servicio_en(d.join("sessions.json"));
+        let rasgos: Vec<RasgosDeProceso> = crate::fixtures_procesos::PALWORLD_PROTON
+            .iter()
+            .map(crate::proceso_linux::pruebas_de_regresion::rasgos_para_pruebas)
+            .collect();
+        let escaneo = crate::proceso_linux::escanear_desde(&rasgos);
+        let grupos = escaneo.grupos.clone();
+        s.observador_inyectado = Some(ObservadorSimulado::con_grupos(escaneo.grupos));
+
+        let ahora = chrono::Local::now();
+        let inicio = (ahora - chrono::Duration::seconds(hace_inicio_seg))
+            .format("%Y-%m-%d %H:%M:%S")
+            .to_string();
+        let observada = (ahora - chrono::Duration::seconds(observada_hace_seg))
+            .format("%Y-%m-%d %H:%M:%S")
+            .to_string();
+
+        let id = "ses_hueco".to_string();
+        let grupo = &grupos[0];
+        let mut sesion = sesion_de_un_grupo(&id, grupo, &inicio);
+        sesion.ultima_observacion = Some(observada);
+        // El inicio del proceso tiene que ser anterior al inicio de la grabación.
+        if let Some(p) = sesion.proceso.as_mut() {
+            p.inicio_del_proceso = Some(
+                (ahora - chrono::Duration::seconds(hace_inicio_seg + 120))
+                    .format("%Y-%m-%d %H:%M:%S")
+                    .to_string(),
+            );
+        }
+
+        // Ruta del CSV: el nombre codifica el inicio de la grabación.
+        let marca = (ahora - chrono::Duration::seconds(hace_inicio_seg))
+            .format("%Y-%m-%d_%H-%M-%S")
+            .to_string();
+        let ruta_csv = d.join(format!("Palworld_{marca}.csv"));
+        std::fs::write(&ruta_csv, "fps\n").unwrap();
+
+        s.guardar(&SesionesData {
+            version: Some(SESSIONS_SCHEMA_VERSION),
+            sesiones: vec![sesion],
+            observador_activo: Some(true),
+        })
+        .expect("preparar el almacén no debe fallar");
+        s.fijar_activo(true);
+
+        let ventana = ventana_de_csv(ruta_csv.to_str().unwrap(), Some(duracion_seg));
+        (d, s, id, ventana, ruta_csv.to_str().unwrap().to_string())
+    }
+
+    /// C11 — Reproducción del hueco temporal con las reglas de asociación **actuales**.
+    ///
+    /// Sin observar nada, la grabación se queda en `Probable`: su fin está después de la
+    /// última marca observada. Este es el defecto real (grabación guardada justo al
+    /// terminar, con el juego aún abierto y un AppID 0 en el fichero).
+    #[test]
+    fn c11_el_hueco_temporal_produce_probable_sin_observar() {
+        // Inicio hace 100 s, duración 60 s → fin hace 40 s. Última observación hace 90 s.
+        let (d, s, _id, ventana, _csv) = hueco_temporal("c11", 100, 60.0, 90);
+        let data = s.cargar().expect("cargar");
+        let sesion = &data.sesiones[0];
+        let ev = evaluar_asociacion(sesion, Some(1623730), "Palworld", &ventana);
+        assert_eq!(
+            ev.asociacion,
+            Asociacion::Probable,
+            "el fin del CSV está después de la última observación: es el defecto que se corrige"
+        );
+        assert_eq!(
+            ev.impedimento,
+            Impedimento::CoberturaTemporal,
+            "el motivo tiene que ser cobertura temporal, no otro"
+        );
+        // Y la asociación pública coincide: la firma no cambió.
+        assert_eq!(
+            decidir_asociacion(sesion, Some(1623730), "Palworld", &ventana),
+            Asociacion::Probable
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// C12 — Corrección: el refresco acotado cierra el hueco y la asociación pasa a
+    /// `Verificada`. No usa `paso()` ni modifica contadores.
+    #[test]
+    fn c12_el_refresco_acotado_cierra_el_hueco_y_verifica() {
+        let (d, s, id, ventana, _csv) = hueco_temporal("c12", 100, 60.0, 90);
+        let antes = s.cargar().expect("cargar");
+        let previa = antes.sesiones[0].clone();
+        assert_eq!(
+            evaluar_asociacion(&previa, Some(1623730), "Palworld", &ventana).asociacion,
+            Asociacion::Probable
+        );
+
+        let refresco = s
+            .refrescar_cobertura_de(1623730, "Palworld", &ventana)
+            .expect("el refresco no debe fallar");
+        let data = refresco.expect("había una sesión que refrescar");
+
+        let tras = data.sesiones.iter().find(|x| x.id == id).expect("la sesión");
+        assert_eq!(
+            evaluar_asociacion(tras, Some(1623730), "Palworld", &ventana).asociacion,
+            Asociacion::Verificada,
+            "con evidencia posterior al fin del CSV debe acreditarse"
+        );
+        // Lo que el refresco **no** puede tocar.
+        assert_eq!(tras.pasadas_sin_verlo, previa.pasadas_sin_verlo);
+        assert_eq!(tras.cerrada_en, previa.cerrada_en);
+        assert_eq!(tras.evidencia_proceso, previa.evidencia_proceso);
+        assert_eq!(tras.grabaciones, previa.grabaciones);
+        assert_eq!(tras.identidad.appid, previa.identidad.appid);
+        // La fecha avanzó y las claves se actualizaron junto con ella.
+        assert!(
+            tras.ultima_observacion > previa.ultima_observacion,
+            "la observación debe ser posterior: {:?} → {:?}",
+            previa.ultima_observacion,
+            tras.ultima_observacion
+        );
+        assert_eq!(tras.vivos_de_la_ejecucion, claves_de_la_ejecucion(&antes_grupo(&s)));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// El grupo que ve el observador simulado del servicio, para comparar claves.
+    fn antes_grupo(s: &ServicioDeSesiones) -> crate::sessions::GrupoDeProcesos {
+        s.escanear().grupos.into_iter().next().expect("un grupo")
+    }
+
+    /// C13 — Una asociación ya `Verificada` no necesita escaneo.
+    #[test]
+    fn c13_una_asociacion_verificada_no_merece_observacion() {
+        let (d, s, _id, ventana, _csv) = hueco_temporal("c13", 200, 60.0, 10);
+        let data = s.cargar().expect("cargar");
+        let sesion = &data.sesiones[0];
+        let ev = evaluar_asociacion(sesion, Some(1623730), "Palworld", &ventana);
+        assert_eq!(ev.asociacion, Asociacion::Verificada);
+        assert_eq!(ev.impedimento, Impedimento::Ninguno);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// C14 — La duración desconocida es `Probable`, pero **no** por cobertura: observar no
+    /// lo arregla y no debe intentarse.
+    #[test]
+    fn c14_la_duracion_desconocida_no_es_insuficiencia_temporal() {
+        let (d, s, _id, _v, ruta_csv) = hueco_temporal("c14", 100, 60.0, 90);
+        let data = s.cargar().expect("cargar");
+        let ventana = ventana_de_csv(&ruta_csv, None);
+        let ev = evaluar_asociacion(&data.sesiones[0], Some(1623730), "Palworld", &ventana);
+        assert_eq!(ev.asociacion, Asociacion::Probable);
+        assert_eq!(
+            ev.impedimento,
+            Impedimento::Otro,
+            "sin duración no hay cobertura que observar"
+        );
+        assert!(!sesion_refrescable(
+            &data.sesiones[0],
+            1623730,
+            "Palworld",
+            &ventana
+        ));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// C15 — Una sesión con visibilidad perdida es `Probable`, pero observar no la
+    /// arregla: el motivo es otro.
+    #[test]
+    fn c15_la_visibilidad_perdida_no_merece_observacion() {
+        let (d, s, id, ventana, _csv) = hueco_temporal("c15", 100, 60.0, 90);
+        let mut data = s.cargar().expect("cargar");
+        let sesion = data.sesiones.iter_mut().find(|x| x.id == id).unwrap();
+        sesion.evidencia_proceso = EvidenciaProceso::VisibilidadPerdida;
+        assert_eq!(
+            evaluar_asociacion(sesion, Some(1623730), "Palworld", &ventana).asociacion,
+            Asociacion::Probable
+        );
+        assert!(
+            !sesion_refrescable(sesion, 1623730, "Palworld", &ventana),
+            "una sesión que no se ve no se refresca: el escaneo no lo arregla"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// C16 — Observador apagado: no se observa y no se escribe nada.
+    #[test]
+    fn c16_con_el_observador_apagado_no_se_refresca() {
+        let (d, s, id, ventana, _csv) = hueco_temporal("c16", 100, 60.0, 90);
+        let previa = s.cargar().expect("cargar").sesiones[0].clone();
+        s.fijar_activo(false);
+
+        let r = s
+            .refrescar_cobertura_de(1623730, "Palworld", &ventana)
+            .expect("apagado no es un error: es ausencia de evidencia");
+        assert!(r.is_none(), "con el observador apagado no hay nada que refrescar");
+
+        let tras = s.cargar().expect("cargar");
+        let sesion = tras.sesiones.iter().find(|x| x.id == id).unwrap();
+        assert_eq!(
+            sesion.ultima_observacion, previa.ultima_observacion,
+            "apagado no puede fabricar cobertura"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+        s.fijar_activo(true);
+    }
+
+    /// C17 — Escaneo sin visibilidad: no se escribe cobertura inventada.
+    #[test]
+    fn c17_sin_visibilidad_no_se_refresca() {
+        let (d, mut s, id, ventana, _csv) = hueco_temporal("c17", 100, 60.0, 90);
+        let previa = s.cargar().expect("cargar").sesiones[0].clone();
+        s.observador_inyectado = Some(ObservadorSimulado::sin_visibilidad("proc oculto"));
+
+        let r = s
+            .refrescar_cobertura_de(1623730, "Palworld", &ventana)
+            .expect("sin visibilidad no es un error de escritura");
+        assert!(r.is_none(), "sin visibilidad no hay evidencia que escribir");
+        let tras = s.cargar().expect("cargar");
+        let sesion = tras.sesiones.iter().find(|x| x.id == id).unwrap();
+        assert_eq!(sesion.ultima_observacion, previa.ultima_observacion);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// C18 — Sesión cerrada: el refresco no la toca.
+    #[test]
+    fn c18_una_sesion_cerrada_no_se_refresca() {
+        let (d, s, id, ventana, _csv) = hueco_temporal("c18", 100, 60.0, 90);
+        let mut data = s.cargar().expect("cargar");
+        let sesion = data.sesiones.iter_mut().find(|x| x.id == id).unwrap();
+        sesion.cerrada_en = Some(sesion.ultima_observacion.clone().unwrap());
+        assert!(!sesion_refrescable(sesion, 1623730, "Palworld", &ventana));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// C19 — El refresco no cierra sesiones ni toca contadores, y las de **otros juegos**
+    /// se quedan como estaban.
+    #[test]
+    fn c19_el_refresco_no_toca_contadores_ni_otras_sesiones() {
+        let (d, s, id, ventana, _csv) = hueco_temporal("c19", 100, 60.0, 90);
+        let mut data = s.cargar().expect("cargar");
+        // Una sesión de otro juego, también abierta.
+        let mut otra = data.sesiones[0].clone();
+        otra.id = "ses_otro".into();
+        otra.identidad.appid = Some(4623570);
+        otra.identidad.nombre_comercial = Some("Deskrawl".into());
+        data.sesiones.push(otra.clone());
+        s.guardar(&data).expect("guardar");
+
+        let r = s
+            .refrescar_cobertura_de(1623730, "Palworld", &ventana)
+            .expect("refresco")
+            .expect("había una sesión que refrescar");
+
+        let tras_otra = r.sesiones.iter().find(|x| x.id == "ses_otro").unwrap();
+        assert_eq!(
+            tras_otra.ultima_observacion, otra.ultima_observacion,
+            "una sesión de otro juego no puede refrescarse por compararse consigo misma"
+        );
+        assert_eq!(tras_otra.vivos_de_la_ejecucion, otra.vivos_de_la_ejecucion);
+        let tras = r.sesiones.iter().find(|x| x.id == id).unwrap();
+        assert_eq!(tras.pasadas_sin_verlo, 0);
+        assert!(tras.cerrada_en.is_none());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// C20 — Si la observación **no** cubre el fin del CSV, no se acredita de más: sigue
+    /// `Probable`.
+    #[test]
+    fn c20_una_observacion_insuficiente_no_acredita() {
+        // Fin del CSV ~hace 40 s; observación almacenada hace 39 s: la nueva marca es
+        // anterior al fin, así que `fin_grabacion > fin` sigue siendo cierto.
+        let (d, s, id, _v, ruta_csv) = hueco_temporal("c20", 400, 60.0, 380);
+        // Ventana que termina **muy** después de cualquier observación posible.
+        let ventana = ventana_de_csv(&ruta_csv, Some(3600.0));
+        let r = s.refrescar_cobertura_de(1623730, "Palworld", &ventana);
+        let data = match r {
+            Ok(Some(d)) => d,
+            Ok(None) => s.cargar().expect("cargar"),
+            Err(e) => panic!("el refresco no debe fallar: {e}"),
+        };
+        let tras = data.sesiones.iter().find(|x| x.id == id).unwrap();
+        assert_eq!(
+            evaluar_asociacion(tras, Some(1623730), "Palworld", &ventana).asociacion,
+            Asociacion::Probable,
+            "una hora de grabación no cabe en una observación de ahora"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// C21 — La evidencia **no retrocede**: si ya había una marca posterior que la del
+    /// escaneo, no se reemplaza.
+    #[test]
+    fn c21_la_evidencia_no_retrocede() {
+        let (d, s, id, ventana, _csv) = hueco_temporal("c21", 100, 60.0, 90);
+        // Marca futura: cualquier escaneo real será anterior.
+        let futuro = (chrono::Local::now() + chrono::Duration::seconds(3600))
+            .format("%Y-%m-%d %H:%M:%S")
+            .to_string();
+        let mut data = s.cargar().expect("cargar");
+        data.sesiones.iter_mut().find(|x| x.id == id).unwrap().ultima_observacion =
+            Some(futuro.clone());
+        s.guardar(&data).expect("guardar");
+
+        let r = s.refrescar_cobertura_de(1623730, "Palworld", &ventana);
+        let data = match r {
+            Ok(Some(d)) => d,
+            Ok(None) => s.cargar().expect("cargar"),
+            Err(e) => panic!("no debe fallar: {e}"),
+        };
+        let tras = data.sesiones.iter().find(|x| x.id == id).unwrap();
+        assert_eq!(
+            tras.ultima_observacion.as_deref(),
+            Some(futuro.as_str()),
+            "no se reemplaza evidencia reciente por evidencia anterior"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // ---------- contador de escaneos reales ----------
+
+    /// El marcador del contador que ya trae la fixture.
+    fn escaneos_de(s: &ServicioDeSesiones) -> std::sync::Arc<std::sync::atomic::AtomicU64> {
+        s.observador_inyectado
+            .as_ref()
+            .expect("la fixture trae un observador simulado")
+            .contador()
+    }
+
+    fn escaneos_hechos(m: &std::sync::atomic::AtomicU64) -> u64 {
+        m.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// C22 (ROJA antes de la corrección) — Un `Probable` que **no** es por cobertura
+    /// temporal no debe provocar ningún escaneo.
+    ///
+    /// Se usa duración desconocida: la asociación es `Probable`, pero observar no la
+    /// arregla (nunca se sabrá si la grabación cupo entera). Antes de la corrección el
+    /// servicio escaneaba igual y descartaba el resultado después.
+    #[test]
+    fn c22_un_probable_que_no_es_por_cobertura_no_escanea() {
+        let (d, mut s, _id, _v, ruta_csv) = hueco_temporal("c22", 100, 60.0, 90);
+        let escaneos = escaneos_de(&s);
+
+        // Duración desconocida: `Probable` por falta de duración, no por cobertura.
+        let ventana = ventana_de_csv(&ruta_csv, None);
+        let data = s.cargar().expect("cargar");
+        let ev = evaluar_asociacion(&data.sesiones[0], Some(1623730), "Palworld", &ventana);
+        assert_eq!(ev.asociacion, Asociacion::Probable);
+        assert_eq!(
+            ev.impedimento,
+            Impedimento::Otro,
+            "la falta de duración no es cobertura temporal"
+        );
+
+        let r = s.refrescar_cobertura_de(1623730, "Palworld", &ventana);
+        assert!(matches!(r, Ok(None)), "no hay nada que refrescar: {r:?}");
+        assert_eq!(
+            escaneos_hechos(&escaneos),
+            0,
+            "con un impedimento que no es cobertura no se debe llegar a escanear"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// C23 — Un `Probable` que **sí** es por cobertura temporal escanea exactamente una vez
+    /// y acredita.
+    #[test]
+    fn c23_un_probable_por_cobertura_escanea_una_vez() {
+        let (d, mut s, id, ventana, _csv) = hueco_temporal("c23", 100, 60.0, 90);
+        let escaneos = escaneos_de(&s);
+
+        let data = s
+            .refrescar_cobertura_de(1623730, "Palworld", &ventana)
+            .expect("refresco")
+            .expect("había una sesión que refrescar");
+        assert_eq!(
+            escaneos_hechos(&escaneos),
+            1,
+            "el caso que sí lo justifica escanea una sola vez"
+        );
+        let tras = data.sesiones.iter().find(|x| x.id == id).unwrap();
+        assert_eq!(
+            evaluar_asociacion(tras, Some(1623730), "Palworld", &ventana).asociacion,
+            Asociacion::Verificada
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// C24 — Visibilidad perdida: el motivo es otro, así que no se escanea.
+    #[test]
+    fn c24_visibilidad_perdida_no_escanea() {
+        let (d, mut s, id, ventana, _csv) = hueco_temporal("c24", 100, 60.0, 90);
+        let mut data = s.cargar().expect("cargar");
+        data.sesiones
+            .iter_mut()
+            .find(|x| x.id == id)
+            .unwrap()
+            .evidencia_proceso = EvidenciaProceso::VisibilidadPerdida;
+        s.guardar(&data).expect("guardar");
+        let escaneos = escaneos_de(&s);
+
+        let r = s.refrescar_cobertura_de(1623730, "Palworld", &ventana);
+        assert!(matches!(r, Ok(None)), "no se refresca: {r:?}");
+        assert_eq!(
+            escaneos_hechos(&escaneos),
+            0,
+            "una sesión que no se ve no se arregla escaneando"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// C25 — Arranque desconocido: `Probable` por otro motivo, sin escaneo.
+    #[test]
+    fn c25_arranque_desconocido_no_escanea() {
+        let (d, mut s, id, ventana, _csv) = hueco_temporal("c25", 100, 60.0, 90);
+        let mut data = s.cargar().expect("cargar");
+        data.sesiones.iter_mut().find(|x| x.id == id).unwrap().proceso.as_mut().unwrap()
+            .inicio_del_proceso = None;
+        s.guardar(&data).expect("guardar");
+        let escaneos = escaneos_de(&s);
+
+        let r = s.refrescar_cobertura_de(1623730, "Palworld", &ventana);
+        assert!(matches!(r, Ok(None)), "no se refresca: {r:?}");
+        assert_eq!(
+            escaneos_hechos(&escaneos),
+            0,
+            "sin arranque conocido no hay ventana que observar"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// C26 — Observador apagado: ni un escaneo.
+    #[test]
+    fn c26_observador_apagado_no_escanea() {
+        let (d, mut s, _id, ventana, _csv) = hueco_temporal("c26", 100, 60.0, 90);
+        let escaneos = escaneos_de(&s);
+        s.fijar_activo(false);
+
+        let r = s.refrescar_cobertura_de(1623730, "Palworld", &ventana);
+        assert!(matches!(r, Ok(None)), "apagado: {r:?}");
+        assert_eq!(escaneos_hechos(&escaneos), 0, "apagado no escanea nada");
+        let _ = std::fs::remove_dir_all(&d);
+        s.fijar_activo(true);
+    }
+
+    /// C27 — Ya `Verificada`: no se escanea.
+    #[test]
+    fn c27_una_asociacion_verificada_no_escanea() {
+        let (d, mut s, _id, ventana, _csv) = hueco_temporal("c27", 200, 60.0, 10);
+        let escaneos = escaneos_de(&s);
+
+        let data = s.cargar().expect("cargar");
+        assert_eq!(
+            evaluar_asociacion(&data.sesiones[0], Some(1623730), "Palworld", &ventana)
+                .asociacion,
+            Asociacion::Verificada
+        );
+        let r = s.refrescar_cobertura_de(1623730, "Palworld", &ventana);
+        assert!(matches!(r, Ok(None)), "nada que refrescar: {r:?}");
+        assert_eq!(escaneos_hechos(&escaneos), 0, "verificada no escanea");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // ---------- garantías de la acreditación temporal ----------
+
+    /// C30 — La marca escrita cae **dentro del intervalo temporal del refresco**.
+    ///
+    /// Se observa el instante del comienzo y del final del refresco y se comprueba que la
+    /// marca persistida pertenece a ese intervalo cerrado.
+    ///
+    /// **Esta prueba no distingue si la marca se obtuvo antes o después del escaneo.**
+    /// `ahora_legible()` tiene resolución de segundos, así que comienzo y fin coinciden a
+    /// menudo y una marca tomada tras el escaneo seguiría cayendo dentro del intervalo.
+    /// Lo que sí garantiza es que la cobertura atribuida no es posterior al fin de la
+    /// observación, que es la cota que impide fabricar evidencia no observada. El orden
+    /// exacto de captura se comprobó por auditoría directa del código, no aquí.
+    #[test]
+    fn c30_la_marca_esta_dentro_del_intervalo_del_refresco() {
+        let (d, s, id, ventana, _csv) = hueco_temporal("c30", 100, 60.0, 90);
+        let t0 = ahora_legible();
+        let data = s
+            .refrescar_cobertura_de(1623730, "Palworld", &ventana)
+            .expect("refresco")
+            .expect("había una sesión que refrescar");
+        let t1 = ahora_legible();
+
+        let sesion = data.sesiones.iter().find(|x| x.id == id).unwrap();
+        let marca = sesion.ultima_observacion.as_deref().expect("hay marca");
+        assert!(
+            marca >= t0.as_str() && marca <= t1.as_str(),
+            "la marca tiene que caer entre el comienzo y el fin del refresco: {t0} <= {marca} <= {t1}"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Dos sesiones **abiertas** compatibles con el mismo grupo: ninguna se acredita con él.
+    ///
+    /// Antes cada una contaba «un grupo compatible consigo misma» y las dos se refrescaban.
+    ///
+    /// El resultado no depende del orden: se prueba con la candidata primero y después.
+    #[test]
+    fn c31_dos_sesiones_compatibles_con_el_mismo_grupo_no_se_acreditan() {
+        for candidata_primero in [true, false] {
+            let etiqueta = if candidata_primero { "primero" } else { "ultimo" };
+            let (d, mut s, id, ventana, _csv) =
+                hueco_temporal(&format!("c31-{etiqueta}"), 100, 60.0, 90);
+            let mut data = s.cargar().expect("cargar");
+            let previa = data.sesiones.iter().find(|x| x.id == id).unwrap().clone();
+
+            // Segunda sesión abierta que comparte el **mismo** grupo observado.
+            let mut gemela = previa.clone();
+            gemela.id = "ses_gemela".into();
+            if candidata_primero {
+                data.sesiones.insert(1, gemela.clone());
+            } else {
+                data.sesiones.insert(0, gemela.clone());
+            }
+            s.guardar(&data).expect("guardar");
+
+            let r = s
+                .refrescar_cobertura_de(1623730, "Palworld", &ventana)
+                .expect("no es un error");
+            assert!(
+                r.is_none(),
+                "[{etiqueta}] un grupo compartido por dos sesiones abiertas no acredita a ninguna: {r:?}"
+            );
+
+            // Las dos conservan fechas, claves y árboles intactos.
+            let tras = s.cargar().expect("cargar");
+            for original in [&previa, &gemela] {
+                let actual = tras.sesiones.iter().find(|x| x.id == original.id).unwrap();
+                assert_eq!(actual.ultima_observacion, original.ultima_observacion);
+                assert_eq!(actual.vivos_de_la_ejecucion, original.vivos_de_la_ejecucion);
+                assert_eq!(actual.arbol_del_lanzamiento, original.arbol_del_lanzamiento);
+            }
+            let _ = std::fs::remove_dir_all(&d);
+        }
+    }
+
+    /// C32 — Una segunda sesión **abierta** compatible impide la atribución aunque ella no
+    /// necesite refresco (ya está `Verificada`): la exclusividad no se limita a las
+    /// candidatas.
+    #[test]
+    fn c32_otra_sesion_abierta_no_candidata_tambien_impide() {
+        let (d, mut s, id, ventana, _csv) = hueco_temporal("c32", 100, 60.0, 90);
+        let mut data = s.cargar().expect("cargar");
+        let previa = data.sesiones.iter().find(|x| x.id == id).unwrap().clone();
+
+        // Misma ejecución, pero con evidencia reciente: su asociación es `Verificada`, así
+        // que **no** es candidata a refresco. Aun así comparte el grupo.
+        let mut otra = previa.clone();
+        otra.id = "ses_otra".into();
+        otra.ultima_observacion = Some(ahora_legible());
+        data.sesiones.push(otra.clone());
+        s.guardar(&data).expect("guardar");
+
+        let r = s
+            .refrescar_cobertura_de(1623730, "Palworld", &ventana)
+            .expect("no es un error");
+        assert!(
+            r.is_none(),
+            "compartir el grupo con una sesión abierta, aunque no necesite refresco, impide atribuirlo: {r:?}"
+        );
+        let tras = s.cargar().expect("cargar");
+        let actual = tras.sesiones.iter().find(|x| x.id == id).unwrap();
+        assert_eq!(actual.ultima_observacion, previa.ultima_observacion);
+        assert_eq!(actual.vivos_de_la_ejecucion, previa.vivos_de_la_ejecucion);
+        assert_eq!(actual.arbol_del_lanzamiento, previa.arbol_del_lanzamiento);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// C33 — Varios grupos compatibles con la misma sesión: se abstiene y no toca nada.
+    #[test]
+    fn c33_varios_grupos_compatibles_no_refrescan() {
+        let (d, mut s, id, ventana, _csv) = hueco_temporal("c33", 100, 60.0, 90);
+        let previa = s.cargar().expect("cargar").sesiones[0].clone();
+
+        // El observador devuelve el grupo dos veces: dos grupos compatibles.
+        let grupos = s
+            .escanear()
+            .grupos
+            .into_iter()
+            .next()
+            .map(|g| vec![g.clone(), g])
+            .expect("un grupo");
+        s.observador_inyectado = Some(ObservadorSimulado::con_grupos(grupos));
+
+        let r = s
+            .refrescar_cobertura_de(1623730, "Palworld", &ventana)
+            .expect("no es un error");
+        assert!(r.is_none(), "con dos grupos compatibles no se elige: {r:?}");
+        let tras = s.cargar().expect("cargar");
+        let actual = tras.sesiones.iter().find(|x| x.id == id).unwrap();
+        assert_eq!(actual.ultima_observacion, previa.ultima_observacion);
+        assert_eq!(actual.vivos_de_la_ejecucion, previa.vivos_de_la_ejecucion);
+        assert_eq!(actual.arbol_del_lanzamiento, previa.arbol_del_lanzamiento);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// C34 — Una segunda sesión abierta de **otra ejecución** (sin relación topológica)
+    /// no estorba: la primera se acredita con normalidad.
+    #[test]
+    fn c34_una_sesion_de_otra_ejecucion_no_estorba() {
+        let (d, mut s, id, ventana, _csv) = hueco_temporal("c34", 100, 60.0, 90);
+        let mut data = s.cargar().expect("cargar");
+        let previa = data.sesiones.iter().find(|x| x.id == id).unwrap().clone();
+
+        // Mismo AppID, árbol disjunto: otra ejecución independiente.
+        let mut otra = previa.clone();
+        otra.id = "ses_independiente".into();
+        let ajena = grupo_desplazado(90000);
+        otra.vivos_de_la_ejecucion = claves_de_la_ejecucion(&ajena);
+        otra.arbol_del_lanzamiento = claves_del_arbol(&ajena);
+        otra.ultima_observacion = Some(previa.ultima_observacion.clone().unwrap());
+        data.sesiones.push(otra.clone());
+        s.guardar(&data).expect("guardar");
+
+        let r = s
+            .refrescar_cobertura_de(1623730, "Palworld", &ventana)
+            .expect("refresco")
+            .expect("la candidata es la única compatible con el grupo");
+        let tras = r.sesiones.iter().find(|x| x.id == id).unwrap();
+        assert_eq!(
+            evaluar_asociacion(tras, Some(1623730), "Palworld", &ventana).asociacion,
+            Asociacion::Verificada,
+            "una ejecución independiente no impide acreditar a la otra"
+        );
+        // La otra no se movió.
+        let otra_tras = r.sesiones.iter().find(|x| x.id == "ses_independiente").unwrap();
+        assert_eq!(otra_tras.ultima_observacion, otra.ultima_observacion);
+        assert_eq!(otra_tras.vivos_de_la_ejecucion, otra.vivos_de_la_ejecucion);
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

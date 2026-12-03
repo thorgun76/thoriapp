@@ -1001,25 +1001,66 @@ fn fecha_desde_dias(z: i64) -> (i32, u32, u32) {
 /// siempre: MangoHud no lo escribe). Una única sesión temporalmente compatible de **otro**
 /// juego se atribuía, y con ella la grabación heredaba la identidad equivocada. Ahora la
 /// falta de evidencia identitaria da `NoComprobable`, no `Verificada`.
-pub fn decidir_asociacion(
+/// Por qué una asociación no llega a `Verificada`.
+///
+/// Existe solo para que el guardado pueda preguntar «¿mejoraría con evidencia más
+/// reciente?» **sin reconstruir las guardas** de [`evaluar_asociacion`]. No se
+/// persiste, no sale por IPC y no cambia ningún texto: [`Asociacion::como_texto`]
+/// sigue siendo la única forma de nombrar una asociación hacia fuera.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Impedimento {
+    /// Llegó a `Verificada`: no hay nada que una observación nueva pueda mejorar.
+    Ninguno,
+    /// La grabación termina después de la última vez que se vio vivo el proceso, y esa
+    /// última marca es una observación real. Un escaneo **sí** puede resolverlo.
+    CoberturaTemporal,
+    /// Cualquier otro motivo. Ninguno se arregla observando: ni la duración
+    /// desconocida, ni el arranque desconocido, ni la pérdida de visibilidad, ni una
+    /// contradicción de identidad.
+    Otro,
+}
+
+/// Resultado interno de evaluar una sesión contra una grabación.
+///
+/// `Asociacion` no es `Copy`, así que esto tampoco: se mueve, no se copia.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Evaluacion {
+    pub asociacion: Asociacion,
+    pub impedimento: Impedimento,
+}
+
+/// Evalúa una grabación contra una sesión y dice, además, **qué la frena**.
+///
+/// Es la única implementación de las reglas de asociación: [`decidir_asociacion`]
+/// delega aquí y devuelve solo la asociación, con la misma firma y el mismo
+/// comportamiento que antes. Así la pregunta «¿esto lo arregla un escaneo?» se
+/// responde con las condiciones reales y no con una segunda copia que podría
+/// desviarse.
+pub fn evaluar_asociacion(
     sesion: &SesionDeEjecucion,
     appid_grabacion: Option<u32>,
     nombre_grabacion: &str,
     ventana: &VentanaDeGrabacion,
-) -> Asociacion {
+) -> Evaluacion {
     let evidencia = evidencia_de_identidad(sesion, appid_grabacion, nombre_grabacion);
 
     // Una contradicción de AppID cierra el caso: son ejecuciones distintas, haya o no
     // tiempo compatible. Se comprueba antes que la ventana para que el motivo sea el
     // correcto aunque falten fechas.
     if evidencia == EvidenciaDeIdentidad::AppIdContradice {
-        return Asociacion::NoCoincide;
+        return Evaluacion {
+            asociacion: Asociacion::NoCoincide,
+            impedimento: Impedimento::Otro,
+        };
     }
 
     // Una grabación de la que no se sabe **cuándo** ocurrió no se puede contrastar con un
     // proceso, aunque la identidad coincida.
     let Some(inicio) = ventana.inicio.as_deref().and_then(parse_fecha) else {
-        return Asociacion::NoComprobable;
+        return Evaluacion {
+            asociacion: Asociacion::NoComprobable,
+            impedimento: Impedimento::Otro,
+        };
     };
 
     match &sesion.proceso {
@@ -1035,7 +1076,10 @@ pub fn decidir_asociacion(
                 EvidenciaDeIdentidad::AppIdCoincide | EvidenciaDeIdentidad::NombreCoincide
             );
             if !identidad_ok {
-                return Asociacion::NoComprobable;
+                return Evaluacion {
+                    asociacion: Asociacion::NoComprobable,
+                    impedimento: Impedimento::Otro,
+                };
             }
 
             // ---- 2. Ventana temporal ------------------------------------------------
@@ -1043,7 +1087,10 @@ pub fn decidir_asociacion(
             // Sin instante de arranque no hay ventana que comparar: como mucho, `Probable`,
             // que ya no acredita identidad y por tanto no promueve ningún AppID.
             let Some(arranque) = proc.inicio_del_proceso.as_deref().and_then(parse_fecha) else {
-                return Asociacion::Probable;
+                return Evaluacion {
+                    asociacion: Asociacion::Probable,
+                    impedimento: Impedimento::Otro,
+                };
             };
 
             // Sin duración conocida no se puede afirmar que la grabación cupiera entera en
@@ -1089,7 +1136,10 @@ pub fn decidir_asociacion(
                 None => true,
             };
             if !(empieza_despues_del_arranque && empieza_antes_del_fin) {
-                return Asociacion::NoCoincide;
+                return Evaluacion {
+                    asociacion: Asociacion::NoCoincide,
+                    impedimento: Impedimento::Otro,
+                };
             }
 
             // `Verificada` exige, además del tiempo, saber que la grabación **entera**
@@ -1097,22 +1147,37 @@ pub fn decidir_asociacion(
             // instante de vida conocido eso no se sabe, y la respuesta honesta es
             // `Probable`.
             let Some(fin) = fin_sesion else {
-                return Asociacion::Probable;
+                return Evaluacion {
+                    asociacion: Asociacion::Probable,
+                    impedimento: Impedimento::Otro,
+                };
             };
             let Some(duracion) = duracion else {
-                return Asociacion::Probable;
+                return Evaluacion {
+                    asociacion: Asociacion::Probable,
+                    impedimento: Impedimento::Otro,
+                };
             };
             let Some(fin_grabacion) = fin_de_ventana(inicio, duracion) else {
-                return Asociacion::Probable;
+                return Evaluacion {
+                    asociacion: Asociacion::Probable,
+                    impedimento: Impedimento::Otro,
+                };
             };
             if fin_grabacion > fin + MARGEN_ASOCIACION_SEGUNDOS {
-                return Asociacion::Probable;
+                return Evaluacion {
+                    asociacion: Asociacion::Probable,
+                    impedimento: Impedimento::Otro,
+                };
             }
 
             // Una sesión **cerrada** con la grabación entera dentro es la evidencia más
             // firme: no depende de que el observador siguiera mirando.
             if cerrada {
-                return Asociacion::Verificada;
+                return Evaluacion {
+                    asociacion: Asociacion::Verificada,
+                    impedimento: Impedimento::Ninguno,
+                };
             }
 
             // Sesión **abierta**: la ventana se apoya en la última observación real, y hay
@@ -1128,12 +1193,24 @@ pub fn decidir_asociacion(
             // En los dos casos la evidencia identitaria es buena, así que se atribuye para
             // no perder el enlace, pero no se acredita la pertenencia.
             if sesion.evidencia_proceso != EvidenciaProceso::Observada {
-                return Asociacion::Probable;
+                return Evaluacion {
+                    asociacion: Asociacion::Probable,
+                    impedimento: Impedimento::Otro,
+                };
             }
             if fin_grabacion > fin {
-                return Asociacion::Probable;
+                // Este es el único `Probable` que un escaneo puede deshacer: la
+                // grabación termina después de la última vez que se vio vivo el
+                // proceso, así que una observación posterior extiende la cobertura.
+                return Evaluacion {
+                    asociacion: Asociacion::Probable,
+                    impedimento: Impedimento::CoberturaTemporal,
+                };
             }
-            Asociacion::Verificada
+            Evaluacion {
+                asociacion: Asociacion::Verificada,
+                impedimento: Impedimento::Ninguno,
+            }
         }
         None => {
             // Sin proceso: solo se justifica agrupar si el **AppID** de la sesión consta y
@@ -1149,12 +1226,32 @@ pub fn decidir_asociacion(
                 EvidenciaDeIdentidad::AppIdCoincide | EvidenciaDeIdentidad::NombreCoincide
             );
             if sesion.identidad.appid.is_some() && nombre_acredita {
-                Asociacion::UnicaSesionDelJuego
+                Evaluacion {
+                    asociacion: Asociacion::UnicaSesionDelJuego,
+                    impedimento: Impedimento::Otro,
+                }
             } else {
-                Asociacion::NoComprobable
+                Evaluacion {
+                    asociacion: Asociacion::NoComprobable,
+                    impedimento: Impedimento::Otro,
+                }
             }
         }
     }
+}
+
+/// Decide la asociación de una grabación con una sesión.
+///
+/// Firma y comportamiento sin cambios: delega en [`evaluar_asociacion`], que es la
+/// única implementación de las reglas. La variante con motivo existe para el guardado,
+/// que necesita saber si un escaneo arreglaría algo antes de gastarlo.
+pub fn decidir_asociacion(
+    sesion: &SesionDeEjecucion,
+    appid_grabacion: Option<u32>,
+    nombre_grabacion: &str,
+    ventana: &VentanaDeGrabacion,
+) -> Asociacion {
+    evaluar_asociacion(sesion, appid_grabacion, nombre_grabacion, ventana).asociacion
 }
 
 /// Fin de la ventana a partir del inicio y la duración, sin desbordar.

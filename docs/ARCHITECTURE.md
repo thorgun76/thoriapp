@@ -131,7 +131,9 @@ puede re-derivar el dato.
 | Evaluación de una comparación | `evaluacion.rs` | `saved_comparisons.json` | Sí |
 | Estadística de grupos | `stats.rs` | **no se persiste** | Sí |
 | Comparabilidad de un grupo | `contextualizar_grupo` (`benchmarks.rs`) + `comparabilidad_global` (`stats.rs`) | — | Sí |
-| Identidad y topología de sesión | `sessions.rs`, `proc` real | `sessions.json` | Sí |
+| Asociación de sesión e impedimentos | `sessions.rs` (`evaluar_asociacion`) | `sessions.json` | Sí |
+| Pertenencia topológica y exclusividad | `sessions_service.rs` (`mismo_arbol`, `es_grupo_de_la_sesion`, `grupo_exclusivo_de`) | — | Sí |
+| Desenlace del guardado de un benchmark | `benchmarks.rs` (`ResultadoDeGuardado`) | `benchmarks.json` | Sí |
 | Hardware de la grabación | `mangohud.rs` (transcribe el CSV) | `benchmarks.json` | Sí |
 | Hardware actual | `hw.rs` (`detect()`) | memoria | Sí |
 | Presentación de una evaluación | `presentacionEvaluacion.ts` | memoria | **Es del frontend** |
@@ -147,6 +149,14 @@ vacía o corta significa que `contextualizar_grupo` no se ejecutó o no terminó
 evidencia suficiente para negar la comparación aunque falten las demás. Sin esto, una fila
 sin contextualizar se daba por acreditada y podía coronar ganadora global; era una convención
 de llamadas y no una garantía del tipo.
+
+**Identidad, vida y pertenencia son tres decisiones distintas.** `evaluar_asociacion`
+(`sessions.rs`) es la autoridad de **asociación y sus impedimentos**: decide si una sesión y una
+grabación se corresponden y por qué no, si es que no. **No** decide pertenencia topológica ni
+exclusividad entre sesiones: eso se comprueba en `sessions_service.rs` (`mismo_arbol`,
+`es_grupo_de_la_sesion`, `grupo_exclusivo_de`). Y ninguna de las dos cosas es la **vida del
+proceso**, que se consulta aparte. Confundir los tres planos causó la adopción de procesos de
+otra ejecución del mismo AppID.
 
 **La completitud se comprueba por conjunto, no por longitud.** `comparabilidad_global` exige
 que **cada** condición de `CONDICIONES_OBLIGATORIAS` aparezca **exactamente una vez** y en
@@ -189,6 +199,15 @@ la interpreta.
 
 **Garantías implementadas sobre estos ficheros:**
 
+- **Guarda de desenlace del guardado (C.1.D.1.B)**: el guardado de un benchmark devuelve
+  `ResultadoDeGuardado` con tres desenlaces **terminales** — `Guardada`, `Duplicada`,
+  `FueraDeRetencion` — y los errores técnicos viajan como `Err`, aparte. La detección de
+  duplicados es **por ruta normalizada** (`ruta_de_origen`) y ocurre **dentro** de la sección
+  crítica; nunca por métricas, `id` ni contenido. La retención
+  (`MAX_BENCHMARKS_PER_GAME = 10`) se planifica **antes** de consumir numeración, y un rechazo
+  no escribe, no numera y no recorta. Un historial ilegible **no** se sobrescribe: la carga es
+  estricta. Las `expulsadas` que llegan al frontend son las reales. Sin migraciones,
+  renumeración ni deduplicación por contenido.
 - **Escritura atómica**: `.tmp` + `rename` + `sync_dir`. Un corte deja el fichero anterior
   íntegro o el nuevo completo, no una mezcla.
 - **Preservación de campos desconocidos**: `SavedComparisonsData` guarda el JSON original de
@@ -201,7 +220,9 @@ la interpreta.
 - **Conflicto de esquema en Lectura ≠ escritura**: cargar nunca escribe.
 
 **Lo que no está garantizado:** los cerrojos son de proceso (`Mutex`). Dos instancias de la app
-sobre el mismo `config_dir` no están coordinadas — deuda de fase 9.
+sobre el mismo `config_dir` no están coordinadas — deuda de fase 9. La escritura atómica protege
+el fichero, no coordina escritores. Y no hay atomicidad entre el guardado del benchmark y los
+efectos sobre sesiones: es la misma operación funcional, pero no una transacción única.
 
 ---
 
@@ -262,6 +283,47 @@ aquí solo su posición:
   no es evidencia de identidad.
 - Escribe `sessions.json` periódicamente y **también cuando los bytes no cambian**, lo que
   actualiza el `mtime`. Deuda conocida y registrada en `STATUS.md`.
+
+### Concurrencia y cerrojos (C.1.D.1.B)
+
+El orden de adquisición es **fijo y acíclico**:
+
+```text
+CERROJO_BENCHMARKS → CERROJO_DE_PASADAS → CERROJO_SESIONES → CACHE / configuracion
+```
+
+- `CERROJO_DE_PASADAS` es **global**, no por instancia: lo que protege es el almacén,
+  identificado por su ruta, y dos servicios distintos pueden apuntar al mismo `sessions.json`.
+- Las pasadas se **serializan**, y la transacción trabaja sobre el **estado releído**, no sobre
+  una copia previa. Eso es lo que impide la pérdida de anotaciones e identidad por escrituras
+  concurrentes.
+- El **escaneo** de `/proc` ocurre **fuera** de `CERROJO_SESIONES`; las comprobaciones
+  puntuales de vida del proceso ocurren **dentro**.
+- **Prohibido el camino inverso**: nadie que sostenga `CACHE` o `configuracion` pide
+  `CERROJO_SESIONES`.
+
+### Tres conceptos separados
+
+**Identidad del juego** (qué juego es), **vida del proceso** (sigue existiendo) y **pertenencia
+a una ejecución** (es *esta* partida) son decisiones distintas. Confundirlas causó la adopción
+de procesos de otra ejecución del mismo AppID; la adopción exige ahora `es_grupo_de_la_sesion`
+**y** `mismo_arbol`.
+
+### Refresco bajo demanda y exclusividad
+
+Cuando la asociación es `Probable` **solo** por cobertura temporal insuficiente y resoluble, se
+refresca la evidencia observando ahora. `evaluar_asociacion` (`sessions.rs`) es la **autoridad
+única**: el refresco no reimplementa la regla. Un grupo solo se atribuye si es el único
+compatible con la sesión **y** no lo es con ninguna otra sesión **abierta**; las decisiones se
+toman antes de mutar nada, así que no dependen del orden. Ante ambigüedad, cierre concurrente o
+fallo de persistencia, **se abstiene**.
+
+**Límites explícitos.** No es una garantía universal de ausencia de carreras: los cerrojos son
+**intraproceso**, el refresco no se ha medido bajo contención real, `mismo_arbol` acepta
+solapamiento de un solo miembro y una sesión cerrada compatible no bloquea el refresco. La
+marca de cobertura se toma al **comenzar** la observación; la prueba automatizada no distingue
+antes/después del escaneo (resolución de segundos) y el orden se sostiene por auditoría del
+código.
 
 ---
 

@@ -1042,6 +1042,55 @@ pub struct Benchmark {
     pub apoyo_metricas: Option<ApoyoDeMetricas>,
 }
 
+/// Una grabación que un guardado ha **expulsado** del historial por retención.
+///
+/// Es lo que ha pasado de verdad, no lo que se deduce de un contador: el guardado
+/// devuelve exactamente las posiciones que ha retirado de la clave de la grabación nueva.
+/// Lleva lo mínimo para que la interfaz pueda decir qué se borró sin volver a consultar el
+/// historial (que ya no lo contiene).
+#[derive(Debug, Clone, Serialize)]
+pub struct GrabacionExpulsada {
+    pub id: String,
+    pub number: Option<u32>,
+    pub game_name: String,
+    pub timestamp: String,
+}
+
+/// Resultado de un guardado de grabación (C.1.D.1.B).
+///
+/// Tres desenlaces de **negocio**, y ninguno más: el fallo viaja como `Err(String)`, igual
+/// que en el resto de rutas de escritura. No existen estados hipotéticos («consolidada
+/// pero…», «incierto»): con `escribir_atomico` el resultado es determinista — el `rename`
+/// o se hizo o no se hizo (ver {@link escribir_atomico}).
+///
+/// La distinción existe porque el contrato anterior devolvía `Benchmark` en los tres casos
+/// y el llamador no podía saber si lo había guardado, si ya estaba o si se había quedado
+/// fuera; y porque avisar de una expulsión exige **saber** que hubo una.
+///
+/// Se serializa con etiqueta `estado` (`guardada`, `duplicada`, `fuera_de_retencion`) y
+/// los campos del registro en `snake_case`, como el propio `Benchmark`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "estado", rename_all = "snake_case")]
+pub enum ResultadoDeGuardado {
+    /// Persistida y presente en el historial tras aplicar la retención.
+    Guardada {
+        /// Registro definitivo: identidad, número, comando e instantánea ya resueltos.
+        grabacion: Benchmark,
+        /// Expulsiones **reales** de su propia clave. Puede ser más de una: si la clave ya
+        /// venía con exceso de versiones anteriores, se retira el exceso entero.
+        expulsadas: Vec<GrabacionExpulsada>,
+        /// Grabaciones de su clave que quedan en el historial.
+        total_tras_guardar: usize,
+    },
+    /// Esa misma ruta ya estaba guardada. No se numeró, no se escribió, no se recortó
+    /// nada y no se anotó nada en la sesión.
+    Duplicada { existente: Benchmark },
+    /// Grabación válida que no permanecería en el historial según la política vigente
+    /// (su fecha la deja fuera de las `MAX_BENCHMARKS_PER_GAME` más recientes de su
+    /// clave). No se numeró, no se escribió, no se recortó nada y no se anotó nada.
+    FueraDeRetencion,
+}
+
 /// De dónde sale —o por qué no se conoce— la duración de una grabación.
 ///
 /// Existe para que la regla se aplique **en un solo sitio**. Antes, cada consumidor
@@ -4729,6 +4778,203 @@ fn trim_history(list: &mut Vec<Benchmark>) {
     });
 }
 
+/// Plan de retención de una grabación que se va a guardar.
+///
+/// `expulsar` son índices de `list` (la lista **antes** del `push`) y `retenida` dice si la
+/// candidata permanece. `total_tras_guardar` es cuántas quedan en su clave tras aplicar el
+/// plan.
+#[derive(Debug, Clone, PartialEq)]
+struct PlanDeRetencion {
+    retenida: bool,
+    expulsar: Vec<usize>,
+    total_tras_guardar: usize,
+}
+
+/// Decide, **antes de escribir nada**, qué pasa si `candidata` entra en su clave.
+///
+/// Es una proyección: se calcula la lista resultante sin tocar `list`. La misma decisión
+/// se aplica después tal cual, para que lo anunciado y lo hecho no puedan discrepar.
+///
+/// Reglas (idénticas a `trim_history`, que se conserva para las lecturas):
+///
+/// - Se agrupa por la clave **histórica** (`game_key` sobre el `appid` del fichero), no por
+///   la identidad efectiva: agrupar por identidad juntaría la serie de nombre con la del
+///   AppID real y el recorte haría desaparecer pruebas.
+/// - La candidata va **al final** de la lista, porque es donde la pondrá el `push`. Eso
+///   reproduce exactamente el desempate de `trim_history` (`sort_by` estable ⇒ a igualdad
+///   de `timestamp` manda el orden de lista).
+/// - Se descartan las `exceso` más antiguas. Si la candidata cae entre ellas, no se
+///   retiene: no hay nada que expulsar, porque no se borran grabaciones para hacer sitio.
+///
+/// El exceso puede ser **mayor que uno**: si la clave ya venía con más de `MAX` registros
+/// de versiones anteriores, se retira el exceso entero en el mismo guardado.
+fn planificar_retencion(list: &[Benchmark], clave: &str, candidata: &Benchmark) -> PlanDeRetencion {
+    let indices: Vec<usize> = list
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| game_key(b) == clave)
+        .map(|(i, _)| i)
+        .collect();
+
+    let total = indices.len() + 1; // la candidata también cuenta
+    let exceso = total.saturating_sub(MAX_BENCHMARKS_PER_GAME);
+    if exceso == 0 {
+        return PlanDeRetencion {
+            retenida: true,
+            expulsar: Vec::new(),
+            total_tras_guardar: total,
+        };
+    }
+
+    // Orden por fecha con la candidata al final. `ordenada` guarda `Ok(indice)` para los
+    // registros de la lista y `None` para la candidata.
+    let posicion_candidata = indices.len();
+    let mut ordenada: Vec<Option<usize>> = indices.iter().copied().map(Some).collect();
+    ordenada.push(None);
+    ordenada.sort_by(|a, b| {
+        let fecha = |x: &Option<usize>| match x {
+            Some(i) => list[*i].timestamp.as_str(),
+            None => candidata.timestamp.as_str(),
+        };
+        fecha(a).cmp(fecha(b))
+    });
+
+    // ¿La candidata está entre las que se descartan?
+    let descartadas = &ordenada[..exceso];
+    let retenida = !descartadas.iter().any(Option::is_none);
+    if !retenida {
+        return PlanDeRetencion {
+            retenida: false,
+            expulsar: Vec::new(),
+            total_tras_guardar: indices.len(),
+        };
+    }
+
+    // Expulsiones reales: las descartadas, que por construcción ya no incluyen a la
+    // candidata. Se devuelven en orden de lista para que el resultado sea estable.
+    let mut expulsar: Vec<usize> = descartadas.iter().flatten().copied().collect();
+    expulsar.sort_unstable();
+    let _ = posicion_candidata;
+    PlanDeRetencion {
+        retenida: true,
+        expulsar,
+        total_tras_guardar: total - exceso,
+    }
+}
+
+/// Nombre del primer campo no finito de la grabación, si lo hay.
+///
+/// Recorre el registro **completo**, incluidas las estructuras anidadas y las opcionales:
+/// un `f64`/`f32` no finito se serializa como `null` y al releerlo falla la deserialización
+/// de un campo obligatorio, así que consolidarlo dejaría el historial ilegible. Las
+/// opcionales no finitas **no** se convierten en `None`: eso sería perder el dato en
+/// silencio.
+///
+/// Devuelve el nombre del campo en vez de un `bool` para que el mensaje diga dónde mirar.
+fn primer_valor_no_persistible(b: &Benchmark) -> Option<&'static str> {
+    let obligatorios: [(&'static str, f64); 8] = [
+        ("duration_seconds", b.duration_seconds),
+        ("avg_fps", b.avg_fps),
+        ("fps_1_percent_low", b.fps_1_percent_low),
+        ("fps_0_1_percent_low", b.fps_0_1_percent_low),
+        ("max_fps", b.max_fps),
+        ("min_fps", b.min_fps),
+        ("frame_time_avg", b.frame_time_avg),
+        ("frame_time_1_percent_high", b.frame_time_1_percent_high),
+    ];
+    if let Some((nombre, _)) = obligatorios.iter().find(|(_, v)| !v.is_finite()) {
+        return Some(nombre);
+    }
+    if b.duracion_medida.is_some_and(|v| !v.is_finite()) {
+        return Some("duracion_medida");
+    }
+    if let Some(s) = &b.muestras_temporales {
+        if s.frame_time_ms.iter().any(|v| !v.is_finite()) {
+            return Some("muestras_temporales.frame_time_ms");
+        }
+        if s.elapsed_s.iter().any(|v| !v.is_finite()) {
+            return Some("muestras_temporales.elapsed_s");
+        }
+    }
+    if let Some(s) = &b.shader_stutter {
+        let campos: [(&'static str, f64); 6] = [
+            ("shader_stutter.window_seconds", s.window_seconds),
+            (
+                "shader_stutter.early_fps_1_percent_low",
+                s.early_fps_1_percent_low,
+            ),
+            (
+                "shader_stutter.steady_fps_1_percent_low",
+                s.steady_fps_1_percent_low,
+            ),
+            (
+                "shader_stutter.early_pct_over_33ms",
+                s.early_pct_over_33ms,
+            ),
+            (
+                "shader_stutter.steady_pct_over_33ms",
+                s.steady_pct_over_33ms,
+            ),
+            (
+                "shader_stutter.stutter_penalty_percent",
+                s.stutter_penalty_percent,
+            ),
+        ];
+        if let Some((nombre, _)) = campos.iter().find(|(_, v)| !v.is_finite()) {
+            return Some(nombre);
+        }
+    }
+    if let Some(a) = &b.apoyo_metricas {
+        let percentiles: [(&'static str, &Option<ApoyoDePercentil>); 5] = [
+            ("apoyo_metricas.fps_1_percent_low", &a.fps_1_percent_low),
+            (
+                "apoyo_metricas.fps_0_1_percent_low",
+                &a.fps_0_1_percent_low,
+            ),
+            ("apoyo_metricas.max_fps", &a.max_fps),
+            ("apoyo_metricas.min_fps", &a.min_fps),
+            (
+                "apoyo_metricas.frame_time_1_percent_high",
+                &a.frame_time_1_percent_high,
+            ),
+        ];
+        for (nombre, apoyo) in percentiles {
+            if apoyo.as_ref().is_some_and(|p| !p.cola_nominal.is_finite()) {
+                return Some(nombre);
+            }
+        }
+    }
+    if let Some(snap) = &b.snapshot {
+        if let Some(hw) = &snap.hardware_grabacion {
+            let finitos: [(&'static str, Option<f32>); 1] = [(
+                "snapshot.hardware_grabacion.ram_gib",
+                hw.ram_gib.as_ref().map(|c| c.valor),
+            )];
+            let no_finitos: [(&'static str, bool); 2] = [
+                ("snapshot.hardware_grabacion.ram_gib", finitos[0].1.is_some_and(|v| !v.is_finite())),
+                (
+                    "snapshot.hardware_grabacion.intervalo_muestreo_ms",
+                    hw.intervalo_muestreo_ms
+                        .as_ref()
+                        .is_some_and(|c| !c.valor.is_finite()),
+                ),
+            ];
+            if let Some((nombre, _)) = no_finitos.iter().find(|(_, malo)| *malo) {
+                return Some(nombre);
+            }
+        }
+        if snap.entorno.ram_gb.as_ref().is_some_and(|c| !c.valor.is_finite()) {
+            return Some("snapshot.entorno.ram_gb");
+        }
+        if let Some(resumen) = &snap.resumen_mangohud {
+            if resumen.valores.iter().any(|(_, v)| !v.is_finite()) {
+                return Some("snapshot.resumen_mangohud.valores");
+            }
+        }
+    }
+    None
+}
+
 /// Analiza un log y dice si **esa misma ruta** ya está en el historial.
 ///
 /// Va aquí y no en el frontend porque el frontend no sabe de dónde salió cada
@@ -4738,18 +4984,59 @@ fn trim_history(list: &mut Vec<Benchmark>) {
 ///
 /// Devuelve `true` si ya había un benchmark de esa ruta.
 pub fn benchmark_exists_for_path(data: &BenchmarksData, log_path: &str) -> bool {
-    let objetivo = std::fs::canonicalize(log_path)
-        .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_else(|_| log_path.to_string());
-    data.benchmarks.iter().any(|b| {
-        if b.log_path.is_empty() {
-            return false;
-        }
-        let suyo = std::fs::canonicalize(&b.log_path)
+    benchmark_de_esa_ruta(data, log_path).is_some()
+}
+
+/// Igual que `benchmark_exists_for_path`, pero devuelve **cuál** es el registro que ya
+/// tenía esa ruta.
+///
+/// Responde con el mismo criterio (`ruta_de_origen`) en vez de repetirlo: si el precheck y
+/// el guardado usaran algoritmos distintos podrían discrepar. `None` = esa ruta no está
+/// guardada.
+pub fn benchmark_de_esa_ruta<'a>(
+    data: &'a BenchmarksData,
+    log_path: &str,
+) -> Option<&'a Benchmark> {
+    let objetivo = ruta_de_origen(log_path)?;
+    data.benchmarks
+        .iter()
+        .find(|b| ruta_de_origen(&b.log_path).as_deref() == Some(objetivo.as_str()))
+}
+
+/// Identidad de origen de una grabación: la ruta de su CSV, normalizada.
+///
+/// Es el **único** criterio de duplicación. No se comparan métricas (dos grabaciones
+/// distintas en la misma zona del juego dan cifras casi idénticas), ni el `id` (que no tiene
+/// garantía de unicidad), ni el contenido (no se guardan hashes).
+///
+/// Normalización, en este orden:
+///
+/// 1. `canonicalize` cuando el fichero se puede resolver: absorbe symlinks, `./`, `../` y
+///    rutas relativas al directorio actual.
+/// 2. Si no se puede resolver (ruta ya borrada, por ejemplo), se compara el texto tal cual.
+/// 3. Cadena vacía ⇒ `None`: **no hay identidad de origen**. Un registro sin `log_path` no
+///    es duplicado de nada, porque no hay nada que comparar.
+///
+/// # Limitaciones (declaradas, no resueltas)
+///
+/// - Una grabación **renombrada o copiada** a otra ruta es otra ruta: se guarda como nueva.
+/// - Una ruta **reutilizada por otro fichero** (MangoHud sobrescribe el mismo nombre) sigue
+///   siendo duplicado mientras el registro antiguo esté en el historial.
+/// - Un registro **borrado o expulsado** deja de estar en el historial, así que esa ruta
+///   puede volver a guardarse. Es la consecuencia de comparar solo contra lo persistido: se
+///   prefirió no mantener un registro auxiliar de rutas.
+/// - El fallback textual no ve que dos textos distintos apunten al mismo fichero si ya no
+///   existe: solo `canonicalize` lo resuelve mientras el fichero exista.
+fn ruta_de_origen(log_path: &str) -> Option<String> {
+    let recortada = log_path.trim();
+    if recortada.is_empty() {
+        return None;
+    }
+    Some(
+        std::fs::canonicalize(recortada)
             .map(|p| p.to_string_lossy().to_string())
-            .unwrap_or_else(|_| b.log_path.clone());
-        suyo == objetivo
-    })
+            .unwrap_or_else(|_| recortada.to_string()),
+    )
 }
 
 /// ¿Esta ruta ya está guardada? Lo consulta el vigilante antes de analizar siquiera.
@@ -4781,7 +5068,7 @@ pub fn save_benchmark(
     // Lo que el frontend sabe de la configuración de ESTE juego (subfase 5.2). Si falta,
     // la instantánea se construye igual, pero con la configuración en desconocido.
     contexto: Option<ContextoDeCaptura>,
-) -> Result<Benchmark, String> {
+) -> Result<ResultadoDeGuardado, String> {
     // Producción sigue usando el servicio **global**: el comando IPC no cambia ni puede
     // cambiar. La inyección existe solo para que las pruebas recorran este mismo flujo con
     // un almacén de sesiones aislado.
@@ -4820,9 +5107,24 @@ fn save_benchmark_con(
     steam_command: Option<String>,
     notes: Option<String>,
     contexto: Option<ContextoDeCaptura>,
-) -> Result<Benchmark, String> {
+) -> Result<ResultadoDeGuardado, String> {
     let _turno = CERROJO_BENCHMARKS.lock().unwrap_or_else(|e| e.into_inner());
     let mut data = load_benchmarks_data_para_editar()?;
+
+    // ---- 0. Duplicado por identidad de origen ---------------------------------------
+    //
+    // Se comprueba **dentro** de la sección crítica y antes de tocar nada: el precheck del
+    // frontend era otra llamada IPC sin cerrojo y con lectura tolerante, así que entre su
+    // respuesta y este guardado cabía otra escritura (ventana R1). Aquí no cabe.
+    //
+    // Se compara la ruta, no el `id`: el `id` no tiene garantía de unicidad y dos
+    // grabaciones distintas pueden compartirlo. No se escribió, no se numeró y no se
+    // recortó nada: el historial queda byte-idéntico.
+    if let Some(existente) = benchmark_de_esa_ruta(&data, &benchmark.log_path) {
+        return Ok(ResultadoDeGuardado::Duplicada {
+            existente: existente.clone(),
+        });
+    }
 
     benchmark.profile_id = profile_id;
 
@@ -4863,6 +5165,54 @@ fn save_benchmark_con(
     //    Una sola lectura del almacén aporta el id **y** la sesión (ver
     //    `asociar_grabacion_con_sesion`).
     let asociacion = atribuir_a_sesion(servicio, &benchmark);
+
+    // 1b. Evidencia reciente **solo** si la cobertura temporal es lo que frena.
+    //
+    //    El caso real: el usuario termina de grabar con el juego aún abierto y guarda de
+    //    inmediato. La sesión está abierta, su `ultima_observacion` va hasta 10 s por
+    //    detrás (la cadencia del observador) y el CSV termina después de esa marca. La
+    //    asociación sale `Probable` aunque el proceso siga vivo: falta cobertura, no
+    //    identidad. Una observación acotada la aporta y la grabación pasa a `Verificada`.
+    //
+    //    Se respeta el orden de §4: duplicada ya retornó, se asocia primero y solo se
+    //    observa si esa asociación es `Probable` **por cobertura**. `Verificada` inicial
+    //    (fuerza máxima), `Ambigua` (no atribuible) o un `Probable` por otro motivo —
+    //    duración desconocida, arranque desconocido, visibilidad perdida— no escanean
+    //    nada: un escaneo no arreglaría ninguno de esos casos.
+    //
+    //    El AppID, el nombre y la ventana son los **de la grabación**, y son los mismos
+    //    que usó la asociación inicial: se reevalúa el conjunto completo de candidatas
+    //    contra esos datos, nunca contra la identidad de la propia sesión.
+    let asociacion = match ventana_para_asociar(&benchmark) {
+        Some(ventana)
+            if merece_una_observacion(&asociacion, &benchmark, &ventana) =>
+        {
+            // Un fallo del refresco no es un fallo del guardado: `Err` aquí significa
+            // «no hay evidencia nueva», no «la hay mala». Si no se refresca nada se
+            // conserva la asociación respaldada por la evidencia que ya había.
+            match servicio.refrescar_cobertura_de(benchmark.appid, &benchmark.game_name, &ventana)
+            {
+                // La asociación definitiva sale del **mismo estado** que se persistió.
+                Ok(Some(data)) => {
+                    let r = crate::sessions_service::asociar_en_el_estado(
+                        &data,
+                        benchmark.appid,
+                        &benchmark.game_name,
+                        &ventana,
+                    );
+                    Atribucion {
+                        sesion_id: r.sesion_id,
+                        calidad: Some(r.asociacion),
+                        sesion: r.sesion,
+                    }
+                }
+                // Sin cambios persistidos no hay evidencia nueva que acredite: se
+                // conserva lo ya decidido.
+                Ok(None) | Err(_) => asociacion,
+            }
+        }
+        _ => asociacion,
+    };
     benchmark.sesion_id = asociacion.sesion_id.clone();
     benchmark.asociacion_sesion = asociacion
         .calidad
@@ -4883,6 +5233,21 @@ fn save_benchmark_con(
         if let Some(observado) = identidad_previa.appid {
             benchmark.appid = observado;
         }
+    }
+
+    // ---- 2b. Retención: ¿esta grabación permanecería? -------------------------------
+    //
+    // Se decide **antes** de numerar, con la clave histórica ya definitiva (la promoción de
+    // `appid` 0 acabó de resolverse). Ya no se decide con `trim_history` sobre todo el
+    // archivo: el recorte ajeno no es asunto de este guardado.
+    //
+    // Si la candidata no entra entre las retenidas de su clave, no se numera, no se escribe
+    // y no se recorta nada: por eso la comprobación va antes de `asignar_numero`, que es
+    // quien consume contador. No se borra ninguna grabación existente para hacerle sitio.
+    let clave = game_key(&benchmark);
+    let plan = planificar_retencion(&data.benchmarks, &clave, &benchmark);
+    if !plan.retenida {
+        return Ok(ResultadoDeGuardado::FueraDeRetencion);
     }
 
     // 3. Número de presentación («Prueba N»), asignado una sola vez y para siempre. Va
@@ -4984,23 +5349,69 @@ fn save_benchmark_con(
     // Los contadores por nombre **no** se tiran al promover el AppID: se trasladan al
     // contador del AppID para que la serie no empiece otra vez desde 1. Ver
     // `asignar_numero`, que es donde se hace.
-    data.benchmarks.push(benchmark.clone());
-    trim_history(&mut data.benchmarks);
-    save_benchmarks_data(&data)?;
-
-    // 5. La anotación en la sesión va **después** de persistir y solo si la grabación sigue
-    //    en el archivo. Antes se anotaba dentro de `atribuir_a_sesion`, así que un fallo de
-    //    guardado dejaba la sesión apuntando a una grabación que no existe. Y `trim_history`
-    //    puede descartar la recién añadida (si es la más antigua de su clave), así que
-    //    tampoco basta con que el guardado haya ido bien: hay que comprobar que sobrevivió.
-    let sobrevivio = data.benchmarks.iter().any(|b| b.id == benchmark.id);
-    if sobrevivio {
-        if let Some(sesion_id) = &benchmark.sesion_id {
-            servicio.anotar_grabacion(sesion_id, &benchmark.id);
-        }
+    // ---- Persistibilidad: no consolidar un historial que no se podrá releer ---------
+    //
+    // `serde_json` escribe un `f64`/`f32` no finito como `null`, y al releerlo falla la
+    // deserialización de un campo obligatorio: el historial entero quedaría ilegible. La
+    // ruta normal de análisis ya filtra y sanea (ver `leer_filas` y `serie_temporal`), pero
+    // el guardado acepta un `Benchmark` por IPC y no puede dar por hecho de dónde viene.
+    //
+    // Un solo registro se revisa **antes** de aplicarse al historial: si no es persistible,
+    // nada cambia (ni `data`, ni el contador, ni el archivo, ni la sesión). Se nombra el
+    // campo, porque «valores no finitos» a secas no dice dónde mirar.
+    if let Some(campo) = primer_valor_no_persistible(&benchmark) {
+        return Err(format!(
+            "La grabación no se puede guardar: `{campo}` no es un número finito. "
+        ));
     }
 
-    Ok(benchmark)
+    // ---- Aplicación de la retención decidida arriba --------------------------------
+    //
+    // Se aplica **el mismo plan**, no se recalcula: recalcular con otro algoritmo podría
+    // expulsar posiciones distintas de las anunciadas en el resultado. `expulsar` viene en
+    // índices de `data.benchmarks` **antes** del push; se retiran de mayor a menor para que
+    // no se desplacen. Los supervivientes conservan su orden relativo.
+    let mut expulsadas: Vec<GrabacionExpulsada> = Vec::with_capacity(plan.expulsar.len());
+    let mut expulsadas_antes: Vec<GrabacionExpulsada> = plan
+        .expulsar
+        .iter()
+        .map(|&i| GrabacionExpulsada {
+            id: data.benchmarks[i].id.clone(),
+            number: data.benchmarks[i].number,
+            game_name: data.benchmarks[i].game_name.clone(),
+            timestamp: data.benchmarks[i].timestamp.clone(),
+        })
+        .collect();
+    for &i in plan.expulsar.iter().rev() {
+        let fuera = data.benchmarks.remove(i);
+        debug_assert_eq!(game_key(&fuera), clave, "solo se expulsa de la propia clave");
+        let _ = fuera;
+    }
+    expulsadas.append(&mut expulsadas_antes);
+    data.benchmarks.push(benchmark.clone());
+    let total_tras_guardar = data
+        .benchmarks
+        .iter()
+        .filter(|b| game_key(b) == clave)
+        .count();
+
+    save_benchmarks_data(&data)?;
+
+    // 5. La anotación en la sesión va **después** de persistir, y solo en este desenlace:
+    //    aquí ya consta que la grabación está en el archivo (se aplicó el plan y se
+    //    consolidó). Es un efecto secundario opcional: `anotar_grabacion` no devuelve
+    //    error, así que un fallo del enlace no convierte un guardado correcto en un fallo.
+    //    Antes se decidía con `data.benchmarks.iter().any(|b| b.id == benchmark.id)`, que
+    //    acertaba por casualidad y fallaba si el `id` ya existía en otro registro.
+    if let Some(sesion_id) = &benchmark.sesion_id {
+        servicio.anotar_grabacion(sesion_id, &benchmark.id);
+    }
+
+    Ok(ResultadoDeGuardado::Guardada {
+        grabacion: benchmark,
+        expulsadas,
+        total_tras_guardar,
+    })
 }
 
 #[tauri::command]
@@ -5068,6 +5479,63 @@ fn atribuir_a_sesion(
         calidad: Some(r.asociacion),
         sesion: r.sesion,
     }
+}
+
+/// Ventana temporal de la grabación, tal como la usa la asociación.
+///
+/// Es la **de la grabación**, no la de ninguna sesión: `inicio` sale del nombre del CSV y
+/// `duracion` de lo declarado. Devolverla aparte permite reutilizarla en la observación y
+/// en la reevaluación sin recalcularla —ni reinterpretarla— por el camino.
+///
+/// No confundir con `ventana_de_la_grabacion`, que devuelve los dos extremos ya formateados
+/// para la instantánea; esta conserva el tipo del dominio porque la asociación trabaja con
+/// él.
+fn ventana_para_asociar(benchmark: &Benchmark) -> Option<crate::sessions::VentanaDeGrabacion> {
+    let ruta_csv = benchmark.log_path.as_str();
+    if ruta_csv.is_empty() {
+        return None;
+    }
+    let ventana =
+        crate::sessions_service::ventana_de_csv(ruta_csv, benchmark.duracion_en_segundos());
+    ventana.inicio.is_some().then_some(ventana)
+}
+
+/// ¿Merece la pena observar antes de dar la asociación por definitiva?
+///
+/// Solo cuando la asociación inicial es `Probable` **y** lo que la frena es cobertura
+/// temporal. Cualquier otro resultado ya está en su punto: `Verificada` es la fuerza
+/// máxima, `Ambigua` no atribuye y un escaneo no desempata (la ambigüedad se resuelve
+/// entre candidatas ya evaluadas, no creando evidencia), y
+/// `UnicaSesionDelJuego`/`NoComprobable` describen sesiones sin proceso que un escaneo no
+/// cambia.
+///
+/// Entre los `Probable`, solo la **cobertura temporal** se arregla observando. Un
+/// `Probable` por duración desconocida, arranque desconocido o visibilidad perdida no se
+/// resuelve escaneando, así que no se escanea.
+///
+/// El motivo lo dicta `evaluar_asociacion` —la autoridad única de asociación e
+/// impedimento—, no una segunda clasificación escrita aquí.
+fn merece_una_observacion(
+    atribucion: &Atribucion,
+    benchmark: &Benchmark,
+    ventana: &crate::sessions::VentanaDeGrabacion,
+) -> bool {
+    if !matches!(atribucion.calidad, Some(crate::sessions::Asociacion::Probable)) {
+        return false;
+    }
+    // Se pregunta a la misma regla que decidió: la sesión atribuida, el AppID y el nombre
+    // **de la grabación**. Sin sesión no hay proceso que observar.
+    let Some(sesion) = atribucion.sesion.as_ref() else {
+        return false;
+    };
+    crate::sessions::evaluar_asociacion(
+        sesion,
+        Some(benchmark.appid).filter(|a| *a != 0),
+        &benchmark.game_name,
+        ventana,
+    )
+    .impedimento
+        == crate::sessions::Impedimento::CoberturaTemporal
 }
 
 /// Identidad efectiva de un benchmark **con** la asociación recién resuelta.
@@ -17557,10 +18025,10 @@ mod pruebas_persistencia {
     /// Almacén aislado: el cerrojo, la redirección y su restauración los gestiona el
     /// helper compartido `tests::AlmacenAislado`. Antes este módulo tenía su propia copia
     /// con su propio cerrojo, que no excluía a los demás módulos.
-    type DirectorioTemporal = super::tests::AlmacenAislado;
+    pub(super) type DirectorioTemporal = super::tests::AlmacenAislado;
 
     /// Nombre del prefijo de directorio que usaba este módulo.
-    const PREFIJO: &str = "thoriapp-c1a-";
+    pub(super) const PREFIJO: &str = "thoriapp-c1a-";
 
     /// Toma `CERROJO_ALMACEN` **sin** crear un almacén aislado, para las dos pruebas que
     /// trabajan con `sessions.json` y no con el historial de benchmarks.
@@ -17613,7 +18081,7 @@ mod pruebas_persistencia {
 
     /// Sesión con la evidencia que el caso real registró: AppID **observado** en el
     /// entorno del proceso, proceso vivo en la ventana y observación reciente.
-    fn sesion_viva(appid: u32, nombre: &str, inicio: &str, ultima: &str) -> SesionDeEjecucion {
+    pub(super) fn sesion_viva(appid: u32, nombre: &str, inicio: &str, ultima: &str) -> SesionDeEjecucion {
         let mut s = SesionDeEjecucion {
             id: "ses_20261130145652".to_string(),
             tipo: crate::sessions::TipoDeSesion::Observada,
@@ -17657,7 +18125,7 @@ mod pruebas_persistencia {
     /// cambia lo que otra lee si coinciden en el tiempo. Por eso solo se fija **dentro** de
     /// `sin_comandos`, es decir con `CERROJO_ALMACEN` ya tomado, que es lo que ordena a todas
     /// las pruebas del almacén entre sí.
-    struct SteamFijado(());
+    pub(super) struct SteamFijado(());
 
     impl Drop for SteamFijado {
         fn drop(&mut self) {
@@ -17665,7 +18133,7 @@ mod pruebas_persistencia {
         }
     }
 
-    fn fijar_steam(v: Option<crate::steam_launch::OpcionesSteam>) -> SteamFijado {
+    pub(super) fn fijar_steam(v: Option<crate::steam_launch::OpcionesSteam>) -> SteamFijado {
         *LECTURA_STEAM_DE_PRUEBA.lock().unwrap_or_else(|e| e.into_inner()) = Some(v);
         SteamFijado(())
     }
@@ -17678,7 +18146,19 @@ mod pruebas_persistencia {
     /// prueba, y dos pruebas con direcciones opuestas se bloquearían sin que ninguna
     /// estuviera haciendo nada mal. Aquí se garantiza el orden único
     /// `CERROJO_ALMACEN` → `CERROJO_BENCHMARKS`.
-    fn sin_comandos<T>(
+    /// Desenvuelve el desenlace de negocio de un guardado.
+    ///
+    /// `save_benchmark_con` devuelve `ResultadoDeGuardado` desde C.1.D.1.B; las pruebas que
+    /// solo quieren el registro `Benchmark` (las de C.1.A y C.1.B) usan esto para seguir
+    /// afirmando lo mismo que antes sin reescribir su intención.
+    pub(super) fn guardada(r: Result<ResultadoDeGuardado, String>) -> Benchmark {
+        match r.expect("guardado") {
+            ResultadoDeGuardado::Guardada { grabacion, .. } => grabacion,
+            otro => panic!("se esperaba Guardada, llegó {otro:?}"),
+        }
+    }
+
+    pub(super) fn sin_comandos<T>(
         prefijo: &str,
         nombre: &str,
         cuerpo: impl FnOnce(&DirectorioTemporal) -> T,
@@ -17717,7 +18197,7 @@ mod pruebas_persistencia {
                 opciones: "%command% -novid".to_string(),
                 cuenta: "cuenta-de-prueba".to_string(),
             }));
-            save_benchmark_con(
+            guardada(save_benchmark_con(
                 &serv,
                 nueva,
                 "perfil".to_string(),
@@ -17732,8 +18212,7 @@ mod pruebas_persistencia {
                     opciones_steam: Some("%command% -del-contexto".to_string()),
                     ..Default::default()
                 }),
-            )
-            .expect("guardado")
+            ))
         });
 
         // La lectura acreditada sustituye al valor previo.
@@ -17795,7 +18274,7 @@ mod pruebas_persistencia {
         nueva.duracion_medida = Some(59.748_483_537);
 
         let (_d, guardada) = sin_comandos(PREFIJO, "comando-foto", |_dir| {
-            save_benchmark_con(
+            guardada(save_benchmark_con(
                 &serv,
                 nueva,
                 "perfil".to_string(),
@@ -17806,8 +18285,7 @@ mod pruebas_persistencia {
                 None,
                 None,
                 Some(ContextoDeCaptura::default()),
-            )
-            .expect("guardado")
+            ))
         });
 
         assert_eq!(guardada.launch_command, "mangohud %command%");
@@ -17836,7 +18314,7 @@ mod pruebas_persistencia {
         nueva.asociacion_sesion = Some("verificada".to_string());
 
         let (_d, guardada) = sin_comandos(PREFIJO, "comando-otro-juego", |_dir| {
-            save_benchmark_con(
+            guardada(save_benchmark_con(
                 &serv,
                 nueva,
                 "perfil".to_string(),
@@ -17847,8 +18325,7 @@ mod pruebas_persistencia {
                 None,
                 None,
                 Some(ContextoDeCaptura::default()),
-            )
-            .expect("guardado")
+            ))
         });
 
         assert!(guardada.launch_command.trim().is_empty());
@@ -17874,7 +18351,7 @@ mod pruebas_persistencia {
         nueva.duracion_medida = Some(59.748_483_537);
 
         let (_d, guardada) = sin_comandos(PREFIJO, "comando-editor-posterior", |_dir| {
-            save_benchmark_con(
+            guardada(save_benchmark_con(
                 &serv,
                 nueva,
                 "perfil".to_string(),
@@ -17885,8 +18362,7 @@ mod pruebas_persistencia {
                 None,
                 None,
                 Some(ContextoDeCaptura::default()),
-            )
-            .expect("guardado")
+            ))
         });
 
         assert_eq!(guardada.launch_command, "mangohud %command%");
@@ -17912,7 +18388,7 @@ mod pruebas_persistencia {
         nueva.duracion_medida = Some(59.748_483_537);
 
         let (_d, guardada) = sin_comandos(PREFIJO, "comando-coincide", |_dir| {
-            save_benchmark_con(
+            guardada(save_benchmark_con(
                 &serv,
                 nueva,
                 "perfil".to_string(),
@@ -17923,8 +18399,7 @@ mod pruebas_persistencia {
                 None,
                 None,
                 Some(ContextoDeCaptura::default()),
-            )
-            .expect("guardado")
+            ))
         });
 
         assert_eq!(guardada.launch_command, "mangohud %command%");
@@ -17951,7 +18426,7 @@ mod pruebas_persistencia {
         nueva.duracion_medida = Some(59.748_483_537);
 
         let (_d, guardada) = sin_comandos(PREFIJO, "proton-foto", |_dir| {
-            save_benchmark_con(
+            guardada(save_benchmark_con(
                 &serv,
                 nueva,
                 "perfil".to_string(),
@@ -17962,8 +18437,7 @@ mod pruebas_persistencia {
                 None,
                 None,
                 Some(ContextoDeCaptura::default()),
-            )
-            .expect("guardado")
+            ))
         });
 
         let snap = guardada.snapshot.expect("instantánea");
@@ -18030,7 +18504,7 @@ mod pruebas_persistencia {
                 opciones: "%command% -novid".to_string(),
                 cuenta: "cuenta-de-prueba".to_string(),
             }));
-            save_benchmark_con(
+            guardada(save_benchmark_con(
                 &serv,
                 nueva,
                 "perfil".to_string(),
@@ -18041,8 +18515,7 @@ mod pruebas_persistencia {
                 None,
                 None,
                 Some(ContextoDeCaptura::default()),
-            )
-            .expect("guardado")
+            ))
         });
 
         let snap = guardada.snapshot.expect("instantánea");
@@ -18071,7 +18544,7 @@ mod pruebas_persistencia {
 
         let (_d, guardada) = sin_comandos(PREFIJO, "steam-historico", |_dir| {
             let _s = fijar_steam(None); // la lectura acreditada falla
-            save_benchmark_con(
+            guardada(save_benchmark_con(
                 &serv,
                 nueva,
                 "perfil".to_string(),
@@ -18082,8 +18555,7 @@ mod pruebas_persistencia {
                 None,
                 None,
                 Some(ContextoDeCaptura::default()),
-            )
-            .expect("guardado")
+            ))
         });
 
         let snap = guardada.snapshot.expect("instantánea");
@@ -18121,7 +18593,7 @@ mod pruebas_persistencia {
                 opciones: String::new(),
                 cuenta: "cuenta-de-prueba".to_string(),
             }));
-            save_benchmark_con(
+            guardada(save_benchmark_con(
                 &serv,
                 nueva,
                 "perfil".to_string(),
@@ -18136,8 +18608,7 @@ mod pruebas_persistencia {
                     opciones_steam: Some("%command% -del-contexto".to_string()),
                     ..Default::default()
                 }),
-            )
-            .expect("guardado")
+            ))
         });
 
         assert_eq!(guardada.steam_command.as_deref(), Some(""));
@@ -18174,7 +18645,7 @@ mod pruebas_persistencia {
 
         let (_d, guardada) = sin_comandos(PREFIJO, "steam-falla", |_dir| {
             let _s = fijar_steam(None); // fijada: la lectura falló
-            save_benchmark_con(
+            guardada(save_benchmark_con(
                 &serv,
                 nueva,
                 "perfil".to_string(),
@@ -18189,8 +18660,7 @@ mod pruebas_persistencia {
                     opciones_steam: Some("%command% -del-contexto".to_string()),
                     ..Default::default()
                 }),
-            )
-            .expect("guardado")
+            ))
         });
 
         // El dato aportado por este guardado no se acepta: pudo venir de una lectura por nombre.
@@ -18244,7 +18714,7 @@ mod pruebas_persistencia {
         let serv = servicio_aislado(vec![ses]);
 
         let (_d, guardada) = sin_comandos(PREFIJO, "foto-rechazada", |_dir| {
-            save_benchmark_con(
+            guardada(save_benchmark_con(
                 &serv,
                 nueva,
                 "perfil-del-contexto".to_string(),
@@ -18259,8 +18729,7 @@ mod pruebas_persistencia {
                     comando_confirmado: Some("gamemoderun mangohud %command%".to_string()),
                     ..Default::default()
                 }),
-            )
-            .expect("el guardado no debe fallar")
+            ))
         });
 
         let snap = guardada.snapshot.expect("hay instantánea");
@@ -18313,7 +18782,7 @@ mod pruebas_persistencia {
         let serv = servicio_aislado(vec![ses]);
 
         let (_d, guardada) = sin_comandos(PREFIJO, "foto-aceptada", |_dir| {
-            save_benchmark_con(
+            guardada(save_benchmark_con(
                 &serv,
                 nueva,
                 "perfil-del-contexto".to_string(),
@@ -18327,8 +18796,7 @@ mod pruebas_persistencia {
                     corresponde_al_juego: true,
                     ..Default::default()
                 }),
-            )
-            .expect("el guardado no debe fallar")
+            ))
         });
 
         let snap = guardada.snapshot.expect("hay instantánea");
@@ -18442,7 +18910,7 @@ mod pruebas_persistencia {
         let serv = servicio_aislado(vec![ses]);
 
         let (_d, guardada) = sin_comandos(PREFIJO, "mezcla", |_dir| {
-            save_benchmark_con(
+            guardada(save_benchmark_con(
                 &serv,
                 nueva,
                 "perfil-del-contexto".to_string(),
@@ -18453,8 +18921,7 @@ mod pruebas_persistencia {
                 None,
                 None,
                 None,
-            )
-            .expect("el guardado no debe fallar")
+            ))
         });
 
         let snap = guardada.snapshot.as_ref().expect("hay instantánea");
@@ -18506,7 +18973,7 @@ mod pruebas_persistencia {
         let serv = servicio_aislado(vec![ses]);
 
         let (_d, guardada) = sin_comandos(PREFIJO, "otrojuego", |_dir| {
-            save_benchmark_con(
+            guardada(save_benchmark_con(
                 &serv,
                 nueva,
                 "perfil-1".to_string(),
@@ -18517,8 +18984,7 @@ mod pruebas_persistencia {
                 None,
                 None,
                 None,
-            )
-            .expect("el guardado no debe fallar")
+            ))
         });
 
         let snap = guardada.snapshot.as_ref().expect("hay instantánea");
@@ -18544,7 +19010,7 @@ mod pruebas_persistencia {
             "2026-11-30 15:05:00",
         )]);
         let (_d, guardada) = sin_comandos(PREFIJO, "sinventana", |_dir| {
-            save_benchmark_con(
+            guardada(save_benchmark_con(
                 &serv,
                 nueva,
                 "perfil-1".to_string(),
@@ -18555,14 +19021,13 @@ mod pruebas_persistencia {
                 None,
                 None,
                 None,
-            )
-            .expect("el guardado no debe fallar")
+            ))
         });
         let snap = guardada.snapshot.as_ref().expect("hay instantánea");
         assert_eq!(snap.temporalidad, Temporalidad::Desconocida);
     }
 
-    fn servicio_aislado(sesiones: Vec<SesionDeEjecucion>) -> crate::sessions_service::ServicioDeSesiones {
+    pub(super) fn servicio_aislado(sesiones: Vec<SesionDeEjecucion>) -> crate::sessions_service::ServicioDeSesiones {
         // Ruta **única por invocación**. Antes se construía con el PID y el número de
         // sesiones, así que dos pruebas con la misma cuenta compartían fichero y podían
         // pisarse el `sessions.json` entre ellas. El contador atómico lo impide sin depender
@@ -18586,11 +19051,11 @@ mod pruebas_persistencia {
             .expect("sembrar sessions.json");
         servicio
     }
-    fn escribir_historial(data: &BenchmarksData) {
+    pub(super) fn escribir_historial(data: &BenchmarksData) {
         save_benchmarks_data(data).expect("guardar historial de partida");
     }
 
-    fn historial_vacio() -> BenchmarksData {
+    pub(super) fn historial_vacio() -> BenchmarksData {
         BenchmarksData {
             version: None,
             benchmarks: Vec::new(),
@@ -18598,7 +19063,7 @@ mod pruebas_persistencia {
         }
     }
 
-    fn base(nombre: &str, appid: u32) -> Benchmark {
+    pub(super) fn base(nombre: &str, appid: u32) -> Benchmark {
         Benchmark {
             id: String::new(),
             profile_id: String::new(),
@@ -18868,7 +19333,7 @@ mod pruebas_persistencia {
                 "el almacén global no apunta al directorio aislado de esta prueba"
             );
 
-            save_benchmark_con(
+            guardada(save_benchmark_con(
                 &serv,
                 nueva,
                 "perfil-1".to_string(),
@@ -18879,8 +19344,7 @@ mod pruebas_persistencia {
                 None,
                 None,
                 None,
-            )
-            .expect("el guardado no debe fallar")
+            ))
         });
 
         // El número no puede venir del techo de una serie que no está probado que sea suya.
@@ -19130,7 +19594,7 @@ mod pruebas_persistencia {
             // El historial de partida se siembra **dentro** del almacén aislado: fuera de
             // él, `save_benchmarks_data` escribiría en el almacén que hubiera antes.
             escribir_historial(&data);
-            save_benchmark_con(
+            guardada(save_benchmark_con(
                 &servicio,
                 nueva,
                 String::new(),
@@ -19141,8 +19605,7 @@ mod pruebas_persistencia {
                 None,
                 None,
                 None,
-            )
-            .expect("guardar")
+            ))
         });
 
         // ---- Lo que quedó EN DISCO -------------------------------------------------
@@ -19306,15 +19769,23 @@ mod pruebas_persistencia {
             .expect("guardar")
         });
 
-        // El contrato: si no sobrevive, no se anota.
+        // El contrato: si no sobrevive, no se anota. Desde C.1.D.1.B la supervivencia se
+        // decide **antes** de escribir, así que este caso ya no llega a `Guardada`: se
+        // devuelve `FueraDeRetencion` y, por tanto, tampoco se anota.
+        assert!(
+            matches!(guardado, ResultadoDeGuardado::FueraDeRetencion),
+            "la candidata más antigua que las 10 retenidas no entra"
+        );
         let data = load_benchmarks_data_para_editar().unwrap();
-        let sobrevivio = data.benchmarks.iter().any(|b| b.id == guardado.id);
-        let sesion = servicio.sesion("ses_20261130145652").expect("sesión");
-        let anotada = sesion.grabaciones.contains(&guardado.id);
         assert_eq!(
-            sobrevivio, anotada,
-            "la anotación solo puede existir si la grabación sobrevivió al recorte \
-             (sobrevivio={sobrevivio}, anotada={anotada})"
+            data.benchmarks.len(),
+            MAX_BENCHMARKS_PER_GAME,
+            "fuera de retención no recorta ni escribe nada"
+        );
+        let sesion = servicio.sesion("ses_20261130145652").expect("sesión");
+        assert!(
+            sesion.grabaciones.is_empty(),
+            "sin persistencia no hay anotación: {sesion:?}"
         );
     }
 
@@ -19460,6 +19931,7 @@ mod pruebas_persistencia {
             None,
         )
         .expect("guardar");
+        let guardado = guardada(Ok(guardado));
 
         let data = load_benchmarks_data_para_editar().unwrap();
         let en_disco = data
@@ -19490,6 +19962,7 @@ mod pruebas_persistencia {
             None,
         )
         .expect("guardar");
+        let guardado = guardada(Ok(guardado));
         assert!(guardado.sesion_id.is_none());
 
         let data = load_benchmarks_data_para_editar().unwrap();
@@ -19667,7 +20140,7 @@ mod pruebas_independencia_comparaciones {
 
     /// Almacén aislado: el cerrojo, la redirección y su restauración los gestiona el helper
     /// compartido `tests::AlmacenAislado`.
-    type DirectorioTemporal = super::tests::AlmacenAislado;
+    pub(super) type DirectorioTemporal = super::tests::AlmacenAislado;
 
     // El aislamiento lo da el propio `AlmacenAislado`: el cerrojo lo posee el guard y se
     // conserva mientras viva. Volver a pedirlo aquí sería una segunda adquisición del mismo
@@ -19904,7 +20377,7 @@ mod pruebas_independencia_comparaciones {
         let mut extra = grabacion("p11", PALWORLD, "Palworld", "2026-11-11 20:00:00");
         extra.number = None;
         extra.timestamp = "2026-11-11 20:00:00".to_string();
-        save_benchmark_con(
+        let r = save_benchmark_con(
             crate::sessions_service::servicio(),
             extra,
             String::new(),
@@ -19917,6 +20390,10 @@ mod pruebas_independencia_comparaciones {
             None,
         )
         .expect("guardar la prueba 11");
+        assert!(
+            matches!(r, ResultadoDeGuardado::Guardada { .. }),
+            "la prueba 11 cabe: retira la más antigua de su clave"
+        );
 
         let benchs = load_benchmarks_data();
         assert_eq!(benchs.benchmarks.len(), MAX_BENCHMARKS_PER_GAME);
@@ -20083,5 +20560,1665 @@ mod pruebas_independencia_comparaciones {
         assert!(comparaciones_en_disco().comparisons.is_empty());
         // El historial de benchmarks no se toca al borrar comparaciones.
         assert_eq!(load_benchmarks_data().benchmarks.len(), 4);
+    }
+}
+
+/// Pruebas del **contrato transaccional de guardado** (C.1.D.1.B).
+///
+/// Cubren lo que las pruebas de persistencia anteriores no podían distinguir: si el
+/// guardado devuelve `Guardada`, `Duplicada` o `FueraDeRetencion`, qué se escribe en cada
+/// caso, cuántas expulsiones hubo de verdad y qué consume el contador.
+///
+/// Todas usan `pruebas_persistencia::sin_comandos`, que toma `CERROJO_ALMACEN` **antes** que
+/// `CERROJO_BENCHMARKS`, mantiene el almacén aislado vivo durante toda la prueba (hilos
+/// incluidos) y nunca vuelve a pedir el cerrojo del almacén dentro de un hilo.
+///
+/// El `sin_comandos` de este módulo es un **adaptador** sobre el compartido: añade el
+/// aislamiento de la lectura de Steam (ver `sin_comandos` más abajo).
+#[cfg(test)]
+mod pruebas_guardado_transaccional {
+    use super::pruebas_persistencia::{
+        base, escribir_historial, fijar_steam, guardada, historial_vacio, sesion_viva,
+        servicio_aislado, sin_comandos as sin_comandos_base, DirectorioTemporal, PREFIJO,
+    };
+    use super::*;
+
+    /// `sin_comandos` del módulo: el compartido **más** la lectura de Steam fijada a «sin
+    /// lectura» dentro de la ventana en que el almacén está aislado.
+    ///
+    /// Orden de adquisición y liberación — una sola dirección, sin cerrojos añadidos:
+    ///
+    /// 1. `sin_comandos_base` crea el `DirectorioTemporal`, que toma `CERROJO_ALMACEN` y lo
+    ///    retiene hasta su `Drop`.
+    /// 2. **Con el cerrojo ya tomado**, `fijar_steam(None)` marca la lectura de Steam como
+    ///    «no hay lectura». Se fija después para no alterar la variable compartida del
+    ///    proceso antes de tener la exclusión que ordena a las pruebas del almacén.
+    /// 3. `_steam` muere al salir del closure interno, es decir **antes** de que el
+    ///    `DirectorioTemporal` devuelto muera en el llamador: la inyección se retira por
+    ///    RAII mientras el almacén sigue aislado, y solo después se restaura el entorno y se
+    ///    suelta `CERROJO_ALMACEN`.
+    ///
+    /// El adaptador no toma el cerrojo del almacén por su cuenta: lo hace el helper
+    /// compartido. Los hilos que abren T3 y T4 terminan dentro del closure, así que la
+    /// inyección sigue viva mientras ellos guardan.
+    fn sin_comandos<T>(
+        prefijo: &str,
+        nombre: &str,
+        cuerpo: impl FnOnce(&DirectorioTemporal) -> T,
+    ) -> (DirectorioTemporal, T) {
+        sin_comandos_base(prefijo, nombre, |dir| {
+            let _steam = fijar_steam(None);
+            cuerpo(dir)
+        })
+    }
+
+    fn clave_de(appid: u32) -> String {
+        format!("appid:{appid}")
+    }
+
+    /// Grabación de relleno para poblar un historial.
+    fn relleno(id: &str, appid: u32, numero: u32, timestamp: &str) -> Benchmark {
+        let mut b = base("7DaysToDie", appid);
+        b.id = id.to_string();
+        b.number = Some(numero);
+        b.timestamp = timestamp.to_string();
+        b.log_path = format!("/tmp/relleno-{id}.csv");
+        b
+    }
+
+    /// Grabación nueva con ruta y fecha dadas, sin contadores heredados.
+    fn candidata(log_path: &str, timestamp: &str) -> Benchmark {
+        let mut b = base("7DaysToDie", 251570);
+        // `id` vacío: el contrato no depende del id y así no colisiona con nada.
+        b.timestamp = timestamp.to_string();
+        b.log_path = log_path.to_string();
+        b.duracion_medida = Some(600.0);
+        b
+    }
+
+    fn contador(persistido: &BenchmarksData, appid: u32) -> u32 {
+        *persistido.counters.get(&clave_de(appid)).unwrap_or(&0)
+    }
+
+    fn huella() -> Option<Vec<u8>> {
+        fs::read(get_benchmarks_file()).ok()
+    }
+
+    // ---- T1 --------------------------------------------------------------------------
+
+    #[test]
+    fn t1_guardado_nuevo_devuelve_guardada_con_numero_y_total() {
+        let servicio = servicio_aislado(vec![]);
+        let nueva = candidata("/tmp/t1-nueva.csv", "2026-12-01 10:00:00");
+
+        let (_d, r) = sin_comandos(PREFIJO, "c1d1b-t1", |_dir| {
+            escribir_historial(&historial_vacio());
+            save_benchmark_con(
+                &servicio,
+                nueva,
+                String::new(),
+                "7DaysToDie".to_string(),
+                251570,
+                String::new(),
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("guardado")
+        });
+
+        match r {
+            ResultadoDeGuardado::Guardada {
+                grabacion,
+                expulsadas,
+                total_tras_guardar,
+            } => {
+                assert_eq!(grabacion.number, Some(1), "primera prueba de su clave");
+                assert!(expulsadas.is_empty(), "no había nada que expulsar");
+                assert_eq!(total_tras_guardar, 1);
+            }
+            otro => panic!("se esperaba Guardada, llegó {otro:?}"),
+        }
+
+        let en_disco = load_benchmarks_data_para_editar().unwrap();
+        assert_eq!(en_disco.benchmarks.len(), 1);
+        assert_eq!(contador(&en_disco, 251570), 1);
+    }
+
+    // ---- T2 --------------------------------------------------------------------------
+
+    #[test]
+    fn t2_duplicado_secuencial_no_escribe_ni_consume() {
+        let servicio = servicio_aislado(vec![]);
+        let ruta = "/tmp/t2-duplicada.csv";
+
+        let (_d, (primera, segunda, antes_dup, despues_dup)) =
+            sin_comandos(PREFIJO, "c1d1b-t2", |_dir| {
+                escribir_historial(&historial_vacio());
+                let guardar = |b: Benchmark| {
+                    save_benchmark_con(
+                        &servicio,
+                        b,
+                        String::new(),
+                        "7DaysToDie".to_string(),
+                        251570,
+                        String::new(),
+                        None,
+                        None,
+                        None,
+                        None,
+                    )
+                    .expect("guardado")
+                };
+                let primera = guardar(candidata(ruta, "2026-12-01 10:00:00"));
+                let antes = huella().expect("archivo tras el primer guardado");
+                let segunda = guardar(candidata(ruta, "2026-12-01 11:00:00"));
+                let despues = huella().expect("archivo tras el duplicado");
+                (primera, segunda, antes, despues)
+            });
+
+        assert!(matches!(primera, ResultadoDeGuardado::Guardada { .. }));
+        match segunda {
+            ResultadoDeGuardado::Duplicada { existente } => {
+                assert_eq!(existente.log_path, ruta);
+            }
+            otro => panic!("se esperaba Duplicada, llegó {otro:?}"),
+        }
+        assert_eq!(
+            antes_dup, despues_dup,
+            "un duplicado no puede escribir ni un byte"
+        );
+
+        let en_disco = load_benchmarks_data_para_editar().unwrap();
+        assert_eq!(en_disco.benchmarks.len(), 1);
+        assert_eq!(contador(&en_disco, 251570), 1);
+    }
+
+    // ---- T3 --------------------------------------------------------------------------
+
+    #[test]
+    fn t3_duplicado_concurrente_deja_una_sola_grabacion() {
+        let servicio = servicio_aislado(vec![]);
+        let ruta = "/tmp/t3-concurrente.csv";
+
+        let (_d, (a, b)) = sin_comandos(PREFIJO, "c1d1b-t3", |_dir| {
+            escribir_historial(&historial_vacio());
+            // La barrera solo alinea la salida: no sustituye al cerrojo, y no se usa ningún
+            // `sleep`. La exclusión la garantiza `CERROJO_BENCHMARKS`, que el guardado toma
+            // por dentro. `scope` garantiza que los hilos terminan dentro del ámbito del
+            // almacén aislado, que sigue vivo.
+            let barrera = std::sync::Barrier::new(2);
+            std::thread::scope(|scope| {
+                let correr = || {
+                    barrera.wait();
+                    save_benchmark_con(
+                        &servicio,
+                        candidata(ruta, "2026-12-01 10:00:00"),
+                        String::new(),
+                        "7DaysToDie".to_string(),
+                        251570,
+                        String::new(),
+                        None,
+                        None,
+                        None,
+                        None,
+                    )
+                    .expect("el guardado no debe fallar")
+                };
+                let uno = scope.spawn(correr);
+                let dos = scope.spawn(correr);
+                (
+                    uno.join().expect("el hilo no debe entrar en pánico"),
+                    dos.join().expect("el hilo no debe entrar en pánico"),
+                )
+            })
+        });
+
+        let guardadas = [&a, &b]
+            .iter()
+            .filter(|r| matches!(r, ResultadoDeGuardado::Guardada { .. }))
+            .count();
+        let duplicadas = [&a, &b]
+            .iter()
+            .filter(|r| matches!(r, ResultadoDeGuardado::Duplicada { .. }))
+            .count();
+        assert_eq!(guardadas, 1, "exactamente un guardado gana");
+        assert_eq!(duplicadas, 1, "el otro ve la grabación existente");
+
+        let en_disco = load_benchmarks_data_para_editar().unwrap();
+        assert_eq!(en_disco.benchmarks.len(), 1);
+        assert_eq!(contador(&en_disco, 251570), 1, "no se consume dos veces");
+    }
+
+    // ---- T4' -------------------------------------------------------------------------
+
+    #[test]
+    fn t4_cuatro_grabaciones_distintas_concurrentes_numeran_sin_huecos() {
+        let servicio = servicio_aislado(vec![]);
+
+        let (_d, salidas) = sin_comandos(PREFIJO, "c1d1b-t4", |_dir| {
+            escribir_historial(&historial_vacio());
+            let barrera = std::sync::Barrier::new(4);
+            std::thread::scope(|scope| {
+                let mut hijos = Vec::new();
+                for n in 0..4 {
+                    let barrera = &barrera;
+                    let servicio = &servicio;
+                    hijos.push(scope.spawn(move || {
+                        barrera.wait();
+                        save_benchmark_con(
+                            servicio,
+                            candidata(
+                                &format!("/tmp/t4-distinta-{n}.csv"),
+                                &format!("2026-12-01 10:00:0{n}"),
+                            ),
+                            String::new(),
+                            "7DaysToDie".to_string(),
+                            251570,
+                            String::new(),
+                            None,
+                            None,
+                            None,
+                            None,
+                        )
+                        .expect("el guardado no debe fallar")
+                    }));
+                }
+                hijos
+                    .into_iter()
+                    .map(|h| h.join().expect("ningún hilo debe entrar en pánico"))
+                    .collect::<Vec<_>>()
+            })
+        });
+
+        let mut numeros = Vec::new();
+        for s in &salidas {
+            match s {
+                ResultadoDeGuardado::Guardada { grabacion, .. } => {
+                    numeros.push(grabacion.number.expect("todo guardado lleva número"))
+                }
+                otro => panic!("se esperaba Guardada, llegó {otro:?}"),
+            }
+        }
+        numeros.sort_unstable();
+        assert_eq!(
+            numeros,
+            vec![1, 2, 3, 4],
+            "la numeración no deja huecos ni repite (no se exige qué hilo recibe cada uno)"
+        );
+
+        let en_disco = load_benchmarks_data_para_editar().unwrap();
+        assert_eq!(en_disco.benchmarks.len(), 4);
+        assert_eq!(contador(&en_disco, 251570), 4);
+    }
+
+    // ---- T5 --------------------------------------------------------------------------
+
+    #[test]
+    fn t5_un_duplicado_no_consume_numero() {
+        let servicio = servicio_aislado(vec![]);
+        let ruta = "/tmp/t5-repetida.csv";
+
+        let (_d, (_, _, cuarto)) = sin_comandos(PREFIJO, "c1d1b-t5", |_dir| {
+            escribir_historial(&historial_vacio());
+            let guardar = |b: Benchmark| {
+                save_benchmark_con(
+                    &servicio,
+                    b,
+                    String::new(),
+                    "7DaysToDie".to_string(),
+                    251570,
+                    String::new(),
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .expect("guardado")
+            };
+            let _uno = guardar(candidata("/tmp/t5-uno.csv", "2026-12-01 10:00:00"));
+            let _dos = guardar(candidata("/tmp/t5-dos.csv", "2026-12-01 10:00:01"));
+            let _tres = guardar(candidata(ruta, "2026-12-01 10:00:02"));
+            let repetida = guardar(candidata(ruta, "2026-12-01 10:00:03"));
+            assert!(matches!(repetida, ResultadoDeGuardado::Duplicada { .. }));
+            let cuarto = guardar(candidata("/tmp/t5-cuatro.csv", "2026-12-01 10:00:04"));
+            ((), (), cuarto)
+        });
+
+        match cuarto {
+            ResultadoDeGuardado::Guardada { grabacion, .. } => {
+                assert_eq!(
+                    grabacion.number,
+                    Some(4),
+                    "el duplicado no gastó el número 4"
+                );
+            }
+            otro => panic!("se esperaba Guardada, llegó {otro:?}"),
+        }
+    }
+
+    // ---- T6 --------------------------------------------------------------------------
+
+    #[test]
+    fn t6_candidata_antigua_queda_fuera_sin_escribir_ni_consumir() {
+        let servicio = servicio_aislado(vec![]);
+
+        let (_d, (r, antes, despues, contador_antes, contador_despues)) =
+            sin_comandos(PREFIJO, "c1d1b-t6", |_dir| {
+                let mut data = historial_vacio();
+                for n in 0..MAX_BENCHMARKS_PER_GAME {
+                    data.benchmarks.push(relleno(
+                        &format!("futura-{n}"),
+                        251570,
+                        n as u32 + 1,
+                        "2027-01-01 10:00:00",
+                    ));
+                }
+                data.counters.insert(clave_de(251570), 10);
+                escribir_historial(&data);
+                let antes = huella().expect("archivo sembrado");
+                let contador_antes = contador(&load_benchmarks_data_para_editar().unwrap(), 251570);
+
+                let r = save_benchmark_con(
+                    &servicio,
+                    candidata("/tmp/t6-antigua.csv", "2026-01-01 10:00:00"),
+                    String::new(),
+                    "7DaysToDie".to_string(),
+                    251570,
+                    String::new(),
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .expect("guardado");
+
+                let despues = huella().expect("archivo tras el rechazo");
+                let contador_despues = contador(&load_benchmarks_data_para_editar().unwrap(), 251570);
+                (r, antes, despues, contador_antes, contador_despues)
+            });
+
+        assert!(
+            matches!(r, ResultadoDeGuardado::FueraDeRetencion),
+            "la más antigua de 11 no permanece: llegó {r:?}"
+        );
+        assert_eq!(antes, despues, "fuera de retención no escribe ni un byte");
+        assert_eq!(contador_antes, 10);
+        assert_eq!(contador_despues, 10, "no se consume número");
+    }
+
+    // ---- T7 --------------------------------------------------------------------------
+
+    #[test]
+    fn t7_la_once_aba_expulsa_exactamente_la_mas_antigua() {
+        let servicio = servicio_aislado(vec![]);
+
+        let (_d, (r, en_disco)) = sin_comandos(PREFIJO, "c1d1b-t7", |_dir| {
+            let mut data = historial_vacio();
+            for n in 0..MAX_BENCHMARKS_PER_GAME {
+                data.benchmarks.push(relleno(
+                    &format!("vieja-{n}"),
+                    251570,
+                    n as u32 + 1,
+                    &format!("2026-11-{:02} 10:00:00", n + 1),
+                ));
+            }
+            data.counters.insert(clave_de(251570), 10);
+            escribir_historial(&data);
+
+            let r = save_benchmark_con(
+                &servicio,
+                candidata("/tmp/t7-once.csv", "2026-12-01 10:00:00"),
+                String::new(),
+                "7DaysToDie".to_string(),
+                251570,
+                String::new(),
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("guardado");
+            (r, load_benchmarks_data_para_editar().unwrap())
+        });
+
+        match r {
+            ResultadoDeGuardado::Guardada {
+                expulsadas,
+                total_tras_guardar,
+                ..
+            } => {
+                assert_eq!(expulsadas.len(), 1, "solo sobraba una");
+                assert_eq!(expulsadas[0].id, "vieja-0", "la más antigua por fecha");
+                assert_eq!(expulsadas[0].number, Some(1));
+                assert_eq!(total_tras_guardar, MAX_BENCHMARKS_PER_GAME);
+            }
+            otro => panic!("se esperaba Guardada, llegó {otro:?}"),
+        }
+        assert_eq!(en_disco.benchmarks.len(), MAX_BENCHMARKS_PER_GAME);
+        assert!(!en_disco.benchmarks.iter().any(|b| b.id == "vieja-0"));
+        assert_eq!(contador(&en_disco, 251570), 11);
+    }
+
+    // ---- T8 --------------------------------------------------------------------------
+
+    #[test]
+    fn t8_empates_de_fecha_expulsan_la_primera_insertada() {
+        let servicio = servicio_aislado(vec![]);
+        let mismo = "2026-11-15 10:00:00";
+
+        let (_d, r) = sin_comandos(PREFIJO, "c1d1b-t8", |_dir| {
+            let mut data = historial_vacio();
+            for n in 0..MAX_BENCHMARKS_PER_GAME {
+                data.benchmarks
+                    .push(relleno(&format!("empate-{n}"), 251570, n as u32 + 1, mismo));
+            }
+            data.counters.insert(clave_de(251570), 10);
+            escribir_historial(&data);
+
+            save_benchmark_con(
+                &servicio,
+                candidata("/tmp/t8-empate.csv", mismo),
+                String::new(),
+                "7DaysToDie".to_string(),
+                251570,
+                String::new(),
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("guardado")
+        });
+
+        match r {
+            ResultadoDeGuardado::Guardada { expulsadas, .. } => {
+                assert_eq!(
+                    expulsadas.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
+                    vec!["empate-0"],
+                    "a igualdad de fecha manda el orden de inserción, como en trim_history"
+                );
+            }
+            otro => panic!("se esperaba Guardada, llegó {otro:?}"),
+        }
+    }
+
+    // ---- Exceso previo en la propia clave (varias expulsiones) ------------------------
+
+    #[test]
+    fn c1d1b_exceso_previo_de_la_propia_clave_expulsa_varias() {
+        let servicio = servicio_aislado(vec![]);
+
+        let (_d, r) = sin_comandos(PREFIJO, "c1d1b-exceso-propio", |_dir| {
+            let mut data = historial_vacio();
+            // 13 registros (exceso histórico de 3) + candidata = 10 retenidos, 4 fuera.
+            for n in 0..13 {
+                data.benchmarks.push(relleno(
+                    &format!("exceso-{n:02}"),
+                    251570,
+                    n as u32 + 1,
+                    &format!("2026-11-{:02} 10:00:00", n + 1),
+                ));
+            }
+            data.counters.insert(clave_de(251570), 13);
+            escribir_historial(&data);
+
+            save_benchmark_con(
+                &servicio,
+                candidata("/tmp/exceso-propio.csv", "2026-12-20 10:00:00"),
+                String::new(),
+                "7DaysToDie".to_string(),
+                251570,
+                String::new(),
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("guardado")
+        });
+
+        match r {
+            ResultadoDeGuardado::Guardada {
+                expulsadas,
+                total_tras_guardar,
+                ..
+            } => {
+                assert_eq!(expulsadas.len(), 4, "el exceso entero se retira");
+                assert_eq!(
+                    expulsadas.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
+                    vec!["exceso-00", "exceso-01", "exceso-02", "exceso-03"]
+                );
+                assert_eq!(total_tras_guardar, MAX_BENCHMARKS_PER_GAME);
+            }
+            otro => panic!("se esperaba Guardada, llegó {otro:?}"),
+        }
+
+        let en_disco = load_benchmarks_data_para_editar().unwrap();
+        assert_eq!(en_disco.benchmarks.len(), MAX_BENCHMARKS_PER_GAME);
+    }
+
+    // ---- Exceso previo en otra clave: intacta ----------------------------------------
+
+    #[test]
+    fn c1d1b_el_exceso_de_otra_clave_no_se_toca() {
+        let servicio = servicio_aislado(vec![]);
+
+        let (_d, r) = sin_comandos(PREFIJO, "c1d1b-exceso-ajeno", |_dir| {
+            let mut data = historial_vacio();
+            // Otro juego con 13 registros: exceso que NO es asunto de este guardado.
+            for n in 0..13 {
+                let mut b = relleno(
+                    &format!("ajeno-{n:02}"),
+                    999_999,
+                    n as u32 + 1,
+                    &format!("2026-10-{:02} 10:00:00", n + 1),
+                );
+                b.game_name = "OtroJuego".to_string();
+                b.log_path = format!("/tmp/ajeno-{n}.csv");
+                data.benchmarks.push(b);
+            }
+            // Y el juego de la candidata, con hueco.
+            for n in 0..2 {
+                data.benchmarks.push(relleno(
+                    &format!("propio-{n}"),
+                    251570,
+                    n as u32 + 1,
+                    &format!("2026-11-{:02} 10:00:00", n + 1),
+                ));
+            }
+            data.counters.insert(clave_de(999_999), 13);
+            data.counters.insert(clave_de(251570), 2);
+            escribir_historial(&data);
+
+            save_benchmark_con(
+                &servicio,
+                candidata("/tmp/exceso-ajeno.csv", "2026-12-20 10:00:00"),
+                String::new(),
+                "7DaysToDie".to_string(),
+                251570,
+                String::new(),
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("guardado")
+        });
+
+        match &r {
+            ResultadoDeGuardado::Guardada { expulsadas, .. } => {
+                assert!(expulsadas.is_empty(), "no expulsa nada de su clave");
+            }
+            otro => panic!("se esperaba Guardada, llegó {otro:?}"),
+        }
+
+        // Se lee el **archivo**, no `load_benchmarks`, que recortaría en memoria y ocultaría
+        // el exceso ajeno que debe seguir escrito.
+        let en_disco = load_benchmarks_data_para_editar().unwrap();
+        assert_eq!(
+            en_disco.benchmarks.iter().filter(|b| b.appid == 999_999).count(),
+            13,
+            "los registros del otro juego siguen en disco"
+        );
+        assert_eq!(
+            en_disco.benchmarks.iter().filter(|b| b.appid == 251570).count(),
+            3
+        );
+    }
+
+    // ---- Exceso previo + candidata antigua: no se recorta nada -----------------------
+
+    #[test]
+    fn c1d1b_candidata_antigua_con_exceso_previo_no_recorta() {
+        let servicio = servicio_aislado(vec![]);
+
+        let (_d, (r, antes, despues)) = sin_comandos(PREFIJO, "c1d1b-exceso-vieja", |_dir| {
+            let mut data = historial_vacio();
+            for n in 0..13 {
+                data.benchmarks.push(relleno(
+                    &format!("futura-{n:02}"),
+                    251570,
+                    n as u32 + 1,
+                    &format!("2027-01-{:02} 10:00:00", n + 1),
+                ));
+            }
+            data.counters.insert(clave_de(251570), 13);
+            escribir_historial(&data);
+            let antes = huella().expect("archivo sembrado");
+
+            let r = save_benchmark_con(
+                &servicio,
+                candidata("/tmp/exceso-vieja.csv", "2026-01-01 10:00:00"),
+                String::new(),
+                "7DaysToDie".to_string(),
+                251570,
+                String::new(),
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("guardado");
+            (r, antes, huella().expect("archivo tras el rechazo"))
+        });
+
+        assert!(matches!(r, ResultadoDeGuardado::FueraDeRetencion));
+        assert_eq!(
+            antes, despues,
+            "el exceso ajeno a la candidata tampoco se recorta si no se guarda nada"
+        );
+    }
+
+    // ---- Duplicado con exceso previo: ni escritura ni recorte ------------------------
+
+    #[test]
+    fn c1d1b_duplicado_con_exceso_previo_no_escribe() {
+        let servicio = servicio_aislado(vec![]);
+        let ruta = "/tmp/c1d1b-duplicado-exceso.csv";
+
+        let (_d, (r, antes, despues)) = sin_comandos(PREFIJO, "c1d1b-dup-exceso", |_dir| {
+            let mut data = historial_vacio();
+            for n in 0..13 {
+                data.benchmarks.push(relleno(
+                    &format!("exceso-{n:02}"),
+                    251570,
+                    n as u32 + 1,
+                    &format!("2026-11-{:02} 10:00:00", n + 1),
+                ));
+            }
+            data.counters.insert(clave_de(251570), 13);
+            escribir_historial(&data);
+            let antes = huella().expect("archivo sembrado");
+
+            let r = save_benchmark_con(
+                &servicio,
+                candidata(ruta, "2026-12-20 10:00:00"),
+                String::new(),
+                "7DaysToDie".to_string(),
+                251570,
+                String::new(),
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("primer guardado");
+            assert!(matches!(r, ResultadoDeGuardado::Guardada { .. }));
+
+            let antes = huella().expect("archivo tras guardar");
+            let r = save_benchmark_con(
+                &servicio,
+                candidata(ruta, "2026-12-21 10:00:00"),
+                String::new(),
+                "7DaysToDie".to_string(),
+                251570,
+                String::new(),
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("segundo guardado");
+            (r, antes, huella().expect("archivo tras el duplicado"))
+        });
+
+        assert!(matches!(r, ResultadoDeGuardado::Duplicada { .. }));
+        assert_eq!(antes, despues, "el duplicado no reescribe el archivo");
+    }
+
+    // ---- T10: identificadores coincidentes con rutas distintas -----------------------
+
+    #[test]
+    fn t10_mismo_id_y_ruta_distinta_se_decide_por_ruta_no_por_id() {
+        let servicio = servicio_aislado(vec![]);
+        let id_repetido = "bench_20261201100000000";
+
+        // (a) candidata **retenida**: entra, y las dos conviven con el mismo id.
+        let (_d, (r, en_disco)) = sin_comandos(PREFIJO, "c1d1b-t10-retenida", |_dir| {
+            let mut data = historial_vacio();
+            let mut previo = relleno("previo", 251570, 1, "2026-11-01 10:00:00");
+            previo.id = id_repetido.to_string();
+            previo.log_path = "/tmp/t10-ruta-a.csv".to_string();
+            data.benchmarks.push(previo);
+            data.counters.insert(clave_de(251570), 1);
+            escribir_historial(&data);
+
+            let mut nueva = candidata("/tmp/t10-ruta-b.csv", "2026-12-01 10:00:00");
+            nueva.id = id_repetido.to_string();
+            let r = save_benchmark_con(
+                &servicio,
+                nueva,
+                String::new(),
+                "7DaysToDie".to_string(),
+                251570,
+                String::new(),
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("guardado");
+            (r, load_benchmarks_data_para_editar().unwrap())
+        });
+
+        match &r {
+            ResultadoDeGuardado::Guardada { expulsadas, .. } => {
+                assert!(expulsadas.is_empty(), "cabe: había hueco");
+            }
+            otro => panic!("se esperaba Guardada, llegó {otro:?}"),
+        }
+        assert_eq!(
+            en_disco
+                .benchmarks
+                .iter()
+                .filter(|b| b.id == id_repetido)
+                .count(),
+            2,
+            "el id se repite (deuda conocida) y aun así la grabación es nueva"
+        );
+
+        // El almacén del escenario (a) se suelta **aquí**, no al final de la función: el
+        // prefijo `_d` no acorta la vida de un guard, y `AlmacenAislado` retiene
+        // `CERROJO_ALMACEN` (un mutex no reentrante) hasta su `Drop`. Sin este `drop`, el
+        // `sin_comandos` de (b) intentaría tomar por segunda vez el mismo cerrojo en el
+        // mismo hilo y la prueba se bloquearía a sí misma.
+        drop(_d);
+
+        // (b) candidata **rechazada**: clave llena, la candidata es la más antigua.
+        let ruta_c = "/tmp/t10-ruta-c.csv";
+        let (_d2, (r2, antes2, despues2)) = sin_comandos(PREFIJO, "c1d1b-t10-rechazada", |_dir| {
+            let mut data = historial_vacio();
+            let mut previo = relleno("previo-retencion", 251570, 1, "2027-01-01 10:00:00");
+            previo.id = id_repetido.to_string();
+            previo.log_path = "/tmp/t10-ruta-c-otra.csv".to_string();
+            data.benchmarks.push(previo);
+            for n in 1..MAX_BENCHMARKS_PER_GAME {
+                data.benchmarks.push(relleno(
+                    &format!("llena-{n}"),
+                    251570,
+                    n as u32 + 1,
+                    "2027-01-02 10:00:00",
+                ));
+            }
+            data.counters.insert(clave_de(251570), 10);
+            escribir_historial(&data);
+            let antes = huella().expect("archivo sembrado");
+
+            let mut nueva = candidata(ruta_c, "2026-01-01 10:00:00");
+            nueva.id = id_repetido.to_string();
+            let r = save_benchmark_con(
+                &servicio,
+                nueva,
+                String::new(),
+                "7DaysToDie".to_string(),
+                251570,
+                String::new(),
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("guardado");
+            (r, antes, huella().expect("archivo tras el rechazo"))
+        });
+
+        assert!(
+            matches!(r2, ResultadoDeGuardado::FueraDeRetencion),
+            "la candidata es la más antigua de 11: llegó {r2:?}"
+        );
+        assert_eq!(
+            antes2, despues2,
+            "la supervivencia no se decide por id: no se escribió nada"
+        );
+    }
+
+    // ---- T11: rutas equivalentes, symlink, fallback y ruta vacía ---------------------
+
+    #[test]
+    fn t11_rutas_equivalentes_se_reconocen_como_la_misma() {
+        let servicio = servicio_aislado(vec![]);
+
+        let (_d, (symlink, con_punto, textual_dos_veces)) =
+            sin_comandos(PREFIJO, "c1d1b-t11", |dir| {
+                escribir_historial(&historial_vacio());
+                let csv = dir.ruta().join("t11-real.csv");
+                fs::write(&csv, "fps\n60\n").expect("csv de prueba");
+                let guardar = |ruta: &str| {
+                    save_benchmark_con(
+                        &servicio,
+                        candidata(ruta, "2026-12-01 10:00:00"),
+                        String::new(),
+                        "7DaysToDie".to_string(),
+                        251570,
+                        String::new(),
+                        None,
+                        None,
+                        None,
+                        None,
+                    )
+                    .expect("guardado")
+                };
+
+                let primero = guardar(&csv.to_string_lossy());
+                assert!(matches!(primero, ResultadoDeGuardado::Guardada { .. }));
+
+                // Symlink al mismo fichero.
+                let enlace = dir.ruta().join("t11-enlace.csv");
+                std::os::unix::fs::symlink(&csv, &enlace).expect("symlink");
+                let symlink = guardar(&enlace.to_string_lossy());
+
+                // Mismo fichero con componentes `./` y `..`.
+                let con_punto = guardar(&format!(
+                    "{}/./../{}/t11-real.csv",
+                    dir.ruta().to_string_lossy(),
+                    dir.ruta().file_name().unwrap().to_string_lossy()
+                ));
+
+                // Ruta inexistente: no hay canonicalización y se compara el texto.
+                let fantasma = dir.ruta().join("t11-fantasma.csv");
+                let uno = guardar(&fantasma.to_string_lossy());
+                assert!(matches!(uno, ResultadoDeGuardado::Guardada { .. }));
+                let dos = guardar(&fantasma.to_string_lossy());
+                (symlink, con_punto, dos)
+            });
+
+        assert!(
+            matches!(symlink, ResultadoDeGuardado::Duplicada { .. }),
+            "un symlink al mismo fichero es la misma ruta"
+        );
+        assert!(
+            matches!(con_punto, ResultadoDeGuardado::Duplicada { .. }),
+            "`./` y `..` los resuelve canonicalize"
+        );
+        assert!(
+            matches!(textual_dos_veces, ResultadoDeGuardado::Duplicada { .. }),
+            "sin canonicalización posible se compara el texto literal"
+        );
+    }
+
+    #[test]
+    fn t11_una_ruta_vacia_no_identifica_nada() {
+        let servicio = servicio_aislado(vec![]);
+
+        let (_d, (uno, dos)) = sin_comandos(PREFIJO, "c1d1b-t11-vacia", |_dir| {
+            let mut data = historial_vacio();
+            let mut historico = relleno("historico", 251570, 1, "2026-11-01 10:00:00");
+            historico.log_path = String::new(); // registro antiguo sin ruta
+            data.benchmarks.push(historico);
+            escribir_historial(&data);
+
+            let guardar = || {
+                save_benchmark_con(
+                    &servicio,
+                    candidata("", "2026-12-01 10:00:00"),
+                    String::new(),
+                    "7DaysToDie".to_string(),
+                    251570,
+                    String::new(),
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .expect("guardado")
+            };
+            (guardar(), guardar())
+        });
+
+        assert!(
+            matches!(uno, ResultadoDeGuardado::Guardada { .. }),
+            "sin ruta no hay identidad de origen que comparar"
+        );
+        assert!(
+            matches!(dos, ResultadoDeGuardado::Guardada { .. }),
+            "sin ruta tampoco puede detectarse un duplicado"
+        );
+    }
+
+    // ---- T12: valores no finitos ----------------------------------------------------
+
+    #[test]
+    fn t12_un_valor_no_finito_se_rechaza_sin_escribir() {
+        let servicio = servicio_aislado(vec![]);
+
+        let casos: Vec<(&str, fn(&mut Benchmark))> = vec![
+            ("avg_fps obligatorio", |b| b.avg_fps = f64::NAN),
+            ("infinito en min_fps", |b| b.min_fps = f64::INFINITY),
+            ("duracion_medida opcional", |b| {
+                b.duracion_medida = Some(f64::NEG_INFINITY)
+            }),
+            ("muestras frame_time_ms", |b| {
+                b.muestras_temporales = Some(MuestrasTemporales {
+                    frame_time_ms: vec![16.0, f32::NAN],
+                    elapsed_s: Vec::new(),
+                })
+            }),
+            ("muestras elapsed_s", |b| {
+                b.muestras_temporales = Some(MuestrasTemporales {
+                    frame_time_ms: vec![16.0],
+                    elapsed_s: vec![f32::INFINITY],
+                })
+            }),
+            ("shader_stutter anidado", |b| {
+                b.shader_stutter = Some(ShaderStutter {
+                    window_seconds: f64::NAN,
+                    early_fps_1_percent_low: 60.0,
+                    steady_fps_1_percent_low: 60.0,
+                    early_pct_over_33ms: 1.0,
+                    steady_pct_over_33ms: 1.0,
+                    stutter_penalty_percent: 0.0,
+                })
+            }),
+            ("apoyo de percentil", |b| {
+                b.apoyo_metricas = Some(ApoyoDeMetricas {
+                    fps_1_percent_low: Some(ApoyoDePercentil {
+                        muestras: 10,
+                        cola_nominal: f64::INFINITY,
+                        observaciones_interpoladas: 0,
+                        muestras_en_la_media: None,
+                    }),
+                    fps_0_1_percent_low: None,
+                    max_fps: None,
+                    min_fps: None,
+                    frame_time_1_percent_high: None,
+                })
+            }),
+        ];
+
+        for (nombre, romper) in casos {
+            let (_d, (r, despues, contador_despues)) =
+                sin_comandos(PREFIJO, &format!("c1d1b-t12-{}", nombre.replace([' ', ':'], "-")), |_dir| {
+                    let mut data = historial_vacio();
+                    data.benchmarks
+                        .push(relleno("previo", 251570, 1, "2026-11-01 10:00:00"));
+                    data.counters.insert(clave_de(251570), 1);
+                    escribir_historial(&data);
+                    let antes = huella().expect("archivo previo válido");
+
+                    let mut nueva = candidata(
+                        &format!("/tmp/t12-{}.csv", nombre.replace(' ', "-")),
+                        "2026-12-01 10:00:00",
+                    );
+                    romper(&mut nueva);
+                    let r = save_benchmark_con(
+                        &servicio,
+                        nueva,
+                        String::new(),
+                        "7DaysToDie".to_string(),
+                        251570,
+                        String::new(),
+                        None,
+                        None,
+                        None,
+                        None,
+                    );
+
+                    let despues = huella().expect("archivo tras el rechazo");
+                    assert_eq!(antes, despues, "[{nombre}] el archivo previo no cambia");
+                    (
+                        r,
+                        despues,
+                        contador(&load_benchmarks_data_para_editar().unwrap(), 251570),
+                    )
+                });
+
+            match r {
+                Err(mensaje) => assert!(
+                    mensaje.contains("no es un número finito"),
+                    "[{nombre}] el error tiene que explicar el motivo: {mensaje}"
+                ),
+                Ok(otro) => panic!("[{nombre}] se esperaba Err, llegó {otro:?}"),
+            }
+            assert!(!despues.is_empty(), "[{nombre}] el historial sigue ahí");
+            assert_eq!(contador_despues, 1, "[{nombre}] el contador no se consume");
+        }
+    }
+
+    // ---- T12′: la instantánea que se persiste, comprobada en el validador -------------
+
+    /// Instantánea **finitamente válida**, usada como base por los escenarios de abajo.
+    ///
+    /// Vivir en una función de la prueba (no en un helper compartido) mantiene la prueba
+    /// unitaria aislada: no toca disco, ni almacenes, ni variables de entorno, ni cerrojos.
+    fn instantanea_finita() -> SnapshotConfig {
+        SnapshotConfig {
+            version: SNAPSHOT_SCHEMA_VERSION,
+            identidad: IdentidadInstantanea {
+                appid_real: Some(251570),
+                appid_procedencia: Procedencia::ObservadoEnProceso,
+                benchmark_id: "bench_20261201100000009".to_string(),
+                numero_prueba: Some(1),
+                fecha: "2026-12-01 10:00:00".to_string(),
+            },
+            configuracion: ConfigInstantanea {
+                comando_confirmado: None,
+                revision_motor: None,
+                opciones_steam: None,
+                perfil_id: None,
+                perfil_nombre: None,
+                cambios_sin_guardar: None,
+                modo_proton: None,
+                ejecucion_verificada: None,
+            },
+            entorno: EntornoInstantanea {
+                ram_gb: Some(ConProcedencia::nuevo(
+                    32.0,
+                    Procedencia::DetectadoEnSistema,
+                )),
+                ..Default::default()
+            },
+            hardware_grabacion: Some(HardwareDeLaGrabacion {
+                ram_gib: Some(ConProcedencia::nuevo(
+                    31.5,
+                    Procedencia::RegistradoPorMangohud,
+                )),
+                intervalo_muestreo_ms: Some(ConProcedencia::nuevo(
+                    100.0,
+                    Procedencia::RegistradoPorMangohud,
+                )),
+                ..Default::default()
+            }),
+            resumen_mangohud: Some(ResumenOriginal {
+                valores: vec![("fps".to_string(), 60.0), ("frametime".to_string(), 16.6)],
+                capturado_en: "2026-12-01 10:00:00".to_string(),
+            }),
+            capturado_en: "2026-12-01 10:00:00".to_string(),
+            posterior_a_la_grabacion: false,
+            temporalidad: Temporalidad::Desconocida,
+        }
+    }
+
+    /// Comprueba `primer_valor_no_persistible` sobre las ramas de la **instantánea**.
+    ///
+    /// Qué prueba y qué **no** prueba:
+    ///
+    /// * **Sí**: que el validador que el guardado aplica a la instantánea definitiva
+    ///   nombra el campo exacto que no es finito, para los cuatro campos numéricos de la
+    ///   instantánea.
+    /// * **No**: que la reconstrucción de la instantánea durante el guardado pueda producir
+    ///   un no finito, ni que el guardado lo rechace de extremo a extremo. No es una prueba
+    ///   transaccional: no hay disco, ni almacén, ni cerrojos. Un no finito inyectado en
+    ///   `Benchmark::snapshot` no llega al guardado porque `save_benchmark_con` reconstruye
+    ///   la instantánea (`construir_snapshot`) antes de validarla; esa ruta no se puede
+    ///   ejercer sin un mecanismo artificial en producción, que no se añade.
+    ///
+    /// Cada escenario parte de una instantánea finita válida y altera **un solo** campo.
+    #[test]
+    fn t12_validador_rechaza_instantanea_no_finita() {
+        let con_instantanea = |retocar: fn(&mut SnapshotConfig)| {
+            let mut b = candidata("/tmp/t12-validador.csv", "2026-12-01 10:00:00");
+            let mut snap = instantanea_finita();
+            retocar(&mut snap);
+            b.snapshot = Some(snap);
+            b
+        };
+
+        // Control: la instantánea finita no se rechaza.
+        assert_eq!(
+            primer_valor_no_persistible(&con_instantanea(|_| {})),
+            None,
+            "una instantánea finita no tiene nada que rechazar"
+        );
+
+        // `snapshot.entorno.ram_gb`
+        assert_eq!(
+            primer_valor_no_persistible(&con_instantanea(|s| {
+                s.entorno.ram_gb = Some(ConProcedencia::nuevo(
+                    f32::NAN,
+                    Procedencia::DetectadoEnSistema,
+                ));
+            })),
+            Some("snapshot.entorno.ram_gb")
+        );
+        assert_eq!(
+            primer_valor_no_persistible(&con_instantanea(|s| {
+                s.entorno.ram_gb = Some(ConProcedencia::nuevo(
+                    f32::INFINITY,
+                    Procedencia::DetectadoEnSistema,
+                ));
+            })),
+            Some("snapshot.entorno.ram_gb")
+        );
+
+        // `snapshot.hardware_grabacion.ram_gib`
+        assert_eq!(
+            primer_valor_no_persistible(&con_instantanea(|s| {
+                s.hardware_grabacion = Some(HardwareDeLaGrabacion {
+                    ram_gib: Some(ConProcedencia::nuevo(
+                        f32::NEG_INFINITY,
+                        Procedencia::RegistradoPorMangohud,
+                    )),
+                    ..Default::default()
+                });
+            })),
+            Some("snapshot.hardware_grabacion.ram_gib")
+        );
+
+        // `snapshot.hardware_grabacion.intervalo_muestreo_ms`
+        //
+        // `ram_gib` se deja **finito**: si se dejara `None` el orden de comprobación del
+        // validador podría cambiar el campo reportado y la prueba dejaría de ser dirigida.
+        assert_eq!(
+            primer_valor_no_persistible(&con_instantanea(|s| {
+                s.hardware_grabacion = Some(HardwareDeLaGrabacion {
+                    ram_gib: Some(ConProcedencia::nuevo(
+                        31.5,
+                        Procedencia::RegistradoPorMangohud,
+                    )),
+                    intervalo_muestreo_ms: Some(ConProcedencia::nuevo(
+                        f64::NAN,
+                        Procedencia::RegistradoPorMangohud,
+                    )),
+                    ..Default::default()
+                });
+            })),
+            Some("snapshot.hardware_grabacion.intervalo_muestreo_ms")
+        );
+
+        // `snapshot.resumen_mangohud.valores`: basta un valor no finito en la lista.
+        assert_eq!(
+            primer_valor_no_persistible(&con_instantanea(|s| {
+                s.resumen_mangohud = Some(ResumenOriginal {
+                    valores: vec![("fps".to_string(), 60.0), ("frametime".to_string(), f64::NAN)],
+                    capturado_en: "2026-12-01 10:00:00".to_string(),
+                });
+            })),
+            Some("snapshot.resumen_mangohud.valores")
+        );
+        assert_eq!(
+            primer_valor_no_persistible(&con_instantanea(|s| {
+                s.resumen_mangohud = Some(ResumenOriginal {
+                    valores: vec![("fps".to_string(), f64::INFINITY)],
+                    capturado_en: "2026-12-01 10:00:00".to_string(),
+                });
+            })),
+            Some("snapshot.resumen_mangohud.valores")
+        );
+    }
+
+    // ---- T13: fallo de escritura determinista ---------------------------------------
+
+    #[test]
+    fn t13_fallo_de_escritura_no_toca_el_historial_ni_el_contador() {
+        let servicio = servicio_aislado(vec![]);
+
+        let (_d, (r, antes, despues, contador_despues)) =
+            sin_comandos(PREFIJO, "c1d1b-t13", |dir| {
+                let mut data = historial_vacio();
+                data.benchmarks
+                    .push(relleno("previo", 251570, 1, "2026-11-01 10:00:00"));
+                data.counters.insert(clave_de(251570), 1);
+                escribir_historial(&data);
+                let antes = huella().expect("archivo previo válido");
+
+                // El fallo se fuerza en la **escritura**, no en la carga: un directorio
+                // ocupando el nombre del `.tmp` hace fallar `File::create` y deja el destino
+                // anterior intacto. La carga estricta ya ha ocurrido con éxito.
+                let tmp = dir.ruta().join("benchmarks.json.tmp");
+                fs::create_dir(&tmp).expect("directorio ocupando el .tmp");
+
+                let r = save_benchmark_con(
+                    &servicio,
+                    candidata("/tmp/t13-fallo.csv", "2026-12-01 10:00:00"),
+                    String::new(),
+                    "7DaysToDie".to_string(),
+                    251570,
+                    String::new(),
+                    None,
+                    None,
+                    None,
+                    None,
+                );
+
+                let _ = fs::remove_dir(&tmp);
+                let despues = huella().expect("archivo tras el fallo");
+                (
+                    r,
+                    antes,
+                    despues,
+                    contador(&load_benchmarks_data_para_editar().unwrap(), 251570),
+                )
+            });
+
+        assert!(r.is_err(), "la escritura tiene que fallar: {r:?}");
+        assert_eq!(antes, despues, "el historial anterior queda byte-idéntico");
+        assert_eq!(contador_despues, 1, "el contador persistido no se consume");
+        // Sin sesión sembrada no hay nada que anotar: lo que importa es que el fallo no dejó
+        // rastro, y eso lo demuestran el archivo byte-idéntico y el contador intactos.
+    }
+
+    #[test]
+    fn t13_reintento_tras_fallo_de_escritura_no_consume_numero_de_mas() {
+        let servicio = servicio_aislado(vec![]);
+        let ruta = "/tmp/t13-reintento.csv";
+
+        let (_d, (fallo, exito)) = sin_comandos(PREFIJO, "c1d1b-t13-reintento", |dir| {
+            let mut data = historial_vacio();
+            data.benchmarks
+                .push(relleno("previo", 251570, 1, "2026-11-01 10:00:00"));
+            data.counters.insert(clave_de(251570), 1);
+            escribir_historial(&data);
+
+            let tmp = dir.ruta().join("benchmarks.json.tmp");
+            fs::create_dir(&tmp).expect("directorio ocupando el .tmp");
+            let fallo = save_benchmark_con(
+                &servicio,
+                candidata(ruta, "2026-12-01 10:00:00"),
+                String::new(),
+                "7DaysToDie".to_string(),
+                251570,
+                String::new(),
+                None,
+                None,
+                None,
+                None,
+            );
+            fs::remove_dir(&tmp).expect("liberar el .tmp");
+
+            let exito = save_benchmark_con(
+                &servicio,
+                candidata(ruta, "2026-12-01 10:00:00"),
+                String::new(),
+                "7DaysToDie".to_string(),
+                251570,
+                String::new(),
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("el reintento debe funcionar");
+            (fallo, exito)
+        });
+
+        assert!(fallo.is_err(), "el primer intento falla");
+        match exito {
+            ResultadoDeGuardado::Guardada { grabacion, .. } => {
+                assert_eq!(
+                    grabacion.number,
+                    Some(2),
+                    "el número no gastado por el fallo se reutiliza"
+                );
+            }
+            otro => panic!("se esperaba Guardada, llegó {otro:?}"),
+        }
+    }
+
+    // ---- Fallo de lectura estricta: versión futura ----------------------------------
+
+    #[test]
+    fn c1d1b_version_futura_no_se_sobrescribe() {
+        let servicio = servicio_aislado(vec![]);
+
+        let (_d, (r, despues)) = sin_comandos(PREFIJO, "c1d1b-version-futura", |_dir| {
+            let contenido = format!(
+                "{{\"version\": {}, \"benchmarks\": [], \"counters\": {{}}}}",
+                BENCHMARKS_SCHEMA_VERSION + 1
+            );
+            fs::write(get_benchmarks_file(), contenido.as_bytes()).expect("sembrar versión futura");
+            let antes = huella().expect("archivo sembrado");
+
+            let r = save_benchmark_con(
+                &servicio,
+                candidata("/tmp/version-futura.csv", "2026-12-01 10:00:00"),
+                String::new(),
+                "7DaysToDie".to_string(),
+                251570,
+                String::new(),
+                None,
+                None,
+                None,
+                None,
+            );
+            (r.clone().err(), (antes, huella().expect("archivo tras el rechazo")))
+        });
+
+        assert!(r.is_some(), "una versión futura tiene que abortar el guardado");
+        assert_eq!(
+            despues.0, despues.1,
+            "no se sobrescribe un archivo de una versión que no se entiende"
+        );
+    }
+
+    // ---- T16: JSON realmente emitido ------------------------------------------------
+
+    #[test]
+    fn t16_el_json_emitido_tiene_la_forma_del_contrato() {
+        let guardada = ResultadoDeGuardado::Guardada {
+            grabacion: candidata("/tmp/t16.csv", "2026-12-01 10:00:00"),
+            expulsadas: vec![GrabacionExpulsada {
+                id: "expulsada".to_string(),
+                number: Some(3),
+                game_name: "7DaysToDie".to_string(),
+                timestamp: "2026-11-01 10:00:00".to_string(),
+            }],
+            total_tras_guardar: 10,
+        };
+        let v = serde_json::to_value(&guardada).expect("serializar Guardada");
+        assert_eq!(v["estado"], "guardada");
+        assert!(v.get("grabacion").is_some());
+        assert_eq!(v["expulsadas"][0]["id"], "expulsada");
+        assert_eq!(v["expulsadas"][0]["number"], 3);
+        assert_eq!(v["expulsadas"][0]["game_name"], "7DaysToDie");
+        assert_eq!(v["expulsadas"][0]["timestamp"], "2026-11-01 10:00:00");
+        assert_eq!(v["total_tras_guardar"], 10);
+
+        let duplicada = ResultadoDeGuardado::Duplicada {
+            existente: candidata("/tmp/t16.csv", "2026-12-01 10:00:00"),
+        };
+        let v = serde_json::to_value(&duplicada).expect("serializar Duplicada");
+        assert_eq!(v["estado"], "duplicada");
+        assert!(v.get("existente").is_some());
+
+        let fuera = ResultadoDeGuardado::FueraDeRetencion;
+        let v = serde_json::to_value(&fuera).expect("serializar FueraDeRetencion");
+        assert_eq!(v["estado"], "fuera_de_retencion");
+        assert_eq!(
+            v.as_object().map(|o| o.len()),
+            Some(1),
+            "la variante sin datos no puede llevar campos extra"
+        );
+    }
+
+    // ---- T18/T19: anotación opcional ------------------------------------------------
+
+    #[test]
+    fn t18_se_anota_una_vez_y_solo_cuando_se_persiste() {
+        let servicio = servicio_aislado(vec![sesion_viva(
+            251570,
+            "7DaysToDie",
+            "2026-11-30 14:56:52",
+            "2026-12-01 15:30:00",
+        )]);
+        // La ruta lleva `Juego_AAAA-MM-DD_HH-MM-SS` en el nombre: es de ahí de donde
+        // `ventana_de_csv` (sessions_service.rs:1443) extrae el inicio de la grabación, y
+        // sin inicio `atribuir_a_sesion` (benchmarks.rs:5399) devuelve atribución vacía y
+        // la sesión no anota nada. Una ruta sin fecha no prueba la anotación: prueba que
+        // no se puede atribuir.
+        let ruta = "/tmp/7DaysToDie_2026-12-01_10-00-00.csv";
+        // El análisis real asigna identificador **antes** de guardar (`analyze_mangohud_log`,
+        // formato `bench_AAAAMMDDHHMMSSmmm`); `candidata()` no lo hace y una grabación con
+        // `id` vacío no permite comprobar qué se anotó en la sesión. Se fija aquí, en la
+        // prueba, con el mismo formato: determinista y distinto del de T19.
+        let mut nueva = candidata(ruta, "2026-12-01 10:00:00");
+        nueva.id = "bench_20261201100000001".to_string();
+        // El `id` no participa en la detección de duplicados (esa va por ruta), así que
+        // fijarlo no cambia ningún desenlace del guardado.
+        let id_esperado = nueva.id.clone();
+
+        let (_d, (r, anotadas, numero)) = sin_comandos(PREFIJO, "c1d1b-t18", |_dir| {
+            escribir_historial(&historial_vacio());
+            let r = save_benchmark_con(
+                &servicio,
+                nueva.clone(),
+                String::new(),
+                "7DaysToDie".to_string(),
+                251570,
+                String::new(),
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("guardado");
+            let sesion = servicio.sesion("ses_20261130145652").expect("sesión");
+            let id = match &r {
+                ResultadoDeGuardado::Guardada { grabacion, .. } => grabacion.id.clone(),
+                otro => panic!("se esperaba Guardada, llegó {otro:?}"),
+            };
+            // El estado observable: la sesión persistida apunta a la grabación.
+            let sesion_leida = servicio.sesion("ses_20261130145652").expect("sesión");
+            assert_eq!(sesion_leida.grabaciones, sesion.grabaciones);
+            let numero = match &r {
+                ResultadoDeGuardado::Guardada { grabacion, .. } => grabacion.number,
+                _ => None,
+            };
+            (r, (sesion.grabaciones.clone(), id), numero)
+        });
+
+        assert!(matches!(r, ResultadoDeGuardado::Guardada { .. }));
+        // El identificador llega intacto al resultado guardado.
+        let id_guardado = match &r {
+            ResultadoDeGuardado::Guardada { grabacion, .. } => grabacion.id.clone(),
+            otro => panic!("se esperaba Guardada, llegó {otro:?}"),
+        };
+        assert_eq!(id_guardado, id_esperado, "se guarda el identificador dado");
+        let (lista, id) = anotadas;
+        // La sesión contiene **ese** identificador, no uno cualquiera ni uno vacío.
+        assert_eq!(
+            lista,
+            vec![id_esperado.clone()],
+            "la sesión contiene el identificador esperado"
+        );
+        assert_eq!(id, id_esperado, "una sola anotación, la de esta grabación");
+        assert_eq!(numero, Some(1));
+    }
+
+    #[test]
+    fn t18_sin_sesion_el_guardado_sigue_siendo_guardada() {
+        let servicio = servicio_aislado(vec![]);
+
+        let (_d, r) = sin_comandos(PREFIJO, "c1d1b-t18-sin-sesion", |_dir| {
+            escribir_historial(&historial_vacio());
+            save_benchmark_con(
+                &servicio,
+                candidata("/tmp/t18-sin-sesion.csv", "2026-12-01 10:00:00"),
+                String::new(),
+                "7DaysToDie".to_string(),
+                251570,
+                String::new(),
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("guardado")
+        });
+
+        assert!(matches!(r, ResultadoDeGuardado::Guardada { .. }));
+    }
+
+    #[test]
+    fn t19_repetir_el_guardado_no_duplica_ni_reanota() {
+        let servicio = servicio_aislado(vec![sesion_viva(
+            251570,
+            "7DaysToDie",
+            "2026-11-30 14:56:52",
+            "2026-12-01 15:30:00",
+        )]);
+        // Ruta con `Juego_AAAA-MM-DD_HH-MM-SS`, por el mismo motivo que en T18: sin inicio
+        // temporal no hay atribución posible y la prueba no mediría la anotación.
+        let ruta = "/tmp/7DaysToDie_2026-12-01_10-01-00.csv";
+        // Mismo motivo que en T18: identificador fijo, determinista y con formato válido,
+        // distinto del de T18. Los **dos** intentos usan la misma ruta y el mismo `id`.
+        let mut nueva = candidata(ruta, "2026-12-01 10:01:00");
+        nueva.id = "bench_20261201100000002".to_string();
+        let id_esperado = nueva.id.clone();
+
+        let (_d, (segunda, grabaciones, en_disco)) =
+            sin_comandos(PREFIJO, "c1d1b-t19", |_dir| {
+                escribir_historial(&historial_vacio());
+                let guardar = || {
+                    save_benchmark_con(
+                        &servicio,
+                        nueva.clone(),
+                        String::new(),
+                        "7DaysToDie".to_string(),
+                        251570,
+                        String::new(),
+                        None,
+                        None,
+                        None,
+                        None,
+                    )
+                    .expect("guardado")
+                };
+                let primera = guardar();
+                assert!(matches!(primera, ResultadoDeGuardado::Guardada { .. }));
+                let segunda = guardar();
+                let sesion = servicio.sesion("ses_20261130145652").expect("sesión");
+                (
+                    segunda,
+                    sesion.grabaciones.clone(),
+                    load_benchmarks_data_para_editar().unwrap(),
+                )
+            });
+
+        assert!(matches!(segunda, ResultadoDeGuardado::Duplicada { .. }));
+        assert_eq!(en_disco.benchmarks.len(), 1, "no se duplica la grabación");
+        assert_eq!(grabaciones.len(), 1, "no se vuelve a anotar");
+        // Lo anotado sigue siendo el identificador de la grabación, una sola vez.
+        assert_eq!(
+            grabaciones,
+            vec![id_esperado.clone()],
+            "la sesión contiene el identificador esperado, sin repetirlo"
+        );
+        assert_eq!(en_disco.benchmarks[0].id, id_esperado);
+    }
+
+    #[test]
+    fn c1d1b_fuera_de_retencion_no_anota() {
+        let servicio = servicio_aislado(vec![sesion_viva(
+            251570,
+            "7DaysToDie",
+            "2026-01-01 00:00:00",
+            "2027-01-31 15:30:00",
+        )]);
+
+        // Identificador y ruta con inicio temporal: la prueba tiene que demostrar que la
+        // ausencia de anotación se debe al **rechazo por retención**, no a que la
+        // grabación no fuera atribuible a la sesión. Con una ruta sin fecha, la lista
+        // quedaría vacía por el segundo motivo y la prueba no probaría nada.
+        let mut nueva = candidata("/tmp/7DaysToDie_2026-06-01_10-00-00.csv", "2026-06-01 10:00:00");
+        nueva.id = "bench_20260601100000003".to_string();
+
+        let (_d, (r, grabaciones, atribuible)) =
+            sin_comandos(PREFIJO, "c1d1b-fuera-sin-anotar", |_dir| {
+            // Antes de guardar: la candidata **sí** es atribuible a la sesión viva.
+            // Se comprueba bajo el aislamiento ya existente, sin adquirir ningún mutex
+            // nuevo: `sin_comandos` ya sostiene `CERROJO_ALMACEN`.
+            let atribuible = atribuir_a_sesion(&servicio, &nueva).sesion_id.clone();
+            let mut data = historial_vacio();
+            for n in 0..MAX_BENCHMARKS_PER_GAME {
+                data.benchmarks.push(relleno(
+                    &format!("futura-{n}"),
+                    251570,
+                    n as u32 + 1,
+                    "2027-01-01 10:00:00",
+                ));
+            }
+            data.counters.insert(clave_de(251570), 10);
+            escribir_historial(&data);
+
+            let r = save_benchmark_con(
+                &servicio,
+                nueva.clone(),
+                String::new(),
+                "7DaysToDie".to_string(),
+                251570,
+                String::new(),
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("guardado");
+            let sesion = servicio.sesion("ses_20261130145652").expect("sesión");
+            (r, sesion.grabaciones.clone(), atribuible)
+        });
+
+        // La candidata era atribuible a la sesión esperada: la lista vacía de abajo no se
+        // explica por falta de atribución.
+        assert_eq!(
+            atribuible.as_deref(),
+            Some("ses_20261130145652"),
+            "la candidata es atribuible a la sesión viva"
+        );
+        assert!(matches!(r, ResultadoDeGuardado::FueraDeRetencion));
+        assert!(
+            grabaciones.is_empty(),
+            "sin persistencia no hay anotación: {grabaciones:?}"
+        );
+    }
+
+    // ---- Conservación de la lógica de numeración histórica -------------------------
+
+    #[test]
+    fn c1d1b_la_numeracion_historica_no_cambia() {
+        let servicio = servicio_aislado(vec![]);
+
+        let (_d, numeros) = sin_comandos(PREFIJO, "c1d1b-numeracion", |_dir| {
+            escribir_historial(&historial_vacio());
+            let mut salida = Vec::new();
+            for n in 0..3 {
+                let r = save_benchmark_con(
+                    &servicio,
+                    candidata(
+                        &format!("/tmp/c1d1b-num-{n}.csv"),
+                        &format!("2026-12-0{} 10:00:00", n + 1),
+                    ),
+                    String::new(),
+                    "7DaysToDie".to_string(),
+                    251570,
+                    String::new(),
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .expect("guardado");
+                match r {
+                    ResultadoDeGuardado::Guardada { grabacion, .. } => salida.push(grabacion.number),
+                    otro => panic!("se esperaba Guardada, llegó {otro:?}"),
+                }
+            }
+            salida
+        });
+
+        assert_eq!(numeros, vec![Some(1), Some(2), Some(3)]);
+    }
+
+    // ---- La proyección coincide con trim_history ------------------------------------
+
+    #[test]
+    fn c1d1b_la_proyeccion_coincide_con_trim_history() {
+        let mut lista = Vec::new();
+        for n in 0..13 {
+            lista.push(relleno(
+                &format!("p-{n:02}"),
+                251570,
+                n as u32 + 1,
+                &format!("2026-11-{:02} 10:00:00", n + 1),
+            ));
+        }
+        let nueva = candidata("/tmp/proyeccion.csv", "2026-12-01 10:00:00");
+        let clave = game_key(&nueva);
+        let plan = planificar_retencion(&lista, &clave, &nueva);
+        assert!(plan.retenida);
+        assert_eq!(plan.expulsar.len(), 4);
+
+        // El mismo cálculo con el algoritmo de lectura sobre la lista ya con la candidata.
+        let mut con_candidata = lista.clone();
+        con_candidata.push(nueva.clone());
+        let esperados: Vec<String> = plan
+            .expulsar
+            .iter()
+            .map(|&i| lista[i].id.clone())
+            .collect();
+        let mut recortada = con_candidata.clone();
+        trim_history(&mut recortada);
+        let supervivientes: Vec<String> =
+            recortada.iter().map(|b| b.id.clone()).collect();
+        let esperado_supervivientes: Vec<String> = con_candidata
+            .iter()
+            .map(|b| b.id.clone())
+            .filter(|id| !esperados.contains(id))
+            .collect();
+        assert_eq!(
+            supervivientes, esperado_supervivientes,
+            "la proyección y trim_history deben retirar las mismas posiciones"
+        );
     }
 }

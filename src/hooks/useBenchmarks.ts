@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../lib/api';
 import type { ContextoDeCaptura } from '../lib/api';
-import type { Benchmark, OrigenComando, RecordedSetup } from '../lib/types';
+import type { Benchmark, OrigenComando, RecordedSetup, ResultadoDeGuardado } from '../lib/types';
 
 /**
  * ¿Son el mismo juego dos nombres?
@@ -174,7 +174,7 @@ export function useBenchmarks({
    */
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (): Promise<boolean> => {
     try {
       // `0` **no** es «no hay juego»: es un juego sin AppID de Steam, que es el caso de
       // todas las grabaciones de MangoHud (`analyze_log` deja `appid` a 0 porque el CSV no
@@ -187,9 +187,16 @@ export function useBenchmarks({
         : await api.loadBenchmarks();
       setBenchmarks(list);
       setError(null);
+      // C.1.D.1.B: quien llama tiene que saber si el historial se refrescó de verdad. Antes
+      // esta función se tragaba el error y un `try/catch` alrededor del `await` no veía
+      // nada: un fallo de lectura se confundía con un refresco correcto.
+      return true;
     } catch (e) {
       console.error('Error al cargar benchmarks:', e);
       setError(String(e));
+      // Se conservan los registros ya cargados: lo que hay en pantalla es lo último que se
+      // leyó bien, y borrarlo convertiría un fallo de lectura en «no hay pruebas».
+      return false;
     }
   }, [currentAppid, currentGameName]);
 
@@ -200,8 +207,11 @@ export function useBenchmarks({
   /**
    * Analiza el log de MangoHud y lo guarda.
    * `warmupSeconds` descarta los primeros segundos de la grabación (arranque y carga).
-   * Devuelve `false` si había un duplicado o hubo error, para que la vista sepa
-   * si limpiar el campo de notas.
+   *
+   * Devuelve el **desenlace del guardado tal como lo decidió Rust** (`guardada`,
+   * `duplicada`, `fuera_de_retencion`), o `null` si la ruta estaba vacía, si hubo un fallo
+   * técnico o si el resultado no se reconoce. Los desenlaces de negocio no se convierten en
+   * booleanos: quien llama necesita distinguirlos (C.1.D.1.B).
    */
   const analyze = useCallback(
     async (
@@ -213,24 +223,22 @@ export function useBenchmarks({
        * correcto cuando el usuario acaba de analizar el fichero a mano.
        */
       setup?: RecordedSetup | null
-    ): Promise<boolean> => {
+    ): Promise<ResultadoDeGuardado | null> => {
       if (!logPath.trim()) {
         onNotify?.('Ingresa la ruta del log de MangoHud');
-        return false;
+        return null;
       }
 
       setAnalyzing(true);
       try {
         const benchmark = await api.analyzeMangohudLog(logPath, warmupSeconds);
 
-        // Se compara la RUTA del CSV, no las métricas. Comparar números daba falsos
-        // positivos: dos grabaciones distintas en la misma zona del juego producen cifras
-        // casi idénticas y la segunda se rechazaba como "duplicado".
-        const duplicate = await api.isLogAlreadySaved(logPath);
-        if (duplicate) {
-          onNotify?.('⚠️ Esa grabación ya está guardada en el historial');
-          return false;
-        }
+        // C.1.D.1.B: aquí estaba el precheck `api.isLogAlreadySaved(logPath)` con su
+        // retorno anticipado. Se retira del flujo porque había dos fuentes decidiendo lo
+        // mismo y podían contradecirse: la autoridad es Rust. `save_benchmark` responde
+        // `duplicada` cuando la ruta ya está guardada, y en ese caso **no** escribe, no
+        // numera, no recorta y no anota la sesión. El comando de consulta del wrapper
+        // sigue existiendo; simplemente ya no decide un guardado.
 
         // El log a veces no trae el nombre del juego: se usa el que tiene abierto la app.
         let gameName = benchmark.game_name;
@@ -387,7 +395,7 @@ export function useBenchmarks({
           // Sin pista el backend sigue funcionando; solo pierde ese desempate.
         }
 
-        const guardada = await api.saveBenchmark({
+        const resultado = await api.saveBenchmark({
           benchmark,
           profileId: '',
           gameName,
@@ -399,49 +407,97 @@ export function useBenchmarks({
           contexto,
         });
 
-        // El aviso se construye con lo que el backend **persistió**, no con lo que React
-        // envió: el backend puede recuperar el comando de la foto de sesión (C.1.B) y
-        // entonces el mensaje diría «sin comando registrado» sobre una prueba que sí lo
-        // tiene. `guardada` es el registro definitivo.
-        const comandoFinal = (guardada?.launch_command ?? '').trim();
-        const origenFinal: OrigenComando =
-          guardada?.origen_comando ?? (comandoFinal ? origenComando : 'desconocido');
-        const avisoOrigen = avisoDeOrigen(origenFinal);
+        // C.1.D.1.B: el desenlace lo decide Rust. Aquí solo se traduce a un mensaje; no se
+        // deduce nada de la lista local (antes se anunciaba una expulsión por
+        // `benchmarks.length >= MAX_BENCHMARKS_PER_GAME`, que era una suposición: la lista
+        // puede venir filtrada por juego, desactualizada o ya recortada al leer).
+        switch (resultado.estado) {
+          case 'guardada': {
+            // El registro definitivo es el que persistió el backend, no el que envió React:
+            // Rust puede recuperar el comando de la foto de sesión (C.1.B).
+            const grabacion = resultado.grabacion;
+            const comandoFinal = (grabacion.launch_command ?? '').trim();
+            const origenFinal: OrigenComando =
+              grabacion.origen_comando ?? (comandoFinal ? origenComando : 'desconocido');
+            const avisoOrigen = avisoDeOrigen(origenFinal);
 
-        // El backend conserva las últimas MAX_BENCHMARKS_PER_GAME grabaciones de cada
-        // juego; el mensaje solo explica en qué punto de la serie queda esta.
-        const count = benchmarks.length;
-        // Se dice de dónde salió el comando cuando no fue de la instantánea: es la
-        // diferencia entre «esta prueba se grabó así» y «el comando se leyó al guardar».
-        if (origenFinal !== 'instantanea') {
-          console.info(
-            `[benchmark] comando registrado desde ${origenFinal}: "${comandoFinal}"`
-          );
-        }
-        if (count === 0) {
-          onNotify?.(
-            `✓ Guardada como punto de partida (${gameName}). Cambia algo y graba otra vez para comparar${avisoOrigen}`
-          );
-        } else if (count >= MAX_BENCHMARKS_PER_GAME) {
-          onNotify?.(
-            `✓ Guardada. Ya tenías ${MAX_BENCHMARKS_PER_GAME}: se borró la más antigua de ${gameName}${avisoOrigen}`
-          );
-        } else {
-          onNotify?.(
-            `✓ Guardada (${count + 1} de ${MAX_BENCHMARKS_PER_GAME}). Se compara sola con la anterior${avisoOrigen}`
-          );
-        }
+            // Se dice de dónde salió el comando cuando no fue de la instantánea: es la
+            // diferencia entre «esta prueba se grabó así» y «el comando se leyó al guardar».
+            if (origenFinal !== 'instantanea') {
+              console.info(
+                `[benchmark] comando registrado desde ${origenFinal}: "${comandoFinal}"`
+              );
+            }
 
-        await load();
-        return true;
+            // El número lo asigna Rust y puede no existir en grabaciones antiguas: no se
+            // inventa uno ni se cuenta desde la lista.
+            const numero = grabacion.number ?? null;
+            let mensaje =
+              numero === null ? '✓ Grabación guardada.' : `✓ Grabación guardada como Prueba ${numero}.`;
+
+            // Las expulsiones son las **reales** de su propia clave, tal como las devolvió
+            // Rust. N sale de `expulsadas.length`, nunca de un contador local.
+            const expulsadas = resultado.expulsadas.length;
+            if (expulsadas === 1) {
+              mensaje += ' Se retiró una grabación antigua del historial.';
+            } else if (expulsadas > 1) {
+              mensaje += ` Se retiraron ${expulsadas} grabaciones antiguas del historial.`;
+            }
+            onNotify?.(`${mensaje}${avisoOrigen}`);
+
+            // El refresco es un paso **posterior** a una persistencia ya confirmada. Si
+            // falla, la grabación sigue guardada: no puede convertirse en un guardado
+            // fallido ni en `null`.
+            const refrescado = await load();
+            if (!refrescado) {
+              onNotify?.('Grabación guardada, pero no se pudo actualizar el historial.');
+            }
+            return resultado;
+          }
+          case 'duplicada': {
+            // No se escribió nada: ni confirmación de guardado ni aviso de origen.
+            const numero = resultado.existente.number ?? null;
+            onNotify?.(
+              numero === null
+                ? 'Esta grabación ya está guardada en el historial.'
+                : `Esta grabación ya está guardada como Prueba ${numero}.`
+            );
+            return resultado;
+          }
+          case 'fuera_de_retencion':
+            // Válida, pero su fecha la deja fuera de las más recientes. No se escribió nada.
+            onNotify?.(
+              'No se guardó: queda fuera de las grabaciones más recientes de este juego.'
+            );
+            return resultado;
+          default:
+            // Un estado que esta versión no conoce no se puede presentar como guardado ni
+            // como error de negocio: queda sin confirmar.
+            onNotify?.('No se pudo confirmar el resultado del guardado.');
+            return null;
+        }
       } catch (e) {
-        onNotify?.(`❌ Error: ${e}`);
-        return false;
+        // Fallo técnico (rechazo del IPC o de un paso previo): no hay grabación confirmada.
+        onNotify?.(`No se pudo guardar la grabación: ${e}`);
+        return null;
       } finally {
         setAnalyzing(false);
       }
     },
-    [benchmarks, currentAppid, currentGameName, currentLaunchCommand, comandoParaJuego, steamParaJuego, load, onNotify]
+    // `benchmarks` sale: el mensaje ya no se construye con la lista local, sino con lo que
+    // devolvió Rust (`expulsadas` y `total_tras_guardar`). `contextoParaJuego` entra: se
+    // usaba dentro del cuerpo y faltaba, así que el callback podía quedarse con una versión
+    // vieja del preparador de la instantánea.
+    [
+      currentAppid,
+      currentGameName,
+      currentLaunchCommand,
+      comandoParaJuego,
+      steamParaJuego,
+      contextoParaJuego,
+      load,
+      onNotify,
+    ]
   );
 
   const remove = useCallback(

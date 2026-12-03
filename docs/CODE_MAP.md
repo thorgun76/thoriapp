@@ -175,7 +175,10 @@ Ingesta de CSV de MangoHud y cálculo de métricas propias. Historial por juego.
 
 - **Rust**: `src-tauri/src/benchmarks.rs` (`analyze_mangohud_log`, `Benchmark`,
   `MuestrasTemporales`, `ApoyoDeMetricas`, `ApoyoDePercentil`, `ContabilidadDeMuestras`,
-  `noise_percent`, `combined_noise`, `shader_stutter`, `MetodologiaCalculo`),
+  `noise_percent`, `combined_noise`, `shader_stutter`, `MetodologiaCalculo`).
+  **Persistencia del guardado (C.1.D.1.B)**: `ResultadoDeGuardado` (`Guardada` /
+  `Duplicada` / `FueraDeRetencion`), `benchmark_de_esa_ruta`, `ruta_de_origen`,
+  `MAX_BENCHMARKS_PER_GAME`.
   `src-tauri/src/mangohud.rs` (`MetadatosDeGrabacion`), `src-tauri/src/log.rs`,
   `src-tauri/src/log_watcher.rs`, `src-tauri/src/log_watcher_state.rs`.
   **`benchmarks.rs` es multi-dominio y tiene ~10 900 líneas: no lo leas entero, ve por
@@ -187,14 +190,18 @@ Ingesta de CSV de MangoHud y cálculo de métricas propias. Historial por juego.
   `set_mangohud_log_duration`, `restore_mangohud_conf`; más `scan_new_mangohud_logs`,
   `list_mangohud_logs`, `mark_logs_processed`, `processed_logs_count`,
   `forget_processed_logs` (en `log_watcher.rs`).
-- **Contrato TS**: `src/lib/types.ts::Benchmark`, `MuestrasTemporales`, `SnapshotConfig`;
-  `src/lib/api.ts::SaveBenchmarkPayload`.
+- **Contrato TS**: `src/lib/types.ts::Benchmark`, `MuestrasTemporales`, `SnapshotConfig`,
+  **`ResultadoDeGuardado`** (espeja el enum Rust, `#[serde(tag = "estado")]`);
+  `src/lib/api.ts::SaveBenchmarkPayload`. **El desenlace del guardado lo decide Rust**: el
+  frontend lo consume, no lo deduce.
 - **Cliente**: `api.loadBenchmarks`, `loadBenchmarksForGame`, `analyzeMangohudLog`,
   `saveBenchmark`, `isLogAlreadySaved`, `deleteBenchmark`, `deleteBenchmarksForGame`,
   `deleteAllBenchmarks`, `ultimoComandoRegistrado`, `detectMangohudLogPath`,
   `checkMangohudInstalled`, `getMangohudLogDuration`, `setMangohudLogDuration`,
   `restoreMangohudConf`, `scanNewMangohudLogs`, `listMangohudLogs`, `markLogsProcessed`,
-  `processedLogsCount`, `forgetProcessedLogs`.
+  `processedLogsCount`, `forgetProcessedLogs`. `isLogAlreadySaved` **permanece disponible por
+  compatibilidad**, pero **no se usa como comprobación previa en el flujo de guardado
+  auditado**: quien decide el duplicado es la transacción en Rust.
 - **Hook/UI**: `src/hooks/useBenchmarks.ts` (`MismoJuego`, `MAX_BENCHMARKS_PER_GAME`),
   `useMangoHud.ts`, `useLogWatcher.ts` → `src/components/BenchmarksView.tsx`,
   `PruebasJuego.tsx`, `PruebaN.tsx`, `GraficoTemporal.tsx`, `DashboardView.tsx`.
@@ -544,12 +551,20 @@ Experimental, **apagado por defecto**. Único componente que lee `/proc` de form
 Arquitectura y garantías: `docs/sesiones-de-ejecucion.md`.
 
 - **Rust**: `src-tauri/src/sessions_service.rs` (`ServicioDeSesiones`, `servicio`,
-  `servicio_en`, `EstadoDelObservador`, `ruta_por_defecto`),
+  `servicio_en`, `EstadoDelObservador`, `ruta_por_defecto`, `CERROJO_DE_PASADAS`,
+  `CERROJO_SESIONES`, `refrescar_cobertura_de`, `sesion_refrescable`, `grupo_exclusivo_de`,
+  `asociar_en`, `asociar_en_el_estado`, `mismo_arbol`, `grupo_de_la_ejecucion`),
   `src-tauri/src/sessions.rs` (`SesionDeEjecucion`, `IdentidadDeSesion`, `RasgosDeProceso`,
-  `EvidenciaProceso`, `OrigenAppId`, `decidir_asociacion`, `SESSIONS_SCHEMA_VERSION`),
+  `EvidenciaProceso`, `OrigenAppId`, `decidir_asociacion`, **`evaluar_asociacion`**, `Asociacion`,
+  **`Impedimento`**, **`Evaluacion`**, `SESSIONS_SCHEMA_VERSION`),
   `src-tauri/src/proceso_linux.rs`, `src-tauri/src/evidencia_proceso.rs`,
   `src-tauri/src/diagnostico_procesos.rs` (`VARIABLE`),
   `src-tauri/src/fixtures_procesos.rs` (topologías de `/proc` de prueba).
+- **Refresco bajo demanda (C.1.D.1.B)**: `benchmarks.rs::merece_una_observacion`,
+  `ventana_para_asociar`; `sessions_service.rs::refrescar_cobertura_de`.
+  **`evaluar_asociacion` es la autoridad única** de asociación e impedimento; toda regla nueva
+  del observador delega en ella. Un escaneo solo se hace si el impedimento es
+  `Impedimento::CoberturaTemporal`; cualquier otro se abstiene sin escanear.
 - **IPC**: `estado_observador`, `configurar_observador`, `listar_sesiones`,
   `sesion_de_benchmark`, `asignar_juego_a_sesion`, `fijar_pista_de_juego`,
   `fijar_configuracion_de_sesion`. Todos en `main.rs`. Este último lleva la foto completa:
@@ -563,9 +578,13 @@ Arquitectura y garantías: `docs/sesiones-de-ejecucion.md`.
   (`fijarConfiguracionDeSesion`), `src/components/InstantaneaCard.tsx`
   (`sesionDeBenchmark`), `src/components/BenchmarksView.tsx` (`fijarPistaDeJuego`).
 - **Tests**: `sessions.rs::tests`, `sessions_service.rs::tests`, `pruebas_id_de_sesion`,
-  `pruebas_continuidad_de_sesion` · `proceso_linux.rs::tests`,
-  `pruebas_topologia_real` · `evidencia_proceso.rs` (6 módulos) ·
+  `pruebas_continuidad_de_sesion`, **`pruebas_reparacion_transaccional`** (C1–C34: guardado
+  transaccional, refresco bajo demanda, exclusividad de atribución, contadores de escaneo) ·
+  `proceso_linux.rs::tests`, `pruebas_topologia_real` · `evidencia_proceso.rs` (6 módulos) ·
   `diagnostico_procesos.rs::pruebas`.
+- **Antes de tocar concurrencia**: respeta el orden de cerrojos
+  `CERROJO_BENCHMARKS → CERROJO_DE_PASADAS → CERROJO_SESIONES → CACHE/configuracion`
+  (`docs/ARCHITECTURE.md` §7). El inverso interbloquea.
 
 ---
 
@@ -575,9 +594,14 @@ No hay comando propio: cada operación escribe a través de su módulo dueño.
 
 - **Rust**: `benchmarks.rs` — `get_benchmarks_dir`, `get_benchmarks_file`,
   `SavedComparisonsData`, `ErrorDatos`, `escribir_atomico`, `CERROJO_BENCHMARKS`,
-  `CERROJO_COMPARACIONES`, `BENCHMARKS_SCHEMA_VERSION`, `COMPARISONS_SCHEMA_VERSION`.
+  `CERROJO_COMPARACIONES`, `BENCHMARKS_SCHEMA_VERSION`, `COMPARISONS_SCHEMA_VERSION`,
+  **`ResultadoDeGuardado`**, **`ruta_de_origen`**, **`benchmark_de_esa_ruta`**.
   `profiles.rs` — `get_profiles_dir`, `get_profiles_file`.
-  `sessions_service.rs::ruta_por_defecto`. `log_watcher_state.rs::state_file`.
+  `sessions_service.rs::ruta_por_defecto`, `CERROJO_DE_PASADAS`, `CERROJO_SESIONES`.
+  `log_watcher_state.rs::state_file`.
+- **Guardado de un benchmark**: la detección de duplicados por ruta y el recorte por retención
+  (`MAX_BENCHMARKS_PER_GAME`) ocurren **dentro** de la sección crítica, sobre el estado
+  releído. Un rechazo no escribe, no numera y no recorta.
 - **IPC**: `load_comparisons`, `delete_comparison`, `delete_all_comparisons` (en
   `benchmarks.rs`).
 - **Contrato TS**: `SavedComparison`, `ComparacionLeida`, `EstadoDeLaEvaluacionLeida`.
@@ -585,7 +609,9 @@ No hay comando propio: cada operación escribe a través de su módulo dueño.
 - **Hook/UI**: `src/hooks/useSavedComparisons.ts` (`COMPARISONS_CHANGED_EVENT`,
   `notifyComparisonsChanged`) → `src/components/SavedComparisonDetail.tsx`.
 - **Tests**: `benchmarks.rs::pruebas_aislamiento` · `profiles.rs::tests` ·
-  `sessions_service.rs::tests` · `log_watcher_state.rs::tests` ·
+  `sessions_service.rs::pruebas_reparacion_transaccional` · `log_watcher_state.rs::tests` ·
+  `stats/stats_b2.rs::pruebas_manifiesto_real` (aislamiento B4: `DirectorioDePrueba`,
+  directorios exclusivos por invocación, limpieza RAII) ·
   `components/SavedComparisonDetail.test.tsx`, `comandoRegistrado.test.tsx` (prueba
   `SavedComparisonDetail`, `diffComandos`, `tokenizarComando`) · `lib/api.test.ts`.
 - **Antes de tocar un formato persistido**: contrato completo en
@@ -652,6 +678,9 @@ Puntero: detalle, garantías y límites en `docs/ARCHITECTURE.md` §4. Aquí sol
 | `profiles.json` | `profiles.rs` | `Vec<Profile>` |
 | `watch_state.json` | `log_watcher_state.rs` | `WatchState` |
 
+El guardado de un benchmark **no** es un contrato persistido nuevo: `ResultadoDeGuardado` es el
+valor de retorno del IPC `save_benchmark`, no un fichero.
+
 ---
 
 ## 5. Tests
@@ -681,8 +710,9 @@ módulos Rust.
 
 - **`benchmarks.rs` (~10 900 líneas, 458 funciones) es multi-dominio**: métricas, snapshots,
   comparaciones, MangoHud y persistencia. Ve siempre por símbolo.
-- **`sessions_service.rs` (~4 900 líneas)** es un singleton con estado en disco; sus pruebas
-  usan `servicio_en` para aislarse.
+- **`sessions_service.rs` (~7 700 líneas)** es un singleton con estado en disco; sus pruebas
+  usan `servicio_en` para aislarse. La mayoría de su tamaño son pruebas. La lógica de sesiones
+  (asociación, impedimento) vive en `sessions.rs`; **no dupliques sus reglas** aquí.
 - **`launch_command.rs` (~4 500 líneas)** tiene el parseo concentrado; los comandos de
   `main.rs` solo lo envuelven.
 - **`compare_benchmark_groups` vive en `main.rs`**, no en `benchmarks.rs` como el resto de

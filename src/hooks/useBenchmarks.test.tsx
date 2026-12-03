@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, renderHook, waitFor } from '@testing-library/react';
-import type { Benchmark } from '../lib/types';
+import type { Benchmark, GrabacionExpulsada, ResultadoDeGuardado } from '../lib/types';
 import { esElMismoJuegoQueLaFicha } from './useBenchmarks';
 
 const analyzeMangohudLog = vi.fn();
@@ -51,10 +51,29 @@ function bench(): Benchmark {
   };
 }
 
+/**
+ * Envuelve una grabación en el desenlace `guardada` de `ResultadoDeGuardado` (C.1.D.1.B).
+ *
+ * `save_benchmark` ya no devuelve un `Benchmark` sino el desenlace del guardado. El doble
+ * tiene que devolver la misma forma que Rust: los campos concretos de cada prueba se
+ * conservan pasándolos aquí.
+ */
+function guardadaCon(
+  grabacion: Benchmark,
+  extra: { expulsadas?: GrabacionExpulsada[]; total_tras_guardar?: number } = {}
+): ResultadoDeGuardado {
+  return {
+    estado: 'guardada',
+    grabacion,
+    expulsadas: extra.expulsadas ?? [],
+    total_tras_guardar: extra.total_tras_guardar ?? 1,
+  };
+}
+
 beforeEach(() => {
   analyzeMangohudLog.mockReset().mockResolvedValue(bench());
   isLogAlreadySaved.mockReset().mockResolvedValue(false);
-  saveBenchmark.mockReset().mockResolvedValue(bench());
+  saveBenchmark.mockReset().mockResolvedValue(guardadaCon(bench()));
   loadBenchmarksForGame.mockReset().mockResolvedValue([]);
 });
 
@@ -116,11 +135,13 @@ describe('useBenchmarks: comando registrado', () => {
     // El aviso se construye con lo que el backend persiste (C.1.B), así que el doble tiene
     // que devolver lo mismo que habría guardado: sin foto de sesión que recuperar, el
     // comando es el del editor y el origen lo declara así.
-    saveBenchmark.mockResolvedValue({
-      ...bench(),
-      launch_command: PALWORLD,
-      origen_comando: 'comando_actual',
-    });
+    saveBenchmark.mockResolvedValue(
+      guardadaCon({
+        ...bench(),
+        launch_command: PALWORLD,
+        origen_comando: 'comando_actual',
+      })
+    );
     const { result } = renderHook(() =>
       useBenchmarks({ currentAppid: 1623730, currentLaunchCommand: PALWORLD, onNotify: notify })
     );
@@ -143,11 +164,13 @@ describe('useBenchmarks: comando registrado', () => {
     const notify = vi.fn();
     // El backend devuelve la prueba ya con comando y origen de instantánea, aunque React
     // haya mandado el comando vacío (es lo que pasa al guardar sin la ficha abierta).
-    saveBenchmark.mockResolvedValue({
-      ...bench(),
-      launch_command: PALWORLD,
-      origen_comando: 'instantanea',
-    });
+    saveBenchmark.mockResolvedValue(
+      guardadaCon({
+        ...bench(),
+        launch_command: PALWORLD,
+        origen_comando: 'instantanea',
+      })
+    );
     const { result } = renderHook(() =>
       useBenchmarks({ currentAppid: 1623730, currentGameName: 'Palworld', onNotify: notify })
     );
@@ -161,11 +184,13 @@ describe('useBenchmarks: comando registrado', () => {
 
   it('sin comando persistido, la confirmación sí lo dice', async () => {
     const notify = vi.fn();
-    saveBenchmark.mockResolvedValue({
-      ...bench(),
-      launch_command: '',
-      origen_comando: 'desconocido',
-    });
+    saveBenchmark.mockResolvedValue(
+      guardadaCon({
+        ...bench(),
+        launch_command: '',
+        origen_comando: 'desconocido',
+      })
+    );
     const { result } = renderHook(() =>
       useBenchmarks({ currentAppid: 1623730, currentGameName: 'Palworld', onNotify: notify })
     );
@@ -597,7 +622,9 @@ describe('useBenchmarks: borrado filtrado al juego', () => {
 
     const ok = await result.current.analyze('/tmp/log.csv', '', 0);
 
-    expect(ok).toBe(true);
+    // El resultado de negocio se devuelve entero, no como booleano (C.1.D.1.B).
+    expect(ok).toEqual(guardadaCon(bench()));
+    expect(ok?.estado).toBe('guardada');
     expect(saveBenchmark).toHaveBeenCalledTimes(1);
     // Sin contexto: la instantánea se guardará con la configuración en desconocido, no con
     // datos de otro sitio.
@@ -697,5 +724,324 @@ describe('C.1.B: pertenencia de la grabación al juego abierto', () => {
         nombreFicha: '7 Days to Die',
       })
     ).toBe(false);
+  });
+});
+
+/**
+ * C.1.D.1.B: el guardado devuelve el desenlace que decidió Rust, no un booleano. La
+ * autoridad sobre duplicados, retención y expulsiones es el backend; aquí solo se comprueba
+ * que el hook transmite esos resultados sin perder ni inventar información.
+ */
+describe('C.1.D.1.B: desenlaces del guardado', () => {
+  const mensajes = (notify: { mock: { calls: unknown[][] } }) =>
+    notify.mock.calls.map((c) => String(c[0])).join(' | ');
+
+  it('guardada sin expulsiones: mensaje con el número que dio Rust', async () => {
+    const notify = vi.fn();
+    saveBenchmark.mockResolvedValue(guardadaCon({ ...bench(), number: 4 }));
+    const { result } = renderHook(() =>
+      useBenchmarks({ currentAppid: 1623730, currentGameName: 'Palworld', onNotify: notify })
+    );
+    await waitFor(() => expect(result.current.benchmarks).toEqual([]));
+
+    const salida = await result.current.analyze('/tmp/log.csv', '', 0);
+
+    expect(salida?.estado).toBe('guardada');
+    expect(mensajes(notify)).toMatch(/Grabación guardada como Prueba 4\./);
+    expect(mensajes(notify)).not.toMatch(/retir/i);
+  });
+
+  it('guardada sin número no inventa «Prueba N»', async () => {
+    const notify = vi.fn();
+    saveBenchmark.mockResolvedValue(guardadaCon({ ...bench(), number: null }));
+    const { result } = renderHook(() =>
+      useBenchmarks({ currentAppid: 1623730, currentGameName: 'Palworld', onNotify: notify })
+    );
+    await waitFor(() => expect(result.current.benchmarks).toEqual([]));
+
+    await result.current.analyze('/tmp/log.csv', '', 0);
+
+    expect(mensajes(notify)).toMatch(/Grabación guardada\./);
+    expect(mensajes(notify)).not.toMatch(/Prueba/);
+  });
+
+  it('guardada con una expulsión lo dice, y el número sale de expulsadas.length', async () => {
+    const notify = vi.fn();
+    saveBenchmark.mockResolvedValue(
+      guardadaCon(
+        { ...bench(), number: 10 },
+        {
+          expulsadas: [
+            { id: 'a', number: 1, game_name: 'Palworld', timestamp: '2026-01-01 10:00:00' },
+          ],
+          total_tras_guardar: 10,
+        }
+      )
+    );
+    const { result } = renderHook(() =>
+      useBenchmarks({ currentAppid: 1623730, currentGameName: 'Palworld', onNotify: notify })
+    );
+    await waitFor(() => expect(result.current.benchmarks).toEqual([]));
+
+    await result.current.analyze('/tmp/log.csv', '', 0);
+
+    expect(mensajes(notify)).toMatch(/Se retiró una grabación antigua del historial\./);
+  });
+
+  it('guardada con varias expulsiones: N es el número real devuelto', async () => {
+    const notify = vi.fn();
+    saveBenchmark.mockResolvedValue(
+      guardadaCon(
+        { ...bench(), number: 10 },
+        {
+          expulsadas: [
+            { id: 'a', number: 1, game_name: 'Palworld', timestamp: '2026-01-01 10:00:00' },
+            { id: 'b', number: 2, game_name: 'Palworld', timestamp: '2026-01-02 10:00:00' },
+            { id: 'c', number: null, game_name: 'Palworld', timestamp: '2026-01-03 10:00:00' },
+          ],
+          total_tras_guardar: 10,
+        }
+      )
+    );
+    const { result } = renderHook(() =>
+      useBenchmarks({ currentAppid: 1623730, currentGameName: 'Palworld', onNotify: notify })
+    );
+    await waitFor(() => expect(result.current.benchmarks).toEqual([]));
+
+    await result.current.analyze('/tmp/log.csv', '', 0);
+
+    expect(mensajes(notify)).toMatch(/Se retiraron 3 grabaciones antiguas del historial\./);
+  });
+
+  it('historial local lleno y cero expulsiones: no anuncia ningún borrado', async () => {
+    const notify = vi.fn();
+    // Diez grabaciones locales, que es el límite que antes disparaba el aviso falso.
+    loadBenchmarksForGame.mockResolvedValue(
+      Array.from({ length: 10 }, (_, i) => ({ ...bench(), id: `b${i}`, number: i + 1 }))
+    );
+    saveBenchmark.mockResolvedValue(guardadaCon({ ...bench(), number: 11 }));
+    const { result } = renderHook(() =>
+      useBenchmarks({ currentAppid: 1623730, currentGameName: 'Palworld', onNotify: notify })
+    );
+    await waitFor(() => expect(result.current.benchmarks).toHaveLength(10));
+
+    await result.current.analyze('/tmp/log.csv', '', 0);
+
+    // La lista local NO demuestra una expulsión: lo dice Rust o no se dice.
+    expect(mensajes(notify)).not.toMatch(/retir|borr/i);
+    expect(mensajes(notify)).toMatch(/Grabación guardada como Prueba 11\./);
+  });
+
+  it('historial local vacío y expulsiones reales: las anuncia igual', async () => {
+    const notify = vi.fn();
+    saveBenchmark.mockResolvedValue(
+      guardadaCon(
+        { ...bench(), number: 10 },
+        {
+          expulsadas: [
+            { id: 'a', number: 1, game_name: 'Palworld', timestamp: '2026-01-01 10:00:00' },
+          ],
+          total_tras_guardar: 10,
+        }
+      )
+    );
+    const { result } = renderHook(() =>
+      useBenchmarks({ currentAppid: 1623730, currentGameName: 'Palworld', onNotify: notify })
+    );
+    await waitFor(() => expect(result.current.benchmarks).toEqual([]));
+
+    await result.current.analyze('/tmp/log.csv', '', 0);
+
+    expect(mensajes(notify)).toMatch(/Se retiró una grabación antigua del historial\./);
+  });
+
+  it('duplicada numerada: lo dice y no confirma un guardado nuevo', async () => {
+    const notify = vi.fn();
+    const existente = { ...bench(), number: 7 };
+    saveBenchmark.mockResolvedValue({ estado: 'duplicada', existente });
+    const { result } = renderHook(() =>
+      useBenchmarks({ currentAppid: 1623730, currentGameName: 'Palworld', onNotify: notify })
+    );
+    await waitFor(() => expect(result.current.benchmarks).toEqual([]));
+
+    const salida = await result.current.analyze('/tmp/log.csv', '', 0);
+
+    expect(salida).toEqual({ estado: 'duplicada', existente });
+    expect(mensajes(notify)).toMatch(/ya está guardada como Prueba 7\./);
+    // Nada de «✓ Grabación guardada» ni aviso de origen: no se guardó nada nuevo.
+    expect(mensajes(notify)).not.toMatch(/Grabación guardada/);
+    expect(mensajes(notify)).not.toMatch(/Comando tomado|Sin comando registrado/);
+  });
+
+  it('duplicada sin número: mensaje de historial, sin inventar Prueba N', async () => {
+    const notify = vi.fn();
+    saveBenchmark.mockResolvedValue({
+      estado: 'duplicada',
+      existente: { ...bench(), number: null },
+    });
+    const { result } = renderHook(() =>
+      useBenchmarks({ currentAppid: 1623730, currentGameName: 'Palworld', onNotify: notify })
+    );
+    await waitFor(() => expect(result.current.benchmarks).toEqual([]));
+
+    await result.current.analyze('/tmp/log.csv', '', 0);
+
+    expect(mensajes(notify)).toMatch(/ya está guardada en el historial\./);
+    expect(mensajes(notify)).not.toMatch(/Prueba/);
+  });
+
+  it('fuera de retención: resultado terminal y aviso sin confirmación de guardado', async () => {
+    const notify = vi.fn();
+    saveBenchmark.mockResolvedValue({ estado: 'fuera_de_retencion' });
+    const { result } = renderHook(() =>
+      useBenchmarks({ currentAppid: 1623730, currentGameName: 'Palworld', onNotify: notify })
+    );
+    await waitFor(() => expect(result.current.benchmarks).toEqual([]));
+
+    const salida = await result.current.analyze('/tmp/log.csv', '', 0);
+
+    expect(salida).toEqual({ estado: 'fuera_de_retencion' });
+    expect(mensajes(notify)).toMatch(/No se guardó: queda fuera de las grabaciones más recientes/);
+    expect(mensajes(notify)).not.toMatch(/Grabación guardada/);
+  });
+
+  it('rechazo técnico de saveBenchmark: null y motivo', async () => {
+    const notify = vi.fn();
+    saveBenchmark.mockRejectedValue('permiso denegado');
+    const { result } = renderHook(() =>
+      useBenchmarks({ currentAppid: 1623730, currentGameName: 'Palworld', onNotify: notify })
+    );
+    await waitFor(() => expect(result.current.benchmarks).toEqual([]));
+
+    const salida = await result.current.analyze('/tmp/log.csv', '', 0);
+
+    expect(salida).toBeNull();
+    expect(mensajes(notify)).toBe('No se pudo guardar la grabación: permiso denegado');
+  });
+
+  it('fallo de análisis previo al guardado: null y no se llama a saveBenchmark', async () => {
+    const notify = vi.fn();
+    analyzeMangohudLog.mockRejectedValue('CSV ilegible');
+    const { result } = renderHook(() =>
+      useBenchmarks({ currentAppid: 1623730, currentGameName: 'Palworld', onNotify: notify })
+    );
+    await waitFor(() => expect(result.current.benchmarks).toEqual([]));
+
+    const salida = await result.current.analyze('/tmp/log.csv', '', 0);
+
+    expect(salida).toBeNull();
+    expect(saveBenchmark).not.toHaveBeenCalled();
+    expect(mensajes(notify)).toBe('No se pudo guardar la grabación: CSV ilegible');
+  });
+
+  it('ruta vacía: null y no se analiza nada', async () => {
+    const notify = vi.fn();
+    const { result } = renderHook(() => useBenchmarks({ currentAppid: 1623730, onNotify: notify }));
+    await waitFor(() => expect(result.current.benchmarks).toEqual([]));
+
+    const salida = await result.current.analyze('   ', '', 0);
+
+    expect(salida).toBeNull();
+    expect(analyzeMangohudLog).not.toHaveBeenCalled();
+    expect(mensajes(notify)).toMatch(/Ingresa la ruta del log/);
+  });
+
+  it('guardada seguida de fallo de refresco: conserva resultado, historial y estado error', async () => {
+    const notify = vi.fn();
+    const previas = [{ ...bench(), id: 'prev1', number: 1 }];
+    loadBenchmarksForGame.mockResolvedValueOnce(previas);
+    saveBenchmark.mockResolvedValue(guardadaCon({ ...bench(), number: 2 }));
+
+    const { result } = renderHook(() =>
+      useBenchmarks({ currentAppid: 1623730, currentGameName: 'Palworld', onNotify: notify })
+    );
+    // Se espera la carga inicial de verdad antes de programar el fallo de la siguiente.
+    await waitFor(() => expect(result.current.benchmarks).toHaveLength(1));
+    await waitFor(() => expect(result.current.error).toBeNull());
+
+    loadBenchmarksForGame.mockRejectedValueOnce('disco ocupado');
+
+    const salida = await result.current.analyze('/tmp/log.csv', '', 0);
+
+    // La persistencia está confirmada: el fallo de refresco no la convierte en null.
+    expect(salida?.estado).toBe('guardada');
+    expect(mensajes(notify)).toMatch(/no se pudo actualizar el historial/i);
+    expect(mensajes(notify)).not.toMatch(/No se pudo guardar la grabación/);
+    // El historial anterior no se borra y el error de lectura queda visible.
+    expect(result.current.benchmarks).toEqual(previas);
+    await waitFor(() => expect(result.current.error).toMatch(/disco ocupado/));
+  });
+
+  it('el precheck de duplicados ya no se consulta al guardar', async () => {
+    const { result } = renderHook(() =>
+      useBenchmarks({ currentAppid: 1623730, currentGameName: 'Palworld' })
+    );
+    await waitFor(() => expect(result.current.benchmarks).toEqual([]));
+
+    await result.current.analyze('/tmp/log.csv', '', 0);
+
+    // La decisión es de Rust: dos fuentes podían contradecirse.
+    expect(isLogAlreadySaved).not.toHaveBeenCalled();
+  });
+
+  it('un estado desconocido se devuelve como null, no como guardado', async () => {
+    const notify = vi.fn();
+    saveBenchmark.mockResolvedValue({ estado: 'estado_del_futuro' });
+    const { result } = renderHook(() =>
+      useBenchmarks({ currentAppid: 1623730, currentGameName: 'Palworld', onNotify: notify })
+    );
+    await waitFor(() => expect(result.current.benchmarks).toEqual([]));
+
+    const salida = await result.current.analyze('/tmp/log.csv', '', 0);
+
+    expect(salida).toBeNull();
+    expect(mensajes(notify)).toMatch(/No se pudo confirmar el resultado del guardado\./);
+    expect(mensajes(notify)).not.toMatch(/Grabación guardada/);
+  });
+
+  it('usa el contextoParaJuego actualizado cuando cambia entre renders', async () => {
+    const primero = vi.fn().mockResolvedValue({ appidReal: 1, correspondeAlJuego: true });
+    const segundo = vi.fn().mockResolvedValue({ appidReal: 2, correspondeAlJuego: true });
+
+    const { result, rerender } = renderHook(
+      ({ fn }) => useBenchmarks({ currentAppid: 1623730, currentGameName: 'Palworld', contextoParaJuego: fn }),
+      { initialProps: { fn: primero } }
+    );
+    await waitFor(() => expect(result.current.benchmarks).toEqual([]));
+
+    rerender({ fn: segundo });
+
+    await result.current.analyze('/tmp/log.csv', '', 0);
+
+    // Faltaba en las dependencias: el callback podía quedarse con el viejo.
+    expect(segundo).toHaveBeenCalledTimes(1);
+    expect(primero).not.toHaveBeenCalled();
+  });
+
+  it('analyzing se restaura después de cada clase de resultado', async () => {
+    const casos: Array<[string, unknown]> = [
+      ['guardada', guardadaCon(bench())],
+      ['duplicada', { estado: 'duplicada', existente: bench() }],
+      ['fuera_de_retencion', { estado: 'fuera_de_retencion' }],
+      ['desconocido', { estado: 'otro' }],
+      ['rechazo', null],
+    ];
+    for (const [, respuesta] of casos) {
+      if (respuesta === null) {
+        saveBenchmark.mockRejectedValue('boom');
+      } else {
+        saveBenchmark.mockResolvedValue(respuesta);
+      }
+      const { result } = renderHook(() =>
+        useBenchmarks({ currentAppid: 1623730, currentGameName: 'Palworld' })
+      );
+      await waitFor(() => expect(result.current.benchmarks).toEqual([]));
+
+      await result.current.analyze('/tmp/log.csv', '', 0);
+
+      // Pase lo que pase, el botón no se queda bloqueado.
+      await waitFor(() => expect(result.current.analyzing).toBe(false));
+      cleanup();
+    }
   });
 });
