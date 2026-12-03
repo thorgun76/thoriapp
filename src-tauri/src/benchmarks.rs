@@ -15,12 +15,27 @@ use crate::sessions::Asociacion;
 ///
 /// `Instantanea` es el bueno (tomado al detectar la grabación). `ComandoActual` significa
 /// que la instantánea estaba vacía y se leyó al guardar: el comando puede no ser el de la
-/// grabación. `Desconocido` es «no registrado».
+/// grabación. `Historico` significa que no había nada del juego abierto y el texto sale del
+/// **historial de pruebas** de ese juego: describe lo que se usó *alguna vez*, no lo de esta
+/// grabación, y por eso nunca se presenta como evidencia contemporánea. `Desconocido` es
+/// «no registrado».
+///
+/// `Historico` faltaba aquí aunque el frontend (`src/lib/types.ts`) ya lo emitía y el cuerpo
+/// de `save_benchmark` ya lo contemplaba: el enum se quedó atrás respecto al contrato que
+/// describe el comentario de la recuperación de comando. Consecuencia real (R03): serde
+/// rechazaba **los argumentos** del IPC con «unknown variant `historico`» antes de entrar en
+/// el cuerpo, así que la recogida automática agotaba sus tres intentos sin aviso visible,
+/// mientras el guardado manual (que no pasa por esa rama) funcionaba.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum OrigenComando {
     Instantanea,
     ComandoActual,
+    /// Comando recuperado del **historial de pruebas** del juego. Procedencia semántica
+    /// propia: no es contemporáneo (`Instantanea`) ni leído del editor ahora
+    /// (`ComandoActual`). Se conserva tal cual para no convertir una referencia histórica en
+    /// una afirmación sobre esta grabación.
+    Historico,
     #[default]
     Desconocido,
 }
@@ -9129,6 +9144,85 @@ mod tests {
         assert!(json.contains(r#""origen_comando":"comando_actual""#));
         let vuelta: Benchmark = serde_json::from_str(&json).unwrap();
         assert_eq!(vuelta.origen_comando, OrigenComando::ComandoActual);
+    }
+
+    // ==================== R03: el origen `historico` ====================
+    //
+    // Defecto real (CachyOS, R03): el frontend envía `origen_comando: "historico"` cuando
+    // recupera el comando del historial de pruebas del juego. El enum de Rust no tenía esa
+    // variante, así que `save_benchmark` rechazaba **los argumentos** con
+    // «unknown variant `historico`». El error era de deserialización IPC: no se llegaba a
+    // entrar en el cuerpo, por eso el análisis aislado y el guardado manual sí funcionaban
+    // y el automático agotaba los tres intentos sin aviso visible.
+
+    /// R03-1: el **JSON real que envía el frontend** deserializa como `OrigenComando`.
+    ///
+    /// Prueba el contrato IPC, no un valor construido a mano en Rust: se parte del texto
+    /// literal que viaja por el canal.
+    #[test]
+    fn r03_el_origen_historico_deserializa_desde_el_json_del_frontend() {
+        let de_ipc: OrigenComando = serde_json::from_str(r#""historico""#)
+            .expect("`historico` debe ser un OrigenComando válido");
+        assert_eq!(de_ipc, OrigenComando::Historico);
+    }
+
+    /// R03-2: round-trip de las **cuatro** variantes, en los dos sentidos.
+    #[test]
+    fn r03_las_cuatro_variantes_del_origen_hacen_round_trip() {
+        let pares = [
+            (OrigenComando::Instantanea, "instantanea"),
+            (OrigenComando::ComandoActual, "comando_actual"),
+            (OrigenComando::Historico, "historico"),
+            (OrigenComando::Desconocido, "desconocido"),
+        ];
+        for (variante, texto) in pares {
+            let json = serde_json::to_string(&variante).unwrap();
+            assert_eq!(json, format!("\"{}\"", texto), "serialización de {variante:?}");
+            let vuelta: OrigenComando = serde_json::from_str(&json).unwrap();
+            assert_eq!(vuelta, variante, "round-trip de {texto}");
+        }
+        // Y dentro de una grabación, que es como viaja de verdad.
+        let mut b = bench(1, "J");
+        b.origen_comando = OrigenComando::Historico;
+        let json = serde_json::to_string(&b).unwrap();
+        assert!(json.contains(r#""origen_comando":"historico""#));
+        let vuelta: Benchmark = serde_json::from_str(&json).unwrap();
+        assert_eq!(vuelta.origen_comando, OrigenComando::Historico);
+    }
+
+    /// R03-3: los registros **antiguos** no cambian de significado.
+    ///
+    /// Sin el campo → `Desconocido` (el `#[default]`); con las variantes previas → las que
+    /// eran. Añadir `Historico` no reescribe ninguna grabación existente.
+    #[test]
+    fn r03_los_origenes_antiguos_conservan_su_significado() {
+        let sin_campo = r#"{"id":"x","profile_id":"","game_name":"J","appid":1,
+            "timestamp":"2026-01-01 10:00:00","duration_seconds":60.0,"avg_fps":99.7,
+            "fps_1_percent_low":80.0,"fps_0_1_percent_low":70.0,"max_fps":120.0,
+            "min_fps":60.0,"frame_time_avg":10.0,"frame_time_1_percent_high":12.0,
+            "total_frames":3600,"launch_command":"","log_path":"/tmp/x.csv"}"#;
+        let b: Benchmark = serde_json::from_str(sin_campo).unwrap();
+        assert_eq!(b.origen_comando, OrigenComando::Desconocido);
+
+        for (texto, esperado) in [
+            ("instantanea", OrigenComando::Instantanea),
+            ("comando_actual", OrigenComando::ComandoActual),
+            ("desconocido", OrigenComando::Desconocido),
+        ] {
+            let json = sin_campo.replace(
+                r#""launch_command":"""#,
+                &format!(r#""launch_command":"","origen_comando":"{texto}""#),
+            );
+            let b: Benchmark = serde_json::from_str(&json).unwrap();
+            assert_eq!(b.origen_comando, esperado, "origen antiguo {texto}");
+        }
+    }
+
+    /// R03-2b: una variante **desconocida** sigue rechazándose: añadir `Historico` no
+    /// convirtió el enum en un campo libre. Así una divergencia futura se ve en el acto.
+    #[test]
+    fn r03_una_variante_inventada_sigue_rechazandose() {
+        assert!(serde_json::from_str::<OrigenComando>(r#""inventado""#).is_err());
     }
 
     #[test]
@@ -18367,6 +18461,179 @@ mod pruebas_persistencia {
 
         assert_eq!(guardada.launch_command, "mangohud %command%");
         assert_eq!(guardada.origen_comando, OrigenComando::Instantanea);
+    }
+
+    // ==================== R03: guardado real con origen histórico ====================
+
+    /// R03-4: el **flujo de producción** (`save_benchmark_con`, el mismo cuerpo que ejecuta
+    /// el comando IPC) acepta y conserva `Historico`. Es el caso real de R03: Thoriapp en la
+    /// biblioteca, sin ficha abierta, grabación de un juego que no está abierto, comando
+    /// recuperado del historial de pruebas.
+    #[test]
+    fn r03_guardado_real_con_origen_historico() {
+        // Sin sesión asociada: no hay foto de la grabación, así que el comando del historial
+        // no compite con ninguna evidencia contemporánea.
+        let serv = servicio_aislado(vec![]);
+
+        let mut nueva = base("7DaysToDie", 251570);
+        nueva.id = "r03-historico".to_string();
+        nueva.log_path = "7DaysToDie_2026-12-03_15-42-18.csv".to_string();
+
+        let (_d, guardada) = sin_comandos(PREFIJO, "r03-historico", |_dir| {
+            guardada(save_benchmark_con(
+                &serv,
+                nueva,
+                "perfil".to_string(),
+                "7DaysToDie".to_string(),
+                251570,
+                "mesa_glthread=true mangohud %command%".to_string(),
+                Some(OrigenComando::Historico),
+                None,
+                None,
+                None,
+            ))
+        });
+
+        // El comando se guarda y el origen **no se rebaja** a `desconocido` ni asciende a
+        // `instantanea`: la procedencia semántica es el dato.
+        assert_eq!(guardada.launch_command, "mesa_glthread=true mangohud %command%");
+        assert_eq!(guardada.origen_comando, OrigenComando::Historico);
+    }
+
+    /// R03-5: el origen histórico **sobrevive a la persistencia**: se escribe en
+    /// `benchmarks.json` y se vuelve a leer igual. Es lo que impide que la etiqueta se
+    /// pierda al reiniciar la app.
+    #[test]
+    fn r03_el_origen_historico_persiste_y_se_recarga() {
+        let serv = servicio_aislado(vec![]);
+
+        let mut nueva = base("7DaysToDie", 251570);
+        nueva.id = "r03-persistencia".to_string();
+        nueva.log_path = "7DaysToDie_2026-12-03_15-43-00.csv".to_string();
+
+        let (dir, guardada) = sin_comandos(PREFIJO, "r03-persistencia", |_dir| {
+            guardada(save_benchmark_con(
+                &serv,
+                nueva,
+                "perfil".to_string(),
+                "7DaysToDie".to_string(),
+                251570,
+                "mangohud %command%".to_string(),
+                Some(OrigenComando::Historico),
+                None,
+                None,
+                None,
+            ))
+        });
+        assert_eq!(guardada.origen_comando, OrigenComando::Historico);
+
+        // Se lee el fichero que de verdad se escribió en el directorio temporal, como haría
+        // la carga al arrancar.
+        let ruta = dir.ruta().join("benchmarks.json");
+        let texto = std::fs::read_to_string(&ruta).expect("benchmarks.json escrito");
+        assert!(
+            texto.contains(r#""origen_comando": "historico""#),
+            "el origen histórico debe quedar escrito en disco: {texto}"
+        );
+        let releido: BenchmarksData = serde_json::from_str(&texto).expect("recarga");
+        let b = releido
+            .benchmarks
+            .iter()
+            .find(|b| b.log_path == "7DaysToDie_2026-12-03_15-43-00.csv")
+            .expect("la grabación está en el historial");
+        assert_eq!(b.origen_comando, OrigenComando::Historico);
+    }
+
+    /// R03-6: un comando histórico **no se convierte en evidencia contemporánea**.
+    ///
+    /// Aunque exista una foto de sesión válida para la grabación, un comando marcado como
+    /// `Historico` no se reclasifica a `Instantanea` ni se sustituye por el de la foto: su
+    /// origen solo obliga a reemplazar cuando es `ComandoActual` (el editor leído ahora).
+    #[test]
+    fn r03_un_comando_historico_no_se_reclasifica_como_contemporaneo() {
+        let serv = servicio_aislado(vec![sesion_con_foto(
+            251570,
+            "7DaysToDie",
+            "2026-12-03 15:42:00",
+            "2026-12-03 15:43:02",
+            "2026-12-03 15:41:00",
+        )]);
+
+        let mut nueva = base("7DaysToDie", 251570);
+        nueva.id = "r03-no-contemporaneo".to_string();
+        nueva.asociacion_sesion = Some("verificada".to_string());
+        nueva.log_path = "7DaysToDie_2026-12-03_15-42-18.csv".to_string();
+
+        let (_d, guardada) = sin_comandos(PREFIJO, "r03-no-contemporaneo", |_dir| {
+            guardada(save_benchmark_con(
+                &serv,
+                nueva,
+                "perfil".to_string(),
+                "7DaysToDie".to_string(),
+                251570,
+                "historico-leido %command%".to_string(),
+                Some(OrigenComando::Historico),
+                None,
+                None,
+                Some(ContextoDeCaptura::default()),
+            ))
+        });
+
+        // El comando de la foto (`mangohud %command%`) **no** gana: el histórico tiene
+        // comando propio y su origen no lo hace reemplazable.
+        assert_eq!(guardada.launch_command, "historico-leido %command%");
+        assert_eq!(guardada.origen_comando, OrigenComando::Historico);
+    }
+
+    /// R03-9: los desenlaces transaccionales de D.1.B **no cambian** al añadir `Historico`.
+    /// Mismo duplicado, misma retención, misma guardada.
+    #[test]
+    fn r03_el_origen_historico_no_altera_los_desenlaces_de_d1b() {
+        let serv = servicio_aislado(vec![]);
+        let ruta = "7DaysToDie_2026-12-03_15-42-18.csv";
+
+        let mut primera = base("7DaysToDie", 251570);
+        primera.id = "r03-d1b-1".to_string();
+        primera.log_path = ruta.to_string();
+
+        let (_d, guardada_b) = sin_comandos(PREFIJO, "r03-d1b", |_dir| {
+            let primera = guardada(save_benchmark_con(
+                &serv,
+                primera,
+                "perfil".to_string(),
+                "7DaysToDie".to_string(),
+                251570,
+                "mangohud %command%".to_string(),
+                Some(OrigenComando::Historico),
+                None,
+                None,
+                None,
+            ));
+
+            // Segunda vez con la **misma ruta**: duplicada, sin escribir.
+            let mut otra = base("7DaysToDie", 251570);
+            otra.id = "r03-d1b-2".to_string();
+            otra.log_path = ruta.to_string();
+            let segundo = save_benchmark_con(
+                &serv,
+                otra,
+                "perfil".to_string(),
+                "7DaysToDie".to_string(),
+                251570,
+                "mangohud %command%".to_string(),
+                Some(OrigenComando::Historico),
+                None,
+                None,
+                None,
+            )
+            .expect("guardado");
+            assert!(
+                matches!(segundo, ResultadoDeGuardado::Duplicada { .. }),
+                "el origen histórico no desactiva la detección de duplicados: {segundo:?}"
+            );
+            primera
+        });
+        assert_eq!(guardada_b.origen_comando, OrigenComando::Historico);
     }
 
     /// §A: si el comando del editor **coincide** con la foto, no cambia nada ni se

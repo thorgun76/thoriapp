@@ -11,11 +11,16 @@ import type {
 import { api } from '../lib/api';
 import type { EvaluacionPersistida } from '../lib/api';
 import { useMangoHud } from '../hooks/useMangoHud';
-import { useBenchmarks, MismoJuego } from '../hooks/useBenchmarks';
+import { useBenchmarksConContexto } from '../hooks/useBenchmarksConContexto';
+import {
+  WARMUP_OPTIONS,
+  DEFAULT_WARMUP,
+  WARMUP_STORAGE_KEY,
+  leerWarmup,
+} from '../lib/warmup';
 import { useShaderCache } from '../hooks/useShaderCache';
 import { ShaderStutterCard } from './ShaderStutterCard';
 import { useComparison, puedeGuardar } from '../hooks/useComparison';
-import { useLogWatcher } from '../hooks/useLogWatcher';
 import { useConfirm, useToast } from '../hooks/useConfirm';
 import { ConfirmDialog } from './ConfirmDialog';
 import { fmtDuration, formatTimestamp } from '../lib/format';
@@ -76,8 +81,14 @@ interface BenchmarksViewProps {
   currentLaunchCommand?: string;
   /** Nombre del perfil activo, para dejarlo apuntado con la grabación. */
   currentProfileName?: string;
-  mangohudLogPath?: string;
-  onLogPathChange?: (path: string) => void;
+  /**
+   * Carpeta que vigila la recogida automática.
+   *
+   * Es **independiente** de `logPath`, que es el CSV o carpeta del análisis manual: elegir
+   * un fichero a mano para analizarlo no cambia qué carpeta se vigila, ni al contrario.
+   */
+  carpetaVigilada?: string | null;
+  onCarpetaVigiladaChange?: (path: string) => void;
   /**
    * ¿Hay un juego abierto ahora mismo?
    *
@@ -110,6 +121,43 @@ interface BenchmarksViewProps {
     comando: string;
     modoProton: boolean;
   } | null;
+  /**
+   * Estado **confirmado** de la recogida automática y la orden de cambiarlo.
+   *
+   * Lo gobierna `App`, que es la dueña del vigilante; esta vista solo lo pinta. Si no llega,
+   * la sección se muestra inactiva: es preferible decir «no está activada» a inventar un
+   * estado que Rust no ha confirmado.
+   */
+  recogida?: {
+    activo: boolean;
+    ultima: string | null;
+    checking: boolean;
+    /**
+     * Motivo por el que la recogida está suspendida, o `null` si no lo está.
+     *
+     * Viene del backend, que distingue «registro ilegible» de «registro dañado»; aquí solo
+     * se muestra. Sin este dato la vista no puede diferenciar una suspensión de un apagado
+     * voluntario, y esa confusión fue justo el defecto de R11.
+     */
+    suspendida?: string | null;
+    /**
+     * Carpeta cuya vigilancia **Rust confirmó**, o `null` si aún no hay confirmación.
+     *
+     * Distinta de `carpetaVigilada`, que es la que el usuario tiene elegida (y que puede
+     * estar todavía confirmándose). Solo con esta se anuncia vigilancia efectiva.
+     */
+    carpetaConfirmada?: string | null;
+    configurar: (activo: boolean) => void | Promise<void>;
+  } | null;
+  /**
+   * Guardado compartido con la recogida automática.
+   *
+   * Se pasa desde `App` para que analizar a mano y recoger sola sean **el mismo** flujo con
+   * la misma lista: con dos instancias, un guardado automático no aparecería en el historial
+   * de esta pantalla hasta volver a cargarla. Si no llega, la vista crea el suyo (uso
+   * aislado, como en las pruebas de esta pantalla).
+   */
+  guardado?: ReturnType<typeof useBenchmarksConContexto> | null;
 }
 
 /* ─────────────────────── Constantes y utilidades ─────────────────────── */
@@ -128,17 +176,6 @@ const DURATION_OPTIONS = [
 
 // Segundos iniciales que se descartan: incluyen la carga del nivel y la compilación
 // inicial de shaders, que no representan el rendimiento en juego.
-const WARMUP_OPTIONS = [
-  { seconds: 0, label: 'Nada', note: 'Todo cuenta' },
-  { seconds: 10, label: '10 s', note: 'Recomendado' },
-  { seconds: 15, label: '15 s', note: 'Cargas lentas' },
-  { seconds: 30, label: '30 s', note: 'Muy estricto' },
-];
-
-const DEFAULT_WARMUP = 10;
-const WARMUP_STORAGE_KEY = 'mangohud_warmup_seconds';
-/** Recuerda si la recogida automática de grabaciones está activada. */
-const AUTO_RECOGER_KEY = 'mangohud_auto_recoger';
 
 /**
  * Estabilidad 0-100: qué parte de tu velocidad media se mantiene en los peores momentos.
@@ -869,21 +906,22 @@ export function BenchmarksView({
   currentGameName,
   currentLaunchCommand,
   currentProfileName,
-  mangohudLogPath,
-  onLogPathChange,
+  carpetaVigilada,
+  onCarpetaVigiladaChange,
   hayJuegoAbierto = true,
   revisionMotor = null,
   cambiosSinGuardar = false,
   contextoDelJuegoAbierto = null,
+  recogida = null,
+  guardado = null,
 }: BenchmarksViewProps) {
-  const [logPath, setLogPath] = useState(mangohudLogPath || '/tmp/MangoHud');
+  const [logPath, setLogPath] = useState<string>(
+    () => localStorage.getItem('mangohud_log_path') || carpetaVigilada || '/tmp/MangoHud'
+  );
   const [notes, setNotes] = useState('');
   // Segundos iniciales que se descartan al analizar. Se recuerda entre sesiones.
-  const [warmup, setWarmup] = useState<number>(() => {
-    const raw = localStorage.getItem(WARMUP_STORAGE_KEY);
-    const saved = raw === null ? Number.NaN : Number(raw);
-    return WARMUP_OPTIONS.some((o) => o.seconds === saved) ? saved : DEFAULT_WARMUP;
-  });
+  // Una sola lectura validada de la preferencia: la comparte la recogida automática.
+  const [warmup, setWarmup] = useState<number>(() => leerWarmup(localStorage));
   const { toast, setToast } = useToast();
   const { confirmState, ask, close } = useConfirm();
 
@@ -909,6 +947,24 @@ export function BenchmarksView({
     restoreConfig,
   } = useMangoHud(notify);
 
+  /**
+   * Instancia propia, solo para cuando la vista se usa suelta (sus pruebas).
+   *
+   * Se llama **siempre**, no dentro de un condicional: saltarse un hook cuando llega el
+   * guardado compartido rompería el orden de hooks entre renders. Pedir el estado y no
+   * usarlo es barato; desordenar los hooks no.
+   */
+  const propio = useBenchmarksConContexto({
+    currentAppid,
+    currentGameName,
+    currentLaunchCommand,
+    hayJuegoAbierto,
+    revisionMotor,
+    cambiosSinGuardar,
+    contextoDelJuegoAbierto,
+    onNotify: notify,
+  });
+
   const {
     benchmarks,
     analyzing,
@@ -917,48 +973,7 @@ export function BenchmarksView({
     removeAll: deleteAllBenchmarks,
     removeAllForGame: deleteAllForGame,
     error: errorHistorial,
-  } = useBenchmarks({
-    currentAppid,
-    currentGameName,
-    currentLaunchCommand,
-    // Grabación de un juego que no está abierto: se recupera el último comando que la app
-    // registró para ese juego. Se pasa el nombre porque el appid del CSV llega a 0.
-    comandoParaJuego: (juego) => api.ultimoComandoRegistrado(juego),
-    // Y lo que Steam tiene **configurado**. No es prueba de lo que se ejecutó: la lectura
-    // de `LaunchOptions` no acredita ejecución.
-    // Se manda el nombre porque el AppID del CSV es 0: el backend resuelve por nombre.
-    steamParaJuego: (juego) =>
-      api.steamLaunchOptionsParaJuego(juego).then((o) => o?.opciones ?? null),
-    // Instantánea: solo se atribuye la configuración al juego de la grabación cuando es el
-    // mismo que está abierto. Si el CSV es de otro juego (o no hay ninguno abierto), el
-    // contexto va marcado como ajeno y el backend guarda la configuración como
-    // desconocida, en lugar de apuntarle el perfil de otro juego.
-    contextoParaJuego: async ({ appid, gameName }) => {
-      const abierto = contextoDelJuegoAbierto;
-      if (!abierto || !hayJuegoAbierto) return null;
-      const mismaAppid =
-        appid !== 0 && abierto.appid !== 0 && appid === abierto.appid;
-      // El CSV puede venir sin AppID: el nombre es entonces la única identidad.
-      const mismoNombre =
-        !!gameName &&
-        !!abierto.gameName &&
-        MismoJuego(gameName, abierto.gameName);
-      const corresponde = mismaAppid || (appid === 0 && mismoNombre);
-
-      return {
-        appidReal: corresponde ? abierto.appid || null : appid !== 0 ? appid : null,
-        comandoConfirmado: abierto.comando,
-        revisionMotor,
-        opcionesSteam: null,
-        perfilId: corresponde ? abierto.perfilId : null,
-        perfilNombre: corresponde ? abierto.perfilNombre : null,
-        cambiosSinGuardar,
-        modoProton: corresponde ? abierto.modoProton : null,
-        correspondeAlJuego: corresponde,
-      };
-    },
-    onNotify: notify,
-  });
+  } = guardado ?? propio;
 
   // Caché de shaders del juego para el diagnóstico del arranque (solo recorre discos).
   const shaderCache = useShaderCache(currentAppid);
@@ -1116,14 +1131,39 @@ export function BenchmarksView({
       ? seleccionDeGrupos.estado.evaluacion
       : null;
 
-  // Recogida automática: el usuario graba con Shift+F2 dentro del juego y la app se
-  // encarga de analizar y guardar lo que aparece. Se recuerda entre sesiones.
-  const [autoRecoger, setAutoRecoger] = useState(() => {
-    // Apagado por defecto: empezar a analizar ficheros sin que el usuario lo pida
-    // sorprende, y esto guarda cosas en su historial.
-    return localStorage.getItem(AUTO_RECOGER_KEY) === '1';
-  });
-  const [ultimaRecogida, setUltimaRecogida] = useState<string | null>(null);
+  /**
+   * Recogida automática.
+   *
+   * Aquí **no** vive el vigilante: es global y lo gobierna `App` (ver
+   * `useRecogidaAutomatica`). Antes se montaba en esta vista, así que cambiar de pantalla lo
+   * apagaba y con él se perdían los reintentos. Esta vista solo muestra el estado
+   * **confirmado por Rust** y pide los cambios; no mantiene su propia idea de si está
+   * activo, porque tener dos fuentes es exactamente lo que producía que la interfaz dijera
+   * «activado» mientras la recogida estaba apagada.
+   */
+  const autoRecoger = recogida?.activo ?? false;
+  const ultimaRecogida = recogida?.ultima ?? null;
+  const checking = recogida?.checking ?? false;
+  /**
+   * La recogida está suspendida por un problema del registro.
+   *
+   * **No** depende de `activo`: cuando el registro no se puede leer, Rust devuelve
+   * `activo:false` con el motivo en `suspendida`. Atar la suspensión a `activo` fue el
+   * defecto de esta ronda: la vista caía en el texto de desactivación y ocultaba el aviso.
+   */
+  const suspendidaPorRegistro = recogida?.suspendida ?? null;
+  const recogidaSuspendida = suspendidaPorRegistro !== null;
+  const carpetaConfirmada = recogida?.carpetaConfirmada ?? null;
+  /**
+   * La carpeta está elegida pero Rust todavía no la confirmó, y no hay suspensión.
+   *
+   * No se anuncia vigilancia hasta que Rust confirma: decir «vigilando» sobre una carpeta
+   * que aún se está comprobando sería prometer algo que no consta.
+   */
+  const confirmandoCarpeta = !recogidaSuspendida && !!carpetaVigilada && carpetaConfirmada === null;
+  /** Vigilancia efectiva: lo único que permite decir «Vigilando la carpeta». */
+  const vigilandoDeVerdad =
+    !recogidaSuspendida && !confirmandoCarpeta && autoRecoger && carpetaConfirmada !== null;
 
   /**
    * Instantánea del comando configurado, tomada en el momento de la acción.
@@ -1147,55 +1187,23 @@ export function BenchmarksView({
     gameName: currentGameName || undefined,
   });
 
-  const { checkNow, checking } = useLogWatcher({
-    folder: logPath,
-    enabled: autoRecoger,
-    // El comando se lee cuando aparece la grabación, no al guardarla: si se leyera
-    // después, una grabación hecha con `mangohud %command%` se guardaría con el comando
-    // que el usuario tiene puesto ahora, y la comparación diría que no cambió nada.
-    captureSetup: capturarSetup,
-    process: async (log, setup) => {
-      const resultado = await analyze(log.path, '', warmup, setup);
-      // C.1.D.1.B: el booleano significa «desenlace terminal confirmado», no «se escribió
-      // algo nuevo». Un duplicado o una candidata fuera de retención están resueltos (no
-      // hay nada que reintentar), así que la grabación se da por recogida; solo un `null`
-      // (fallo técnico o resultado no reconocido) queda sin confirmar. `ultimaRecogida`
-      // describe la última grabación **nueva** guardada, así que no se toca en los demás
-      // casos: pisaría la anterior sin haber guardado nada.
-      if (resultado?.estado === 'guardada') {
-        setUltimaRecogida(`${log.program} · ${log.timestamp}`);
-      }
-      return resultado !== null;
-    },
-    onError: (msg) => notify(msg),
-  });
-
+  /**
+   * Enciende o apaga la recogida. Rust persiste la preferencia y establece la referencia de
+   * la carpeta antes de devolver, así que aquí no hay nada que sembrar ni que recordar.
+   */
   const toggleAutoRecoger = (next: boolean) => {
-    setAutoRecoger(next);
-    localStorage.setItem(AUTO_RECOGER_KEY, next ? '1' : '0');
-    if (next) {
-      // Sin juego abierto no hay comando que registrar, y la grabación se guardaría como
-      // «no registrado» aunque el usuario tenga ajustes puestos. Se avisa ANTES de grabar,
-      // no después de que la prueba ya esté guardada sin el dato.
-      notify(
-        hayJuegoAbierto
-          ? '✓ Guardado automático activado. Graba con Shift + F2 dentro del juego.'
-          : '⚠ No hay ningún juego abierto: abre el juego en la Biblioteca primero o la prueba se guardará sin su comando.'
-      );
-      void checkNow();
-    } else {
-      notify('Guardado automático desactivado.');
-    }
+    void recogida?.configurar(next);
   };
 
-  useEffect(() => {
-    if (mangohudLogPath) setLogPath(mangohudLogPath);
-  }, [mangohudLogPath]);
-
+  /**
+   * Cambiar la ruta **manual** (el CSV o carpeta que se analiza a mano) no toca la carpeta
+   * vigilada: son dos cosas distintas y se configuran por separado. Antes esta función
+   * propagaba la ruta a `App`, así que elegir un CSV para analizarlo cambiaba en silencio la
+   * carpeta de la recogida automática.
+   */
   const handleLogPathChange = (newPath: string) => {
     setLogPath(newPath);
     localStorage.setItem('mangohud_log_path', newPath);
-    onLogPathChange?.(newPath);
   };
 
   const analyzeLog = async () => {
@@ -1456,6 +1464,38 @@ export function BenchmarksView({
           </div>
 
           <div>
+            <div className="flex items-center justify-between mb-1">
+              <label className="text-xs font-semibold text-[var(--text-muted)]">
+                Carpeta vigilada (recogida automática)
+              </label>
+              <button
+                onClick={async () => {
+                  const detectada = await detectLogPath();
+                  if (detectada) {
+                    onCarpetaVigiladaChange?.(detectada);
+                    setToast('✓ Carpeta vigilada detectada automáticamente');
+                  }
+                }}
+                className="text-xs text-[var(--action)] hover:text-[var(--action-hover)] flex items-center gap-1 transition-colors"
+              >
+                <Search className="w-3 h-3" />
+                Detectar
+              </button>
+            </div>
+            <input
+              type="text"
+              value={carpetaVigilada ?? ''}
+              onChange={(e) => onCarpetaVigiladaChange?.(e.target.value)}
+              placeholder="/home/user/.local/share/goverlay/logs"
+              className="w-full px-3 py-2 rounded-lg bg-[var(--bg)] border border-[var(--border)] text-sm text-[var(--text)] focus:outline-none focus:border-[var(--action)] transition-colors"
+            />
+            <p className="text-[11px] text-[var(--text-muted)] mt-1">
+              Es independiente de la ruta de arriba: ahí eliges qué analizar a mano, aquí qué
+              carpeta se mira sola.
+            </p>
+          </div>
+
+          <div>
             <label className="text-xs font-semibold text-[var(--text-muted)] mb-1 block">
               Notas (opcional)
             </label>
@@ -1494,11 +1534,16 @@ export function BenchmarksView({
               <p className="text-sm font-semibold text-[var(--text)]">
                 Guardar las grabaciones automáticamente
               </p>
-              <p className="text-xs text-[var(--text-muted)] mt-1 leading-relaxed">
-                Tú grabas como siempre (<strong>Shift + F2</strong> dentro del juego); la app
-                vigila <code className="text-[var(--text)]">{logPath}</code> y guarda cada
-                grabación en cuanto MangoHud termina de escribirla. No arranca grabaciones
-                por su cuenta ni toca tu configuración de MangoHud.
+              <p
+                data-testid="explicacion-recogida"
+                className="text-xs text-[var(--text-muted)] mt-1 leading-relaxed"
+              >
+                {/* Sin rutas: la carpeta vigilada se ve en su propio campo, y el CSV del
+                    análisis manual en el suyo. Interpolar aquí una ruta fue el defecto de
+                    las capturas de CachyOS: se enseñaba la manual aunque se vigilara otra. */}
+                Graba con <strong>Shift + F2</strong> dentro del juego. Cuando esta opción
+                está activa, Thoriapp recoge las grabaciones al finalizar. No arranca
+                grabaciones por su cuenta ni modifica tu configuración de MangoHud.
               </p>
             </div>
             <Toggle
@@ -1510,7 +1555,11 @@ export function BenchmarksView({
 
           {/* Sin juego abierto, el guardado automático no puede registrar el comando: se
               dice aquí, antes de grabar, en vez de descubrirlo en el historial. */}
-          {autoRecoger && !hayJuegoAbierto && (
+          {/* Sin juego abierto, el guardado automático no puede registrar el comando: se
+              se dice aquí, antes de grabar, en vez de descubrirlo en el historial.
+              Solo cuando la vigilancia es **efectiva**: con la recogida suspendida o sin
+              confirmar, este aviso prometería un guardado que no va a ocurrir. */}
+          {vigilandoDeVerdad && !hayJuegoAbierto && (
             <div className="mt-3 p-3 rounded-lg bg-[var(--caution-bg)] border border-caution/40">
               <p className="text-xs text-[var(--caution)] font-semibold">
                 No hay ningún juego abierto.
@@ -1523,7 +1572,33 @@ export function BenchmarksView({
             </div>
           )}
 
-          {autoRecoger ? (
+          {/* Prioridad de presentación: 1) suspendida (sea cual sea `activo`), 2) carpeta o
+              referencia pendiente, 3) vigilancia efectiva, 4) desactivada voluntaria. */}
+          {recogidaSuspendida ? (
+            /* Suspendida: **no** se mira `activo`. Con el registro ilegible Rust devuelve
+               `activo:false` y el motivo aquí; atarlo a `activo` mostraba «Desactivado»
+               mientras la recogida estaba detenida para proteger el registro (R11). */
+            <div
+              role="status"
+              className="mt-3 p-3 rounded-lg bg-[var(--caution-bg)] border border-caution/40"
+            >
+              <p className="flex items-center gap-2 text-xs font-semibold text-[var(--caution)]">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                Recogida automática suspendida
+              </p>
+              <p className="text-[11px] text-[var(--text-muted)] mt-1 leading-relaxed break-words">
+                {suspendidaPorRegistro}
+              </p>
+              <p className="text-[11px] text-[var(--text-muted)] mt-1 leading-relaxed">
+                Puedes seguir guardando grabaciones manualmente.
+              </p>
+            </div>
+          ) : confirmandoCarpeta ? (
+            <div className="mt-3 flex items-center gap-2 text-xs text-[var(--text-muted)]">
+              <span className="w-2 h-2 rounded-full shrink-0 bg-[var(--action)] animate-pulse" aria-hidden="true" />
+              <span className="min-w-0">Comprobando la carpeta vigilada…</span>
+            </div>
+          ) : vigilandoDeVerdad ? (
             <div className="mt-3 flex items-center gap-2 text-xs text-[var(--text-muted)]">
               <span
                 className={`w-2 h-2 rounded-full shrink-0 ${
@@ -1535,6 +1610,12 @@ export function BenchmarksView({
                 {checking ? 'Buscando grabaciones nuevas…' : 'Vigilando la carpeta'}
                 {ultimaRecogida && <> · última guardada: <strong className="text-[var(--text)]">{ultimaRecogida}</strong></>}
               </span>
+            </div>
+          ) : autoRecoger ? (
+            /* Activa, pero Rust aún no confirmó esta carpeta: no se promete vigilancia. */
+            <div className="mt-3 flex items-center gap-2 text-xs text-[var(--text-muted)]">
+              <span className="w-2 h-2 rounded-full shrink-0 bg-[var(--action)] animate-pulse" aria-hidden="true" />
+              <span className="min-w-0">Preparando la recogida…</span>
             </div>
           ) : (
             <p className="mt-3 text-[11px] text-[var(--text-dim)] leading-relaxed">

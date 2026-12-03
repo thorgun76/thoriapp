@@ -6,6 +6,7 @@ import { esElMismoJuegoQueLaFicha } from './useBenchmarks';
 const analyzeMangohudLog = vi.fn();
 const isLogAlreadySaved = vi.fn();
 const saveBenchmark = vi.fn();
+const ultimoComandoRegistrado = vi.fn();
 const loadBenchmarksForGame = vi.fn();
 const deleteBenchmarksForGame = vi.fn();
 const deleteAllBenchmarks = vi.fn();
@@ -16,6 +17,7 @@ vi.mock('../lib/api', () => ({
     analyzeMangohudLog: (...a: unknown[]) => analyzeMangohudLog(...a),
     isLogAlreadySaved: (...a: unknown[]) => isLogAlreadySaved(...a),
     saveBenchmark: (...a: unknown[]) => saveBenchmark(...a),
+    ultimoComandoRegistrado: (...a: unknown[]) => ultimoComandoRegistrado(...a),
     loadBenchmarksForGame: (...a: unknown[]) => loadBenchmarksForGame(...a),
     loadBenchmarks: (...a: unknown[]) => loadBenchmarksForGame(...a),
     deleteBenchmarksForGame: (...a: unknown[]) => deleteBenchmarksForGame(...a),
@@ -29,13 +31,30 @@ import { COMPARISONS_CHANGED_EVENT } from './useSavedComparisons';
 
 const PALWORLD = 'mesa_glthread=true game-performance mangohud %command%';
 
+/**
+ * Marca de tiempo de una grabación **de ahora mismo**, con el formato que guarda Rust
+ * (`YYYY-MM-DD HH:MM:SS`).
+ *
+ * Muchas pruebas analizan una grabación recién hecha: con una fecha fija, B5 la considera
+ * vieja y no le atribuye la configuración actual, que es justo lo que estas pruebas
+ * comprueban que sí pasa cuando la grabación es de este momento.
+ */
+function ahora(): string {
+  const d = new Date();
+  const p2 = (n: number) => String(n).padStart(2, '0');
+  return (
+    `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ` +
+    `${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`
+  );
+}
+
 function bench(): Benchmark {
   return {
     id: 'x',
     profile_id: '',
     game_name: 'Palworld',
     appid: 1623730,
-    timestamp: '2026-11-23 15:10:13',
+    timestamp: ahora(),
     duration_seconds: 30,
     avg_fps: 60,
     fps_1_percent_low: 50,
@@ -74,6 +93,7 @@ beforeEach(() => {
   analyzeMangohudLog.mockReset().mockResolvedValue(bench());
   isLogAlreadySaved.mockReset().mockResolvedValue(false);
   saveBenchmark.mockReset().mockResolvedValue(guardadaCon(bench()));
+  ultimoComandoRegistrado.mockReset().mockResolvedValue(null);
   loadBenchmarksForGame.mockReset().mockResolvedValue([]);
 });
 
@@ -92,7 +112,9 @@ describe('useBenchmarks: comando registrado', () => {
     // puede demostrar pertenencia y no gana a las demás fuentes.
     await result.current.analyze('/tmp/log.csv', '', 0, {
       command: 'gamemoderun %command%',
-      at: '2026-11-23T15:10:13Z',
+      // Misma hora que la grabación (`bench().timestamp`): es la evidencia temporal que
+      // exige B5 para poder afirmar que la captura describe a ESTA grabación.
+      at: new Date().toISOString(),
       appid: 1623730,
       gameName: 'Palworld',
     });
@@ -358,13 +380,55 @@ describe('useBenchmarks: comando registrado', () => {
 
     await result.current.analyze('/tmp/log.csv', '', 0, {
       command: 'gamemoderun %command%',
-      at: 'x',
+      // Fecha real y coincidente con la grabación: una captura sin hora válida ya no puede
+      // acreditar que describe a esta grabación (B5).
+      at: new Date().toISOString(),
       appid: 1623730,
       gameName: 'Palworld',
     });
 
     expect(saveBenchmark.mock.calls[0][0].launchCommand).toBe('gamemoderun %command%');
     expect(comandoParaJuego).not.toHaveBeenCalled();
+  });
+
+  /**
+   * B5: coincidir en el juego no acredita contemporaneidad.
+   *
+   * Caso concreto: el juego está abierto **hoy** con una configuración, y se analiza una
+   * grabación **vieja** del mismo juego. El AppID y el nombre coinciden, así que antes se
+   * guardaba con el comando actual: un dato inventado sobre una prueba de hace días.
+   */
+  it('una grabación vieja del juego abierto NO se atribuye la configuración actual', async () => {
+    // La grabación es de hace tres días; el juego abierto, con su comando de ahora.
+    analyzeMangohudLog.mockResolvedValue({
+      ...bench(),
+      appid: 1623730,
+      timestamp: '2026-11-20 09:00:00',
+    });
+    const contextoParaJuego = vi.fn().mockResolvedValue({
+      appid_real: 1623730,
+      comando_confirmado: PALWORLD,
+      corresponde_al_juego: true,
+    });
+
+    const { result } = renderHook(() =>
+      useBenchmarks({
+        currentAppid: 1623730,
+        currentGameName: 'Palworld',
+        currentLaunchCommand: PALWORLD,
+        contextoParaJuego,
+      })
+    );
+    await waitFor(() => expect(result.current.benchmarks).toEqual([]));
+
+    await result.current.analyze('/tmp/Palworld_2026-11-20_09-00-00.csv', '', 0);
+
+    const guardado = saveBenchmark.mock.calls[0][0];
+    // Ni el comando actual del editor ni el contexto actual del juego: la configuración de
+    // esta grabación es desconocida, porque no hay evidencia de que se grabara ahora.
+    expect(guardado.launchCommand).not.toBe(PALWORLD);
+    expect(guardado.launchCommand).toBe('');
+    expect(contextoParaJuego).not.toHaveBeenCalled();
   });
 
   it('sin nada configurado se guarda vacío, no %command% inventado', async () => {
@@ -1043,5 +1107,76 @@ describe('C.1.D.1.B: desenlaces del guardado', () => {
       await waitFor(() => expect(result.current.analyzing).toBe(false));
       cleanup();
     }
+  });
+});
+
+/**
+ * R03: el origen `historico` en el flujo automático.
+ *
+ * Defecto real de CachyOS: con la app en la biblioteca (sin ficha abierta) y una grabación
+ * de un juego que no está abierto, el comando se recupera del historial de pruebas y el
+ * frontend lo etiqueta como `historico`. Esa etiqueta la rechazaba Rust al deserializar los
+ * argumentos del IPC, así que la recogida agotaba sus tres intentos sin aviso.
+ *
+ * La corrección de Rust se acredita en `src-tauri/src/benchmarks.rs`. Las pruebas Rust son
+ * las que demuestran el contrato. Aquí se fija el **contrato del frontend**: que en ese
+ * escenario se envía exactamente `'historico'`, que es lo que Rust ya acepta.
+ */
+describe('useBenchmarks: origen histórico (R03)', () => {
+  it('desde la biblioteca, sin juego abierto, envía origen historico y el comando del historial', async () => {
+    ultimoComandoRegistrado.mockResolvedValue('mesa_glthread=true mangohud %command%');
+    // El CSV de MangoHud no trae AppID: llega a 0 y la identidad va por nombre.
+    analyzeMangohudLog.mockResolvedValue({ ...bench(), game_name: '7DaysToDie', appid: 0 });
+
+    // Sin `currentAppid` ni `hayJuegoAbierto`: Thoriapp está en la biblioteca.
+    const { result } = renderHook(() =>
+      useBenchmarks({
+        comandoParaJuego: (juego) => {
+          expect(juego.appid).toBe(0); // el CSV no trae AppID
+          return Promise.resolve('mesa_glthread=true mangohud %command%');
+        },
+      })
+    );
+    await waitFor(() => expect(result.current.benchmarks).toEqual([]));
+
+    await result.current.analyze('/tmp/7DaysToDie_2026-12-03_15-42-18.csv', '', 0);
+    await waitFor(() => expect(result.current.analyzing).toBe(false));
+
+    const llamadas = saveBenchmark.mock.calls;
+    const payload = llamadas[llamadas.length - 1][0] as {
+      origenComando?: string;
+      launchCommand?: string;
+    };
+    expect(payload.origenComando).toBe('historico');
+    expect(payload.launchCommand).toBe('mesa_glthread=true mangohud %command%');
+  });
+
+  it('una grabación vieja del mismo juego no se atribuye la configuración actual (regresión conservada)', async () => {
+    // Regresión de la sección 14: aunque la ficha esté abierta, una grabación de hace días
+    // no hereda el comando de hoy. Se comprueba que la corrección de R03 no la relajó.
+    const viejo: Benchmark = {
+      ...bench(),
+      game_name: 'Palworld',
+      appid: 1623730,
+      timestamp: '2026-11-20 09:00:00',
+    };
+    analyzeMangohudLog.mockResolvedValue(viejo);
+    saveBenchmark.mockResolvedValue(guardadaCon(viejo));
+
+    const { result } = renderHook(() =>
+      useBenchmarks({
+        currentAppid: 1623730,
+        currentGameName: 'Palworld',
+        currentLaunchCommand: PALWORLD,
+      })
+    );
+    await waitFor(() => expect(result.current.benchmarks).toEqual([]));
+
+    await result.current.analyze('/tmp/viejo.csv', '', 0);
+    await waitFor(() => expect(result.current.analyzing).toBe(false));
+
+    const llamadas = saveBenchmark.mock.calls;
+    const payload = llamadas[llamadas.length - 1][0] as { launchCommand?: string };
+    expect(payload.launchCommand).toBe('');
   });
 });

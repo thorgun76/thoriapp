@@ -183,6 +183,36 @@ rellena con el estado de hoy.
 
 ---
 
+### 3.x Contrato serializado de `EstadoDeRecogida` (IPC)
+
+`estado_recogida`, `inicializar_recogida` y `configurar_recogida` devuelven el **mismo**
+struct, `EstadoDeRecogida` (`log_watcher.rs`). Deriva `Serialize` **sin**
+`#[serde(rename_all)]`, así que el JSON usa los nombres del struct: `activo`, `decidido`,
+**`referencia_vigente`**, `suspendida`.
+
+`api.ts` no transforma respuestas, de modo que la interfaz TypeScript debe declarar el nombre
+serializado, no una traducción a camelCase. Un alias o una conversión ocultarían cualquier
+divergencia futura entre ambos lados en vez de exponerla.
+
+**Defecto corregido (C.1.D.1.C)**: el tipo declaraba `referenciaVigente`. Rust nunca emitió
+ese campo, así que la comprobación era `undefined` — falsa siempre. Consecuencia: no se
+sondeaba nunca y, como `carpetaConfirmada` exige la referencia, la interfaz se quedaba
+indefinidamente en «Comprobando la carpeta vigilada…». El registro estaba intacto; el fallo
+era de lectura del contrato.
+
+**Por qué las pruebas no lo vieron**: los mocks se construían a partir del tipo de
+TypeScript, de modo que ambas partes coincidían entre sí. Las regresiones de contrato usan
+ahora el **JSON literal** capturado del backend real:
+
+```json
+{"activo":true,"decidido":true,"referencia_vigente":true,"suspendida":null}
+```
+
+**Alcance auditado**: los tres IPC anteriores y `FinishedLog` (`path`, `program`,
+`timestamp` — sin campos ambivalentes, tipo correcto en ambos lados). En el resto solo
+aparecen structs con `camelCase` explícito (`JuegoDelHistorial`, `ContextoDeCaptura`) o con
+campos de una sola palabra, donde el atributo es inocuo y el tipo TypeScript coincide.
+
 ## 4. Contratos persistidos
 
 Todos bajo `dirs::config_dir()/thoriapp/`. La versión es una constante en Rust; el frontend no
@@ -194,7 +224,7 @@ la interpreta.
 | `benchmarks/saved_comparisons.json` | `benchmarks.rs` | `COMPARISONS_SCHEMA_VERSION` | `SavedComparisonsData` | Comparaciones evaluadas inmutables |
 | `benchmarks/sessions.json` | `sessions_service.rs` | `SESSIONS_SCHEMA_VERSION` | servicio de sesiones | Observador; solo se escribe si está encendido |
 | `profiles/profiles.json` | `profiles.rs` | `PROFILE_SCHEMA_VERSION` | lista de `Profile` | — |
-| `watch_state.json` | `log_watcher_state.rs` | `MAX_REMEMBERED` | `WatchState` | Qué CSVs ya se procesaron |
+| `watch_state.json` | `log_watcher_state.rs` | — (sin constante) | `WatchState` | Rutas ya procesadas, preferencia (`activo: Option<bool>`) y referencia de carpeta |
 | snapshot por prueba | `benchmarks.rs` | `SNAPSHOT_SCHEMA_VERSION` | `SnapshotConfig` | Inmutable; no se reconstruye |
 
 **Garantías implementadas sobre estos ficheros:**
@@ -210,6 +240,159 @@ la interpreta.
   renumeración ni deduplicación por contenido.
 - **Escritura atómica**: `.tmp` + `rename` + `sync_dir`. Un corte deja el fichero anterior
   íntegro o el nuevo completo, no una mezcla.
+- **Recogida automática global (C.1.D.1.C)**: el vigilante es **uno solo y global**, vive en
+  `App.tsx` (`useRecogidaAutomatica`) y **no** depende de que se abra `BenchmarksView`. Está
+  **activada por defecto** para quien nunca decidió (`activo: Option<bool>`; `None` = nunca
+  decidido, no «apagado»). Desactivar es explícito y persistente.
+  - **Inicializar no es configurar**: son dos comandos distintos. `inicializar_recogida`
+    arranca sabiendo lo que había antes (no ejecuta una orden del usuario) y
+    `configurar_recogida` es la orden explícita. Mezclarlos hacía que una instalación nueva
+    pulsara el interruptor sin haberse inicializado nunca.
+  - **Transferencia de la preferencia anterior**: `localStorage['mangohud_auto_recoger']`
+    distingue ausencia (`null` → «nunca decidido»), `'1'` y `'0'` (apagado explícito). Se manda
+    a `inicializar_recogida` como `heredada`. Rust decide con esta tabla, y **su decisión
+    prevalece**:
+
+    | Decisión en Rust | Clave heredada | Resultado |
+    |---|---|---|
+    | ninguna | ausente | activo (por defecto) |
+    | ninguna | `'1'` | activo |
+    | ninguna | `'0'` | inactivo (se respeta) |
+    | cualquiera | cualquiera | la de Rust |
+
+    La clave heredada **solo se retira cuando Rust confirma que la decisión quedó
+    persistida** (`decidido`). Una respuesta suspendida, un error o una enumeración incompleta
+    **no** acreditan la migración, así que la clave se conserva para reintentarla.
+  - **Inicialización sin importación masiva**: al activar por primera vez, o al cambiar de
+    carpeta, Rust siembra la carpeta **marcando sin analizar** lo que ya existe, y guarda la
+    referencia de carpeta junto con la preferencia en **una sola** escritura atómica antes de
+    habilitar el sondeo. Si **ya hay referencia vigente para esa carpeta, no se resiembra**:
+    eso es lo que permite recuperar lo grabado con la app cerrada estando activa.
+  - **Reactivar ≠ reiniciar**: una transición `false → true` es una reactivación y **sí**
+    establece referencia nueva, de modo que lo grabado durante el periodo apagado queda
+    **excluido**; reiniciar con la recogida ya activa **no** resiembra. Antes no se
+    distinguían y el periodo apagado se importaba de golpe.
+  - **Persistencia atómica y lectura estricta**: `save` usa `escribir_atomico`. `load`
+    distingue cuatro estados y **no** los confunde: ausente (`Ok(None)`), válido,
+    **corrupto** (`ErrorDeEstado::Corrupto`) e **ilegible** (`ErrorDeEstado::Ilegible`). Ante
+    corrupto o ilegible la recogida **se suspende** y **no se sobrescribe** el archivo. No hay
+    comando que lo reemplace: se preserva el archivo y el análisis **manual** sigue
+    disponible. La deserialización exige el campo `seen`, así que un JSON ajeno
+    (`{"otra": 1}`) se trata como corrupto en vez de leerse como «estado vacío» —lo que
+    autorizaría una reimportación masiva—; el formato antiguo (solo `seen`) sí se acepta.
+  - **Enumeración incompleta**: si la carpeta no se puede leer entera (entrada ilegible o
+    nombre no UTF-8), `scan_folder_detallado` lo informa y **no** se establece referencia:
+    mejor no activar que activar importando de más.
+  - **`MAX_REMEMBERED` eliminado**: ya no hay tope de 500 ni desalojo automático. El registro
+    crece con las rutas vistas; **no** se poda ni caduca. Se documenta como limitación.
+  - **Conservación de marcas**: las rutas se guardan normalizadas (`ruta_normalizada`:
+    canonicaliza y, si la ruta ya no existe, recorta sin fallar), de modo que la misma ruta
+    escrita de otra forma no se reanaliza. Establecer referencia **acumula**
+    (`establecer_referencia`): cambiar de carpeta **no** borra las marcas anteriores. Antes
+    `reemplazar_rutas` hacía `seen.clear()` y las perdía, así que volver a una carpeta anterior
+    reanalizaba su historial.
+  - **Lock independiente**: `CERROJO_RECOGIDA` protege las operaciones sobre
+    `watch_state.json` y **no** es `CERROJO_BENCHMARKS`. No hay inversión de orden entre
+    ambos: ninguno se toma dentro del otro, y no se sostiene el lock durante análisis, IPC ni
+    guardados de benchmark.
+  - **Sin atomicidad conjunta**: el guardado del benchmark (`benchmarks.json`) y la marca en
+    `watch_state.json` son **dos escrituras independientes**, cada una atómica por separado.
+    No se promete atomicidad entre ambas. Si falla el marcado tras un guardado confirmado, el
+    benchmark **ya está guardado**; el frontend reintenta **solo el marcado**, sin volver a
+    analizar, hasta `MAX_INTENTOS`.
+  - **Reintentos limitados**: `MAX_INTENTOS = 3` en `useLogWatcher`. Un fallo no terminal no
+    marca la grabación. Al agotarse, se emite **un solo** aviso (`{ definitivo: true }`) y no
+    se repite en cada sondeo de 5 s.
+  - **Un fallo de marcado sí detiene el lote (B1)**: si la marca de una candidata queda
+    pendiente, las siguientes **no se analizan**. Analizar más grabaciones sobre un registro
+    que no acepta escrituras solo ampliaría lo que hay que reintentar. La recogida queda
+    suspendida hasta que una **escritura** (no una lectura) vuelva a funcionar.
+  - **Un solo dueño del marcado (B2/B3)**: `registroDeMarcas` (`src/hooks/registroDeMarcas.ts`)
+    es el único que escribe marcas, tanto desde el guardado manual como desde el automático.
+    `marcar` es idempotente y serializada, y `reintentarPendientes` recupera **solo** la
+    marca: nunca reanaliza ni vuelve a guardar. Una ruta con desenlace terminal ya escrito no
+    es «nueva» aunque la marca se hubiera escrito tarde (`yaMarcada`), así que no se
+    reanaliza.
+  - **Recuperación con la recogida apagada**: el intervalo de sondeo sigue corriendo con la
+    recogida apagada o suspendida por marca, porque reintentar la marca no depende de la
+    autorización para recoger. Solo se detiene ante un estado global roto declarado por Rust.
+  - **Contemporaneidad (B5)**: la configuración del juego abierto solo se atribuye a una
+    grabación si hay evidencia temporal (`capturaContemporanea`, margen 60 s) comparando la
+    hora de grabación con la del guardado. Que coincidan AppID y nombre **no** basta: son
+    compatibles con una grabación de hace días.
+  - **El origen del comando es un contrato cerrado con cuatro variantes (R03)**:
+    `OrigenComando` es `instantanea`, `comando_actual`, `historico` y `desconocido`, y el
+    enum de Rust y el tipo de TypeScript tienen **exactamente** esas cuatro. `historico`
+    faltaba en Rust aunque el frontend ya lo emitía y el cuerpo de `save_benchmark` ya lo
+    contemplaba en su comentario: serde rechazaba **los argumentos** del IPC con «unknown
+    variant `historico`» antes de entrar en el cuerpo. El guardado manual funcionaba (no
+    pasa por esa rama) y la recogida automática agotaba sus tres intentos sin aviso visible,
+    porque C1 no anuncia fallos técnicos en automático. La variante no se rebaja a
+    `comando_actual` ni a `desconocido`: una referencia del historial de pruebas no es
+    evidencia contemporánea de esta grabación, y la etiqueta lo dice. Los registros
+    anteriores conservan su significado (sin campo → `desconocido`) y una variante inventada
+    sigue rechazándose.
+  - **La vista pinta el estado confirmado, con prioridad explícita (R11)**: las
+    presentaciones se evalúan en este orden y **el orden es el contrato**, porque las
+    condiciones no son excluyentes entre sí:
+
+    1. **Suspendida** por un problema del registro. Depende solo de que `recogida.suspendida`
+       traiga motivo, **nunca de `activo`**: cuando el registro no se puede leer, Rust
+       devuelve `activo:false` con el motivo, y atar el aviso a `activo` mostraba «Desactivado»
+       mientras la recogida estaba detenida para proteger el registro. Cubre también la
+       suspensión por **escritura de marcas**, que el coordinador publica en el mismo campo
+       con su propio texto; en ningún caso se reescribe el motivo ni se afirma «dañado» si el
+       backend no lo dijo. Mientras dura, no se muestra ningún aviso que prometa guardado
+       automático (ni «Vigilando la carpeta», ni el de «no hay ningún juego abierto»).
+    2. **Carpeta pendiente de confirmación**: hay carpeta elegida y Rust todavía no confirmó
+       esa vigilancia (`carpetaConfirmada` ausente). Se dice «Comprobando la carpeta
+       vigilada…»: no se anuncia vigilancia efectiva sobre algo que aún se está comprobando.
+       `carpetaConfirmada` exige además `referencia_vigente`: sin referencia, Rust no
+       considera que haya nada que vigilar, así que publicarla como confirmada prometería
+       una vigilancia inexistente.
+    3. **Vigilancia efectiva**: activa, sin suspensión y con carpeta confirmada por Rust. Es
+       el **único** caso que muestra «Vigilando la carpeta» y el único que habilita el aviso
+       de «no hay ningún juego abierto», que promete guardar la prueba.
+    4. **Desactivada voluntariamente**: apagada y sin suspensión. Texto de «Desactivado».
+
+    La vista nunca deduce el estado por su cuenta: `carpetaConfirmada` y `confirmando` son
+    información de **presentación** derivada del estado que el coordinador ya tenía, no un
+    estado de negocio nuevo; la autorización para sondear sigue siendo la de siempre.
+  - **La explicación no cita ninguna ruta**: el texto de «Guardar las grabaciones
+    automáticamente» es textual («Graba con Shift + F2 dentro del juego. Cuando esta opción
+    está activa, Thoriapp recoge las grabaciones al finalizar.») y conserva la aclaración de
+    que no arranca grabaciones ni modifica MangoHud. Cada ruta se lee en **su** campo: la
+    carpeta vigilada en el de la recogida automática y el CSV o carpeta del análisis manual
+    en `logPath`. Interpolar cualquiera de las dos en el párrafo fue el defecto de las
+    capturas de CachyOS: se enseñaba la ruta manual aunque se vigilara otra.
+  - **Los avisos dependen del origen (C1)**: `analyze` acepta `origen` (`'manual'` por
+    defecto). Un fallo técnico reintentable **no** se anuncia desde el guardado cuando el
+    origen es automático; lo cuenta una sola vez el vigilante al agotar `MAX_INTENTOS`. Los
+    desenlaces de negocio (`duplicada`, `fuera_de_retencion`) se avisan igual en ambos
+    orígenes: son resultado, no reintento.
+  - **Los motivos de suspensión no se confunden (C3)**: `MotivoDeSuspension` distingue
+    `lectura` (no se puede leer el registro, o Rust lo declara corrupto) de `escritura` (se
+    lee pero no acepta marcas). Solo un fallo de **escritura** se reanuda, y solo cuando una
+    marca se ha persistido de verdad. Un registro corrupto no se reanuda aquí: lo decide Rust.
+  - **La recuperación no necesita carpeta (C2)**: el reintento de marcas pendientes corre sin
+    carpeta vigilada y con la recogida apagada. No habilita el análisis: sin autorización para
+    recoger, `checkNow` sale antes de enumerar.
+  - **Una marca que nace después del efecto (C2 residual)**: sin carpeta no se establece
+    temporizador salvo que ya haya pendientes, pero `hayPendientes` **no** puede ser una
+    dependencia del efecto: la marca puede nacer más tarde (un guardado manual con la recogida
+    apagada o sin carpeta) y un efecto ya montado no se reevaluaría nunca. El efecto se rearma
+    con el aviso que `registroDeMarcas` ya emitía (`suscribir`), contando **el tamaño de la
+    lista pendiente**, no el número de avisos: rearmarse con cualquier aviso reinstalaba el
+    intervalo en bucle, porque `checkNow` avisa al suspender y al reanudar. Sin pendientes no
+    hay temporizador, así que no genera IPC de más; y con carpeta se sondea como siempre. El
+    `onSuspender`/`onReanudar` no dispara el rearme: solo el cambio del conjunto pendiente.
+  - **Autorización después de la espera (C5)**: la generación se captura **antes** de esperar
+    la recuperación de marcas. Si durante esa espera cambia la carpeta o se apaga la recogida,
+    la pasada deja de estar vigente y muere sin analizar; el guardado ya iniciado no se
+    cancela y su marca no se pierde.
+  - **Identidad por ruta**: la identidad de las rutas es textual/canónica. Dos rutas que
+    apunten al mismo archivo por vías distintas que no canonicalicen igual se tratarán como
+    distintas; y una ruta borrada y recreada se considera vista.
 - **Preservación de campos desconocidos**: `SavedComparisonsData` guarda el JSON original de
   cada comparación y los campos raíz que no entiende, y los reemite. Un campo de una versión
   futura no se pierde al reescribir.

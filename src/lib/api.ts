@@ -18,6 +18,7 @@ import type {
   BenchmarkComparison,
   CommunityRecommendation,
   FinishedLog,
+  EstadoDeRecogida,
   Game,
   OrigenComando,
   GameEngine,
@@ -697,7 +698,30 @@ export const api = {
   markLogsProcessed: (paths: string[]) =>
     invoke<void>('mark_logs_processed', { paths }),
   processedLogsCount: () => invoke<number>('processed_logs_count'),
-  forgetProcessedLogs: () => invoke<void>('forget_processed_logs'),
+  /** Estado de la recogida automática para esta carpeta. No escribe nada. */
+  estadoRecogida: (folder: string | null) =>
+    invoke<EstadoDeRecogida>('estado_recogida', { folder }),
+  /**
+   * Decide la preferencia la **primera** vez (inicialización / migración).
+   *
+   * `heredada` es la clave de `localStorage` de versiones anteriores: `null` = no había
+   * clave, `true`/`false` = elección explícita. Rust la aplica **solo** si todavía no tiene
+   * una decisión persistida; si la tiene, la suya prevalece.
+   *
+   * No es lo mismo que `configurarRecogida`: aquello es una orden del usuario, esto es
+   * arrancar sabiendo lo que había antes.
+   */
+  inicializarRecogida: (folder: string | null, heredada: boolean | null) =>
+    invoke<EstadoDeRecogida>('inicializar_recogida', { folder, heredada }),
+  /**
+   * Enciende o apaga la recogida: orden **explícita** del usuario.
+   *
+   * Rust decide la referencia (qué grabaciones ya existían) y la persiste antes de que se
+   * empiece a sondear. Reactivar tras apagar excluye lo grabado durante el periodo apagado;
+   * reiniciar con la recogida activa no resiembra.
+   */
+  configurarRecogida: (folder: string, activo: boolean) =>
+    invoke<EstadoDeRecogida>('configurar_recogida', { folder, activo }),
   loadComparisons: () => invoke<SavedComparison[]>('load_comparisons'),
   deleteComparison: (comparisonId: string) =>
     invoke<void>('delete_comparison', { comparisonId }),

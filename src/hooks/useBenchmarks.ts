@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../lib/api';
+import { registroDeMarcas } from './registroDeMarcas';
 import type { ContextoDeCaptura } from '../lib/api';
-import type { Benchmark, OrigenComando, RecordedSetup, ResultadoDeGuardado } from '../lib/types';
+import type {
+  Benchmark,
+  FinishedLog,
+  OrigenComando,
+  RecordedSetup,
+  ResultadoDeGuardado,
+} from '../lib/types';
 
 /**
  * ¿Son el mismo juego dos nombres?
@@ -65,6 +72,85 @@ export function instantaneaDeEsteJuego(
     nombreGrabacion: grabacion.game_name,
     nombreFicha: nombreCaptura,
   });
+}
+
+/**
+ * Margen para considerar que una captura y una grabación son contemporáneas.
+ *
+ * MangoHud escribe el nombre del CSV con la hora de **inicio** de la grabación, y la captura
+ * se toma al pulsar grabar. Los dos relojes son el mismo, así que la diferencia debería ser
+ * de segundos; el margen solo cubre el redondeo del nombre (que no lleva milisegundos) y una
+ * grabación larga vista desde el final. Pasado el margen, una captura **no** puede afirmar
+ * nada sobre esa grabación: el usuario pudo cambiar el perfil mientras tanto.
+ */
+export const MARGEN_CONTEMPORANEO_MS = 60_000;
+
+/**
+ * ¿La captura de configuración es contemporánea a esta grabación?
+ *
+ * Coincidir en AppID o en nombre acredita **de qué juego** es una grabación, no **cuándo** se
+ * grabó. Una grabación de hace tres días del juego que tengo abierto ahora no se hizo con la
+ * configuración que tengo ahora, y atribuírsela sería inventar un dato (sección 14).
+ *
+ * - Sin `at` en la captura no hay evidencia temporal: no se afirma contemporaneidad.
+ * - Con `at` y hora de grabación, la diferencia tiene que caber en el margen.
+ * - Si la hora de la grabación no se puede leer, tampoco se afirma.
+ *
+ * Devuelve `false` en la duda. No es un error: significa «no puedo afirmarlo», y el llamante
+ * deja la configuración en desconocido en vez de rellenarla por parecido.
+ */
+export function capturaContemporanea(
+  // Solo se necesita la marca de tiempo: pedir un `RecordedSetup` completo obligaba a
+  // inventar un `command` vacío solo para comprobar la fecha.
+  setup: { at?: string } | null | undefined,
+  horaGrabacion: string | undefined | null
+): boolean {
+  if (!setup?.at) return false;
+  const tCaptura = Date.parse(setup.at);
+  if (Number.isNaN(tCaptura)) return false;
+  if (!horaGrabacion) return false;
+  const tGrabacion = Date.parse(horaGrabacion);
+  if (Number.isNaN(tGrabacion)) return false;
+  return Math.abs(tGrabacion - tCaptura) <= MARGEN_CONTEMPORANEO_MS;
+}
+
+/**
+ * Marca de tiempo de MangoHud que contiene un nombre de fichero.
+ *
+ * Los CSV se llaman `<juego>_<YYYY-MM-DD_HH-MM-SS>.csv` (y el resumen
+ * `<juego>_<YYYY-MM-DD_HH-MM-SS>_summary.csv`). Se busca el patrón, no una posición fija: el
+ * nombre del juego puede traer guiones y puntos. Sin coincidencia se devuelve `''`, que
+ * `horaDeGrabacion` rechaza.
+ */
+export function nombreDelLog(ruta: string): string {
+  const base = ruta.split(/[\\/]/).pop() ?? '';
+  const m = /(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})/.exec(base);
+  return m ? m[1] : '';
+}
+
+/**
+ * Hora de inicio de una grabación a partir del nombre del CSV (`YYYY-MM-DD_HH-MM-SS`).
+ *
+ * Devuelve `null` si el nombre no trae esa forma: mejor no afirmar nada que inventar una
+ * fecha. Se lee como hora **local**, que es como la escribe MangoHud.
+ */
+export function horaDeGrabacion(log: Pick<FinishedLog, 'timestamp'>): string | null {
+  // Dos formatos en juego, los dos leídos tal cual los escribe cada lado:
+  // - `2026-11-23 15:10:13` — el `timestamp` del benchmark, tal como lo guarda Rust.
+  // - `2026-11-23_15-10-13` — el nombre del CSV que escribe MangoHud.
+  const m =
+    /^(\d{4})-(\d{2})-(\d{2})[ _](\d{2})[:-](\d{2})[:-](\d{2})$/.exec(log.timestamp ?? '');
+  if (!m) return null;
+  const [, anio, mes, dia, hora, minuto, segundo] = m;
+  const fecha = new Date(
+    Number(anio),
+    Number(mes) - 1,
+    Number(dia),
+    Number(hora),
+    Number(minuto),
+    Number(segundo)
+  );
+  return Number.isNaN(fecha.getTime()) ? null : fecha.toISOString();
 }
 
 /**
@@ -222,7 +308,20 @@ export function useBenchmarks({
        * Configuración que había al grabar. Si no se pasa, se usa el comando actual; es lo
        * correcto cuando el usuario acaba de analizar el fichero a mano.
        */
-      setup?: RecordedSetup | null
+      setup?: RecordedSetup | null,
+      /**
+       * Quién pidió el análisis (C1). Cambia **solo** a quién se le cuenta un fallo técnico:
+       *
+       * - `manual` (por defecto): el usuario está esperando, así que el fallo se avisa ya. Es
+       *   el contrato de siempre y no se altera.
+       * - `automatica`: el vigilante reintenta por su cuenta, así que un fallo reintentable
+       *   no se anuncia aquí —se anunciaría en cada pasada—; al agotar los intentos, el
+       *   vigilante emite un único aviso definitivo.
+       *
+       * Los desenlaces de negocio (`duplicada`, `fuera_de_retencion`) se avisan igual en
+       * ambos orígenes: no son un reintento, son el resultado.
+       */
+      origen: 'manual' | 'automatica' = 'manual'
     ): Promise<ResultadoDeGuardado | null> => {
       if (!logPath.trim()) {
         onNotify?.('Ingresa la ruta del log de MangoHud');
@@ -281,9 +380,24 @@ export function useBenchmarks({
         //
         // Se decide con la misma regla que el resto de fuentes, no con una comprobación
         // aparte. Una captura antigua sin juego no puede demostrar pertenencia: no gana.
-        const deInstantanea = instantaneaDeEsteJuego(setup, benchmark, currentAppid)
-          ? (setup?.command ?? '').trim()
-          : '';
+        // Además de la identidad, hace falta evidencia **temporal**: que la captura
+        // corresponda a esta grabación y no a otra del mismo juego de hace días. Coincidir
+        // en AppID acredita de qué juego es la grabación, no cuándo se hizo.
+        //
+        // La hora se toma del nombre del fichero, que es lo único que la grabación aporta
+        // por sí misma. Si su nombre no trae fecha, `horaDeGrabacion` devuelve `null` y
+        // ninguna captura se da por contemporánea.
+        // La hora la aporta la propia grabación: `timestamp` viene del CSV analizado. Se
+        // usa el nombre del fichero solo como respaldo, para grabaciones cuyo contenido no
+        // traiga la marca (y así no se inventa una fecha cuando no la hay).
+        const hora =
+          horaDeGrabacion({ timestamp: benchmark.timestamp ?? '' }) ??
+          horaDeGrabacion({ timestamp: nombreDelLog(logPath) });
+        const contemporanea = capturaContemporanea(setup, hora);
+        const deInstantanea =
+          contemporanea && instantaneaDeEsteJuego(setup, benchmark, currentAppid)
+            ? (setup?.command ?? '').trim()
+            : '';
         // El comando del editor solo es un punto de partida si la grabación es de ese juego.
         // Antes se inicializaba siempre con él, así que con la ficha A abierta y una grabación
         // de B se conservaba el comando de A cuando no había forma de preguntar por el de B
@@ -315,13 +429,21 @@ export function useBenchmarks({
           nombreFicha: currentGameName,
         });
 
-        // Si la grabación no es del juego abierto, se pregunta por el juego real. Lo que
-        // devuelve el backend sale del **historial de pruebas**, no de lo que estaba
-        // configurado al grabar: se marca como `historico` y no se presenta como evidencia
-        // contemporánea (C.1.B, auditoría externa).
-        // Solo si la grabación es del juego abierto, el comando del editor describe a ESTE
-        // juego y sirve como referencia.
-        if (mismoJuego) {
+        // El comando del editor es lo que está configurado **ahora**. Para usarlo como
+        // referencia de esta grabación hay que demostrar las dos cosas: que la grabación es
+        // del juego abierto y que es **de este momento**. Antes bastaba lo primero, así que
+        // una grabación vieja del juego que tengo abierto se guardaba con la configuración
+        // que tengo puesta hoy: un dato inventado (sección 14).
+        //
+        // El margen se aplica igual que a la instantánea. Si la grabación no es del juego
+        // abierto, o no hay evidencia temporal, se pregunta por el juego real: lo que
+        // devuelve el backend sale del **historial de pruebas** y se marca como `historico`,
+        // no como evidencia contemporánea (C.1.B, auditoría externa).
+        // «Ahora» es el instante en que se guarda: es lo que se compara con la hora de la
+        // grabación. Comparar la grabación consigo misma daba siempre `true` y dejaba el
+        // comando actual atribuyéndose a grabaciones de hace días.
+        const esDeAhora = capturaContemporanea({ at: new Date().toISOString() }, hora);
+        if (mismoJuego && esDeAhora) {
           actual = (currentLaunchCommand ?? '').trim();
         }
 
@@ -376,13 +498,20 @@ export function useBenchmarks({
         // Contexto de configuración para la instantánea. Un fallo aquí no impide
         // la prueba: la instantánea queda con la configuración en desconocido, que es un
         // estado que la interfaz sabe mostrar.
+        // `contextoParaJuego` reconstruye la configuración **vigente** del juego. Igual que
+        // el comando del editor, solo describe a esta grabación si es del juego abierto y de
+        // ahora. Sin esa evidencia se pasa `null`, y Rust registra la configuración como
+        // desconocida: pasar `setup = null` no basta, porque el contexto se reconstruiría
+        // después desde el estado actual.
         let contexto: ContextoDeCaptura | null = null;
-        try {
-          contexto = contextoParaJuego
-            ? await contextoParaJuego({ appid: appidGrabacion, gameName: benchmark.game_name })
-            : null;
-        } catch {
-          contexto = null;
+        if (mismoJuego && esDeAhora) {
+          try {
+            contexto = contextoParaJuego
+              ? await contextoParaJuego({ appid: appidGrabacion, gameName: benchmark.game_name })
+              : null;
+          } catch {
+            contexto = null;
+          }
         }
 
         // Pista para el observador de sesiones: el juego del que trata esta grabación. No
@@ -406,6 +535,40 @@ export function useBenchmarks({
           notes: notes || null,
           contexto,
         });
+
+        // Una grabación con desenlace definitivo queda marcada como conocida, **también**
+        // cuando se analizó a mano. El marcado lo hace siempre `registroDeMarcas`: único
+        // responsable para manual y automático. Antes marcaban los dos, así que una
+        // grabación recogida sola podía marcarse dos veces, y un fallo de marcado manual no
+        // entraba en la lista de pendientes de la recogida automática.
+        //
+        // Es un paso **posterior** al guardado: un fallo al marcar no lo invalida ni lo
+        // convierte en fallo técnico. La ruta queda pendiente y se reintenta sin volver a
+        // analizar; el desenlace se devuelve tal cual.
+        if (
+          resultado.estado === 'guardada' ||
+          resultado.estado === 'duplicada' ||
+          resultado.estado === 'fuera_de_retencion'
+        ) {
+          const marcada = await registroDeMarcas.marcar(logPath);
+          if (!marcada) {
+            // Aviso **una sola vez** por ruta. El enunciado depende del desenlace real: decir
+            // «se guardó» de una duplicada o de una que quedó fuera de retención sería
+            // anunciar un guardado que no ocurrió (C4). En ningún caso se insinúa que haya
+            // pasado algo en disco: lo único acreditable es que falta la marca.
+            if (!registroDeMarcas.yaAvisada(logPath)) {
+              registroDeMarcas.marcarAvisada(logPath);
+              console.warn('[benchmark] la marca de la grabación quedó pendiente:', logPath);
+              const segunDesenlace =
+                resultado.estado === 'guardada'
+                  ? 'La grabación se guardó, pero no se pudo recordar en el registro'
+                  : resultado.estado === 'duplicada'
+                    ? 'La grabación ya existía, pero no se pudo recordar en el registro'
+                    : 'La grabación no se incorporó al historial y no se pudo recordar en el registro';
+              onNotify?.(`${segunDesenlace}: se reintentará sin volver a analizarla.`);
+            }
+          }
+        }
 
         // C.1.D.1.B: el desenlace lo decide Rust. Aquí solo se traduce a un mensaje; no se
         // deduce nada de la lista local (antes se anunciaba una expulsión por
@@ -478,7 +641,9 @@ export function useBenchmarks({
         }
       } catch (e) {
         // Fallo técnico (rechazo del IPC o de un paso previo): no hay grabación confirmada.
-        onNotify?.(`No se pudo guardar la grabación: ${e}`);
+        // En la recogida automática no se anuncia: el vigilante lo reintenta y solo avisa
+        // cuando agota los intentos, para no repetir el mismo aviso cada 5 s (C1).
+        if (origen === 'manual') onNotify?.(`No se pudo guardar la grabación: ${e}`);
         return null;
       } finally {
         setAnalyzing(false);

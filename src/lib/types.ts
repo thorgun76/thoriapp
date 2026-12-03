@@ -963,6 +963,40 @@ export interface FinishedLog {
   timestamp: string;
 }
 
+/**
+ * Estado de la recogida automática de grabaciones. **Lo decide Rust**, no el frontend: aquí
+ * solo se refleja, para que no haya dos fuentes de verdad sobre qué carpeta ya está
+ * referenciada.
+ */
+export interface EstadoDeRecogida {
+  /**
+   * **Contrato serializado tal cual lo emite Rust**, en `snake_case`:
+   * `struct EstadoDeRecogida` en `log_watcher.rs` deriva `Serialize` **sin**
+   * `#[serde(rename_all)]`, así que los nombres de campo son los del struct.
+   *
+   * No se traducen a camelCase aquí a propósito: `api.ts` no transforma las respuestas,
+   * así que un alias o una conversión ocultaría una divergencia entre ambos lados en lugar
+   * de resolverla. Si Rust renombra un campo, esta interfaz tiene que seguirlo.
+   */
+  /** `true` si hay que sondear la carpeta. */
+  activo: boolean;
+  /**
+   * `false` = el usuario nunca eligió. Solo entonces se puede aplicar la preferencia
+   * heredada de `localStorage`; una vez decidido, manda lo persistido en Rust.
+   */
+  decidido: boolean;
+  /**
+   * `false` = hay que establecer la referencia antes de recoger nada de esta carpeta (es
+   * nueva, o cambió). Mientras sea `false` no se sondea.
+   */
+  referencia_vigente: boolean;
+  /**
+   * Motivo por el que la recogida está suspendida (registro de grabaciones ilegible o
+   * corrupto). Si viene, no se sondea y no se sobrescribe el registro.
+   */
+  suspendida: string | null;
+}
+
 // ==================== Sesiones de ejecución (subfase 5.3) ====================
 
 /**

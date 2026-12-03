@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, lazy, Suspense } from 'react';
+import { useState, useEffect, useMemo, useCallback, lazy, Suspense } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 // Vistas pesadas que solo se montan al cambiar de sección: se cargan bajo
 // demanda para que el arranque no pague por ellas (BenchmarksView sola pesa
@@ -26,6 +26,14 @@ import { Topbar } from './components/Topbar';
 import { CompatTab } from './components/CompatTab';
 import { OptimizeTab } from './components/OptimizeTab';
 import { api } from './lib/api';
+
+/**
+ * Carpeta vigilada por la recogida automática.
+ *
+ * Clave **distinta** de `mangohud_log_path`, que era la ruta del análisis manual: si
+ * compartieran clave, elegir un CSV a mano cambiaría la carpeta que se vigila.
+ */
+const CARPETA_VIGILADA_KEY = 'mangohud_carpeta_vigilada';
 import type {
   EstadoObservador,
   Game,
@@ -41,6 +49,9 @@ import { useLibrary } from './hooks/useLibrary';
 import { useProfiles } from './hooks/useProfiles';
 import { useGameDetails } from './hooks/useGameDetails';
 import { useRuntimeEnv } from './hooks/useRuntimeEnv';
+import { useRecogidaAutomatica } from './hooks/useRecogidaAutomatica';
+import { leerWarmup } from './lib/warmup';
+import { useBenchmarksConContexto } from './hooks/useBenchmarksConContexto';
 import { usarOpcionesSteam } from './hooks/useSteamLaunch';
 import {
   claveJuego,
@@ -75,6 +86,7 @@ import { deniedReason, isDenied } from './lib/anticheat';
  * blanco mientras llega el trozo de código.
  */
 function ViewLoading({ label }: { label: string }) {
+
   return (
     <div className="flex items-center justify-center h-64">
       <div className="text-center">
@@ -307,29 +319,19 @@ function App() {
   const [newProfileNotes, setNewProfileNotes] = useState('');
 
   // Fase 6: Benchmarks
-  const [mangohudLogPath, setMangohudLogPath] = useState<string>(() => {
-    // Cargar desde localStorage o detectar automáticamente
-    const saved = localStorage.getItem('mangohud_log_path');
-    if (saved) return saved;
-
-    // Detectar automáticamente desde la configuración de MangoHud
-    try {
-      const homeDir = localStorage.getItem('home_dir') || '';
-      const possiblePaths = [
-        `${homeDir}/.local/share/goverlay/logs`,
-        `${homeDir}/.local/share/MangoHud/logs`,
-        '/tmp/MangoHud',
-      ];
-
-      for (const path of possiblePaths) {
-        if (path) return path;
-      }
-    } catch (e) {
-      console.error('Error detectando ruta de MangoHud:', e);
-    }
-
-    return '/tmp/MangoHud'; // Fallback
-  });
+  /**
+   * Carpeta que se vigila para la recogida automática.
+   *
+   * Es **distinta** de la ruta de análisis manual (`BenchmarksView.logPath`): elegir un CSV
+   * a mano no cambia qué carpeta se vigila, y viceversa. Se recuerda entre sesiones.
+   *
+   * Arranca en `null` —«todavía no se sabe»— y la resuelve la detección o el usuario. **No**
+   * se inventa una ruta provisional: sondear una carpeta supuesta activaría una referencia
+   * sobre un sitio que quizá no es el bueno.
+   */
+  const [carpetaVigilada, setCarpetaVigilada] = useState<string | null>(() =>
+    localStorage.getItem(CARPETA_VIGILADA_KEY)
+  );
 
 
   // ==================== EFECTOS ====================
@@ -342,19 +344,38 @@ function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hw?.tags?.join(',') ?? '']);
 
-  // Detectar automáticamente la ruta de logs de MangoHud
+  // Detección automática de la carpeta de logs.
+  //
+  // Solo se aplica si el usuario **no** ha elegido una carpeta mientras tanto: una respuesta
+  // que llega tarde no puede pisar una elección posterior. Se comprueba contra el estado más
+  // reciente mediante una referencia, porque el `await` cierra sobre el valor de arranque.
   useEffect(() => {
+    let vigente = true;
     const detectLogPath = async () => {
       try {
-        const detectedPath = await api.detectMangohudLogPath();
-        setMangohudLogPath(detectedPath);
-        localStorage.setItem('mangohud_log_path', detectedPath);
+        const detectada = await api.detectMangohudLogPath();
+        if (!vigente || !detectada) return;
+        setCarpetaVigilada((actual) => {
+          if (actual) return actual; // el usuario ya eligió: manda su elección
+          localStorage.setItem(CARPETA_VIGILADA_KEY, detectada);
+          return detectada;
+        });
       } catch (e) {
-        console.error('Error detectando ruta de MangoHud:', e);
+        console.error('Error detectando la carpeta de MangoHud:', e);
       }
     };
 
-    detectLogPath();
+    void detectLogPath();
+    return () => {
+      vigente = false;
+    };
+  }, []);
+
+  /** Elección explícita de carpeta vigilada: sirve para detectar y para escribir una ruta. */
+  const elegirCarpetaVigilada = useCallback((nueva: string) => {
+    setCarpetaVigilada(nueva || null);
+    if (nueva) localStorage.setItem(CARPETA_VIGILADA_KEY, nueva);
+    else localStorage.removeItem(CARPETA_VIGILADA_KEY);
   }, []);
 
   // openGame delega en useGameDetails y reinicia la selección de esta vista
@@ -1294,6 +1315,62 @@ function App() {
   const deleteProfile = (profileId: string) => removeProfile(profileId);
 
   // ==================== RENDER ====================
+  /**
+   * Contexto que la interfaz puede atribuir a una grabación. Se calcula una vez y lo
+   * comparten la ventana de pruebas y la recogida automática: si cada una lo dedujera por
+   * su cuenta, una de las dos podría acabar atribuyendo a una grabación el perfil de otro
+   * juego (lo que C.1.B prohíbe).
+   */
+  const contextoAtribuible =
+    current && !motor.cargando && motor.ajustesPendientes === null
+      ? {
+          appid: current.appid,
+          gameName: current.name,
+          perfilId: perfilCargado?.id ?? null,
+          perfilNombre: perfilCargado?.nombre ?? null,
+          comando: motor.revision.comando,
+          modoProton: forceProton,
+        }
+      : null;
+
+  /**
+   * Guardado compartido: lo usan la vista de pruebas y la recogida automática. Es **una**
+   * instancia, así que un guardado hecho a mano y uno automático pasan por el mismo flujo y
+   * no pueden discrepar sobre duplicados ni sobre a qué juego pertenece la grabación.
+   */
+  const guardado = useBenchmarksConContexto({
+    currentAppid: current?.appid,
+    currentGameName: current?.name,
+    currentLaunchCommand: launchLine(),
+    hayJuegoAbierto: !!current,
+    revisionMotor: null,
+    cambiosSinGuardar: hasUnsavedChanges,
+    contextoDelJuegoAbierto: contextoAtribuible,
+    onNotify: setToast,
+  });
+
+  /**
+   * Recogida automática **global**.
+   *
+   * Vive aquí y no en `BenchmarksView` para que cambiar de pantalla no la apague: antes el
+   * vigilante se desmontaba al navegar y con él se perdían los reintentos y la última
+   * grabación. Rust decide si hay que sondear (preferencia, carpeta y referencia), así que
+   * el frontend no mantiene una segunda idea sobre qué carpeta está vigente.
+   *
+   * La preferencia efectiva se pasa como `folder`: es la carpeta **vigilada**, no el CSV
+   * que el usuario haya elegido a mano para analizarlo, que no cambia lo que se vigila.
+   */
+  const recogida = useRecogidaAutomatica({
+    folder: carpetaVigilada,
+    // Mismo calentamiento que el usuario tiene configurado en la ventana de pruebas, leído
+    // con la misma validación: una grabación recogida sola no puede descartar otro tramo.
+    // `automatica`: los fallos reintentables no se avisan desde el guardado; el vigilante
+    // emite un único aviso definitivo al agotar los intentos (C1). La vía manual conserva
+    // sus avisos inmediatos.
+    process: (log, setup) =>
+      guardado.analyze(log.path, '', leerWarmup(localStorage), setup, 'automatica'),
+    onNotify: setToast,
+  });
   return (
     <div className="h-screen flex bg-[var(--bg)] text-[var(--text)] overflow-hidden">
       <Sidebar
@@ -1701,8 +1778,13 @@ function App() {
                             }
                           : null
                       }
-                      mangohudLogPath={mangohudLogPath}
-                      onLogPathChange={setMangohudLogPath}
+                      carpetaVigilada={carpetaVigilada}
+                      onCarpetaVigiladaChange={elegirCarpetaVigilada}
+                      // Estado **confirmado** por Rust; la vista no mantiene el suyo.
+                      recogida={recogida}
+                      // Un solo guardado: lo que recoja sola la app aparece en el historial
+                      // sin recargar, y a mano y automático no pueden discrepar.
+                      guardado={guardado}
                     />
                   </Suspense>
                 </div>

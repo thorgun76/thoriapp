@@ -1,9 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { BenchmarksView } from './BenchmarksView';
-// El sondeo del guardado automático tiene su propio periodo: se importa para avanzar los
-// temporizadores simulados exactamente una pasada, sin acoplarse a un número a mano.
-import { POLL_MS } from '../hooks/useLogWatcher';
 
 // El backend no existe en los tests: se simula lo que devuelven los comandos.
 vi.mock('../lib/api', () => ({
@@ -766,111 +763,280 @@ describe('C.1.D.1.B: consumidores de analyze', () => {
     expect(api.saveBenchmark).not.toHaveBeenCalled();
   });
 
-  /** Activa el guardado automático y devuelve lo que hizo con un log encontrado. */
-  const recoger = async (respuesta: unknown, log: { path: string; program: string; timestamp: string }) => {
-    preparar(respuesta);
-    (api.scanNewMangohudLogs as ReturnType<typeof vi.fn>).mockResolvedValue([log]);
-    render(<BenchmarksView />);
+  // ==================== Recogida automática: presentación del estado confirmado ====================
+  //
+  // El vigilante ya no vive en esta vista: es global y lo gobierna `App`. Aquí solo se
+  // comprueba que la vista **pinta lo que Rust confirmó** y que pide el cambio; la recogida
+  // en sí (analizar, marcar, reintentar) se prueba en `useLogWatcher.test.tsx` y en
+  // `useRecogidaAutomatica.test.tsx`.
+
+  it('muestra el interruptor apagado si el estado confirmado está apagado', async () => {
+    render(
+      <BenchmarksView
+        recogida={{ activo: false, ultima: null, checking: false, configurar: vi.fn() }}
+      />
+    );
+    const interruptor = await screen.findByRole('switch', {
+      name: /Guardar las grabaciones automáticamente/i,
+    });
+    expect(interruptor.getAttribute('aria-checked')).toBe('false');
+    expect(screen.queryByText(/Vigilando la carpeta/i)).toBeNull();
+  });
+
+  it('muestra el interruptor encendido y la última recogida confirmada', async () => {
+    const VIGILADA = '/home/thor/.local/share/goverlay/logs';
+    render(
+      <BenchmarksView
+        carpetaVigilada={VIGILADA}
+        recogida={{
+          activo: true,
+          ultima: 'Palworld · 2026-12-01 10:00:00',
+          checking: false,
+          // Rust ya confirmó esta carpeta: es lo que permite anunciar vigilancia.
+          carpetaConfirmada: VIGILADA,
+          configurar: vi.fn(),
+        }}
+      />
+    );
+    const interruptor = await screen.findByRole('switch', {
+      name: /Guardar las grabaciones automáticamente/i,
+    });
+    expect(interruptor.getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByText(/Palworld · 2026-12-01 10:00:00/)).toBeTruthy();
+  });
+
+  it('al pulsar el interruptor pide el cambio, sin adelantar el estado', async () => {
+    // Nada de estado optimista: si Rust rechaza activar (por ejemplo, enumeración
+    // incompleta), el interruptor no puede quedarse encendido mintiendo.
+    const configurar = vi.fn();
+    render(
+      <BenchmarksView
+        recogida={{ activo: false, ultima: null, checking: false, configurar }}
+      />
+    );
     const interruptor = await screen.findByRole('switch', {
       name: /Guardar las grabaciones automáticamente/i,
     });
     fireEvent.click(interruptor);
-    return interruptor;
-  };
 
-  const LOG = { path: '/tmp/Palworld_2026-12-01_10-00-00.csv', program: 'Palworld', timestamp: '2026-12-01 10:00:00' };
-  // Texto exacto que pinta la vista: programa y marca de tiempo de la grabación.
-  const ULTIMA_DE_LOG = `${LOG.program} · ${LOG.timestamp}`;
-
-  it('automático, guardada: procesa el log y anota la última recogida', async () => {
-    await recoger(guardada, LOG);
-
-    await waitFor(() => expect(api.markLogsProcessed).toHaveBeenCalledWith([LOG.path]));
-    // La marca de tiempo distingue esta grabación de cualquier otra del mismo juego.
-    expect(await screen.findByText(ULTIMA_DE_LOG)).toBeTruthy();
+    expect(configurar).toHaveBeenCalledWith(true);
+    // El estado mostrado sigue siendo el confirmado (apagado) hasta que Rust responda.
+    expect(interruptor.getAttribute('aria-checked')).toBe('false');
   });
 
-  it('automático, duplicada: se da por recogida sin anotar última recogida', async () => {
-    await recoger(duplicada, LOG);
-
-    // Terminal: consta como procesada, no se reintenta.
-    await waitFor(() => expect(api.markLogsProcessed).toHaveBeenCalledWith([LOG.path]));
-    // Y el desenlace ya se anunció: la comprobación negativa no corre en paralelo.
-    await esperarAviso('Esta grabación ya está guardada como Prueba 3.');
-    expect(screen.queryByText(/última guardada:/i)).toBeNull();
-  });
-
-  it('automático, fuera de retención: se da por recogida sin anotar última recogida', async () => {
-    await recoger(fuera, LOG);
-
-    await waitFor(() => expect(api.markLogsProcessed).toHaveBeenCalledWith([LOG.path]));
-    await esperarAviso(
-      'No se guardó: queda fuera de las grabaciones más recientes de este juego.'
-    );
-    expect(screen.queryByText(/última guardada:/i)).toBeNull();
-  });
-
-  it('automático, fallo técnico: no se marca como procesada', async () => {
-    preparar(guardada);
-    (api.saveBenchmark as ReturnType<typeof vi.fn>).mockRejectedValue('disco lleno');
-    (api.scanNewMangohudLogs as ReturnType<typeof vi.fn>).mockResolvedValue([LOG]);
+  it('sin estado de recogida se muestra inactiva, no activada por suposición', async () => {
     render(<BenchmarksView />);
     const interruptor = await screen.findByRole('switch', {
       name: /Guardar las grabaciones automáticamente/i,
     });
-    fireEvent.click(interruptor);
-
-    // El aviso del watcher solo se emite cuando la pasada terminó sin procesar nada.
-    await esperarAviso(
-      `No se pudo guardar "${ULTIMA_DE_LOG}". No se volverá a intentar hasta que reinicies la app.`
-    );
-    // Un fallo técnico no está confirmado: no se da por procesado ni se anuncia.
-    expect(api.markLogsProcessed).not.toHaveBeenCalled();
-    expect(screen.queryByText(/última guardada:/i)).toBeNull();
+    expect(interruptor.getAttribute('aria-checked')).toBe('false');
   });
 
-  it('automático, duplicada después de una guardada: no pisa la última recogida', async () => {
-    // Temporizadores simulados: el watcher vuelve a mirar cada POLL_MS, y una espera real
-    // de cinco segundos no es aceptable en una prueba. Se restaura siempre al final.
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    try {
-      preparar(guardada);
-      (api.scanNewMangohudLogs as ReturnType<typeof vi.fn>).mockResolvedValue([LOG]);
+  // ==================== Ruta mostrada: la vigilada, no la manual ====================
+  //
+  // Defecto acreditado con capturas reales: el texto decía la ruta del CSV elegido para
+  // analizar a mano («.../7DaysToDie_2026-12-03_15-42-18.csv») aunque la carpeta vigilada
+  // fuera otra («.../goverlay/logs»).
 
-      render(<BenchmarksView />);
-      const interruptor = await screen.findByRole('switch', {
-        name: /Guardar las grabaciones automáticamente/i,
-      });
-      fireEvent.click(interruptor);
+  it('muestra la carpeta vigilada y no la ruta del CSV del análisis manual', async () => {
+    const VIGILADA = '/home/thor/.local/share/goverlay/logs';
+    localStorage.setItem(
+      'mangohud_log_path',
+      '/home/thor/.local/share/goverlay/logs/7DaysToDie_2026-12-03_15-42-18.csv'
+    );
 
-      // 1) Primera recogida: guardada.
-      await waitFor(() => expect(api.markLogsProcessed).toHaveBeenCalledWith([LOG.path]));
-      expect(await screen.findByText(ULTIMA_DE_LOG)).toBeTruthy();
+    render(
+      <BenchmarksView
+        carpetaVigilada={VIGILADA}
+        recogida={{ activo: true, ultima: null, checking: false, configurar: vi.fn() }}
+      />
+    );
 
-      // 2) Segunda ruta distinta, con desenlace duplicada.
-      const SEGUNDO = {
-        path: '/tmp/OtroPrograma_2026-12-01_11-00-00.csv',
-        program: 'OtroPrograma',
-        timestamp: '2026-12-01 11:00:00',
-      };
-      (api.saveBenchmark as ReturnType<typeof vi.fn>).mockResolvedValue(duplicada);
-      (api.scanNewMangohudLogs as ReturnType<typeof vi.fn>).mockResolvedValue([SEGUNDO]);
+    // La carpeta vigilada sigue en su campo específico...
+    const campoVigilada = document.querySelector(`input[value="${VIGILADA}"]`);
+    expect(campoVigilada).not.toBeNull();
+    // ...y la explicación ya no interpola ninguna ruta: ni la vigilada ni el CSV manual.
+    const explicacion = screen.getByTestId('explicacion-recogida');
+    expect(explicacion.textContent).not.toContain(VIGILADA);
+    expect(explicacion.textContent).not.toContain('.csv');
+    expect(explicacion.textContent).not.toContain('/home/');
+    expect(screen.getByRole('switch', { name: /Guardar las grabaciones/i })).toBeTruthy();
+  });
 
-      // 3) Una pasada completa del sondeo.
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(POLL_MS);
-      });
+  it('sin carpeta vigilada todavía, no presenta una carpeta provisional como vigilada', async () => {
+    render(
+      <BenchmarksView
+        carpetaVigilada={null}
+        recogida={{ activo: false, ultima: null, checking: false, configurar: vi.fn() }}
+      />
+    );
+    // No se inventa ninguna ruta: la explicación es textual y no cita ninguna carpeta.
+    const explicacion = screen.getByTestId('explicacion-recogida');
+    expect(explicacion.textContent).not.toContain('/');
+  });
 
-      // 4) La segunda grabación también queda procesada…
-      await waitFor(() => expect(api.markLogsProcessed).toHaveBeenCalledWith([SEGUNDO.path]));
-      await esperarAviso('Esta grabación ya está guardada como Prueba 3.');
+  // ==================== R11: suspendida no es lo mismo que apagada ====================
 
-      // …pero la última recogida sigue siendo la primera: no se guardó nada nuevo.
-      expect(screen.getByText(ULTIMA_DE_LOG)).toBeTruthy();
-      expect(screen.queryByText(/OtroPrograma/)).toBeNull();
-    } finally {
-      cleanup();
-      vi.useRealTimers();
-    }
+  it('con el registro ilegible muestra la suspensión con su motivo, no el texto de desactivada', async () => {
+    const motivo =
+      'No se pudo leer el registro de grabaciones (permiso denegado). ' +
+      'La recogida automática queda suspendida para no sobrescribirlo.';
+
+    render(
+      <BenchmarksView
+        recogida={{ activo: true, ultima: null, checking: false, suspendida: motivo, configurar: vi.fn() }}
+      />
+    );
+
+    expect(screen.getByText(/Recogida automática suspendida/i)).toBeTruthy();
+    // El motivo real del backend se muestra tal cual: no se inventa «dañado».
+    expect(screen.getByText(/permiso denegado/)).toBeTruthy();
+    expect(screen.queryByText(/está dañado/i)).toBeNull();
+    // Se dice que el guardado manual sigue disponible.
+    expect(screen.getByText(/seguir guardando grabaciones manualmente/i)).toBeTruthy();
+    // No se pinta el aviso de «Vigilando la carpeta» ni el de desactivada.
+    expect(screen.queryByText(/Vigilando la carpeta/i)).toBeNull();
+    expect(screen.queryByText(/Desactivado: las grabaciones se guardan solo/i)).toBeNull();
+  });
+
+  it('desactivada voluntariamente no muestra ningún aviso de suspensión', async () => {
+    render(
+      <BenchmarksView
+        recogida={{ activo: false, ultima: null, checking: false, suspendida: null, configurar: vi.fn() }}
+      />
+    );
+
+    expect(
+      screen.getByText(/Desactivado: las grabaciones se guardan solo/i)
+    ).toBeTruthy();
+    expect(screen.queryByText(/Recogida automática suspendida/i)).toBeNull();
+  });
+
+  // ==================== R11 exacto: suspendida con activo:false ====================
+  //
+  // Lo que Rust devuelve de verdad cuando el registro no se puede leer: la preferencia
+  // **no** queda activa (`activo:false`) y el motivo viene en `suspendida`. La regresión
+  // anterior usaba `activo:true`, así que no reproducía R11: pasaba por el camino contrario
+  // al real y ocultaba que la vista seguía mostrando «Desactivado».
+
+  it('con activo:false y motivo de suspensión muestra la suspensión, no la desactivación', async () => {
+    const motivo =
+      'El registro de grabaciones está dañado (línea 3). ' +
+      'La recogida automática queda suspendida para no sobrescribirlo.';
+
+    render(
+      <BenchmarksView
+        recogida={{ activo: false, ultima: null, checking: false, suspendida: motivo, configurar: vi.fn() }}
+      />
+    );
+
+    expect(screen.getByText(/Recogida automática suspendida/i)).toBeTruthy();
+    expect(screen.getByText(/está dañado/)).toBeTruthy();
+    // El texto que promete recogida automática no puede aparecer.
+    expect(screen.queryByText(/Desactivado: las grabaciones se guardan solo/i)).toBeNull();
+    expect(screen.queryByText(/Vigilando la carpeta/i)).toBeNull();
+    expect(screen.queryByText(/Buscando grabaciones nuevas/i)).toBeNull();
+  });
+
+  it('la suspensión tiene prioridad sobre la desactivación, con el interruptor donde esté', async () => {
+    const motivo = 'Registro de grabaciones no disponible. La recogida automática está detenida.';
+
+    // Con activo:false el interruptor se pinta apagado (es el dato confirmado), pero el
+    // aviso debe explicar la suspensión: la causa no es una elección del usuario.
+    render(
+      <BenchmarksView
+        recogida={{ activo: false, ultima: null, checking: false, suspendida: motivo, configurar: vi.fn() }}
+      />
+    );
+
+    expect(screen.getByRole('switch', { name: /Guardar las grabaciones/i })).toBeTruthy();
+    expect(screen.getByText(/Recogida automática suspendida/i)).toBeTruthy();
+    expect(screen.getByText(/Puedes seguir guardando grabaciones manualmente/i)).toBeTruthy();
+  });
+
+  // ==================== Carpeta confirmada frente a transición ====================
+
+  it('mientras se confirma la carpeta vigilada, no anuncia vigilancia efectiva', async () => {
+    const VIGILADA = '/home/thor/.local/share/goverlay/logs';
+    render(
+      <BenchmarksView
+        carpetaVigilada={VIGILADA}
+        // `recogida.estado: null` → Rust todavía no confirmó esta carpeta.
+        recogida={{ activo: true, ultima: null, checking: false, configurar: vi.fn() }}
+      />
+    );
+
+    // No se afirma que se esté vigilando nada todavía.
+    expect(screen.queryByText(/Vigilando la carpeta/i)).toBeNull();
+    // Y se dice que la carpeta existe pero está pendiente de confirmarse.
+    expect(screen.getByText(/Comprobando la carpeta vigilada/i)).toBeTruthy();
+    // La ruta elegida vive en su campo, nunca en la explicación.
+    expect(document.querySelector(`input[value="${VIGILADA}"]`)).not.toBeNull();
+    expect(screen.getByTestId('explicacion-recogida').textContent).not.toContain(VIGILADA);
+  });
+
+  it('con carpeta confirmada por Rust anuncia vigilancia y distingue la ruta manual', async () => {
+    const VIGILADA = '/home/thor/.local/share/goverlay/logs';
+    localStorage.setItem(
+      'mangohud_log_path',
+      '/home/thor/.local/share/goverlay/logs/7DaysToDie_2026-12-03_15-42-18.csv'
+    );
+
+    render(
+      <BenchmarksView
+        carpetaVigilada={VIGILADA}
+        recogida={{
+          activo: true,
+          ultima: null,
+          checking: false,
+          suspendida: null,
+          carpetaConfirmada: VIGILADA,
+          configurar: vi.fn(),
+        }}
+      />
+    );
+
+    expect(screen.getByText(/Vigilando la carpeta/i)).toBeTruthy();
+    // Las dos rutas siguen siendo independientes: el CSV manual vive en su propio campo
+    // (el `<input>`), y la explicación de la recogida nombra la carpeta vigilada.
+    const campoManual = document.querySelector(
+      'input[value*="7DaysToDie_2026-12-03_15-42-18.csv"]'
+    ) as HTMLInputElement | null;
+    expect(campoManual).not.toBeNull();
+    // La explicación no interpola ninguna ruta: la vigilada vive en su campo.
+    const explicacion = screen.getByTestId('explicacion-recogida');
+    expect(explicacion.textContent).not.toContain(VIGILADA);
+    expect(explicacion.textContent).not.toContain('7DaysToDie_2026-12-03_15-42-18.csv');
+  });
+
+  it('una suspensión por escritura de marcas también se muestra como suspendida', async () => {
+    // El coordinador pone este motivo en `suspendida` cuando la marca de una grabación no se
+    // pudo escribir (`onSuspender('escritura')`). No es corrupción del registro: el texto lo
+    // dice así y la vista no lo reescribe. Antes esta suspensión se pintaba como vigilancia
+    // activa porque el aviso dependía de `activo`, que aquí sigue siendo `true`.
+    const motivo =
+      'No se pudo registrar una grabación. La recogida automática está en pausa hasta que ' +
+      'se pueda escribir el registro.';
+
+    render(
+      <BenchmarksView
+        carpetaVigilada="/home/thor/.local/share/goverlay/logs"
+        recogida={{
+          activo: true,
+          ultima: null,
+          checking: false,
+          suspendida: motivo,
+          carpetaConfirmada: '/home/thor/.local/share/goverlay/logs',
+          configurar: vi.fn(),
+        }}
+      />
+    );
+
+    expect(screen.getByText(/Recogida automática suspendida/i)).toBeTruthy();
+    expect(screen.getByText(/No se pudo registrar una grabación/)).toBeTruthy();
+    // No se afirma corrupción: el motivo real no es «dañado».
+    expect(screen.queryByText(/está dañado/i)).toBeNull();
+    // Y no se dice que esté vigilando.
+    expect(screen.queryByText(/Vigilando la carpeta/i)).toBeNull();
   });
 });

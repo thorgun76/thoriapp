@@ -90,7 +90,7 @@ de `generate_handler!` en `main.rs`, y un método en `src/lib/api.ts`.
 `import_profile_from_text` → `importProfileFromText` · `preview_import_profile` →
 `previewImportProfile`.
 
-### Otros módulos (9)
+### Otros módulos (11)
 
 | Comando | Módulo | Método en `api.ts` |
 |---|---|---|
@@ -98,11 +98,51 @@ de `generate_handler!` en `main.rs`, y un método en `src/lib/api.ts`.
 | `list_mangohud_logs` | `log_watcher.rs` | `listMangohudLogs` |
 | `mark_logs_processed` | `log_watcher.rs` | `markLogsProcessed` |
 | `processed_logs_count` | `log_watcher.rs` | `processedLogsCount` |
-| `forget_processed_logs` | `log_watcher.rs` | `forgetProcessedLogs` |
+| `estado_recogida` | `log_watcher.rs` | `estadoRecogida` |
+| `configurar_recogida` | `log_watcher.rs` | `configurarRecogida` |
+| `inicializar_recogida` | `log_watcher.rs` | `inicializarRecogida` |
 | `get_shader_cache` | `shaders.rs` | `getShaderCache` |
 | `get_anticheat_info` | `anticheat.rs` | `getAnticheatInfo` |
 | `get_proton_pulse_reports` | `proton_pulse.rs` | `getProtonPulseReports` |
 | `get_runtime_env_command` | `preflight.rs` | `getRuntimeEnv` |
+
+### Recogida automática (C.1.D.1.C)
+
+`forget_processed_logs` **se eliminó** (comando y método): borraba el registro de vistas y
+cualquier llamada habría provocado una reimportación masiva. No tenía consumidores.
+
+| Comando | Argumentos | Devuelve |
+|---|---|---|
+| `estado_recogida` | `folder?: string \| null` | `EstadoDeRecogida` |
+| `inicializar_recogida` | `folder?: string \| null`, `heredada?: boolean \| null` | `EstadoDeRecogida` |
+| `configurar_recogida` | `folder: string`, `activo: boolean` | `EstadoDeRecogida` |
+
+`EstadoDeRecogida` (serde `camelCase`): `activo`, `decidido`, `referenciaVigente`,
+`suspendida: string | null`. **La decisión es de Rust**: el frontend consume estos campos, no
+deduce ninguno a partir de `localStorage`.
+
+**Inicializar no es configurar.** `inicializar_recogida` aplica la preferencia heredada de
+otra versión (`heredada`: `null` = no había clave, `true`/`false` = elección explícita) **solo**
+si Rust no tiene decisión propia, y establece referencia si va a quedar activa. Es lo que se
+llama al arrancar y al cambiar de carpeta. `configurar_recogida` es la orden explícita del
+usuario y no transporta la preferencia heredada.
+
+Tabla de decisión de `inicializar_recogida`:
+
+| Decisión en Rust | `heredada` | Resultado |
+|---|---|---|
+| ninguna | `null` | activo (por defecto) |
+| ninguna | `true` | activo |
+| ninguna | `false` | inactivo (se respeta) |
+| cualquiera | cualquiera | prevalece la de Rust |
+
+- Si ya hay referencia vigente para la carpeta, **no se resiembra** (permite recuperar lo
+  grabado con la app cerrada estando activa).
+- Una transición `false → true` en `configurar_recogida` **sí** establece referencia nueva:
+  excluye lo grabado durante el periodo apagado.
+- Ante estado corrupto o ilegible devuelve `suspendida` con el motivo y **no sobrescribe**
+  nada. No existe comando de restablecimiento: el archivo se preserva y el análisis manual
+  sigue disponible.
 
 ### Contrato de retorno de `save_benchmark` (C.1.D.1.B)
 
@@ -148,7 +188,7 @@ que el recuento global de arriba **no se toca**.
 | `load_profiles_for_game` | Registrado, **sin método**. El filtrado por juego se hace en el frontend sobre `load_profiles`. | `rg` en `src/` solo da un comentario en `hooks/useProfiles.ts` |
 
 **Métodos de `api.ts` declarados sin consumidor** (no son comandos): `asignarJuegoASesion`,
-`forgetProcessedLogs`, `knownWrappers`, `listMangohudLogs`, `processedLogsCount`,
+`knownWrappers`, `listMangohudLogs`, `processedLogsCount`,
 `scanExternalLaunchers`, `validateLaunchCommand`. Verificado con `rg` sobre `src/`.
 
 ---

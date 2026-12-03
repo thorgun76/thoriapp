@@ -963,7 +963,13 @@ fn main() {
             log_watcher::list_mangohud_logs,
             log_watcher::mark_logs_processed,
             log_watcher::processed_logs_count,
-            log_watcher::forget_processed_logs,
+            // C.1.D.1.C: la recogida automática es global y su preferencia vive en Rust.
+            // `forget_processed_logs` se retira: borraba el registro entero y la siguiente
+            // revisión volvía a ver la carpeta completa, es decir, permitía una
+            // reimportación masiva sin ningún consumidor que la justificara.
+            log_watcher::estado_recogida,
+            log_watcher::configurar_recogida,
+            log_watcher::inicializar_recogida,
             shaders::get_shader_cache,
             benchmarks::save_comparison_evaluada,
             benchmarks::load_comparisons,

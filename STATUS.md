@@ -463,6 +463,347 @@ ni ningún formato persistido.
 - **No se afirma que C.1.D.1.C esté completa ni que toda la persistencia del watcher esté
   reparada.** El alcance es el guardado, no la persistencia completa del watcher.
 
+## 5.4.3.C.1.D.1.C — Recogida automática global, segura y persistente (**implementada; auditoría y validación pendientes**)
+
+Bloque de fiabilidad de la **recogida automática de grabaciones**. La implementación está
+hecha y las pruebas focalizadas pasan; **la auditoría independiente y la batería completa de
+validación están pendientes**, así que el bloque **no se declara cerrado**. No se ha
+modificado la versión (v1.2.0) ni se ha hecho commit, staging ni push.
+
+### Qué cambió
+
+- **Propiedad global del vigilante**: el sondeo ya **no** vive en `BenchmarksView`. Lo gobierna
+  `App.tsx` mediante `useRecogidaAutomatica`, así que la recogida funciona sin abrir la
+  pestaña de benchmarks y no se pierde al navegar.
+- **Activada por defecto**: `WatchState.activo: Option<bool>` distingue *nunca decidido*
+  (`None`) de *apagado explícito* (`Some(false)`). Quien nunca tocó el interruptor recoge;
+  quien lo apagó, no.
+- **Inicializar y configurar son comandos distintos** (corrección tras auditoría): antes una
+  instalación nueva pulsaba el interruptor sin haberse inicializado nunca. Ahora
+  `inicializar_recogida` arranca sabiendo lo que había y `configurar_recogida` es la orden
+  explícita.
+- **Transferencia de la preferencia anterior**: `localStorage['mangohud_auto_recoger']` se lee
+  como ausencia / `'1'` / `'0'` y se envía como `heredada`. Rust decide: sin decisión y clave
+  ausente → activo; `'1'` → activo; `'0'` → inactivo; **con decisión, prevalece la de Rust**.
+  La clave **solo se retira cuando Rust confirma** que la decisión quedó persistida: una
+  respuesta suspendida, un error o una enumeración incompleta **no** acreditan la migración.
+  Una desactivación heredada se persiste **aunque no haya carpeta válida**.
+- **Inicialización sin importación masiva**: al activar por primera vez o al cambiar de
+  carpeta, Rust **siembra** marcando sin analizar lo que ya existe, y escribe referencia y
+  preferencia en **una sola** escritura atómica antes de habilitar el sondeo. **Si ya hay
+  referencia vigente no se resiembra**: así se recupera lo grabado con la app cerrada.
+- **Reactivar ≠ reiniciar**: una transición `false → true` es explícita y **sí** establece
+  referencia nueva, de modo que lo grabado durante el periodo apagado queda **excluido**;
+  reiniciar con la recogida activa **no** resiembra. Antes no se distinguían y el periodo
+  apagado se importaba de golpe.
+- **Desactivar / cambiar de carpeta**: desactivar es explícito y persistente y la coordinadora
+  deja de sondear; una pasada ya iniciada puede terminar y su guardado no se cancela, pero sus
+  resultados de carpeta vieja se descartan (`carpetaRef` + **generación de ciclo de vida**, que
+  cubre también A → B → A: comparar solo el texto de la carpeta no bastaba). Cambiar de
+  carpeta **acumula** marcas (`establecer_referencia`), no las borra.
+- **Persistencia atómica y lectura estricta**: `save` usa `escribir_atomico`; `load` distingue
+  ausente, válido, **corrupto** e **ilegible**. Ante corrupto/ilegible la recogida **se
+  suspende** y **no se sobrescribe** el archivo.
+- **`MAX_REMEMBERED` eliminado**: sin tope de 500 ni desalojo automático. El registro crece sin
+  poda (ver limitaciones).
+- **`forget_processed_logs` eliminado**: comando y método de `api.ts`. Borraba el registro y
+  habilitaba una reimportación masiva; no tenía consumidores.
+- **`restablecer_recogida` retirado** (corrección tras auditoría): un comando que reconstruye
+  el estado no podía conservar lo que no sabe. Un estado corrupto o ilegible **se preserva**,
+  la recogida automática **se suspende** y el **análisis manual sigue disponible**. Además, la
+  deserialización exige el campo `seen`: un JSON ajeno (`{"otra": 1}`) se trata como corrupto
+  en vez de leerse como estado vacío, que autorizaría una reimportación masiva; el formato
+  antiguo (solo `seen`) sigue aceptándose.
+- **Marcado tras guardado manual**: analizar un CSV a mano **también** marca la grabación. Antes
+  solo marcaba la recogida automática, así que el archivo analizado a mano reaparecía cada 5 s.
+  El marcado es posterior al guardado y su fallo **no** invalida el guardado. `save_benchmark`
+  **no** se ha tocado.
+- **Carpeta vigilada ≠ ruta manual**: `BenchmarksView` tenía una sola ruta y propagaba la
+  elección de análisis manual a `App`, de modo que elegir un CSV cambiaba en silencio la
+  carpeta vigilada. Ahora son dos estados independientes (`carpetaVigilada` en `App`,
+  `logPath` en la vista).
+- **Arranque sin ruta supuesta**: `App` ya no inventa una ruta provisional (`/tmp/MangoHud`):
+  arranca en `null` y no se siembra referencia hasta resolver carpeta. Una detección
+  asíncrona que llegue tarde **no** pisa una elección posterior del usuario.
+- **Rust decide el sondeo**: `scan_new_mangohud_logs_en` no devuelve candidatos sin decisión,
+  con la recogida apagada, sin referencia, con referencia de otra carpeta o con estado
+  corrupto. El cerrojo **no** se mantiene durante análisis ni guardado.
+- **Lock independiente**: `CERROJO_RECOGIDA` para `watch_state.json`, distinto de
+  `CERROJO_BENCHMARKS`; ninguno se toma dentro del otro y no se sostiene durante análisis, IPC
+  ni guardados.
+- **Un solo dueño del marcado (B2/B3)**: `src/hooks/registroDeMarcas.ts`
+  (`registroDeMarcas`) es el único que escribe marcas, tanto desde el guardado manual
+  (`useBenchmarks`) como desde el automático (`useLogWatcher`). `marcar` es idempotente y
+  serializada: un desenlace no produce dos escrituras ni hay dos listas de pendientes.
+- **Reintentos limitados y exclusivos del marcado**: `MAX_INTENTOS = 3`. Un fallo de marcado
+  tras un guardado confirmado queda pendiente en el registro: se reintenta **solo la marca**,
+  sin reanalizar, y se conserva aunque cambie la carpeta o se desactive. La recuperación
+  corre incluso con la recogida apagada, porque no depende de la autorización para recoger.
+  No hay cola persistente.
+- **Un fallo de marcado detiene el lote (B1)**: las candidatas siguientes **no se analizan**
+  mientras haya una marca pendiente; el lote se corta y la recogida queda suspendida.
+- **Suspensión solo ante fallo global**: un fallo de carpeta es transitorio y no suspende; un
+  fallo del **registro** sí (contrato tipado mínimo: prefijo `registro:` frente a buscar
+  palabras en el mensaje). Al suspenderse no se repite el aviso cada 5 s. Solo una
+  **escritura** correcta levanta la suspensión: que una lectura funcione no acredita que la
+  escritura se haya recuperado. El análisis manual sigue disponible.
+- **Contexto temporal del juego abierto (B5)**: la configuración y el comando del juego
+  abierto solo se atribuyen a una grabación con evidencia temporal
+  (`capturaContemporanea`, margen de 60 s). Coincidir en AppID y nombre no basta.
+- **Separación manual/automática con flujo compartido**: `useBenchmarksConContexto` da el
+  mismo `analyze`/lista a la recogida automática y a la vista, de modo que un guardado
+  automático **aparece en el historial visible** sin recargar, y ambas vías no discrepan.
+
+### Limitaciones declaradas (no garantías)
+
+- **Sin atomicidad conjunta**: `benchmarks.json` y `watch_state.json` son dos escrituras
+  independientes, cada una atómica por separado. Si falla el marcado tras un guardado
+  confirmado, el benchmark **ya está guardado**; lo que queda pendiente es la marca.
+- **Identidad por ruta**: la identidad es textual/canónica. El registro crece sin poda ni
+  caducidad: no hay hashes, base de datos ni limpieza automática.
+- **Sin comando de restablecimiento**: un registro corrupto solo se puede resolver fuera de la
+  app. Es deliberado: antes se reconstruía un estado que no se puede demostrar.
+- **Restablecer tras un registro ilegible pierde la referencia**: la siguiente activación
+  siembra la carpeta entera. Es el precio de recuperar el control.
+- **El registro es un singleton de módulo**: las pruebas que lo tocan deben llamar a
+  `registroDeMarcas.reiniciar()` en su `beforeEach`; si no, las rutas marcadas sobreviven de
+  una prueba a la siguiente y una grabación aparece como ya vista.
+
+### Corrección del contrato IPC `EstadoDeRecogida` (R13, evidencia de V1 en CachyOS)
+
+**Síntoma real**: en CachyOS la interfaz permanecía indefinidamente en «Comprobando la
+carpeta vigilada…», con el registro persistente intacto (`activo:true`, carpeta habitual,
+38 marcas).
+
+**Causa acreditada**: divergencia de nombre de campo entre la serialización de Rust y el
+tipo de TypeScript.
+
+| Lado | Nombre |
+|---|---|
+| Rust `EstadoDeRecogida` (sin `rename_all`) | `referencia_vigente` |
+| TypeScript `EstadoDeRecogida` | `referenciaVigente` |
+
+La consulta directa desde el inspector WebKit devolvía
+`{"activo":true,"decidido":true,"referencia_vigente":true,"suspendida":null}`. Como
+`api.ts` no transforma respuestas, `estado.referenciaVigente` era `undefined`, es decir
+falso: `sondear` nunca se cumplía y `carpetaConfirmada` siempre era `null`.
+
+**Por qué las pruebas no lo detectaron**: los mocks derivaban del **tipo de TypeScript**, no
+del JSON del backend. Tipo y fixture coincidían entre sí; la divergencia con Rust quedaba
+fuera del alcance de la prueba.
+
+**Corrección**: se mantiene la serialización de Rust como autoridad y se adapta el tipo y sus
+tres consumidores a `referencia_vigente`, sin alias ni valores por defecto. Fixtures y mocks
+migrados. No se modificó Rust, ni la lógica de autorización, ni la persistencia.
+
+**Regresiones**: 6 pruebas nuevas de contrato con el **JSON literal** del backend real
+(vigente autoriza y confirma carpeta; no vigente no autoriza; desactivada no sondea;
+suspendida con `activo:false` publica el motivo; inicialización y configuración coherentes;
+las claves del JSON son las del struct). Acreditado que 2 de ellas fallan con el código
+anterior y pasan con el corregido. Se conservan las regresiones de presentación.
+
+**Estado**: C.1.D.1.C sigue **pendiente de cierre**. El contenedor no puede acreditar el
+comportamiento real; queda confirmar en V2 que el sondeo arranca y la grabación entra en el
+historial.
+
+### Simplificación final de presentación (R12, auditoría de `ui-verificada`)
+
+La auditoría confirmó que la **suspensión R11 ya se representa bien**; esa corrección no se
+tocó. Tres ajustes de presentación, sin estados, infraestructura ni componentes nuevos:
+
+1. **La explicación no interpola ninguna ruta.** Antes nombraba `carpetaVigilada`; ahora el
+   párrafo es textual y cada ruta se lee en su propio campo. Se conserva la aclaración de que
+   Thoriapp no arranca grabaciones ni modifica MangoHud. Añadido `data-testid` al párrafo: el
+   texto se parte en varios nodos JSX y no era localizable por texto.
+2. **`carpetaConfirmada` exige `referenciaVigente`.** Antes bastaba con que `estado` no fuera
+   `null`; sin referencia vigente Rust no considera que haya nada que vigilar, así que
+   publicarla como confirmada prometía una vigilancia inexistente. `sondear` y la
+   autorización **no** se tocaron: el cambio es solo de lo que se publica para presentación.
+3. **El aviso «no hay ningún juego abierto» depende de `vigilandoDeVerdad`.** Ese aviso
+   promete que la grabación se guardará; con la recogida suspendida o sin confirmar, la
+   promesa era falsa.
+
+**Regresiones**: 3 del componente adaptadas al texto simplificado (fallaban antes de corregir)
+y 2 del coordinador (referencia vigente publica la carpeta; **sin** referencia vigente no la
+publica). Se acreditó que esta última falla al revertir la condición y pasa al restaurarla.
+Se conservan las pruebas de suspensión con `activo:false` y de suspensión por escritura.
+
+**Estado**: C.1.D.1.C sigue **pendiente de cierre**. Rust sin cambios; validación real final
+pendiente en CachyOS.
+
+### Corrección residual de presentación (R12, auditoría de `ui-final`)
+
+La auditoría del paquete anterior encontró dos incumplimientos reales. Ambos eran **de la
+corrección**, no del código previo: la regresión que escribí no probaba el escenario real.
+
+**1. La suspensión seguía dependiendo de `activo`.** `recogidaSuspendida` era
+`autoRecoger && suspendida !== null`, y el aviso vivía dentro de la rama `autoRecoger`. Como
+Rust devuelve `activo:false` cuando el registro no se puede leer, **seguía mostrándose
+«Desactivado»** en el caso de R11 exactamente igual que antes. La regresión anterior usaba
+`activo:true`, un valor que Rust no produce en ese escenario, así que pasaba sin acreditar
+nada. Ahora la suspensión se evalúa **primero y sin mirar `activo`**, y las presentaciones
+tienen prioridad explícita: suspendida → carpeta pendiente → vigilancia efectiva →
+desactivada. Durante la suspensión no se pintan avisos que prometan guardado automático.
+
+**2. Se anunciaba como vigilada la carpeta elegida, no la confirmada.** `App.tsx` pasaba
+`carpetaVigilada` desde su estado editable, que existe antes de que Rust confirme nada. El
+coordinador ya sabía la diferencia (`estado` es `null` si la respuesta no es de la carpeta
+actual), pero no la exponía. Se añaden dos campos de **presentación** derivados de ese
+estado ya existente —`carpetaConfirmada` y `confirmando`— sin tocar autorización, detección,
+persistencia ni IPC. Solo con `carpetaConfirmada` se muestra «Vigilando la carpeta»; mientras
+se confirma, «Comprobando la carpeta vigilada…».
+
+**3. Suspensión por escritura de marcas**: ya llegaba a la vista. El coordinador publica ese
+motivo en el mismo campo `suspendida` (`onSuspender('escritura')`), así que la corrección del
+punto 1 la cubre sin infraestructura nueva. Antes se pintaba como vigilancia activa porque el
+`activo` seguía siendo `true`.
+
+**Regresiones**: 5 nuevas (activo:false con motivo; prioridad sobre desactivación; carpeta
+confirmada; carpeta en transición; suspensión por escritura). Se comprobó que **4 fallaban
+antes** de corregir el código y pasan después. Se adaptaron dos pruebas previas que afirmaban
+vigilancia sin carpeta confirmada, porque ese era justo el comportamiento incorrecto.
+
+**Estado**: C.1.D.1.C sigue **pendiente de cierre**. Rust sin cambios; validación real final
+pendiente en CachyOS.
+
+### Corrección final de interfaz (R12): ruta explicada y recogida suspendida
+
+Dos defectos de presentación acreditados con capturas y con R11. No tocan Rust, ni el
+contrato IPC, ni el guardado, ni las marcas: solo lo que la vista dice y cómo lo dice.
+
+**1. Se explicaba la ruta equivocada.** El texto de «Guardar las grabaciones automáticamente»
+mostraba `logPath`, que es el CSV elegido para el **análisis manual**, mientras que la
+recogida vigila `carpetaVigilada`. Con un CSV abierto a mano, la explicación enseñaba
+`7DaysToDie_2026-12-03_15-42-18.csv` aunque la carpeta vigilada fuera `goverlay/logs`. Ahora
+se nombra `carpetaVigilada`, y sin carpeta confirmada se dice «la carpeta de MangoHud» en
+lugar de presentar una provisional como vigilada. Las dos rutas siguen siendo independientes
+y la detección automática de la carpeta no se ha tocado.
+
+**2. Suspendida se pintaba como desactivada.** Con el registro ilegible durante R11, la vista
+caía en la rama de apagado (`activo` no se cumple) y mostraba el texto ordinario de
+«Desactivado». La protección fue correcta —no se sobrescribió el registro ni se alteraron
+historial ni comparaciones—, pero el usuario no podía saber que la causa era una avería y no
+su elección. La vista recibe ahora `suspendida` y pinta un aviso propio con el motivo que da
+el backend, más la frase de que el guardado manual sigue disponible. **No se afirma
+«dañado»** salvo que el backend lo diga: `ErrorDeEstado` distingue `Ilegible` de `Corrupto` y
+el mensaje se muestra tal cual. Sin botones de reparación, sin persistencia nueva y sin
+estado propio en la vista.
+
+**Regresiones**: 4 en `BenchmarksView.test.tsx` (ruta vigilada frente a manual; sin carpeta
+confirmada no se finge vigilancia; suspensión con motivo real sin pintar «desactivada»;
+desactivada voluntaria sin aviso de suspensión). Se comprobó que la primera **falla** con el
+código anterior y pasa con la corrección.
+
+**Estado**: C.1.D.1.C sigue **pendiente de cierre**. Validado en contenedor; la validación
+real de R03 y de estas dos correcciones queda para la sesión en CachyOS.
+
+### R03 — el contrato `OrigenComando` estaba roto entre Rust y TypeScript
+
+**Causa raíz acreditada por la validación real en CachyOS.** Las trazas
+`[C1D1C-DIAG]` capturaron tres errores técnicos idénticos:
+
+```text
+invalid args `origenComando` for command `save_benchmark`: unknown variant `historico`,
+expected one of `instantanea`, `comando_actual`, `desconocido`
+```
+
+`src/lib/types.ts` declara `OrigenComando` con **cuatro** variantes (`history` incluida) y
+`useBenchmarks.ts` la asigna cuando recupera el comando del historial de pruebas del juego.
+`benchmarks.rs` declaraba **tres**. El rechazo es de **deserialización de argumentos IPC**:
+serde falla antes de entrar en el cuerpo de `save_benchmark`, así que no se escribe nada y no
+hay ningún desenlace. Encaja con todo lo observado: el análisis Rust aislado y el guardado
+manual funcionan (el manual no pasa por esa rama), la grabación se ve como nueva en cada
+sondeo, y los tres intentos se consumen sin aviso visible porque C1 silencia los fallos
+técnicos en origen automático.
+
+**Corrección.** Se añade `Historico` al enum Rust (serialización `snake_case`), que es la
+variante que el contrato ya describía: el comentario de la recuperación de comando en
+`benchmarks.rs` ya hablaba de `Historico` y decía que «ya viene marcado y no se toca». No se
+rebaja a `comando_actual` ni a `desconocido`: una referencia del historial no es evidencia
+contemporánea de esta grabación, y la interfaz ya la etiqueta como tal
+(`sufijoOrigen`, `avisoDeOrigen`). La lógica que consume el origen no se toca: `editor_posterior`
+compara por igualdad con `ComandoActual`, así que `Historico` no gana a la foto de sesión ni
+se reclasifica; la igualdad canónica de `evaluacion.rs` compara por igualdad y no hace `match`
+exhaustivo. Los registros antiguos conservan su significado y no se reescriben.
+
+**Instrumentación retirada.** Las 24 trazas `[C1D1C-DIAG]` y `docs/diagnostico-r03.md` se
+eliminaron tras capturar la causa. No queda infraestructura de logging.
+
+**Estado: corregido y validado en contenedor, pendiente de validación real.** R03 **no** se
+declara superada: falta repetir la grabación de 60 s en CachyOS y comprobar que la grabación
+entra en el historial.
+
+### Ajuste residual C2/C3 y validación automatizada completa
+
+- **C2 residual — la marca que nace después del efecto.** Defecto **reproducido**: sin carpeta
+  vigilada el efecto no establecía intervalo cuando no había pendientes, y al nacer la marca
+  después (guardado manual + fallo de marcado) no se reevaluaba nunca: la marca quedaba
+  pendiente para siempre aunque la escritura volviera a funcionar. Corrección mínima: el
+  efecto se rearma con el aviso que `registroDeMarcas` ya tenía (`suscribir`), contando **el
+  tamaño de la lista pendiente**. Contar los avisos era un error propio, detectado al
+  ejecutar: `checkNow` avisa al suspender y el rearme reinstalaba el intervalo en bucle. No
+  hay temporizador nuevo ni capa nueva, no hay IPC sin pendientes y no se autoriza análisis
+  sin carpeta. Control cruzado: sin `rearme` la regresión falla (`1 > 1`); con él, recupera.
+- **C3 reforzado.** La regresión del registro corrupto ahora **acredita la escritura**: marca
+  real, `markLogsProcessed` llamado una vez con la ruta, `yaMarcada` verdadero, sin
+  pendientes y con grabaciones disponibles. Y una prueba nueva comprueba que un fallo de
+  **escritura** posterior no rebautiza una suspensión de **lectura** sin resolver: la
+  suspensión sigue diciendo «corrupto», no «No se pudo registrar», y no se analiza ni se
+  guarda.
+
+**Estado del bloque: implementado y validado en contenedor, pendiente de auditoría final,
+validación real y CI.** No se declara cierre.
+
+### Validación automatizada completa (solo contenedor)
+
+Seis suites Rust, secuenciales, dos por modalidad — `--test-threads=2`, `--test-threads=4` y
+secuencial —: **1667 aprobadas, 0 fallidas, 33 ignoradas** en las seis, salida 0, entre 5 y
+12 s. Frontend `npx vitest run`: **1411/1411 en 85 ficheros**, salida 0. `npx tsc --noEmit`
+sin salida; `npm run build` correcto (2.61 s); `cargo clippy --locked --bins -- -D warnings`
+sin avisos; `npm audit --omit=dev`: 0 vulnerabilidades; `git diff --check` sin salida.
+
+Un intento de la primera suite falló por **error de invocación** (`--test-threads` sin `--`),
+no por una prueba: se corrigió el comando y se repitieron las seis, según el protocolo de
+«detenerse y conservar evidencia».
+
+**Nada de esto demuestra la detección con juegos reales** ni el funcionamiento real de
+MangoHud en CachyOS: es evidencia de contenedor. La validación real sigue pendiente.
+
+### Ajuste focalizado C1–C5 (tras auditoría externa)
+
+Correcciones sobre la consolidación, sin capas ni mecanismos nuevos:
+
+- **C1 — avisos según origen.** `analyze` acepta `origen: 'manual' | 'automatica'` (por
+  defecto `manual`, que conserva el contrato anterior). En automático, un fallo técnico
+  reintentable ya no se anuncia desde el guardado: el vigilante da un único aviso definitivo.
+  La regresión contabiliza **todos** los avisos, no los que casan con un texto.
+- **C2 — recuperación sin carpeta.** El reintento de marcas pendientes corre con la recogida
+  apagada y sin carpeta vigilada. No habilita el análisis.
+- **C3 — motivos de suspensión.** `MotivoDeSuspension` distingue `lectura` de `escritura`.
+  Una lectura correcta no reanuda; un registro corrupto no se reanuda aunque una escritura
+  funcione.
+- **C4 — mensajes veraces.** Retirada la afirmación «No se ha modificado nada en disco» (no
+  es acreditable desde el vigilante). El aviso de marca pendiente se enuncia según el
+  desenlace (`guardada` / `duplicada` / `fuera_de_retencion`) y no anuncia un guardado que no
+  ocurrió. Corregido el comentario que decía que `localStorage` no distinguía ausencia de
+  apagado explícito: sí lo hace (`null` frente a `'0'`).
+- **C5 — autorización después de la espera.** La generación se captura antes de esperar la
+  recuperación. Reproducido con regresión: una pasada antigua analizaba con la autorización
+  vieja si la carpeta cambiaba durante la espera; ahora muere sin analizar, sin cancelar el
+  guardado en curso ni perder su marca.
+
+### Validación ejecutada en esta ronda (solo contenedor)
+
+- `npx tsc --noEmit` limpio; `npm run build` correcto; `git diff --check` limpio;
+  `npm audit --omit=dev` sin vulnerabilidades.
+- `npx vitest run`: **1399/1399** en 85 ficheros.
+- `cargo clippy --locked --bins -- -D warnings` sin avisos; `cargo test --locked --bins`:
+  **1667/1667**, 33 ignoradas.
+- Regresiones integradas (`src/hooks/recogida.integracion.test.tsx`): **26/26**.
+- Suites focalizadas afectadas: **150/150** en 5 ficheros.
+- **Nada de esto demuestra la detección con juegos reales** en el equipo del usuario: es
+  evidencia de contenedor. La validación real sigue pendiente.
+
 ### Sesiones y concurrencia
 
 **Pérdida de anotaciones e identidad por actualizaciones concurrentes.** Se reprodujo y se

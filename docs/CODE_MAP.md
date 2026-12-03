@@ -181,6 +181,10 @@ Ingesta de CSV de MangoHud y cálculo de métricas propias. Historial por juego.
   `MAX_BENCHMARKS_PER_GAME`.
   `src-tauri/src/mangohud.rs` (`MetadatosDeGrabacion`), `src-tauri/src/log.rs`,
   `src-tauri/src/log_watcher.rs`, `src-tauri/src/log_watcher_state.rs`.
+  **Recogida automática (C.1.D.1.C)**: `log_watcher_state.rs` (`WatchState` con `seen` /
+  `activo: Option<bool>` / `carpeta`, `ErrorDeEstado`, `save` atómica), `log_watcher.rs`
+  (`scan_folder_detallado`, `ruta_normalizada`, `CERROJO_RECOGIDA`, `EstadoDeRecogida`,
+  núcleos `*_en(&Path, …)` de cada comando).
   **`benchmarks.rs` es multi-dominio y tiene ~10 900 líneas: no lo leas entero, ve por
   símbolo** (`symbol_search`, `read_symbol`).
 - **IPC**: `analyze_mangohud_log_command`, `save_benchmark`, `load_benchmarks`,
@@ -189,7 +193,11 @@ Ingesta de CSV de MangoHud y cálculo de métricas propias. Historial por juego.
   `detect_mangohud_log_path`, `check_mangohud_installed`, `get_mangohud_log_duration`,
   `set_mangohud_log_duration`, `restore_mangohud_conf`; más `scan_new_mangohud_logs`,
   `list_mangohud_logs`, `mark_logs_processed`, `processed_logs_count`,
-  `forget_processed_logs` (en `log_watcher.rs`).
+  **`estado_recogida`**, **`inicializar_recogida`**, **`configurar_recogida`** (en
+  `log_watcher.rs`). `restablecer_recogida` **se retiró** en la corrección de C.1.D.1.C: un
+  estado corrupto se preserva y suspende la recogida automática, sin comando que lo
+  reemplace; el análisis manual sigue disponible. `forget_processed_logs` **se eliminó** en C.1.D.1.C: borraba el
+  registro entero y permitía una reimportación masiva, y no tenía ningún consumidor.
 - **Contrato TS**: `src/lib/types.ts::Benchmark`, `MuestrasTemporales`, `SnapshotConfig`,
   **`ResultadoDeGuardado`** (espeja el enum Rust, `#[serde(tag = "estado")]`);
   `src/lib/api.ts::SaveBenchmarkPayload`. **El desenlace del guardado lo decide Rust**: el
@@ -199,20 +207,38 @@ Ingesta de CSV de MangoHud y cálculo de métricas propias. Historial por juego.
   `deleteAllBenchmarks`, `ultimoComandoRegistrado`, `detectMangohudLogPath`,
   `checkMangohudInstalled`, `getMangohudLogDuration`, `setMangohudLogDuration`,
   `restoreMangohudConf`, `scanNewMangohudLogs`, `listMangohudLogs`, `markLogsProcessed`,
-  `processedLogsCount`, `forgetProcessedLogs`. `isLogAlreadySaved` **permanece disponible por
-  compatibilidad**, pero **no se usa como comprobación previa en el flujo de guardado
-  auditado**: quien decide el duplicado es la transacción en Rust.
+  `processedLogsCount`, **`estadoRecogida`, `inicializarRecogida`, `configurarRecogida`**.
+  `forgetProcessedLogs` **se eliminó** (ver arriba). `isLogAlreadySaved` **permanece
+  disponible por compatibilidad**, pero **no se usa como comprobación previa en el flujo de
+  guardado auditado**: quien decide el duplicado es la transacción en Rust.
 - **Hook/UI**: `src/hooks/useBenchmarks.ts` (`MismoJuego`, `MAX_BENCHMARKS_PER_GAME`),
   `useMangoHud.ts`, `useLogWatcher.ts` → `src/components/BenchmarksView.tsx`,
   `PruebasJuego.tsx`, `PruebaN.tsx`, `GraficoTemporal.tsx`, `DashboardView.tsx`.
+  **Recogida automática global (C.1.D.1.C)**: `useRecogidaAutomatica.ts` (dueño único,
+  montado en `App.tsx`; expone `preferenciaHeredada`, `AUTO_RECOGER_KEY`),
+  `useBenchmarksConContexto.ts` (`useDependenciasDeGuardado`, `useBenchmarksConContexto`,
+  `ContextoDelJuegoAbierto`) y `src/lib/warmup.ts` (`WARMUP_OPTIONS`, `DEFAULT_WARMUP`,
+  `WARMUP_STORAGE_KEY`, `leerWarmup`). `BenchmarksView` **no** monta el vigilante: recibe
+  `recogida` y `guardado` como props.
+  **Dueño único del marcado (B2/B3)**: `src/hooks/registroDeMarcas.ts` (`RegistroDeMarcas`,
+  singleton `registroDeMarcas`, `clasificarFallo`, `PREFIJO_FALLO_REGISTRO`,
+  `MotivoDeSuspension`). El guardado manual (`useBenchmarks`) y el automático
+  (`useLogWatcher`) marcan por el mismo objeto: `marcar` es idempotente y serializada,
+  `reintentarPendientes` recupera sin reanalizar y `puedeLeerse` **no** levanta la
+  suspensión (una lectura correcta no acredita la escritura). `useLogWatcher` corre su
+  intervalo también con la recogida apagada o suspendida por marca, para poder reintentar;
+  solo se detiene ante un `estadoGlobalRoto` que declare Rust.
 - **Lógica pura TS**: `src/lib/noise.ts`, `src/lib/estabilidad.ts`,
   `src/lib/pruebaLabel.ts`, `src/lib/duracion.ts`.
 - **Tests**: `benchmarks.rs::tests`, `pruebas_quinta_correccion`, `pruebas_aislamiento` ·
-  `mangohud.rs::tests`, `log_watcher.rs::tests`, `log_watcher_state.rs::tests` ·
+  `mangohud.rs::tests`, `log_watcher.rs::tests`, `log_watcher.rs::pruebas_recogida`,
+  `log_watcher_state.rs::tests` ·
   `components/BenchmarksView.test.tsx`, `PruebasJuego.test.tsx`, `PruebaN.test.tsx`,
   `GraficoTemporal.test.tsx`, `DashboardView.test.tsx` · `hooks/useBenchmarks.test.tsx`,
-  `useMangoHud.test.ts`, `useLogWatcher.test.tsx` · `lib/noise.test.ts`,
-  `estabilidad.test.ts`, `pruebaLabel.test.ts`, `duracion.test.ts` ·
+  `useMangoHud.test.ts`, `useLogWatcher.test.tsx`, **`useRecogidaAutomatica.test.tsx`**,
+  **`recogida.integracion.test.tsx`** (regresiones integradas B1–B6: monta los hooks reales
+  con IPC simulado) ·
+  `lib/noise.test.ts`, `estabilidad.test.ts`, `pruebaLabel.test.ts`, `duracion.test.ts` ·
   fixtures reales en `tests/fixtures/mangohud/` (no se modifican).
 
 ---
