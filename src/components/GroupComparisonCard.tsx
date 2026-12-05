@@ -115,6 +115,27 @@ const NOMBRES: Record<string, string> = {
 
 const fmt = (n: number, dec = 1) => n.toFixed(dec).replace('.', ',');
 
+/**
+ * Grabaciones válidas mínimas por lado para que Rust calcule intervalo.
+ *
+ * Espeja `MIN_RUNS` de `src-tauri/src/stats.rs`. Se declara aquí porque el frontend no
+ * recibe esa constante por IPC: solo recibe sus **efectos** (ausencia de intervalo y
+ * veredicto de datos insuficientes). No decide ningún cálculo ni veredicto; únicamente
+ * elige cuándo mostrar el aviso de «graba más veces», que Rust sigue gobernando.
+ */
+const MIN_RUNS_UI = 3;
+
+/**
+ * Concordancia de número para los recuentos.
+ *
+ * [C.1.D.2 · F1] El texto se lee como una frase («1 grabación de referencia y 2
+ * candidatas»), no como un paréntesis comodín. Solo distingue singular de plural: el cero
+ * también va en plural («0 candidatas»), que es como se dice en castellano.
+ */
+function plural(n: number, singular: string, plural_: string): string {
+  return `${n} ${n === 1 ? singular : plural_}`;
+}
+
 /** Envuelve el icono del veredicto para no repetir el tamaño y el `shrink-0`. */
 function Icono({ Icon }: { Icon: typeof Check }) {
   return <Icon className="w-5 h-5 shrink-0" />;
@@ -166,7 +187,36 @@ export function GroupComparisonCard({
   // (`evaluar_conjunto`) y aquí solo se pinta su código. `principal` se conserva para la
   // línea descriptiva de cada métrica, no para decidir nada.
   const principal = rows.find((r) => r.metric === 'avg_fps') ?? rows[0];
-  const runs = Math.min(principal.referencia.validas, principal.candidata.validas);
+  /**
+   * [C.1.D.2 · F1] Cuántas grabaciones hay **en cada lado**, para el texto descriptivo.
+   *
+   * Antes se usaba `Math.min(referencia.validas, candidata.validas)` de **una** métrica, y
+   * eso mezclaba dos conceptos distintos:
+   *
+   *  - `presentadas` = lo que el usuario eligió. Es el dato que describe la composición y
+   *    es estable entre métricas (`presentadas: valores.len()` en Rust).
+   *  - `validas` = lo que entró **en esa métrica concreta**. Una grabación sin 0,1 % low
+   *    sigue siendo una grabación, pero no cuenta como válida para esa métrica.
+   *
+   * Con dos candidatas donde una no aporta un percentil, el texto afirmaba «1 grabación por
+   * lado»: una cifra más restrictiva que la selección real. Se toma `presentadas`, que es el
+   * recuento acreditado de la selección evaluada, y no se calcula ningún nuevo estadístico.
+   *
+   * `principal` se conserva como fuente porque el recuento de presentadas es el mismo en
+   * todas las métricas del mismo resultado; no se agrega entre filas para no inventar una
+   * cifra que Rust no dijo.
+   */
+  const grabacionesReferencia = principal.referencia.presentadas;
+  const grabacionesCandidata = principal.candidata.presentadas;
+
+  /**
+   * Válidas por lado en la métrica principal. Alimenta **solo** el aviso de suficiencia,
+   * porque es lo que Rust mira para decidir si calcula intervalo (`MIN_RUNS`).
+   */
+  const minimoValidoPrincipal = Math.min(
+    principal.referencia.validas,
+    principal.candidata.validas
+  );
   const global = evaluacion?.estado ? ESTADOS[evaluacion.estado] : null;
   // El detalle del estado global no siempre es el del margen: si el hardware declarado es
   // el motivo, decir que «el cambio no supera el margen» sería falso. Se explica la causa
@@ -191,8 +241,9 @@ export function GroupComparisonCard({
             ¿El cambio es real o es ruido?
           </h3>
           <p className="text-xs text-[var(--text-muted)] mt-1 leading-relaxed">
-            {runs} grabación(es) por lado. Se compara la <strong>mediana</strong> de cada
-            grupo, no la mejor ni la peor sesión.
+            {plural(grabacionesReferencia, 'grabación', 'grabaciones')} de referencia y{' '}
+            {plural(grabacionesCandidata, 'candidata', 'candidatas')}. Se compara la{' '}
+            <strong>mediana</strong> de cada grupo, no la mejor ni la peor sesión.
           </p>
         </div>
       </div>
@@ -354,7 +405,13 @@ export function GroupComparisonCard({
         </p>
       )}
 
-      {runs < 3 && (
+      {/* [C.1.D.2 · F1] Esta advertencia **no** es el recuento descriptivo de arriba: es la
+          condición de suficiencia de Rust (`MIN_RUNS`, src-tauri/src/stats.rs:776), que se
+          evalúa sobre los valores **válidos de la métrica** (`a.len()`, `d.len()`). Aquí se
+          reproduce con `validas` de la métrica principal para seguir avisando en el mismo
+          caso en que Rust no calcula intervalo. Se deja explícito y no se reutiliza
+          `presentadas`: son dos conceptos distintos y mezclarlos ocultaría el aviso. */}
+      {minimoValidoPrincipal < MIN_RUNS_UI && (
         <p className="mt-3 text-[11px] text-[var(--text-muted)] flex items-start gap-1.5 leading-relaxed">
           <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />
           Con menos de 3 grabaciones por lado no se puede separar el efecto del cambio

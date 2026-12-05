@@ -4,6 +4,9 @@ import { describe, it, expect } from 'vitest';
 import dashboardView from '../components/DashboardView.tsx?raw';
 import savedComparisonDetail from '../components/SavedComparisonDetail.tsx?raw';
 import benchmarksView from '../components/BenchmarksView.tsx?raw';
+// [C.1.D.2] La tarjeta de resultado se extrajo para que la compartan las dos superficies de
+// comparación. La guardia sigue a la evaluación allí donde se pinta ahora.
+import comparisonResultCard from '../components/ComparisonResultCard.tsx?raw';
 
 /**
  * Guardia estructural contra la reinterpretación automática.
@@ -74,12 +77,18 @@ describe('la nueva comparación también pasa por el motor', () => {
   it('BenchmarksView pide la evaluación a Rust, no la calcula', () => {
     // La tarjeta de resultado exige `evaluacion`: no hay ruta que pinte un veredicto sin
     // una evaluación del motor, y `summarizeComparison` solo resume lo que no se evaluó.
-    expect(benchmarksView).toContain('presentarEvaluacion(');
+    //
+    // [C.1.D.2] La comparación que se pinta **evaluada** vive en `ComparisonResultCard`,
+    // extraída para que Benchmarks y la ventana del juego no dupliquen la tarjeta. El
+    // recorrido **sin** evaluación sigue en BenchmarksView. Se comprueban los dos, sobre el
+    // módulo que realmente los usa: mirar solo BenchmarksView dejaría de ser un cinturón.
+    expect(comparisonResultCard).toContain('presentarEvaluacion(');
     expect(benchmarksView).toContain('presentarSinEvaluacion(');
   });
 
   it('no se guarda una comparación sin evaluación', () => {
     // `api.ts` expone `saveComparisonEvaluada` y solo esa.
     expect(benchmarksView).not.toContain('saveComparison(');
+    expect(comparisonResultCard).not.toContain('saveComparison(');
   });
 });

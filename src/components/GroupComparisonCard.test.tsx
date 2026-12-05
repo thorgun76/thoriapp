@@ -707,3 +707,108 @@ describe('GroupComparisonCard · H3 explica el motivo real', () => {
     expect(texto).toMatch(/70,0/);
   });
 });
+
+/**
+ * [C.1.D.2 · F1] El contador de grabaciones describe **lo seleccionado**, no la métrica
+ * más restrictiva.
+ *
+ * `runs` tomaba `Math.min(validas)` de una sola métrica. `validas` cuenta las grabaciones
+ * que entraron **en esa métrica**: puede ser menor que lo elegido (una grabación sin 0,1 %
+ * low sigue siendo una grabación) y puede cambiar de una métrica a otra. El texto acababa
+ * afirmando «1 grabación por lado» con dos candidatas marcadas.
+ *
+ * Lo que se afirma aquí es solo la presentación: `presentadas` es lo que Rust dice que el
+ * usuario eligió y es estable entre métricas. Los cálculos no cambian.
+ */
+describe('F1 · recuento de grabaciones por lado', () => {
+  it('1 referencia y 2 candidatas: dice 1 y 2, no el mínimo de validas', () => {
+    // La métrica tiene menos válidas que presentadas: el contador no debe encogerse.
+    render(
+      <GroupComparisonCard
+        rows={[
+          makeRow({
+            referencia: { presentadas: 1, validas: 1 },
+            candidata: { presentadas: 2, validas: 1 },
+          }),
+        ]}
+      />
+    );
+    expect(
+      screen.getByText(/1 grabación de referencia y 2 candidatas/i)
+    ).toBeTruthy();
+  });
+
+  it('2 referencias y 1 candidata: el orden de los lados se respeta', () => {
+    render(
+      <GroupComparisonCard
+        rows={[
+          makeRow({
+            referencia: { presentadas: 2, validas: 1 },
+            candidata: { presentadas: 1, validas: 1 },
+          }),
+        ]}
+      />
+    );
+    expect(
+      screen.getByText(/2 grabaciones de referencia y 1 candidata/i)
+    ).toBeTruthy();
+  });
+
+  it('grupos simétricos: plural en los dos lados', () => {
+    render(
+      <GroupComparisonCard
+        rows={[
+          makeRow({
+            referencia: { presentadas: 3, validas: 3 },
+            candidata: { presentadas: 3, validas: 3 },
+          }),
+        ]}
+      />
+    );
+    expect(
+      screen.getByText(/3 grabaciones de referencia y 3 candidatas/i)
+    ).toBeTruthy();
+  });
+
+  it('singular y plural en los dos lados a la vez', () => {
+    render(
+      <GroupComparisonCard
+        rows={[
+          makeRow({
+            referencia: { presentadas: 1, validas: 1 },
+            candidata: { presentadas: 1, validas: 1 },
+          }),
+        ]}
+      />
+    );
+    expect(
+      screen.getByText(/1 grabación de referencia y 1 candidata/i)
+    ).toBeTruthy();
+  });
+
+  it('no se inventa el recuento si las métricas discrepan: manda `presentadas`', () => {
+    // Escenario real: una métrica pierde una grabación por falta de dato. Lo elegido no
+    // cambia, así que el texto tampoco.
+    const conHueco = makeRow({
+      metric: 'fps01_percent_low',
+      referencia: { presentadas: 1, validas: 1 },
+      candidata: { presentadas: 2, validas: 0 },
+    });
+    render(
+      <GroupComparisonCard
+        rows={[
+          makeRow({
+            referencia: { presentadas: 1, validas: 1 },
+            candidata: { presentadas: 2, validas: 2 },
+          }),
+          conHueco,
+        ]}
+      />
+    );
+    expect(
+      screen.getByText(/1 grabación de referencia y 2 candidatas/i)
+    ).toBeTruthy();
+    // Y no se cuela el recuento de la métrica restrictiva.
+    expect(screen.queryByText(/0 candidatas|1 candidata\b/i)).toBeNull();
+  });
+});

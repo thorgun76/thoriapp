@@ -100,19 +100,27 @@ MangoHud escribe CSV + _summary.csv en disco
        métricas propias + ResumenOriginal como fuente separada (nunca decide)
   → save_benchmark → benchmarks.json  (con SnapshotConfig inmutable por prueba)
 
-Comparación individual:
-  compare_benchmarks_evaluada  → comparacion_entre → evaluar (evaluacion.rs)
-  → ConfirmacionDeVistaPrevia
-  → presentarEvaluacion (presentacionEvaluacion.ts) → UI
-  → save_comparison_evaluada   → Rust recalcula, comprueba y escribe saved_comparisons.json
-
-Comparación de grupos:
-  selección explícita (useSeleccionDeGrupos) → compare_benchmark_groups
-  → resolver_grupos_de_comparacion (5.4.2.A: identidad y validación)
-  → stats::compare_groups (bootstrap de medianas) → contextualizar_grupo (5.4.2.B)
-  → stats::evaluar_conjunto (5.4.2.D: estado global por códigos; el 0,1 % low no decide)
-  → SelectorDeGrupos / GroupComparisonCard. NO se persiste (ni la selección). Ver §6.
+Comparación (C.1.D.2: **una** selección, **un** botón, **un** coordinador):
+  SelectorDeGrupos (compartido por BenchmarksView y PruebasJuego)
+  → gesto explícito «Comparar» (onComparar → useComparacionUnificada.comparar)
+       marcar pruebas NO evalúa: ningún efecto observa el estado para pedir nada
+  → despacho por CARDINALIDAD (operacionDeSeleccion):
+      1+1 → compare_benchmarks_evaluada  → comparacion_entre → evaluar (evaluacion.rs)
+      1+n → compare_benchmark_groups
+              → resolver_grupos_de_comparacion (5.4.2.A: identidad y validación)
+              → stats::compare_groups (bootstrap de medianas) → contextualizar_grupo
+              → stats::evaluar_conjunto (5.4.2.D: estado global por códigos)
+  → un solo ciclo de invalidación (clave de composición + generación)
+       una respuesta solo se presenta si su clave y su generación siguen vigentes
+  → presentación: ComparisonResultCard (individual) / GroupComparisonCard (grupos)
+  → guardado SOLO en la pareja 1+1: save_comparison_evaluada
+       se entrega la confirmación EXACTA ya presentada (ConfirmacionExterna), sin reevaluar
+       → Rust recalcula, comprueba y escribe saved_comparisons.json
 ```
+
+La decisión de **a qué comando** preguntar según la cardinalidad es orquestación de
+interfaz; qué es comparable, qué se puede afirmar y con qué cifras lo decide Rust. El
+resultado de grupos **no** se persiste (ni la selección). Ver §6.
 
 ---
 
@@ -137,6 +145,7 @@ puede re-derivar el dato.
 | Hardware de la grabación | `mangohud.rs` (transcribe el CSV) | `benchmarks.json` | Sí |
 | Hardware actual | `hw.rs` (`detect()`) | memoria | Sí |
 | Presentación de una evaluación | `presentacionEvaluacion.ts` | memoria | **Es del frontend** |
+| Operación a pedir según cardinalidad (1+1 / 1+n) | `useComparacionUnificada.ts` (`operacionDeSeleccion`) | memoria | **Es del frontend** |
 
 **Dos bloques de hardware independientes, a propósito.** `hardware_grabacion` (lo que escribió
 MangoHud) y `entorno` (lo detectado al analizar) no se rellenan mutuamente. Si difieren, la

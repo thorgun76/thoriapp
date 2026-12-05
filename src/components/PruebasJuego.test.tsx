@@ -8,6 +8,8 @@ const deleteBenchmarksForGame = vi.fn();
 // Borrado global: se espía para comprobar que desde esta ventana **no** se usa nunca.
 const deleteAllBenchmarks = vi.fn();
 const compareBenchmarkGroups = vi.fn();
+// [C.1.D.2] 1+1 se evalúa por el camino **individual**, no por el de grupos.
+const compareBenchmarksEvaluada = vi.fn();
 const identidadesDelHistorial = vi.fn();
 
 vi.mock('../lib/api', () => ({
@@ -17,6 +19,7 @@ vi.mock('../lib/api', () => ({
     deleteBenchmarksForGame: (...a: unknown[]) => deleteBenchmarksForGame(...a),
     deleteAllBenchmarks: (...a: unknown[]) => deleteAllBenchmarks(...a),
     compareBenchmarkGroups: (...a: unknown[]) => compareBenchmarkGroups(...a),
+    compareBenchmarksEvaluada: (...a: unknown[]) => compareBenchmarksEvaluada(...a),
     identidadesDelHistorial: (...a: unknown[]) => identidadesDelHistorial(...a),
   },
 }));
@@ -120,6 +123,27 @@ beforeEach(() => {
   deleteBenchmark.mockReset().mockResolvedValue(undefined);
   deleteBenchmarksForGame.mockReset().mockResolvedValue(0);
   // El IPC devuelve el sobre `{ metricas, evaluacion }`: el estado global lo decide Rust.
+  // [C.1.D.2] Forma real de `compare_benchmarks_evaluada`: la comparación vive **dentro**
+  // de la confirmación y la evaluación es `EvaluacionPersistida`, no el sobre de grupos.
+  compareBenchmarksEvaluada.mockReset().mockResolvedValue({
+    comparacion: {
+      baseline: { id: 'a', avg_fps: 60, fps_1_percent_low: 50, fps_0_1_percent_low: 40 },
+      test: { id: 'b', avg_fps: 70, fps_1_percent_low: 70, fps_0_1_percent_low: 40 },
+      deltas: {},
+    },
+    evaluacion: {
+      metodologia_interpretacion: 'v1',
+      evaluada_en: '2026-11-01 10:00:00',
+      referencia: { id: 'a' },
+      candidata: { id: 'b' },
+      estado: 'mejora',
+      confianza: 'provisional',
+      condiciones: { compatibilidad_metodologica: 'establecida' },
+      motivos: [],
+      limitaciones: [],
+      metricas: [],
+    },
+  });
   compareBenchmarkGroups.mockReset().mockResolvedValue({
     metricas: grupo(),
     evaluacion: {
@@ -327,7 +351,7 @@ describe('PruebasJuego (historial del juego abierto)', () => {
     // Pero un historial ordenado no es una comparación: no se pide ninguna evaluación y
     // no se ofrece el selector, porque no hay con qué comparar.
     expect(compareBenchmarkGroups).not.toHaveBeenCalled();
-    expect(screen.queryByText(/Comparar grupos de pruebas/i)).toBeNull();
+    expect(screen.queryByText(/Comparar pruebas/i)).toBeNull();
     expect(within(tarjeta).queryByText(/Mejor/)).toBeNull();
   });
 
@@ -341,7 +365,8 @@ describe('PruebasJuego (historial del juego abierto)', () => {
     renderVista();
     // El selector aparece, pero **sin selección no se pide comparación**: el reparto
     // automático por mitades se retiró en 5.4.2.C.
-    expect(await screen.findByText(/Comparar grupos de pruebas/i)).toBeTruthy();
+    expect(await screen.findByText(/Comparar pruebas/i)).toBeTruthy();
+    expect(compareBenchmarksEvaluada).not.toHaveBeenCalled();
     expect(compareBenchmarkGroups).not.toHaveBeenCalled();
   });
 
@@ -351,7 +376,7 @@ describe('PruebasJuego (historial del juego abierto)', () => {
       bench('b', 2, { low1: 70 }),
     ]);
     renderVista();
-    await screen.findByText(/Comparar grupos de pruebas/i);
+    await screen.findByText(/Comparar pruebas/i);
 
     // Se espera a que llegue la identidad: hasta entonces nada es seleccionable, que es
     // justo la garantía que se añadió.
@@ -366,19 +391,29 @@ describe('PruebasJuego (historial del juego abierto)', () => {
     fireEvent.click(screen.getByLabelText('Prueba 1 como referencia'));
     fireEvent.click(screen.getByLabelText('Prueba 2 como candidata'));
 
+    // [C.1.D.2] Marcar **no** evalúa: la evaluación la pide el botón.
+    expect(compareBenchmarksEvaluada).not.toHaveBeenCalled();
+    expect(compareBenchmarkGroups).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('comparar-pruebas'));
+
+    // [C.1.D.2] Una prueba por lado es una **pareja**: se evalúa por el camino individual,
+    // con la pareja orientada. Nunca por el motor de grupos, que estima con repeticiones
+    // que aquí no existen.
     await waitFor(() =>
-      expect(compareBenchmarkGroups).toHaveBeenCalledWith(['a'], ['b'])
+      expect(compareBenchmarksEvaluada).toHaveBeenCalledWith('a', 'b', null)
     );
-    // «Mejora» aparece también en la tabla del selector: se busca el titular de la tarjeta.
+    expect(compareBenchmarkGroups).not.toHaveBeenCalled();
+    // El veredicto lo pone la evaluación de Rust que devolvió el IPC: la tarjeta lo
+    // presenta, no lo deduce de las cifras.
     await waitFor(() =>
-      expect(screen.getAllByText(/Mejora/).length).toBeGreaterThan(0)
+      expect(screen.getByText(/Mejor con Después/i)).toBeTruthy()
     );
   });
 
   it('una prueba marcada en un lado se mueve al marcarla en el otro', async () => {
     loadBenchmarksForGame.mockResolvedValue([bench('a', 1), bench('b', 2)]);
     renderVista();
-    await screen.findByText(/Comparar grupos de pruebas/i);
+    await screen.findByText(/Comparar pruebas/i);
 
     await waitFor(() =>
       expect(

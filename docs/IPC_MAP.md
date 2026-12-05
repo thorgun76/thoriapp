@@ -14,6 +14,14 @@ excepciones verificadas, no huecos.
 Un comando nuevo requiere tocar **tres** sitios: la función con `#[tauri::command]`, la lista
 de `generate_handler!` en `main.rs`, y un método en `src/lib/api.ts`.
 
+**C.1.D.2 — dos comandos de comparación, un solo gesto.** La interfaz tiene **una** selección
+y **un** botón «Comparar», pero hay dos comandos y no se sustituyen entre sí:
+`compare_benchmarks_evaluada` (pareja **1+1**) y `compare_benchmark_groups` (composición
+**mayor**). `useComparacionUnificada.operacionDeSeleccion` elige cuál según la cardinalidad;
+una pareja nunca se manda al motor de grupos. El guardado solo existe para la pareja
+(`save_comparison_evaluada`), y recibe la **confirmación exacta** ya presentada, no una
+reevaluación. Contratos cubiertos por `benchmarks.rs::pruebas_contrato_selector_unificado`.
+
 ### main.rs (36)
 
 | Comando | Método en `api.ts` |

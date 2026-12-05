@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { BenchmarksView } from './BenchmarksView';
+import { BenchmarksView, evidenciaCorrespondeAlPar } from './BenchmarksView';
 
 // El backend no existe en los tests: se simula lo que devuelven los comandos.
 vi.mock('../lib/api', () => ({
@@ -21,6 +21,39 @@ vi.mock('../lib/api', () => ({
         : [];
     }),
     loadComparisons: vi.fn().mockResolvedValue([]),
+    // El IPC de grupo devuelve `{ metricas, evaluacion }`; el estado lo decide Rust.
+    compareBenchmarkGroups: vi.fn().mockResolvedValue({
+      metricas: [
+        {
+          version_metodologia: 1,
+          metric: 'avg_fps',
+          veredicto: 'mejora',
+          referencia: { presentadas: 1, validas: 1 },
+          candidata: { presentadas: 1, validas: 1 },
+          mediana_referencia: 55,
+          mediana_candidata: 60,
+          change_percent: 9,
+          variacion: {
+            margen_practico_percent: 3,
+            incertidumbre_bootstrap_percent: { bajo_percent: 2, alto_percent: 16 },
+          },
+        },
+      ],
+      evaluacion: {
+        version_metodologia: 1,
+        estado: 'sin_datos',
+        codigo: 'sin_datos',
+        favor: null,
+        concluyentes_a_favor: [],
+        concluyentes_en_contra: [],
+        sin_datos_suficientes: [],
+        no_comparables: [],
+        sin_peso_en_el_conjunto: [],
+        evaluadas: [],
+        comparabilidad: 'compatible',
+        por_metrica: [],
+      },
+    }),
     detectMangohudLogPath: vi.fn().mockResolvedValue('/tmp/MangoHud'),
     openUrl: vi.fn().mockResolvedValue(undefined),
     getShaderCache: vi.fn().mockResolvedValue(null),
@@ -634,7 +667,7 @@ describe('BenchmarksView · desplegable de juego para comparar grupos', () => {
     ]);
     render(<BenchmarksView />);
 
-    await screen.findByText('Comparar grupos de pruebas');
+    await screen.findByText('Comparar pruebas');
     expect(screen.queryByLabelText('Juego')).toBeNull();
   });
 });
@@ -1038,5 +1071,169 @@ describe('C.1.D.1.B: consumidores de analyze', () => {
     expect(screen.queryByText(/está dañado/i)).toBeNull();
     // Y no se dice que esté vigilando.
     expect(screen.queryByText(/Vigilando la carpeta/i)).toBeNull();
+  });
+});
+
+describe('C1D2-D7: la evidencia de grupo exige el mismo par y el mismo sentido', () => {
+  const ANTES = 'p1';
+  const DESPUES = 'p2';
+
+  it('acepta el par exacto y bien orientado', () => {
+    expect(evidenciaCorrespondeAlPar([ANTES], [DESPUES], ANTES, DESPUES)).toBe(true);
+  });
+
+  it('rechaza el par invertido', () => {
+    expect(evidenciaCorrespondeAlPar([DESPUES], [ANTES], ANTES, DESPUES)).toBe(false);
+  });
+
+  it('rechaza un par distinto aunque comparta un miembro', () => {
+    expect(evidenciaCorrespondeAlPar([ANTES], ['p3'], ANTES, DESPUES)).toBe(false);
+    expect(evidenciaCorrespondeAlPar(['p3'], [DESPUES], ANTES, DESPUES)).toBe(false);
+  });
+
+  it('rechaza un par completamente ajeno', () => {
+    expect(evidenciaCorrespondeAlPar(['p3'], ['p4'], ANTES, DESPUES)).toBe(false);
+  });
+
+  it('rechaza grupos de más de un miembro por lado', () => {
+    expect(evidenciaCorrespondeAlPar([ANTES, 'p3'], [DESPUES], ANTES, DESPUES)).toBe(false);
+    expect(evidenciaCorrespondeAlPar([ANTES], [DESPUES, 'p4'], ANTES, DESPUES)).toBe(false);
+  });
+
+  it('rechaza cuando falta alguno de los lados del par individual', () => {
+    expect(evidenciaCorrespondeAlPar([ANTES], [DESPUES], null, DESPUES)).toBe(false);
+    expect(evidenciaCorrespondeAlPar([ANTES], [DESPUES], ANTES, null)).toBe(false);
+  });
+
+  it('rechaza la ausencia de evidencia', () => {
+    expect(evidenciaCorrespondeAlPar([], [], ANTES, DESPUES)).toBe(false);
+  });
+});
+
+/**
+ * [C.1.D.2 · D1/D4] Integración sobre la superficie real.
+ *
+ * Los tests de hook demuestran el contrato interno; estos demuestran lo que la vista hace.
+ * D1: durante una recarga de identidades la tarjeta válida se sigue viendo, pero no se puede
+ * iniciar ni guardar nada. D4: el manejador no lanza el IPC de guardado sin acreditación
+ * vigente, aunque alguien consiga pulsar el botón.
+ */
+describe('C1D2-D1/D4: recarga de identidades en la vista', () => {
+  function grabacion(id: string, timestamp: string, number: number) {
+    return {
+      id,
+      profile_id: '',
+      game_name: '7 Days to Die',
+      appid: 251570,
+      timestamp,
+      duration_seconds: 60,
+      avg_fps: 60,
+      fps_1_percent_low: 50,
+      fps_0_1_percent_low: 40,
+      max_fps: 80,
+      min_fps: 30,
+      frame_time_avg: 16.6,
+      frame_time_1_percent_high: 20,
+      total_frames: 600,
+      notes: null,
+      number,
+      snapshot: null,
+    };
+  }
+
+  const u1 = grabacion('g1', '2026-11-20 10:00:00', 1);
+  const u2 = grabacion('g2', '2026-11-21 10:00:00', 2);
+
+  it('sin pulsar «Comparar» no se evalúa nada', async () => {
+    const evaluada = vi.fn().mockResolvedValue(null);
+    (api as Record<string, unknown>).compareBenchmarksEvaluada = evaluada;
+    (api.loadBenchmarks as ReturnType<typeof vi.fn>).mockResolvedValue([u1, u2]);
+    (api.loadBenchmarksForGame as ReturnType<typeof vi.fn>).mockResolvedValue([u1, u2]);
+
+    render(<BenchmarksView currentAppid={251570} currentGameName="7 Days to Die" />);
+
+    // La selección se ofrece, pero no se dispara sola. [C.1.D.2] El selector unificado
+    // empieza **sin selección**: no hay ninguna pareja preseleccionada que evaluar.
+    await screen.findByTestId('comparar-pruebas');
+    expect(evaluada).not.toHaveBeenCalled();
+  });
+
+  it('el botón de guardar exige acreditación vigente', async () => {
+    (api.loadBenchmarks as ReturnType<typeof vi.fn>).mockResolvedValue([u1, u2]);
+    (api.loadBenchmarksForGame as ReturnType<typeof vi.fn>).mockResolvedValue([u1, u2]);
+    // Identidad pendiente: no se puede afirmar que el par siga siendo comparable.
+    (api.identidadesDelHistorial as ReturnType<typeof vi.fn>).mockResolvedValue({
+      g1: { pertenencia: 'pendiente', se_muestra: true, aviso: '', explicacion: '' },
+      g2: { pertenencia: 'pendiente', se_muestra: true, aviso: '', explicacion: '' },
+    });
+
+    render(<BenchmarksView currentAppid={251570} currentGameName="7 Days to Die" />);
+
+    await screen.findByTestId('comparar-pruebas');
+    // Sin acreditación vigente no se puede iniciar la comparación. [C.1.D.2] Con identidad
+    // pendiente las grabaciones ni siquiera son marcables: su aria-label lo dice, y el botón
+    // queda deshabilitado. No se puede ni llegar a seleccionar el par.
+    const boton = screen.getByTestId('comparar-pruebas') as HTMLButtonElement;
+    expect(boton.disabled).toBe(true);
+    expect(screen.queryByLabelText(/Prueba 1 como referencia/i)).toBeNull();
+    expect(screen.getAllByLabelText(/Prueba 1 no se puede comparar/i).length).toBeGreaterThan(0);
+  });
+
+  it('una grabación con identidad pendiente no dispara evaluación ni aviso', async () => {
+    // Escenario: hay una selección válida y llega una grabación nueva cuya identidad aún no
+    // consta. Nada de eso debe evaluar por su cuenta ni avisar de un error.
+    const evaluada = vi.fn().mockResolvedValue(null);
+    (api as Record<string, unknown>).compareBenchmarksEvaluada = evaluada;
+    const u3 = { ...u1, id: 'g3', number: 3 };
+    (api.loadBenchmarks as ReturnType<typeof vi.fn>).mockResolvedValue([u1, u2, u3]);
+    (api.loadBenchmarksForGame as ReturnType<typeof vi.fn>).mockResolvedValue([u1, u2, u3]);
+    (api.identidadesDelHistorial as ReturnType<typeof vi.fn>).mockResolvedValue({
+      g1: { pertenencia: 'acreditada', se_muestra: true, comparable: true, aviso: '', explicacion: '' },
+      g2: { pertenencia: 'acreditada', se_muestra: true, comparable: true, aviso: '', explicacion: '' },
+      g3: { pertenencia: 'pendiente', se_muestra: true, aviso: 'Identidad pendiente', explicacion: 'Todavía no se puede usar.' },
+    });
+
+    render(<BenchmarksView currentAppid={251570} currentGameName="7 Days to Die" />);
+
+    await screen.findByTestId('comparar-pruebas');
+    // No se evalúa nada por su cuenta.
+    expect(evaluada).not.toHaveBeenCalled();
+    // Y no se presenta como una pérdida ni como un error.
+    expect(screen.queryByTestId('identidad-pendiente')).toBeNull();
+    expect(screen.queryByText(/No hay dos pruebas comparables/i)).toBeNull();
+  });
+
+  it('la acción explícita compara exactamente lo seleccionado, por el camino de la pareja', async () => {
+    // [C.1.D.2] La comparación es bajo demanda también aquí: marcar no evalúa y el botón
+    // compara exactamente la selección vigente, una sola vez.
+    const individual = vi.fn().mockResolvedValue(null);
+    (api as Record<string, unknown>).compareBenchmarksEvaluada = individual;
+    (api.loadBenchmarks as ReturnType<typeof vi.fn>).mockResolvedValue([u1, u2]);
+    (api.loadBenchmarksForGame as ReturnType<typeof vi.fn>).mockResolvedValue([u1, u2]);
+
+    render(<BenchmarksView currentAppid={251570} currentGameName="7 Days to Die" />);
+
+    await waitFor(() =>
+      expect(
+        (screen.getByLabelText(/Prueba 1 como referencia/i) as HTMLButtonElement).disabled
+      ).toBe(false)
+    );
+
+    fireEvent.click(screen.getByLabelText(/Prueba 1 como referencia/i));
+    fireEvent.click(screen.getByLabelText(/Prueba 2 como candidata/i));
+
+    // Marcar no evalúa.
+    expect(individual).not.toHaveBeenCalled();
+    expect(api.compareBenchmarkGroups).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId('comparar-pruebas'));
+
+    // [C.1.D.2] Una prueba por lado es una pareja: se evalúa por el camino individual y
+    // **nunca** por el motor de grupos, que necesitaría repeticiones que aquí no hay.
+    await waitFor(() =>
+      expect(individual).toHaveBeenCalledWith('g1', 'g2', null)
+    );
+    expect(individual).toHaveBeenCalledTimes(1);
+    expect(api.compareBenchmarkGroups).not.toHaveBeenCalled();
   });
 });

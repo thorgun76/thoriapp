@@ -78,11 +78,45 @@ export type EstadoDelGuardadoPerdido =
  *    busca el par; si el par está, el guardado ocurrió. Si no se puede saber, se conserva
  *    la incertidumbre y no se afirma que no se guardó.
  */
+/**
+ * Origen de la confirmación que se puede guardar.
+ *
+ * [C.1.D.2 · U1] Hay **dos** formas de que este hook tenga algo que guardar, y solo una está
+ * activa en cada superficie:
+ *
+ *  - `propia` (por omisión): el hook **pide** la vista previa con su `comparar()`. Es el
+ *    comportamiento histórico y lo siguen usando sus propias pruebas.
+ *  - `externa`: la confirmación la produce **otro** propietario —el coordinador unificado—
+ *    y se entrega aquí ya evaluada. El hook deja de pedir nada a Rust: no hay una segunda
+ *    evaluación para alimentar el guardado.
+ *
+ * En las dos, lo que se guarda es **el mismo objeto** que se presenta: no se copia ni se
+ * reinterpreta, así que la evaluación es una sola y no puede divergir de la mostrada.
+ */
+export interface ConfirmacionExterna {
+  /** La confirmación evaluada, tal cual la devolvió Rust. `null` = no hay nada que guardar. */
+  confirmacion: ConfirmacionDeVistaPrevia | null;
+  /**
+   * ¿Sigue siendo válida para el par de `antesId`/`despuesId`?
+   *
+   * Lo decide **el propietario de la evaluación**, que es quien conoce la composición
+   * vigente. El hook no puede deducirlo: la confirmación no lleva la clave de selección con
+   * la que se pidió.
+   */
+  vigente: boolean;
+}
+
 export function useComparison(
   antesId?: string,
   despuesId?: string,
   onNotify?: (m: string) => void,
-  variable?: VariableEvaluada | null
+  variable?: VariableEvaluada | null,
+  /**
+   * Confirmación producida fuera, si el propietario de la evaluación es otro.
+   *
+   * Ausente = el hook evalúa por su cuenta (`propia`), que es lo que esperan sus pruebas.
+   */
+  externa?: ConfirmacionExterna
 ) {
   const variableElegida = variable ?? null;
 
@@ -102,7 +136,39 @@ export function useComparison(
   const [vistaPrevia, setVistaPrevia] = useState<VistaPreviaAceptada | null>(null);
   const [savedKeys, setSavedKeys] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
-  const [guardadoPerdido, setGuardadoPerdido] = useState<EstadoDelGuardadoPerdido | null>(null);
+  /**
+   * Duda de guardado, **indexada por par**.
+   *
+   * [C.1.D.2 · D3] Antes era un único `EstadoDelGuardadoPerdido | null` que colgaba del
+   * ciclo de vida de la evaluación: `comparar()` y `clear()` lo ponían a `null`. Eso abría
+   * un camino para eludir la protección: evaluar de nuevo la misma pareja (o cerrar y
+   * reabrir la tarjeta) borraba la duda y volvía a ofrecer «Guardar», aunque no constara
+   * que el intento anterior no se hubiera guardado.
+   *
+   * La duda es propiedad **del par**, no de una evaluación concreta: una evaluación nueva
+   * no demuestra nada sobre el guardado anterior. Indexarla por par hace que sobreviva al
+   * ciclo de la evaluación sin necesidad de bloquear el hook entero.
+   */
+  const [dudasPorPar, setDudasPorPar] = useState<Record<string, EstadoDelGuardadoPerdido>>({});
+
+  /** Duda del par de la selección **vigente**, o `null`. */
+  const parActual = antesId && despuesId ? claveDePar(antesId, despuesId) : null;
+  const guardadoPerdido = parActual != null ? (dudasPorPar[parActual] ?? null) : null;
+
+  /** Escribe la duda del par del intento. No toca las dudas de otros pares. */
+  const marcarDuda = useCallback((par: string, estado: EstadoDelGuardadoPerdido) => {
+    setDudasPorPar((actual) => ({ ...actual, [par]: estado }));
+  }, []);
+
+  /** Borra la duda de un par (solo cuando consta que se guardó, nunca al reevaluar). */
+  const limpiarDuda = useCallback((par: string) => {
+    setDudasPorPar((actual) => {
+      if (!(par in actual)) return actual;
+      const copia = { ...actual };
+      delete copia[par];
+      return copia;
+    });
+  }, []);
 
   /**
    * Token de la petición vigente. Es una referencia porque se comprueba **antes** de
@@ -123,56 +189,135 @@ export function useComparison(
   /** Cerrojo síncrono del guardado: dos clics no pueden entrar los dos. */
   const guardando = useRef(false);
 
+  /**
+   * Cerrojo síncrono de la comparación, por la misma razón que `guardando`.
+   *
+   * [C.1.D.2] El disparo ya no es un efecto que observa la selección: es un manejador.
+   * Dos clics en el mismo tick entran los dos antes de que React re-renderice, así que el
+   * estado de carga (`comparando`) no sirve de protección. Esta referencia sí.
+   */
+  const comparandoAhora = useRef(false);
+
+  /** ¿Hay una evaluación en vuelo? Solo para la interfaz (`loading`). */
+  const [comparando, setComparando] = useState(false);
+
   const claveActual =
     antesId && despuesId ? claveDeSeleccion(antesId, despuesId, variableElegida) : null;
 
-  /** Comparación ya aceptada, si su selección sigue siendo la vigente. */
+  /**
+   * Selección que el usuario pidió evaluar, o `null` si no ha pedido nada.
+   *
+   * [C.1.D.2] Es lo que convierte la comparación en una acción explícita: sin esta
+   * petición **no se pide nada a Rust**, por mucho que cambien el historial o la selección.
+   * `clave` permite descartarla cuando ya no describe la selección vigente.
+   */
+  const [peticion, setPeticion] = useState<{
+    clave: string;
+    antesId: string;
+    despuesId: string;
+  } | null>(null);
+
+  /**
+   * Confirmación que se puede guardar, si sigue siendo la vigente.
+   *
+   * [C.1.D.2 · U1] **Una sola fuente** por modo:
+   *
+   *  - `externa`: se toma la del coordinador, y solo si él la declara vigente para este par.
+   *    El hook no evalúa ni fabrica nada.
+   *  - `propia`: la de su vista previa, comparando la clave como siempre.
+   *
+   * No se mezclan: si hay `externa`, la vista previa ajena no puede colarse.
+   */
   const confirmacion =
-    vistaPrevia != null && vistaPrevia.clave === claveActual ? vistaPrevia.confirmacion : null;
+    externa !== undefined
+      ? externa.vigente
+        ? externa.confirmacion
+        : null
+      : vistaPrevia != null && vistaPrevia.clave === claveActual
+        ? vistaPrevia.confirmacion
+        : null;
   const comparison: BenchmarkComparison | null = confirmacion?.comparacion ?? null;
 
-  // Al cambiar la selección, la vista previa deja de valer **en el mismo evento**: no se
-  // espera a que llegue la respuesta nueva. Así no hay un instante en que se muestre (ni
-  // se pueda guardar) una evaluación de otro par.
+  /**
+   * [C.1.D.2] Invalidación **sin** evaluación.
+   *
+   * Cambiar la selección efectiva (otro par, otra variable) o perderla deja obsoleta la
+   * vista previa, y eso se resuelve en el mismo evento: `confirmacion` compara la clave y
+   * devuelve `null` sola. Aquí solo se suelta la petición pendiente para que una respuesta
+   * en vuelo no pueda aceptarse.
+   *
+   * Lo que **no** hace: pedir una comparación nueva. Es exactamente la diferencia con el
+   * efecto que había antes. Tampoco invalida nada mientras la clave no cambie, que es lo
+   * que pide la regla de «una actualización ajena a la selección no debe borrar un
+   * resultado válido»: `claveActual` solo depende del par y la variable.
+   */
   useEffect(() => {
-    const token = ++tokenVigente.current;
-
-    if (!antesId || !despuesId) {
-      setVistaPrevia(null);
-      setGuardadoPerdido(null);
-      return;
-    }
-
+    if (peticion == null) return;
+    if (peticion.clave === claveActual) return;
+    tokenVigente.current++;
+    comparandoAhora.current = false;
+    setComparando(false);
+    setPeticion(null);
     setVistaPrevia(null);
-    setGuardadoPerdido(null);
+    // [C.1.D.2 · D3] La duda de guardado **no** se borra aquí: es del par, no de esta
+    // evaluación. Cambiar de selección no demuestra nada sobre un guardado anterior.
+  }, [claveActual, peticion]);
 
-    const clavePeticion = claveDeSeleccion(antesId, despuesId, variableElegida);
+  /**
+   * Ejecuta la comparación de la selección actual. **Único** camino de evaluación.
+   *
+   * Devuelve `false` sin llamar a Rust si no hay par seleccionado o si ya hay una
+   * evaluación en vuelo. La llamada la hace el manejador del botón «Comparar», nunca un
+   * efecto que observe estado.
+   */
+  const comparar = useCallback(() => {
+    if (!antesId || !despuesId) return false;
+    if (comparandoAhora.current) return false;
+    // [C.1.D.2 · R2] Con un guardado en vuelo no se inicia una evaluación. Son operaciones
+    // incompatibles: el guardado está esperando su respuesta y el tratamiento de esa
+    // respuesta no debe verse alterado por una evaluación lanzada a la vez.
+    if (guardando.current) return false;
+
+    const clave = claveDeSeleccion(antesId, despuesId, variableElegida);
+    const token = ++tokenVigente.current;
+    comparandoAhora.current = true;
+    setComparando(true);
+    setVistaPrevia(null);
+    // [C.1.D.2 · D3] **No** se limpia la duda de guardado del par. Volver a evaluar la
+    // misma pareja no demuestra que el intento anterior no se guardara: si se limpiara
+    // aquí, reevaluar sería una forma de eludir la protección y volver a ofrecer «Guardar».
+    setPeticion({ clave, antesId, despuesId });
 
     (async () => {
       try {
-                const result = await api.compareBenchmarksEvaluada(antesId, despuesId, variableElegida);
-                // Respuesta obsoleta: la petición de la que venía ya no es la vigente.
-        if (token !== tokenVigente.current) {
-                    return;
-        }
-        setVistaPrevia({
-          clave: clavePeticion,
-          confirmacion: result,
-        });
-              } catch (e) {
-                if (token !== tokenVigente.current) {
-                    return;
-        }
+        const result = await api.compareBenchmarksEvaluada(antesId, despuesId, variableElegida);
+        // Respuesta obsoleta: la petición de la que venía ya no es la vigente.
+        if (token !== tokenVigente.current) return;
+        setVistaPrevia({ clave, confirmacion: result });
+      } catch (e) {
+        // Un error obsoleto tampoco se pinta: ni toast ni resultado.
+        if (token !== tokenVigente.current) return;
         onNotifyRef.current?.(`❌ ${mensajeDeErrorDeComparacion(e, 'No se pudo comparar')}`);
+      } finally {
+        // Solo la petición vigente libera el cerrojo: una antigua que termina tarde no
+        // puede desbloquear una comparación más reciente.
+        if (token === tokenVigente.current) {
+          comparandoAhora.current = false;
+          setComparando(false);
+        }
       }
     })();
 
-    return () => {
-      // Un cambio de selección o un desmontaje invalidan: la respuesta que llegue después
-      // no se acepta.
-      tokenVigente.current++;
-    };
+    return true;
   }, [antesId, despuesId, variableElegida]);
+
+  /** Desmontaje: la respuesta que llegue después no se acepta. */
+  useEffect(() => {
+    return () => {
+      tokenVigente.current++;
+      comparandoAhora.current = false;
+    };
+  }, []);
 
   const refreshSaved = useCallback(async () => {
     const token = ++tokenListado.current;
@@ -207,10 +352,12 @@ export function useComparison(
     // Tres condiciones, todas comprobadas de forma síncrona: hay confirmación vigente, no
     // está ya guardada, y no hay otro guardado en curso.
     if (confirmacion == null || isSaved || guardando.current) return;
+    // [C.1.D.2 · R2] La duda del par bloquea aquí, no solo en el botón. Si no consta que el
+    // intento anterior no se guardó, repetirlo podría crear un duplicado.
+    if (parActual != null && dudasPorPar[parActual] != null) return;
 
     guardando.current = true;
     setSaving(true);
-    setGuardadoPerdido(null);
     const claveDelIntento = claveActual;
     const tokenDelIntento = tokenVigente.current;
     const parDelIntento = claveDePar(
@@ -220,6 +367,9 @@ export function useComparison(
 
     try {
       await api.saveComparisonEvaluada(confirmacion, variableElegida);
+      // [C.1.D.2 · D3] Un guardado **confirmado** resolvió la duda de este par: aquí sí
+      // se borra. Es el único sitio donde consta que no queda nada incierto.
+      limpiarDuda(parDelIntento);
       // La respuesta puede llegar cuando el usuario ya ha cambiado de selección: en ese
       // caso se refresca la lista (el guardado ocurrió) pero no se toca la vista actual.
       onNotify?.('✓ Guardada en Mis pruebas');
@@ -238,15 +388,26 @@ export function useComparison(
       // **el par**, que es lo que decide el duplicado. No se usa el id de la comparación
       // como prueba: no se conoce antes de guardar.
       //
-      // `aplicarSiSigueVigente`: este fallo puede llegar **después** de que el usuario haya
-      // cambiado de selección. El estado de «guardado perdido» describe **este** intento y
-      // solo tiene sentido sobre su selección; escribirlo en la selección nueva inventaría
-      // una duda sobre un par que nunca se intentó guardar.
-      const aplicarSiSigueVigente = (estado: EstadoDelGuardadoPerdido) => {
-        if (tokenDelIntento !== tokenVigente.current) return false;
-        if (claveDelIntento !== claveActual) return false;
-        setGuardadoPerdido(estado);
-        return true;
+      // [C.1.D.2 · R1] Se separan dos cosas que antes iban juntas:
+      //
+      //  - **Registrar** la duda: pertenece al par del intento original y ocurre siempre,
+      //    mientras el hook siga montado. Antes se exigía `tokenDelIntento` y
+      //    `claveDelIntento`, así que cambiar de selección o cerrar la tarjeta durante el
+      //    guardado hacía que la incertidumbre **real** nunca llegara a registrarse: volver
+      //    a la pareja permitía reintentar un guardado cuyo resultado no constaba.
+      //  - **Avisar**: el aviso es para la selección vigente. Si el usuario ya está en otra
+      //    pareja, no se le contamina con la duda de una ajena; la duda queda registrada y
+      //    se presentará cuando vuelva a esa pareja.
+      const registrarDuda = (estado: EstadoDelGuardadoPerdido) => {
+        marcarDuda(parDelIntento, estado);
+      };
+
+      /** ¿La selección visible sigue siendo la del intento? Solo decide si se avisa. */
+      const seleccionSigueVisible = () =>
+        tokenDelIntento === tokenVigente.current && claveDelIntento === claveActual;
+
+      const avisarSiSigueVisible = (mensaje: string) => {
+        if (seleccionSigueVisible()) onNotify?.(mensaje);
       };
 
       try {
@@ -262,44 +423,75 @@ export function useComparison(
           // Existe **una** comparación de este par. No se puede afirmar que sea la de este
           // intento: pudo guardarse antes, o con otra variable. Se informa de lo que
           // consta —hay una guardada— y se deja el intento sin confirmar.
-          if (aplicarSiSigueVigente({ tipo: 'par_existente' })) {
-            onNotify?.(
-              '⚠ Ya hay una comparación guardada de estas dos pruebas, pero no se pudo confirmar si es la de este intento.'
-            );
-          }
+          registrarDuda({ tipo: 'par_existente' });
+          avisarSiSigueVisible(
+            '⚠ Ya hay una comparación guardada de estas dos pruebas, pero no se pudo confirmar si es la de este intento.'
+          );
           notifyComparisonsChanged();
         } else {
           // La lista no la tiene... pero el guardado podría seguir en curso y aparecer
           // después. No se afirma que no se guardó.
-          if (aplicarSiSigueVigente({ tipo: 'desconocido' })) {
-            onNotify?.(
-              '⚠ No se pudo confirmar si se guardó. Vuelve a abrir la lista antes de intentarlo de nuevo.'
-            );
-          }
-        }
-      } catch {
-        if (aplicarSiSigueVigente({ tipo: 'desconocido' })) {
-          onNotify?.(
-            '⚠ No se pudo confirmar si se guardó, y la lista no se pudo releer. No es seguro repetirlo.'
+          registrarDuda({ tipo: 'desconocido' });
+          avisarSiSigueVisible(
+            '⚠ No se pudo confirmar si se guardó. Vuelve a abrir la lista antes de intentarlo de nuevo.'
           );
         }
+      } catch {
+        registrarDuda({ tipo: 'desconocido' });
+        avisarSiSigueVisible(
+          '⚠ No se pudo confirmar si se guardó, y la lista no se pudo releer. No es seguro repetirlo.'
+        );
       }
     } finally {
       guardando.current = false;
       setSaving(false);
     }
-  }, [confirmacion, isSaved, variableElegida, onNotify, refreshSaved, claveActual]);
+  }, [
+    confirmacion,
+    isSaved,
+    variableElegida,
+    onNotify,
+    refreshSaved,
+    claveActual,
+    // [C.1.D.2 · R2] La duda del par y el par vigente forman parte de la decisión de
+    // guardar. Sin estas dependencias el manejador cerraba sobre un mapa obsoleto y podía
+    // iniciar un guardado que la duda debía bloquear.
+    dudasPorPar,
+    parActual,
+    marcarDuda,
+    limpiarDuda,
+  ]);
 
   /** Descarta la vista previa vigente (el usuario cierra la tarjeta). */
   const clear = useCallback(() => {
     tokenVigente.current++;
+    comparandoAhora.current = false;
+    setComparando(false);
+    setPeticion(null);
     setVistaPrevia(null);
-    setGuardadoPerdido(null);
+    // [C.1.D.2 · D3] Cerrar la tarjeta **no** absuelve una duda de guardado: si se
+    // borrara, cerrar y volver a evaluar la misma pareja eludiría la protección.
   }, []);
 
   return {
     /** Comparación evaluada vigente, o `null`. Sin evaluación no hay comparación. */
     comparison,
+    /**
+     * [C.1.D.2] Pide la evaluación de la selección actual. Solo desde el botón.
+     *
+     * No es `setState` disfrazado: el manejador es el único que llama a Rust.
+     */
+    comparar,
+    /** Hay una evaluación en vuelo. Sirve para deshabilitar «Comparar». */
+    comparando,
+    /**
+     * Hay una evaluación vigente para la selección actual.
+     *
+     * Es la condición del botón «Comparar»: ya hay resultado, así que volver a pulsar no
+     * aporta nada. `false` mientras la selección haya cambiado, porque la vista previa
+     * se descarta por clave.
+     */
+    hayResultadoVigente: comparison != null && claveActual != null && peticion?.clave === claveActual,
     /** La evaluación que la interfaz debe presentar, o `null`. */
     evaluacion: confirmacion?.evaluacion ?? null,
     /** Lo que hay que devolver al guardar. */

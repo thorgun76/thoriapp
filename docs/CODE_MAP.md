@@ -435,8 +435,32 @@ validada** — ver `docs/ARCHITECTURE.md` §6.
   (A→B→A) comparando la clave vigente. **No persiste nada.**
   La partición automática por mitades se retiró: sin selección válida **no se llama** al
   backend.
+- **C.1.D.2 — selector unificado.** Desde C.1.D.2 hay **una** selección, **un** botón y
+  **un** coordinador para las dos superficies. `hooks/useSeleccionUnificada` no existe: la
+  unificación vive en `useSeleccionDeGrupos` (selección + ciclo de evaluación) y en
+  `hooks/useComparacionUnificada.ts` (despacho por cardinalidad):
+  - `operacionDeSeleccion(seleccion)` → `'individual' | 'grupos' | 'ninguna'`. **Función
+    pura**: decide a qué comando se pregunta según cuántas pruebas haya por lado. Es
+    orquestación de interfaz, no comparabilidad.
+  - `useComparacionUnificada({ benchmarks, identidades, consulta, guardadoEnVuelo })`
+    devuelve `{ seleccion, operacion, parIndividual, comparar, puedeComparar }`. `comparar`
+    es el **único** gesto de evaluación y va a `ejecutarCon` (un solo ciclo de generación y
+    cerrojo para los dos caminos).
+  - `hooks/useSeleccionIndividual.ts` **se retiró** (sin consumidores): su evaluación vive en
+    `ejecutarCon`, para que generaciones y cerrojos sean los mismos en los dos caminos.
+  - Presentación separada: `components/ComparisonResultCard.tsx` (tarjeta individual,
+    extraída de `BenchmarksView`) y `components/comparisonRows.ts` (filas de métrica
+    compartidas). `BenchmarksView` las reexporta para no romper importaciones existentes.
+  - El guardado solo existe en la pareja 1+1: `useComparison` recibe la confirmación ya
+    presentada mediante `ConfirmacionExterna { confirmacion, vigente }` (fuente **única**, sin
+    reevaluar) y conserva su ciclo de dudas por par, cerrojo síncrono, relectura y
+    protección de duplicados.
 - **Hook/UI**: `SelectorDeGrupos.tsx` (selector, usa «Prueba N») →
   `GroupComparisonCard.tsx`, montado desde `BenchmarksView.tsx` y `PruebasJuego.tsx`.
+  El texto de estado sin evaluación se decide en `textoDeSeleccionSinEvaluar` (F3): vacía,
+  incompleta y completa-pendiente-de-comparar son tres mensajes distintos.
+  `GroupComparisonCard` cuenta las grabaciones con `presentadas` —lo que el usuario eligió—
+  y **no** con `validas` de una métrica (F1); el aviso de `MIN_RUNS` sigue mirando `validas`.
   `useSeleccionDeGrupos(benchmarks, identidades)` solo deja seleccionar lo que Rust declara
   `comparable === true`; el resto se ve, con el motivo, pero sin botones activos. `alternar`
   rechaza añadir un id no elegible y el estado interno se purga ante **pérdida confirmada**
@@ -476,6 +500,16 @@ validada** — ver `docs/ARCHITECTURE.md` §6.
   nombra la prueba y distinción frente a juegos distintos) ·
   `hooks/useSeleccionDeGrupos.test.tsx` (selector: duplicados, borrado de una seleccionada,
   cambio de juego, respuesta tardía A→B→A, error tipado) ·
+  `hooks/useComparacionUnificada.test.tsx` (C.1.D.2: tabla de cardinalidad, pareja
+  invertida, selección más amplia, transiciones 1+1↔1+2, una petición por clic, rechazo
+  individual como `rechazada_individual`, A→B→A obsoleto, identidad pendiente, guardado en
+  vuelo) · `components/ComparacionUnificadaIntegracion.test.tsx` (integración real de
+  `BenchmarksView` + `SelectorDeGrupos` + hooks; solo se simula el IPC: U1 guardado de la
+  confirmación exacta, U2 cierre en su dueño, U3 cerrojo de guardado, respuesta perdida,
+  duda por par) · `components/SelectorDeGrupos.test.tsx` (F3: 1+2, 1+1, incompleta, vacía,
+  identidad pendiente y vuelta a incompleta) ·
+  `benchmarks.rs::pruebas_contrato_selector_unificado` (7: sobre, omisión de opcionales,
+  códigos de métrica, identidad de cinco campos, ida y vuelta) ·
   `components/GroupComparisonCard.test.tsx`, `PruebasJuego.test.tsx`,
   `RankingCard.test.tsx` y `lib/ranking.test.ts` (sin comparables no hay ganadora ni
   porcentajes).

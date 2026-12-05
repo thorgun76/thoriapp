@@ -6,7 +6,8 @@ import { useConfirm, useToast } from '../hooks/useConfirm';
 import { ConfirmDialog } from './ConfirmDialog';
 import { GroupComparisonCard } from './GroupComparisonCard';
 import { SelectorDeGrupos } from './SelectorDeGrupos';
-import { useSeleccionDeGrupos } from '../hooks/useSeleccionDeGrupos';
+import { useComparacionUnificada } from '../hooks/useComparacionUnificada';
+import { ComparisonResultCard } from './ComparisonResultCard';
 import { RankingCard } from './RankingCard';
 import { api } from '../lib/api';
 import type { IdentidadParaFicha } from '../lib/types';
@@ -62,6 +63,17 @@ export function PruebasJuego({
    * Es preferible no ofrecer comparación a ofrecerla sin saber si está autorizada.
    */
   const [identidades, setIdentidades] = useState<Record<string, IdentidadParaFicha>>({});
+  /**
+   * [C.1.D.2 · R4] Estado de la consulta de identidad: `pendiente`, `resuelta` o `fallida`.
+   *
+   * Antes empezar y fallar dejaban el mismo mapa vacío, así que «no hay ficha» significaba
+   * indefinidamente «recarga pendiente» y una consulta fallida se presentaba como una en
+   * curso. Una consulta **fallida** no acredita nada, pero tampoco destruye por sí sola una
+   * selección anterior: solo impide iniciar o guardar.
+   */
+  const [consultaIdentidad, setConsultaIdentidad] = useState<
+    'pendiente' | 'resuelta' | 'fallida'
+  >('pendiente');
   useEffect(() => {
     let vigente = true;
     // Se vacía **antes** de pedir las nuevas. Marcar `vigente = false` solo descarta la
@@ -69,14 +81,22 @@ export function PruebasJuego({
     // respuesta, el mapa **anterior** siguiera autorizando comparaciones del juego nuevo.
     // Sin mapa no hay nada comparable: es la opción segura.
     setIdentidades({});
-    if (benchmarks.length === 0) return;
+    if (benchmarks.length === 0) {
+      setConsultaIdentidad('resuelta');
+      return;
+    }
+    setConsultaIdentidad('pendiente');
     api
       .identidadesDelHistorial(benchmarks)
       .then((r) => {
-        if (vigente) setIdentidades(r ?? {});
+        if (!vigente) return;
+        setIdentidades(r ?? {});
+        setConsultaIdentidad('resuelta');
       })
       .catch(() => {
-        if (vigente) setIdentidades({});
+        if (!vigente) return;
+        setIdentidades({});
+        setConsultaIdentidad('fallida');
       });
     return () => {
       vigente = false;
@@ -90,8 +110,14 @@ export function PruebasJuego({
       Boolean(x.id) && !x.id!.comparable,
     );
 
-  // La selección de grupos depende de la identidad ya resuelta, así que se declara después.
-  const seleccionDeGrupos = useSeleccionDeGrupos(benchmarks, identidades);
+  // El coordinador **único**, el mismo que usa Benchmarks (C.1.D.2). Aquí no se guarda
+  // nada: una pareja 1+1 se evalúa en modo lectura y el resultado se presenta sin botón de
+  // guardar. La orquestación por cardinalidad no se reimplementa en esta superficie.
+  const comparacionUnificada = useComparacionUnificada({
+    benchmarks,
+    identidades,
+    consulta: consultaIdentidad,
+  });
 
   /**
    * Copia el comando de una grabación para poder volver a ponerlo en Steam.
@@ -240,19 +266,45 @@ export function PruebasJuego({
                 <SelectorDeGrupos
                   benchmarks={benchmarks}
                   identidades={identidades}
-                  resultado={seleccionDeGrupos}
-                  descripcion="Marca qué pruebas son la referencia y cuáles la candidata. Sin selección en los dos grupos no se compara nada."
+                  resultado={comparacionUnificada.seleccion}
+                  onComparar={comparacionUnificada.comparar}
+                  puedeCompararAhora={comparacionUnificada.puedeComparar}
+                  descripcion={
+                    // [C.1.D.2 · R4] No se presenta como veredicto lo que aún no consta.
+                    consultaIdentidad === 'fallida'
+                      ? 'No se pudo consultar la identidad de las pruebas. No se puede comparar hasta reintentarlo.'
+                      : consultaIdentidad === 'pendiente'
+                        ? 'Consultando la identidad de las pruebas…'
+                        : 'Marca las pruebas que quieras comparar: una por lado compara esas dos; varias, el conjunto.'
+                  }
                 />
               )}
-              {/* Solo se pinta el resultado de la selección vigente: al cambiarla, el
-                  hook pasa a `comparando` o `sin_seleccion` y la tarjeta desaparece. */}
-              {seleccionDeGrupos.estado.tipo === 'resultado' &&
-                seleccionDeGrupos.estado.filas.some(
+
+              {/* Resultado del **conjunto**. Solo cuando la composición vigente es de
+                  grupos: un 1+1 se presenta con la tarjeta de pareja, que es la evaluación
+                  que se pidió. */}
+              {comparacionUnificada.operacion === 'grupos' &&
+                comparacionUnificada.seleccion.hayResultadoVigente &&
+                comparacionUnificada.seleccion.estado.tipo === 'resultado' &&
+                comparacionUnificada.seleccion.estado.filas.some(
                   (r) => r.referencia.validas + r.candidata.validas > 0
                 ) && (
                   <GroupComparisonCard
-                    rows={seleccionDeGrupos.estado.filas}
-                    evaluacion={seleccionDeGrupos.estado.evaluacion}
+                    rows={comparacionUnificada.seleccion.estado.filas}
+                    evaluacion={comparacionUnificada.seleccion.estado.evaluacion}
+                  />
+                )}
+
+              {/* Resultado de la **pareja** en modo lectura. Sin botón de guardar: esta
+                  superficie no persiste comparaciones (C.1.D.2), y por eso tampoco tiene
+                  que ofrecer el gesto. */}
+              {comparacionUnificada.operacion === 'individual' &&
+                comparacionUnificada.seleccion.hayResultadoVigente &&
+                comparacionUnificada.seleccion.estado.tipo === 'individual' && (
+                  <ComparisonResultCard
+                    evaluacion={comparacionUnificada.seleccion.estado.confirmacion.evaluacion}
+                    comparison={comparacionUnificada.seleccion.estado.confirmacion.comparacion}
+                    title="Resultado de la comparación"
                   />
                 )}
             </>

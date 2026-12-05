@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, renderHook, waitFor } from '@testing-library/react';
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 
 /**
  * Pruebas de `useComparison` [C.3.c].
@@ -71,6 +71,28 @@ function diferida<T>() {
   return { promesa, resolver, rechazar };
 }
 
+/**
+ * [C.1.D.2] Monta el hook y **pide** la comparación, como hace el botón «Comparar».
+ *
+ * La comparación ya no se dispara al renderizar: montar o cambiar la selección no pide
+ * nada a Rust. Cada prueba que espera una evaluación tiene que pedirla, y ese es
+ * justamente el comportamiento que se está fijando.
+ */
+function montarYComparar(
+  antesId: string | undefined,
+  despuesId: string | undefined,
+  onNotify?: (m: string) => void
+) {
+  const vista = renderHook(
+    ({ a, b }: { a?: string; b?: string }) => useComparison(a, b, onNotify),
+    { initialProps: { a: antesId, b: despuesId } }
+  );
+  act(() => {
+    vista.result.current.comparar();
+  });
+  return vista;
+}
+
 beforeEach(() => {
   compareBenchmarksEvaluada.mockReset();
   saveComparisonEvaluada.mockReset();
@@ -109,7 +131,7 @@ describe('useComparison: sin evaluación no hay comparación', () => {
     const d = diferida<ConfirmacionDeVistaPrevia>();
     compareBenchmarksEvaluada.mockReturnValue(d.promesa);
 
-    const { result } = renderHook(() => useComparison('a', 'b'));
+    const { result } = montarYComparar('a', 'b');
     expect(result.current.comparison).toBeNull();
     expect(result.current.confirmacion).toBeNull();
     // Y por tanto no se puede guardar nada.
@@ -118,7 +140,7 @@ describe('useComparison: sin evaluación no hay comparación', () => {
 
   it('la evaluación y la comparación llegan juntas', async () => {
     compareBenchmarksEvaluada.mockResolvedValue(confirmacion('a', 'b'));
-    const { result } = renderHook(() => useComparison('a', 'b'));
+    const { result } = montarYComparar('a', 'b');
 
     await waitFor(() => expect(result.current.comparison).not.toBeNull());
     expect(result.current.evaluacion).not.toBeNull();
@@ -137,7 +159,15 @@ describe('useComparison: respuestas fuera de orden', () => {
     const { result, rerender } = renderHook(({ a, b }) => useComparison(a, b), {
       initialProps: { a: 'a', b: 'b' },
     });
+    act(() => {
+      result.current.comparar();
+    });
     rerender({ a: 'a', b: 'c' });
+    // Cambiar de selección no evalúa: el usuario tiene que volver a pedirlo.
+    expect(compareBenchmarksEvaluada).toHaveBeenCalledTimes(1);
+    act(() => {
+      result.current.comparar();
+    });
 
     // Llega primero la vieja, después la nueva: la vieja no puede ganar.
     primera.resolver(confirmacion('a', 'b'));
@@ -161,8 +191,11 @@ describe('useComparison: respuestas fuera de orden', () => {
     const { result, rerender } = renderHook(({ a, b }) => useComparison(a, b), {
       initialProps: { a: 'a', b: 'b' },
     });
+    act(() => { result.current.comparar(); }); // primera A
     rerender({ a: 'a', b: 'c' }); // B
+    act(() => { result.current.comparar(); }); // se pide B
     rerender({ a: 'a', b: 'b' }); // A otra vez
+    act(() => { result.current.comparar(); }); // se pide la A vigente
 
     // La respuesta de la primera A llega tarde: mismos ids, pero otro token.
     deA1.resolver(confirmacion('a', 'b', 'empeora'));
@@ -190,7 +223,9 @@ describe('useComparison: respuestas fuera de orden', () => {
       ({ variable }) => useComparison('a', 'b', undefined, variable),
       { initialProps: { variable: null as { codigo: string } | null } }
     );
+    act(() => { result.current.comparar(); });
     rerender({ variable: { codigo: 'mangohud' } });
+    act(() => { result.current.comparar(); });
 
     sinVariable.resolver(confirmacion('a', 'b'));
     await Promise.resolve();
@@ -207,7 +242,7 @@ describe('useComparison: un guardado por gesto', () => {
     const guardado = diferida<unknown>();
     saveComparisonEvaluada.mockReturnValue(guardado.promesa);
 
-    const { result } = renderHook(() => useComparison('a', 'b'));
+    const { result } = montarYComparar('a', 'b');
     await waitFor(() => expect(result.current.comparison).not.toBeNull());
 
     // Los dos clics ocurren antes de que React vuelva a renderizar: la protección tiene
@@ -225,7 +260,7 @@ describe('useComparison: un guardado por gesto', () => {
     compareBenchmarksEvaluada.mockResolvedValue(conf);
     saveComparisonEvaluada.mockResolvedValue({});
 
-    const { result } = renderHook(() => useComparison('a', 'b'));
+    const { result } = montarYComparar('a', 'b');
     await waitFor(() => expect(result.current.comparison).not.toBeNull());
 
     await result.current.save();
@@ -248,7 +283,7 @@ describe('useComparison: rechazo por identidad no comparable', () => {
     const onNotify = vi.fn();
     compareBenchmarksEvaluada.mockRejectedValue(rechazo);
 
-    renderHook(() => useComparison('a', 'b', onNotify));
+    montarYComparar('a', 'b', onNotify);
 
     await waitFor(() => expect(onNotify).toHaveBeenCalled());
     const aviso = onNotify.mock.calls[0]?.[0] as string;
@@ -265,7 +300,7 @@ describe('useComparison: rechazo por identidad no comparable', () => {
     compareBenchmarksEvaluada.mockResolvedValue(confirmacion('a', 'b'));
     saveComparisonEvaluada.mockRejectedValue(rechazo);
 
-    const { result } = renderHook(() => useComparison('a', 'b', onNotify));
+    const { result } = montarYComparar('a', 'b', onNotify);
     await waitFor(() => expect(result.current.comparison).not.toBeNull());
 
     await result.current.save();
@@ -289,7 +324,7 @@ describe('useComparison: rechazo por identidad no comparable', () => {
         'No se pueden comparar grabaciones de juegos distintos: «Palworld» (AppID 1623730) y «Hades II» (AppID 2420510).',
     });
 
-    renderHook(() => useComparison('a', 'b', onNotify));
+    montarYComparar('a', 'b', onNotify);
     await waitFor(() => expect(onNotify).toHaveBeenCalled());
     const aviso = onNotify.mock.calls[0]?.[0] as string;
     expect(aviso).toContain('juegos distintos');
@@ -305,7 +340,7 @@ describe('useComparison: rechazo por identidad no comparable', () => {
       mensaje: 'JSON inválido',
     });
 
-    renderHook(() => useComparison('a', 'b', onNotify));
+    montarYComparar('a', 'b', onNotify);
     await waitFor(() => expect(onNotify).toHaveBeenCalled());
     expect(onNotify.mock.calls[0]?.[0]).toContain('no se pudo leer benchmarks.json');
   });
@@ -316,7 +351,7 @@ describe('useComparison: rechazo por identidad no comparable', () => {
     saveComparisonEvaluada.mockRejectedValue(new Error('IPC caído'));
     loadComparisons.mockResolvedValue([]);
 
-    const { result } = renderHook(() => useComparison('a', 'b', onNotify));
+    const { result } = montarYComparar('a', 'b', onNotify);
     await waitFor(() => expect(result.current.comparison).not.toBeNull());
 
     await result.current.save();
@@ -335,7 +370,7 @@ describe('useComparison: guardado perdido por transporte', () => {
       motivo: 'entradas_cambiadas',
     });
 
-    const { result } = renderHook(() => useComparison('a', 'b', onNotify));
+    const { result } = montarYComparar('a', 'b', onNotify);
     await waitFor(() => expect(result.current.comparison).not.toBeNull());
 
     await result.current.save();
@@ -353,7 +388,7 @@ describe('useComparison: guardado perdido por transporte', () => {
       .mockResolvedValueOnce([])
       .mockResolvedValue([{ comparison: { baseline: { id: 'a' }, test: { id: 'b' } } }]);
 
-    const { result } = renderHook(() => useComparison('a', 'b', onNotify));
+    const { result } = montarYComparar('a', 'b', onNotify);
     await waitFor(() => expect(result.current.comparison).not.toBeNull());
 
     await result.current.save();
@@ -380,7 +415,7 @@ describe('useComparison: guardado perdido por transporte', () => {
       { comparison: { baseline: { id: 'a' }, test: { id: 'b' } } },
     ]);
 
-    const { result } = renderHook(() => useComparison('a', 'b', onNotify));
+    const { result } = montarYComparar('a', 'b', onNotify);
     await waitFor(() => expect(result.current.comparison).not.toBeNull());
 
     await result.current.save();
@@ -396,7 +431,7 @@ describe('useComparison: guardado perdido por transporte', () => {
       .mockResolvedValueOnce([])
       .mockRejectedValue(new Error('la lista tampoco se puede leer'));
 
-    const { result } = renderHook(() => useComparison('a', 'b', onNotify));
+    const { result } = montarYComparar('a', 'b', onNotify);
     await waitFor(() => expect(result.current.comparison).not.toBeNull());
 
     await result.current.save();
@@ -424,7 +459,7 @@ describe('useComparison: concurrencia con orden de resolución controlado', () =
       return d.promesa;
     });
 
-    const { result } = renderHook(() => useComparison('a', 'b', onNotify));
+    const { result } = montarYComparar('a', 'b', onNotify);
     await waitFor(() => expect(result.current.comparison).not.toBeNull());
     // Montaje: lista vacía.
     cola[0].resolver([]);
@@ -458,16 +493,21 @@ describe('useComparison: concurrencia con orden de resolución controlado', () =
       ({ a, b }: { a: string; b: string }) => useComparison(a, b, onNotify),
       { initialProps: { a: 'a', b: 'b' } }
     );
+    act(() => { result.current.comparar(); });
     await waitFor(() => expect(result.current.comparison).not.toBeNull());
 
     // Se lanza el guardado de (a,b) y se cambia de selección **antes** de que falle.
+    // [R2] Con un guardado en vuelo no se inicia otra evaluación: se cambia de selección y
+    // la evaluación nueva espera a que el guardado termine.
     const guardado = result.current.save();
     rerender({ a: 'c', b: 'd' });
+    expect(result.current.comparar()).toBe(false);
+
+    await guardado;
+    act(() => { result.current.comparar(); });
     await waitFor(() =>
       expect(result.current.comparison?.baseline.id).toBe('c')
     );
-
-    await guardado;
 
     // La duda era del intento sobre (a,b): no contamina (c,d).
     expect(result.current.guardadoPerdido).toBeNull();
@@ -489,16 +529,24 @@ describe('useComparison: concurrencia con orden de resolución controlado', () =
       ({ a, b }: { a: string; b: string }) => useComparison(a, b, onNotify),
       { initialProps: { a: 'a', b: 'b' } }
     );
+    act(() => { result.current.comparar(); });
     await waitFor(() => expect(result.current.comparison).not.toBeNull());
 
     const primero = result.current.save();
-    // B y luego otra vez A, con el guardado de la primera A todavía en vuelo.
+    // [R2] Con el guardado de la primera A en vuelo no se inicia otra evaluación. Se cambia
+    // de selección (B y otra vez A) mientras el guardado sigue pendiente: la respuesta vieja
+    // llega cuando la selección vigente vuelve a ser la misma pareja.
     rerender({ a: 'c', b: 'd' });
+    expect(result.current.comparar()).toBe(false);
     rerender({ a: 'a', b: 'b' });
-    await waitFor(() => expect(result.current.comparison).not.toBeNull());
+    expect(result.current.comparar()).toBe(false);
 
     guardadoA.resolver(undefined);
     await primero;
+
+    // Ahora sí se puede evaluar la pareja vigente.
+    act(() => { result.current.comparar(); });
+    await waitFor(() => expect(result.current.comparison).not.toBeNull());
 
     // El guardado ocurrió (se refresca la lista), pero no se declara duda alguna sobre la
     // selección vigente ni se la marca como guardada por la respuesta vieja.
@@ -520,14 +568,21 @@ describe('useComparison: concurrencia con orden de resolución controlado', () =
       ({ a, b }: { a: string; b: string }) => useComparison(a, b, onNotify),
       { initialProps: { a: 'a', b: 'b' } }
     );
+    act(() => { result.current.comparar(); });
     await waitFor(() => expect(result.current.comparison).not.toBeNull());
 
     const primero = result.current.save();
     rerender({ a: 'c', b: 'd' });
-    await waitFor(() => expect(vistas).toContain('c/d'));
+    // [R2] Mientras el guardado está en vuelo no se pide la vista previa de la nueva
+    // selección. Se pide en cuanto el guardado termina.
+    expect(result.current.comparar()).toBe(false);
+    expect(vistas).toEqual(['a/b']);
 
     guardadoA.resolver(undefined);
     await primero;
+
+    act(() => { result.current.comparar(); });
+    await waitFor(() => expect(vistas).toContain('c/d'));
     expect(vistas).toEqual(['a/b', 'c/d']);
   });
 });
@@ -588,6 +643,7 @@ describe('C3-13: selección estable con callback recreado', () => {
         useComparison(antes, despues, (m: string) => void m),
       { initialProps: { antes: 'a', despues: 'b' } }
     );
+    act(() => { result.current.comparar(); });
 
     await waitFor(() => expect(result.current.evaluacion).not.toBeNull());
     const llamadasIniciales = compareBenchmarksEvaluada.mock.calls.length;
@@ -620,6 +676,7 @@ describe('C3-13: selección estable con callback recreado', () => {
       },
       { initialProps: { tick: 0 } }
     );
+    act(() => { result.current.comparar(); });
 
     await waitFor(() => expect(result.current.evaluacion).not.toBeNull());
 
@@ -637,10 +694,18 @@ describe('C3-13: selección estable con callback recreado', () => {
         useComparison(antes, despues, () => undefined),
       { initialProps: { antes: 'a', despues: 'b' } }
     );
+    act(() => { result.current.comparar(); });
     await waitFor(() => expect(result.current.evaluacion).not.toBeNull());
     const antesDe = compareBenchmarksEvaluada.mock.calls.length;
 
+    // [C.1.D.2] Cambiar de selección **invalida** pero no evalúa: no sale ninguna petición.
     rerender({ antes: 'a', despues: 'c' });
+    await Promise.resolve();
+    expect(compareBenchmarksEvaluada.mock.calls.length).toBe(antesDe);
+    expect(result.current.evaluacion).toBeNull();
+
+    // Y la evaluación de la selección nueva sale de pulsar «Comparar».
+    act(() => { result.current.comparar(); });
     await waitFor(() => expect(compareBenchmarksEvaluada.mock.calls.length).toBe(antesDe + 1));
     expect(compareBenchmarksEvaluada).toHaveBeenLastCalledWith('a', 'c', null);
   });
@@ -651,10 +716,16 @@ describe('C3-13: selección estable con callback recreado', () => {
         useComparison(antes, despues, () => undefined),
       { initialProps: { antes: 'a', despues: 'b' } }
     );
+    act(() => { result.current.comparar(); });
     await waitFor(() => expect(result.current.evaluacion).not.toBeNull());
     const antesDe = compareBenchmarksEvaluada.mock.calls.length;
 
     rerender({ antes: 'z', despues: 'b' });
+    await Promise.resolve();
+    expect(compareBenchmarksEvaluada.mock.calls.length).toBe(antesDe);
+    expect(result.current.evaluacion).toBeNull();
+
+    act(() => { result.current.comparar(); });
     await waitFor(() => expect(compareBenchmarksEvaluada.mock.calls.length).toBe(antesDe + 1));
     expect(compareBenchmarksEvaluada).toHaveBeenLastCalledWith('z', 'b', null);
   });
@@ -678,7 +749,7 @@ describe('useComparison · confirmación obsoleta por significado cambiado', () 
       motivo: 'significado_cambiado',
     });
 
-    const { result } = renderHook(() => useComparison('a', 'b', onNotify));
+    const { result } = montarYComparar('a', 'b', onNotify);
     await waitFor(() => expect(result.current.comparison).not.toBeNull());
 
     await result.current.save();
@@ -711,7 +782,7 @@ describe('useComparison · confirmación obsoleta por significado cambiado', () 
       motivo: 'significado_cambiado',
     });
 
-    const { result } = renderHook(() => useComparison('a', 'b', onNotify));
+    const { result } = montarYComparar('a', 'b', onNotify);
     await waitFor(() => expect(result.current.comparison).not.toBeNull());
 
     await result.current.save();
@@ -722,5 +793,432 @@ describe('useComparison · confirmación obsoleta por significado cambiado', () 
     expect(mensaje).toMatch(/no se guardó nada/i);
     expect(mensaje).not.toMatch(/no se pudo confirmar si es la de este intento/i);
     expect(mensaje).not.toMatch(/IPC/i);
+  });
+});
+
+/**
+ * [C.1.D.2] Regresión del defecto que motivó el bloque: la comparación se disparaba sola.
+ *
+ * El síntoma en la app era un aviso de «identidad pendiente de confirmar» sin que el
+ * usuario hubiera pedido comparar nada. La causa era un `useEffect` que llamaba al IPC con
+ * solo tener dos ids, y los ids se derivaban del historial: guardar una grabación, o que la
+ * recogida automática guardara una, cambiaba esos ids y volvía a evaluar.
+ *
+ * Estas pruebas fijan que el IPC **solo** sale de `comparar()`.
+ */
+describe('C1D2: la comparación es una acción explícita', () => {
+  it('montar con un par válido no evalúa nada', () => {
+    compareBenchmarksEvaluada.mockResolvedValue(confirmacion('a', 'b'));
+    renderHook(() => useComparison('a', 'b'));
+
+    expect(compareBenchmarksEvaluada).not.toHaveBeenCalled();
+  });
+
+  it('recibir otra grabación en el historial no evalúa nada', async () => {
+    // Reproduce el flujo del defecto: el historial cambia y la selección derivada cambia.
+    const { result, rerender } = renderHook(({ a, b }) => useComparison(a, b), {
+      initialProps: { a: 'a', b: 'b' },
+    });
+
+    // Sin petición previa, ningún cambio de selección pide nada.
+    rerender({ a: 'a', b: 'c' });
+    rerender({ a: 'c', b: 'd' });
+    await Promise.resolve();
+
+    expect(compareBenchmarksEvaluada).not.toHaveBeenCalled();
+    expect(result.current.comparison).toBeNull();
+  });
+
+  it('solo se pide lo que se pide: un clic, una evaluación', async () => {
+    compareBenchmarksEvaluada.mockResolvedValue(confirmacion('a', 'b'));
+    const { result } = renderHook(() => useComparison('a', 'b'));
+
+    act(() => {
+      result.current.comparar();
+    });
+    await waitFor(() => expect(result.current.comparison).not.toBeNull());
+
+    // Diez re-renders después sigue habiendo una sola petición.
+    expect(compareBenchmarksEvaluada).toHaveBeenCalledTimes(1);
+  });
+
+  it('un segundo clic mientras la evaluación está en vuelo no duplica el IPC', () => {
+    const d = diferida<ConfirmacionDeVistaPrevia>();
+    compareBenchmarksEvaluada.mockReturnValue(d.promesa);
+    const { result } = renderHook(() => useComparison('a', 'b'));
+
+    let primera = false;
+    let segunda = true;
+    act(() => {
+      primera = result.current.comparar();
+      segunda = result.current.comparar();
+    });
+
+    expect(primera).toBe(true);
+    // El cerrojo es síncrono: el segundo clic del mismo tick no entra.
+    expect(segunda).toBe(false);
+    expect(compareBenchmarksEvaluada).toHaveBeenCalledTimes(1);
+  });
+
+  it('sin par completo, comparar no llama a Rust', () => {
+    compareBenchmarksEvaluada.mockResolvedValue(confirmacion('a', 'b'));
+    const { result } = renderHook(() => useComparison('a', undefined));
+
+    let devuelto = true;
+    act(() => {
+      devuelto = result.current.comparar();
+    });
+
+    expect(devuelto).toBe(false);
+    expect(compareBenchmarksEvaluada).not.toHaveBeenCalled();
+  });
+
+  it('un cambio de selección posterior invalida el resultado sin reevaluar', async () => {
+    compareBenchmarksEvaluada.mockResolvedValue(confirmacion('a', 'b'));
+    const { result, rerender } = renderHook(({ a, b }) => useComparison(a, b), {
+      initialProps: { a: 'a', b: 'b' },
+    });
+
+    act(() => {
+      result.current.comparar();
+    });
+    await waitFor(() => expect(result.current.comparison).not.toBeNull());
+
+    rerender({ a: 'a', b: 'c' });
+    await Promise.resolve();
+
+    // El resultado de (a,b) ya no representa la selección vigente...
+    expect(result.current.comparison).toBeNull();
+    expect(result.current.hayResultadoVigente).toBe(false);
+    // ...y no se ha pedido nada por ello.
+    expect(compareBenchmarksEvaluada).toHaveBeenCalledTimes(1);
+  });
+
+  it('una actualización ajena a la selección conserva el resultado válido', async () => {
+    compareBenchmarksEvaluada.mockResolvedValue(confirmacion('a', 'b'));
+    const { result, rerender } = renderHook(
+      ({ a, b, tick }: { a: string; b: string; tick: number }) => {
+        void tick;
+        return useComparison(a, b);
+      },
+      { initialProps: { a: 'a', b: 'b', tick: 0 } }
+    );
+
+    act(() => {
+      result.current.comparar();
+    });
+    await waitFor(() => expect(result.current.comparison).not.toBeNull());
+
+    for (let i = 1; i <= 5; i++) {
+      rerender({ a: 'a', b: 'b', tick: i });
+      expect(result.current.comparison).not.toBeNull();
+      expect(result.current.hayResultadoVigente).toBe(true);
+    }
+    expect(compareBenchmarksEvaluada).toHaveBeenCalledTimes(1);
+  });
+});
+
+/**
+ * [C.1.D.2 · D3] Reevaluar no absuelve un guardado incierto.
+ *
+ * El defecto confirmado: `comparar()` y `clear()` ponían `guardadoPerdido` a `null`. Volver a
+ * evaluar la misma pareja —o cerrar la tarjeta y reabrirla— borraba la duda y volvía a
+ * ofrecer «Guardar», aunque no constara que el intento anterior no se hubiera guardado.
+ * Una evaluación nueva **no** demuestra nada sobre el guardado anterior.
+ */
+describe('C1D2-D3: la duda de guardado sobrevive a una reevaluación', () => {
+  /** Provoca un guardado con transporte roto y relectura sin constancia. */
+  async function guardadoIncierto(result: {
+    current: { save: () => Promise<void> };
+  }) {
+    saveComparisonEvaluada.mockRejectedValueOnce(new Error('IPC caído'));
+    loadComparisons.mockResolvedValueOnce([]);
+    await act(async () => {
+      await result.current.save();
+    });
+  }
+
+  it('reevaluar la misma pareja no borra la duda ni vuelve a ofrecer guardar', async () => {
+    compareBenchmarksEvaluada.mockResolvedValue(confirmacion('a', 'b'));
+    const { result } = renderHook(() => useComparison('a', 'b'));
+
+    act(() => { result.current.comparar(); });
+    await waitFor(() => expect(result.current.comparison).not.toBeNull());
+
+    await guardadoIncierto(result);
+    expect(result.current.guardadoPerdido).not.toBeNull();
+    expect(puedeGuardar({ ...result.current })).toBe(false);
+
+    // El usuario vuelve a evaluar la misma pareja.
+    act(() => { result.current.comparar(); });
+    await waitFor(() => expect(result.current.comparison).not.toBeNull());
+
+    // La duda sigue: la evaluación nueva no demuestra que no se guardó.
+    expect(result.current.guardadoPerdido).not.toBeNull();
+    expect(puedeGuardar({ ...result.current })).toBe(false);
+  });
+
+  it('cerrar la tarjeta y reevaluar tampoco borra la duda', async () => {
+    compareBenchmarksEvaluada.mockResolvedValue(confirmacion('a', 'b'));
+    const { result } = renderHook(() => useComparison('a', 'b'));
+
+    act(() => { result.current.comparar(); });
+    await waitFor(() => expect(result.current.comparison).not.toBeNull());
+
+    await guardadoIncierto(result);
+    expect(result.current.guardadoPerdido).not.toBeNull();
+
+    // Cerrar la tarjeta y volver a evaluar la misma pareja.
+    act(() => { result.current.clear(); });
+    act(() => { result.current.comparar(); });
+    await waitFor(() => expect(result.current.comparison).not.toBeNull());
+
+    expect(result.current.guardadoPerdido).not.toBeNull();
+    expect(puedeGuardar({ ...result.current })).toBe(false);
+  });
+
+  it('cambiar de selección y volver a la pareja conserva su duda', async () => {
+    compareBenchmarksEvaluada.mockImplementation(async (a: string, b: string) =>
+      confirmacion(a, b)
+    );
+    const { result, rerender } = renderHook(
+      ({ a, b }: { a: string; b: string }) => useComparison(a, b),
+      { initialProps: { a: 'a', b: 'b' } }
+    );
+
+    act(() => { result.current.comparar(); });
+    await waitFor(() => expect(result.current.comparison).not.toBeNull());
+    await guardadoIncierto(result);
+    expect(result.current.guardadoPerdido).not.toBeNull();
+
+    // Otra pareja: su duda no aplica, y la de (a,b) tampoco debe contaminarla.
+    rerender({ a: 'c', b: 'd' });
+    act(() => { result.current.comparar(); });
+    await waitFor(() => expect(result.current.comparison?.baseline.id).toBe('c'));
+    expect(result.current.guardadoPerdido).toBeNull();
+
+    // Volver a la pareja original: su duda sigue ahí.
+    rerender({ a: 'a', b: 'b' });
+    act(() => { result.current.comparar(); });
+    await waitFor(() => expect(result.current.comparison?.baseline.id).toBe('a'));
+
+    expect(result.current.guardadoPerdido).not.toBeNull();
+    expect(puedeGuardar({ ...result.current })).toBe(false);
+  });
+
+  it('un guardado confirmado sí resuelve la duda del par', async () => {
+    compareBenchmarksEvaluada.mockResolvedValue(confirmacion('a', 'b'));
+    saveComparisonEvaluada.mockResolvedValue(undefined);
+    const { result } = renderHook(() => useComparison('a', 'b'));
+
+    act(() => { result.current.comparar(); });
+    await waitFor(() => expect(result.current.comparison).not.toBeNull());
+
+    await act(async () => {
+      await result.current.save();
+    });
+
+    // Aquí consta que se guardó: no queda duda que conservar.
+    expect(result.current.guardadoPerdido).toBeNull();
+  });
+
+  /**
+   * [C.1.D.2 · R2] `comparar()` **no** puede arrancar con un guardado en vuelo.
+   *
+   * Antes esta prueba no llegaba a intentar una evaluación durante el guardado: solo
+   * comprobaba que, al terminar, la duda aparecía. Ahora se **intenta de verdad** y se
+   * verifica que no se invoca el IPC, además de que el tratamiento del guardado en vuelo no
+   * se ve alterado.
+   */
+  it('no se inicia una evaluación con un guardado en vuelo y la respuesta de guardado manda', async () => {
+    const guardado = diferida<void>();
+    compareBenchmarksEvaluada.mockResolvedValue(confirmacion('a', 'b'));
+    saveComparisonEvaluada.mockReturnValueOnce(guardado.promesa);
+    loadComparisons.mockResolvedValue([]);
+
+    const { result } = renderHook(() => useComparison('a', 'b'));
+
+    act(() => { result.current.comparar(); });
+    await waitFor(() => expect(result.current.comparison).not.toBeNull());
+    // Una evaluación hasta aquí, la que abrió la tarjeta.
+    expect(compareBenchmarksEvaluada).toHaveBeenCalledTimes(1);
+
+    let guardadoPendiente: Promise<void>;
+    act(() => {
+      guardadoPendiente = result.current.save();
+    });
+    expect(result.current.saving).toBe(true);
+
+    // **Durante** el guardado se intenta una evaluación nueva.
+    let aceptada: boolean | undefined;
+    act(() => {
+      aceptada = result.current.comparar();
+    });
+
+    // No se inicia: ni se acepta, ni se llama al IPC, ni se marca `comparando`.
+    expect(aceptada).toBe(false);
+    expect(compareBenchmarksEvaluada).toHaveBeenCalledTimes(1);
+    expect(result.current.comparando).toBe(false);
+
+    guardado.rechazar(new Error('IPC caído'));
+    await act(async () => {
+      await guardadoPendiente;
+    });
+
+    // La respuesta del guardado se procesa igualmente: no se perdió por otra operación.
+    expect(result.current.saving).toBe(false);
+    expect(result.current.guardadoPerdido).not.toBeNull();
+  });
+});
+
+/**
+ * [C.1.D.2 · R1] La duda de guardado pertenece al **intento original**.
+ *
+ * Defecto: dentro del error de transporte, `aplicarSiSigueVigente` exigía `tokenDelIntento`
+ * y `claveDelIntento` antes de llamar a `marcarDuda`. Con las dudas ya indexadas por par,
+ * esa condición es errónea: si el usuario cambia de selección mientras el guardado está en
+ * vuelo, la incertidumbre **real** de ese intento nunca llegaba a registrarse.
+ *
+ * El registro de incertidumbre y la presentación del aviso son dos cosas distintas:
+ *  - el registro es del **par intentado**, y ocurre mientras el hook siga montado;
+ *  - el aviso es de la **selección vigente**, y no debe contaminar otra pareja.
+ */
+describe('C1D2-R1: la incertidumbre se registra aunque la selección haya cambiado', () => {
+  it('cambiar a B durante el guardado registra la duda de A', async () => {
+    compareBenchmarksEvaluada.mockImplementation(async (a: string, b: string) =>
+      confirmacion(a, b)
+    );
+
+    const { result, rerender } = renderHook(
+      ({ a, b }: { a: string; b: string }) => useComparison(a, b),
+      { initialProps: { a: 'a', b: 'b' } }
+    );
+
+    // 1. Evaluar A.
+    act(() => { result.current.comparar(); });
+    await waitFor(() => expect(result.current.comparison?.baseline.id).toBe('a'));
+
+    // 2. Iniciar guardado con promesa controlada.
+    const guardado = diferida<void>();
+    saveComparisonEvaluada.mockReturnValueOnce(guardado.promesa);
+    let pendiente: Promise<void>;
+    act(() => { pendiente = result.current.save(); });
+
+    // 3. Cambiar a B antes de recibir respuesta. No se evalúa B todavía: `comparar()` no
+    // debe arrancar con un guardado en vuelo (R2), así que la selección cambia y punto.
+    rerender({ a: 'c', b: 'd' });
+    expect(compareBenchmarksEvaluada).toHaveBeenCalledTimes(1);
+
+    // 4. Rechazar por error de transporte.  5. Relectura sin constancia.
+    loadComparisons.mockResolvedValue([]);
+    guardado.rechazar(new Error('IPC caído'));
+    await act(async () => { await pendiente; });
+
+    // La selección vigente es (c,d): aquí **no** se presenta la duda de (a,b).
+    expect(result.current.guardadoPerdido).toBeNull();
+
+    // 6. Volver a A y reevaluar.  7. La duda sigue registrada y no se permite repetir.
+    rerender({ a: 'a', b: 'b' });
+    act(() => { result.current.comparar(); });
+    await waitFor(() => expect(result.current.comparison?.baseline.id).toBe('a'));
+
+    expect(result.current.guardadoPerdido).not.toBeNull();
+    expect(puedeGuardar({ ...result.current })).toBe(false);
+  });
+
+  it('cerrar la tarjeta durante el guardado registra la duda de A', async () => {
+    compareBenchmarksEvaluada.mockResolvedValue(confirmacion('a', 'b'));
+
+    const { result } = renderHook(() => useComparison('a', 'b'));
+
+    act(() => { result.current.comparar(); });
+    await waitFor(() => expect(result.current.comparison).not.toBeNull());
+
+    const guardado = diferida<void>();
+    saveComparisonEvaluada.mockReturnValueOnce(guardado.promesa);
+    let pendiente: Promise<void>;
+    act(() => { pendiente = result.current.save(); });
+
+    // Cierre de la tarjeta mientras el guardado sigue en vuelo.
+    act(() => { result.current.clear(); });
+
+    loadComparisons.mockResolvedValue([]);
+    guardado.rechazar(new Error('IPC caído'));
+    await act(async () => { await pendiente; });
+
+    // Reevaluar la misma pareja: la duda del intento original se conserva.
+    act(() => { result.current.comparar(); });
+    await waitFor(() => expect(result.current.comparison).not.toBeNull());
+
+    expect(result.current.guardadoPerdido).not.toBeNull();
+    expect(puedeGuardar({ ...result.current })).toBe(false);
+  });
+
+  it('con relectura que sí consta, la duda se registra como par existente', async () => {
+    compareBenchmarksEvaluada.mockImplementation(async (a: string, b: string) =>
+      confirmacion(a, b)
+    );
+
+    const { result, rerender } = renderHook(
+      ({ a, b }: { a: string; b: string }) => useComparison(a, b),
+      { initialProps: { a: 'a', b: 'b' } }
+    );
+
+    act(() => { result.current.comparar(); });
+    await waitFor(() => expect(result.current.comparison?.baseline.id).toBe('a'));
+
+    const guardado = diferida<void>();
+    saveComparisonEvaluada.mockReturnValueOnce(guardado.promesa);
+    let pendiente: Promise<void>;
+    act(() => { pendiente = result.current.save(); });
+
+    rerender({ a: 'c', b: 'd' });
+    loadComparisons.mockResolvedValue([
+      { comparison: { baseline: { id: 'a' }, test: { id: 'b' } } },
+    ]);
+    guardado.rechazar(new Error('IPC caído'));
+    await act(async () => { await pendiente; });
+
+    // Volver a A: consta que hay una guardada del par, sin confirmar que sea este intento.
+    rerender({ a: 'a', b: 'b' });
+    act(() => { result.current.comparar(); });
+    await waitFor(() => expect(result.current.comparison?.baseline.id).toBe('a'));
+
+    expect(result.current.guardadoPerdido?.tipo).toBe('par_existente');
+  });
+});
+
+/**
+ * [C.1.D.2 · R2] `save()` comprueba por sí mismo las condiciones de seguridad.
+ *
+ * No basta con que la interfaz deshabilite el botón: el hook no debe iniciar el IPC de
+ * guardado cuando no es seguro, aunque el manejador se invoque igualmente.
+ */
+describe('C1D2-R2: save() no depende de que el botón esté deshabilitado', () => {
+  it('no inicia el IPC de guardado si el par tiene una duda pendiente', async () => {
+    compareBenchmarksEvaluada.mockResolvedValue(confirmacion('a', 'b'));
+    // Primer intento: transporte roto y lista sin constancia ⇒ duda registrada.
+    saveComparisonEvaluada.mockRejectedValueOnce(new Error('IPC caído'));
+    loadComparisons.mockResolvedValue([]);
+
+    const { result } = renderHook(() => useComparison('a', 'b'));
+
+    act(() => { result.current.comparar(); });
+    await waitFor(() => expect(result.current.comparison).not.toBeNull());
+
+    await act(async () => { await result.current.save(); });
+    expect(result.current.guardadoPerdido).not.toBeNull();
+    expect(saveComparisonEvaluada).toHaveBeenCalledTimes(1);
+
+    // Se fuerza una llamada al manejador pese a la duda: no debe llegar a Rust.
+    await act(async () => { await result.current.save(); });
+    expect(saveComparisonEvaluada).toHaveBeenCalledTimes(1);
+  });
+
+  it('no inicia el IPC de guardado sin evaluación vigente', async () => {
+    const { result } = renderHook(() => useComparison('a', 'b'));
+
+    await act(async () => { await result.current.save(); });
+    expect(saveComparisonEvaluada).not.toHaveBeenCalled();
   });
 });

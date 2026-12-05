@@ -1,15 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type {
   RecordedSetup,
   Benchmark,
   BenchmarkComparison,
-  GroupComparison,
   JuegoDelHistorial,
   IdentidadParaFicha,
 } from '../lib/types';
 import { api } from '../lib/api';
-import type { EvaluacionPersistida } from '../lib/api';
 import { useMangoHud } from '../hooks/useMangoHud';
 import { useBenchmarksConContexto } from '../hooks/useBenchmarksConContexto';
 import {
@@ -24,22 +22,32 @@ import { useComparison, puedeGuardar } from '../hooks/useComparison';
 import { useConfirm, useToast } from '../hooks/useConfirm';
 import { ConfirmDialog } from './ConfirmDialog';
 import { fmtDuration, formatTimestamp } from '../lib/format';
-import { tieThreshold, marginLabel } from '../lib/noise';
+import { marginLabel } from '../lib/noise';
 import { duraMenosDe, textoDeDuracion } from '../lib/duracion';
-import { MIN_TIE_PERCENT } from '../lib/umbrales';
-import { ANTES, DESPUES, etiquetasDe } from '../lib/etiquetas';
-import { estabilidad } from '../lib/estabilidad';
+import { ANTES, DESPUES } from '../lib/etiquetas';
 import {
   formatearCifra,
-  presentarEvaluacion,
   presentarSinEvaluacion,
-  textoDeEtiqueta,
   type ModeloDePresentacion,
-  type Tono,
 } from '../lib/presentacionEvaluacion';
 import { GroupComparisonCard } from './GroupComparisonCard';
 import { SelectorDeGrupos } from './SelectorDeGrupos';
-import { useSeleccionDeGrupos } from '../hooks/useSeleccionDeGrupos';
+import { useComparacionUnificada } from '../hooks/useComparacionUnificada';
+import {
+  LEVEL_STYLE,
+  smoothScore,
+  tituloDeCabecera,
+  type Group,
+  type Level,
+  type MetricRow,
+} from './comparisonRows';
+import { ComparisonResultCard } from './ComparisonResultCard';
+
+// [C.1.D.2] Reexportados: la extracción es mecánica y sus consumidores no cambian.
+export { ComparisonResultCard };
+export { tituloDeCabecera };
+export { TONO_STYLE, buildRows, type MetricRow } from './comparisonRows';
+
 import { Toggle } from './Toggle';
 import { openExternal } from '../lib/links';
 import { sufijoOrigen, textoComando } from '../lib/pruebaLabel';
@@ -48,8 +56,7 @@ import { PruebaN } from './PruebaN';
 import { InstantaneaCard } from './InstantaneaCard';
 import {
   Upload, Trash2, BarChart3, AlertCircle, Zap, FileText, Search,
-  Clock, Gamepad2, Gauge, Activity, ChevronDown, Timer, ThumbsUp, ThumbsDown,
-  Scale, Info, Save, Check, ExternalLink, AlertTriangle,
+  Clock, Gamepad2, Timer, Info, Save, Check, ExternalLink, AlertTriangle,
 } from 'lucide-react';
 
 /* ── Documentación que se enlaza desde esta pantalla ── */
@@ -178,18 +185,6 @@ const DURATION_OPTIONS = [
 // inicial de shaders, que no representan el rendimiento en juego.
 
 /**
- * Estabilidad 0-100: qué parte de tu velocidad media se mantiene en los peores momentos.
- *
- * Se delega en `lib/estabilidad.ts`, que sanea NaN/∞/negativos y satura a 100. Aquí se
- * devuelve 0 solo para que `buildRows` (que trabaja con `number`) siga funcionando; los
- * datos inválidos se detectan en `lib/presentacionEvaluacion.ts`, que es quien decide el
- * veredicto y el estado de cada métrica.
- */
-function smoothScore(b: Benchmark): number {
-  return estabilidad(b.avg_fps, b.fps_1_percent_low, b.fps_0_1_percent_low) ?? 0;
-}
-
-/**
  * C3-08: nombres que **no** describen velocidad ni calidad del juego.
  *
  * «Muy fluido» / «Fluido» valoraban el juego entero con un índice que solo mide
@@ -203,151 +198,11 @@ function smoothLabel(score: number): string {
   return 'Muy irregular';
 }
 
-const hasStutterData = (b: Benchmark) =>
-  b.spikes_per_min != null &&
-  b.pct_over_33ms != null &&
-  b.jitter_ms != null &&
-  b.worst_frame_ms != null;
 
-type Winner = 'base' | 'test' | 'tie';
-type Group = 'speed' | 'smooth';
-type Level = 'better' | 'same' | 'worse';
-
-interface MetricRow {
-  key: string;
-  group: Group;
-  label: string;
-  hint: string;
-  base: number;
-  test: number;
-  decimals: number;
-  unit: string;
-  higherIsBetter: boolean;
-  weight: number; // 0 = se muestra, pero no cuenta para el veredicto
-  floor: number;  // evita porcentajes absurdos cuando el valor base es casi 0
-  change: number; // cambio % real del número
-  gain: number;   // positivo = mejor, negativo = peor
-  winner: Winner;
-}
-
-type RowDef = Omit<MetricRow, 'change' | 'gain' | 'winner'>;
-
-/** Ganador de una métrica: por debajo de `tie` % la diferencia se considera empate. */
-const winnerOf = (gain: number, tie: number): Winner =>
-  Math.abs(gain) < tie ? 'tie' : gain > 0 ? 'test' : 'base';
-
-function makeRow(d: RowDef): MetricRow {
-  const denom = Math.max(Math.abs(d.base), d.floor);
-  const change = ((d.test - d.base) / denom) * 100;
-  const gain = d.higherIsBetter ? change : -change;
-  const winner: Winner = winnerOf(gain, MIN_TIE_PERCENT);
-  return { ...d, change, gain, winner };
-}
-
-/** Recalcula los ganadores con el margen de ruido real de las dos grabaciones. */
-function applyTie(rows: MetricRow[], tie: number): MetricRow[] {
-  if (!Number.isFinite(tie) || tie <= MIN_TIE_PERCENT) return rows;
-  return rows.map((r) => ({ ...r, winner: winnerOf(r.gain, tie) }));
-}
-
-export function buildRows(c: BenchmarkComparison): MetricRow[] {
-  const b = c.baseline;
-  const t = c.test;
-
-  const rows: MetricRow[] = [
-    makeRow({
-      key: 'avg', group: 'speed', label: 'FPS promedio', hint: 'Imágenes por segundo. Más alto es más rápido',
-      base: b.avg_fps, test: t.avg_fps, decimals: 1, unit: '',
-      higherIsBetter: true, weight: 1, floor: 0.01,
-    }),
-    makeRow({
-      key: 'ft', group: 'speed', label: 'Tiempo por imagen', hint: 'Milisegundos por imagen. Menos es más rápido',
-      base: b.frame_time_avg, test: t.frame_time_avg, decimals: 2, unit: ' ms',
-      higherIsBetter: false, weight: 0, floor: 0.01,
-    }),
-    makeRow({
-      key: 'smooth', group: 'smooth', label: 'Estabilidad de FPS', hint: 'Índice propio de Thoriapp, sobre 100. Más alto = más parejo',
-      base: smoothScore(b), test: smoothScore(t), decimals: 0, unit: '',
-      higherIsBetter: true, weight: 3, floor: 1,
-    }),
-    makeRow({
-      key: 'low1', group: 'smooth', label: 'Peores momentos (1% Low)', hint: 'FPS en el 1% más lento. Más alto es más rápido',
-      base: b.fps_1_percent_low, test: t.fps_1_percent_low, decimals: 1, unit: '',
-      higherIsBetter: true, weight: 2, floor: 0.01,
-    }),
-    makeRow({
-      key: 'low01', group: 'smooth', label: 'Peores tirones (0.1% Low)', hint: 'FPS en el 0.1% más lento. Más alto es más rápido',
-      base: b.fps_0_1_percent_low, test: t.fps_0_1_percent_low, decimals: 1, unit: '',
-      higherIsBetter: true, weight: 1, floor: 0.01,
-    }),
-  ];
-
-  // Las métricas de tirones solo existen en benchmarks nuevos: se comparan solo si ambos las tienen
-  if (hasStutterData(b) && hasStutterData(t)) {
-    rows.push(
-      makeRow({
-        key: 'spikes', group: 'smooth', label: 'Tirones bruscos por minuto', hint: 'Cuántos tirones por minuto. Descriptiva',
-        base: b.spikes_per_min!, test: t.spikes_per_min!, decimals: 1, unit: '',
-        higherIsBetter: false, weight: 3, floor: 1,
-      }),
-      makeRow({
-        key: 'over33', group: 'smooth', label: 'Tiempo bajo 30 FPS', hint: '% del tiempo por debajo de 30 FPS. Descriptiva',
-        base: b.pct_over_33ms!, test: t.pct_over_33ms!, decimals: 1, unit: '%',
-        higherIsBetter: false, weight: 2, floor: 1,
-      }),
-      makeRow({
-        key: 'jitter', group: 'smooth', label: 'Saltos entre imágenes', hint: 'Variación media entre imágenes. Descriptiva',
-        base: b.jitter_ms!, test: t.jitter_ms!, decimals: 2, unit: ' ms',
-        higherIsBetter: false, weight: 1, floor: 0.5,
-      }),
-      makeRow({
-        key: 'worst', group: 'smooth', label: 'Peor tirón', hint: 'Duración del peor fotograma. Descriptiva',
-        base: b.worst_frame_ms!, test: t.worst_frame_ms!, decimals: 1, unit: ' ms',
-        higherIsBetter: false, weight: 0, floor: 5,
-      }),
-    );
-  }
-
-  return applyTie(rows, tieThreshold(c.noise_percent));
-}
-
-/**
- * Nivel visual de una métrica, **copiado** de la preferencia que estableció el motor.
- *
- * `MetricaPresentada` no tiene `mejor`/`peor`: solo `preferencia`. Así el color de una
- * métrica no puede nacer de un signo ni de un umbral calculado aquí. `no_establecida`
- * (o una preferencia desconocida) se pinta como «sin preferencia», no como «igual».
- */
-function levelDePreferencia(preferencia: string | null | undefined): Level {
-  if (preferencia === 'favor_de_candidata') return 'better';
-  if (preferencia === 'favor_de_referencia') return 'worse';
-  return 'same';
-}
-
-/** Preferencia de una métrica del modelo, o `null` si el motor no la estableció. */
-function preferenciaDe(modelo: ModeloDePresentacion, clave: string): string | null {
-  const m = modelo.metricas.find((mm) => mm.clave === clave);
-  return m?.preferencia?.codigo ?? null;
-}
 
 /** Nombres visibles de cada grabación. Únicos para toda la aplicación. */
 export { ANTES as NOMBRE_ANTES, DESPUES as NOMBRE_DESPUES };
 
-/** Color de cada estado del resultado, compartido con la vista de pruebas guardadas. */
-export const TONO_STYLE: Record<Tono, { box: string; iconBox: string; text: string; Icon: typeof ThumbsUp }> = {
-  positivo: { box: 'border-compatible/60 bg-compatible/10', iconBox: 'bg-compatible/20', text: 'text-[var(--compatible)]', Icon: ThumbsUp },
-  negativo: { box: 'border-error/60 bg-error/10',           iconBox: 'bg-error/20',      text: 'text-[var(--error)]',      Icon: ThumbsDown },
-  aviso:    { box: 'border-caution/60 bg-caution/10',       iconBox: 'bg-caution/20',    text: 'text-[var(--caution)]',    Icon: Scale },
-  neutro:   { box: 'border-[var(--border)] bg-[var(--bg)]', iconBox: 'bg-border/40',     text: 'text-[var(--text-muted)]', Icon: Scale },
-};
-
-const LEVEL_STYLE: Record<Level, { chip: string; word: string }> = {
-  better: { chip: 'bg-compatible/15 text-[var(--compatible)]', word: 'Mejor' },
-  // «Sin preferencia» y no «Igual»: que el motor no establezca preferencia no es que las
-  // dos pruebas sean equivalentes.
-  same:   { chip: 'bg-border/40 text-[var(--text-muted)]',     word: 'Sin preferencia' },
-  worse:  { chip: 'bg-error/15 text-[var(--error)]',           word: 'Peor' },
-};
 
 /* ─────────────────────────── Componentes pequeños ─────────────────────────── */
 
@@ -582,281 +437,6 @@ export function summarizeComparison(comparacion: BenchmarkComparison): {
   };
 }
 
-/** Texto de la cabecera del modelo. Vive aquí porque es redacción, no metodología. */
-export function tituloDeCabecera(m: ModeloDePresentacion, etiquetas?: ReturnType<typeof etiquetasDe>): string {
-  const despues = etiquetas?.despues ?? 'la nueva';
-  const antes = etiquetas?.antes ?? 'la anterior';
-  // `cambio_parcial` se interroga **antes** que el titular: un caso con cobertura parcial
-  // conserva `titulo: 'mejora' | 'empeora'`, pero no puede enunciarse como victoria.
-  if (m.veredicto.tipo === 'cambio_parcial') {
-    const aFavor = m.veredicto.favor === 'candidata' ? despues : antes;
-    return `Mejora observada con ${aFavor}, solo en parte de las métricas`;
-  }
-  switch (m.titulo) {
-    case 'historica':
-      return 'Comparación sin evaluación registrada';
-    case 'no_soportada':
-      return 'Evaluación de otra versión';
-    case 'malformada':
-      return 'La evaluación no se puede leer';
-    case 'datos_insuficientes':
-      return 'Sin datos suficientes para decidir';
-    case 'solo_descriptiva':
-      return 'Solo descriptiva: las metodologías no son comparables';
-    case 'mixto':
-      return 'Unas métricas mejoran y otras empeoran';
-    case 'sin_cambio':
-      return 'Sin un cambio que se pueda sostener';
-    case 'mejora':
-      return `Mejor con ${despues}`;
-    case 'empeora':
-      return `Mejor con ${antes}`;
-  }
-}
-
-/* ───────────────────── Tarjeta de resultado (se reutiliza en Mis pruebas) ───────────────────── */
-
-export function ComparisonResultCard({
-  evaluacion,
-  comparison,
-  onClose,
-  closeLabel = 'Cerrar comparación',
-  title = 'Resultado de la comparación',
-  groupRows,
-  children,
-}: {
-  /**
-   * Evaluación calculada por Rust para esta comparación.
-   *
-   * **Obligatoria a propósito**: no hay una tarjeta de resultado sin evaluación. Si se
-   * quisiera pintar una comparación histórica, se hace con el modelo de presentación de
-   * una guardada, no aquí.
-   */
-  evaluacion: EvaluacionPersistida;
-  comparison: BenchmarkComparison;
-  onClose?: () => void;
-  closeLabel?: string;
-  title?: string;
-  /**
-   * Comparación de todas las grabaciones del juego. Es la que puede decir si la
-   * diferencia de estas dos es real; la de una sola contra otra no puede.
-   */
-  groupRows?: GroupComparison[] | null;
-  children?: ReactNode;
-}) {
-  const [showDetails, setShowDetails] = useState(false);
-
-  // Único modelo de presentación: el mismo que usan «Mis pruebas» y el panel. No hay
-  // aquí ninguna regla: estado, preferencia y margen vienen ya decididos por Rust.
-  const etiquetas = etiquetasDe(comparison);
-  const modelo = presentarEvaluacion(evaluacion, comparison, { origen: 'evaluada' });
-  const rows = buildRows(comparison);
-
-  const style = TONO_STYLE[modelo.tono];
-  const VerdictIcon = style.Icon;
-
-  const smoothRow = rows.find((rr) => rr.key === 'smooth')!;
-  const avg = modelo.descriptivas.fpsAntes != null && modelo.descriptivas.fpsDespues != null
-    ? { antes: modelo.descriptivas.fpsAntes, despues: modelo.descriptivas.fpsDespues, pct: modelo.descriptivas.diferenciaFpsPct }
-    : null;
-
-  // La estabilidad es **descriptiva**: se dice qué mide y qué no, nunca quién gana. Rust
-  // no la evalúa, así que aquí no puede haber ni preferencia ni «mejor con».
-  const estRef = modelo.descriptivas.estabilidad?.referencia ?? null;
-  const estCand = modelo.descriptivas.estabilidad?.candidata ?? null;
-  const smoothFooter =
-    estRef == null || estCand == null
-      ? 'No hay datos suficientes para describir la estabilidad.'
-      // C3-19: el índice es un número con decimales de máquina; se enseña redondeado y
-      // sin signo, porque no afirma una dirección. Redondear aquí no lo altera: el dato
-      // guardado y el que usa el resto del modelo siguen intactos.
-      : `Índice descriptivo (0-100): ${formatearCifra(estRef.indice, 0)} → ${formatearCifra(estCand.indice, 0)}. Mide qué parte de la velocidad media se mantiene en los peores momentos; no dice si el juego va lo bastante rápido ni si la diferencia es real.`;
-
-  const margen = modelo.margenAplicado;
-  const evidencia = estadoDeEvidencia(groupRows);
-  const margenTexto = margen != null ? `${margen.toFixed(1)} %` : null;
-
-  return (
-    <article
-      className="p-5 rounded-xl bg-[var(--surface)] border-2 border-[var(--action)] shadow-xl shadow-action/10"
-    >
-      <h3 className="text-base font-bold text-[var(--text)] mb-4">{title}</h3>
-
-      {modelo.limitaciones.length > 0 && (
-        <div className="mb-4 p-3 rounded-lg bg-[var(--caution-bg)] border border-caution/50 space-y-1.5">
-          {modelo.limitaciones.map((l) => (
-            <p key={l.codigo} className="text-xs text-[var(--caution)] font-semibold flex items-start gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              {textoDeEtiqueta(l)}
-            </p>
-          ))}
-        </div>
-      )}
-
-      {/* Veredicto: una sola fuente, la evaluación de Rust. */}
-      <div className={`p-5 rounded-xl border-2 mb-4 flex items-start gap-4 ${style.box}`}>
-        <div className={`w-12 h-12 rounded-xl flex items-center justify-center shrink-0 ${style.iconBox}`}>
-          <VerdictIcon className={`w-6 h-6 ${style.text}`} />
-        </div>
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2 mb-1">
-            <p className={`text-xl font-bold ${style.text}`}>{tituloDeCabecera(modelo, etiquetas)}</p>
-            {modelo.confianza && (
-              <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-[var(--surface)] text-[var(--text-muted)] border border-[var(--border)]">
-                {textoDeEtiqueta(modelo.confianza)}
-              </span>
-            )}
-          </div>
-
-          {/* Cobertura: una evaluación parcial no es una victoria global, y se dice. */}
-          {modelo.cobertura.parcial && (
-            <p className="text-sm text-[var(--text)] mt-1">
-              Se pudieron juzgar {modelo.cobertura.evaluadas} de {modelo.cobertura.totales}{' '}
-              métricas. Lo que favorece a una prueba no convierte el resultado en una
-              victoria: las demás no se pudieron decidir.
-            </p>
-          )}
-          {/* C3-18: `evaluadas` incluye las indistintas a propósito (participaron), pero
-              «con preferencia establecida» es otra cosa. Se dicen por separado para no
-              afirmar una preferencia que el motor no emitió. */}
-          {modelo.quienFavorece == null && modelo.cobertura.evaluadas > 0 && !modelo.cobertura.parcial && (
-            <p className="text-sm text-[var(--text)] mt-1">
-              {modelo.cobertura.conPreferencia > 0
-                ? `${modelo.cobertura.conPreferencia} de ${modelo.cobertura.totales} métricas con preferencia establecida`
-                : `${modelo.cobertura.totales} métricas evaluadas, ninguna con preferencia establecida`}
-              {modelo.cobertura.indistintas > 0 &&
-                ` (${modelo.cobertura.indistintas} indistinta${modelo.cobertura.indistintas === 1 ? '' : 's'}: la diferencia quedó dentro del margen)`}
-              .
-            </p>
-          )}
-
-          {/* C3-17: ruido estimado y margen aplicado son dos cifras distintas y se nombran
-              por separado, cada una con lo que es. No son un intervalo de confianza ni una
-              garantía de reproducibilidad: el ruido es una estimación de la variación entre
-              mediciones, y el margen es lo que la evaluación exigió para afirmar un cambio. */}
-          {(margenTexto || modelo.ruidoCombinado != null) && (
-            <div className="mt-2 space-y-1">
-              {modelo.ruidoCombinado != null && (
-                <p className="text-xs text-[var(--text-muted)] flex items-start gap-1.5">
-                  <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                  <span>
-                    Ruido combinado estimado: <strong>±{formatearCifra(modelo.ruidoCombinado, 1)} %</strong>.
-                    Es la variación esperada entre mediciones, no un intervalo de confianza.
-                  </span>
-                </p>
-              )}
-              {margenTexto && (
-                <p className="text-xs text-[var(--text-muted)] flex items-start gap-1.5">
-                  <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                  <span>
-                    Margen aplicado por la evaluación: <strong>{margenTexto}</strong>. Por
-                    debajo de esa diferencia no se afirma un cambio. Repite la prueba antes
-                    de decidir.
-                  </span>
-                </p>
-              )}
-            </div>
-          )}
-          {/* C3-23: el aviso dice lo que el resultado permite decir. «Dentro del ruido»
-              solo se afirma cuando el motor concluye `no_concluyente` con repeticiones; si
-              lo que falta son grabaciones, se pide grabar, no se diagnostica el ruido. */}
-          {evidencia.tipo === 'sin_repeticiones' && (
-            <p className="text-xs font-semibold text-[var(--caution)] mt-2 flex items-start gap-1.5">
-              <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-              <span>
-                Faltan repeticiones para sostener este cambio: no hay suficientes
-                grabaciones de cada configuración. Graba la misma escena varias veces antes
-                y después.
-              </span>
-            </p>
-          )}
-          {evidencia.tipo === 'no_concluyente' && (
-            <p className="text-xs font-semibold text-[var(--caution)] mt-2 flex items-start gap-1.5">
-              <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-              <span>
-                Con las repeticiones que tienes, el cambio entre las dos configuraciones no
-                se distingue del ruido entre partidas.
-              </span>
-            </p>
-          )}
-        </div>
-      </div>
-
-      {/* FPS medios y estabilidad. El nivel de los FPS sale de la preferencia que
-          estableció el motor; la estabilidad no tiene nivel porque no se evalúa. */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
-        <CompareMeter
-          icon={<Gauge className="w-4 h-4 text-[var(--action)]" />}
-          title="FPS medios"
-          help="Cuántas imágenes por segundo (FPS) muestra el juego."
-          base={avg?.antes ?? 0}
-          test={avg?.despues ?? 0}
-          decimals={0}
-          unit=" FPS"
-          level={levelDePreferencia(preferenciaDe(modelo, 'avg_fps'))}
-          etiquetaBase={etiquetas.antes}
-          etiquetaTest={etiquetas.despues}
-          footer={
-            avg == null || avg.pct == null
-              ? 'No hay FPS medios guardados.'
-              : `${avg.despues - avg.antes >= 0 ? '+' : ''}${(avg.despues - avg.antes).toFixed(1)} FPS (${avg.pct >= 0 ? '+' : ''}${avg.pct.toFixed(1)} %)${margenTexto ? `, margen ${margenTexto}` : ''}.`
-          }
-        />
-        <CompareMeter
-          icon={<Activity className="w-4 h-4 text-[var(--action)]" />}
-          title="Estabilidad de FPS"
-          help="Índice propio de Thoriapp (0-100): qué parte de la velocidad media se mantiene en los peores momentos. Alto no significa que la velocidad sea suficiente."
-          base={smoothRow.base}
-          test={smoothRow.test}
-          decimals={0}
-          unit=""
-          /* C3-19: índice con techo conocido, escala absoluta 0-100. Sin esto la barra se
-             dibujaba relativa a la mayor de las dos grabaciones (73 → 100 %, 62 → 85 %). */
-          escalaAbsoluta={100}
-          /* C3-19b: un decimal en el extremo, para que la cifra visible y la diferencia
-             (−11,7 puntos) hablen del mismo número. */
-          precisionMostrada={1}
-          /* Descriptiva: sin preferencia, sin chip de «mejor/peor», sin veredicto. */
-          level="descriptiva"
-          etiquetaBase={etiquetas.antes}
-          etiquetaTest={etiquetas.despues}
-          footer={smoothFooter}
-        />
-      </div>
-
-      {/* Detalles técnicos */}
-      <button
-        type="button"
-        onClick={() => setShowDetails((s) => !s)}
-        aria-expanded={showDetails}
-        className="w-full flex items-center justify-between px-4 py-2.5 rounded-lg text-sm font-semibold text-[var(--text-muted)] bg-[var(--bg)] border border-[var(--border)] hover:border-action/50 hover:text-[var(--text)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--action)]"
-      >
-        Ver detalles técnicos
-        <ChevronDown className={`w-4 h-4 transition-transform duration-200 ${showDetails ? 'rotate-180' : ''}`} />
-      </button>
-      {showDetails && (
-        <DetailsTable
-          rows={rows}
-          modelo={modelo}
-          etiquetaBase={etiquetas.antes}
-          etiquetaTest={etiquetas.despues}
-        />
-      )}
-
-      {children}
-
-      {onClose && (
-        <button
-          type="button"
-          onClick={onClose}
-          className="w-full mt-4 px-4 py-2.5 rounded-lg text-sm font-semibold bg-[var(--surface)] text-[var(--text)] border border-[var(--border)] hover:bg-[var(--card-hover)] hover:border-action/50 transition-all duration-200"
-        >
-          {closeLabel}
-        </button>
-      )}
-    </article>
-  );
-}
 
 /**
  * ¿El grupo dice que no hay diferencia demostrable?
@@ -879,22 +459,30 @@ export function ComparisonResultCard({
  *
  * No se calcula ningún umbral aquí: solo se leen `verdict` y los recuentos de grabaciones.
  */
-type EstadoDeEvidencia =
-  | { tipo: 'sin_evidencia_que_mostrar' }
-  | { tipo: 'sin_repeticiones' }
-  | { tipo: 'no_concluyente' }
-  | { tipo: 'hay_veredicto' };
 
-function estadoDeEvidencia(rows?: GroupComparison[] | null): EstadoDeEvidencia {
-  if (!rows || rows.length === 0) return { tipo: 'sin_evidencia_que_mostrar' };
-  if (rows.some((r) => r.veredicto === 'mejora' || r.veredicto === 'empeora')) {
-    return { tipo: 'hay_veredicto' };
-  }
-  // Ninguna métrica llegó a veredicto: ¿es por falta de repeticiones o por margen?
-  // El umbral lo decide Rust (`datos_insuficientes`); aquí no se re-deriva.
-  const sinRepeticiones = rows.some((r) => r.veredicto === 'datos_insuficientes');
-  return sinRepeticiones ? { tipo: 'sin_repeticiones' } : { tipo: 'no_concluyente' };
+/**
+ * ¿La evidencia de grupo corresponde **exactamente** al par individual presentado?
+ *
+ * [C.1.D.2 · D7] La comparación de grupo tiene una referencia y una candidata; la
+ * individual, un lado «antes» y un lado «después». Mostrar la evidencia de grupo como si
+ * describiera el par individual solo es legítimo cuando **coinciden uno a uno y en el mismo
+ * sentido**. Comprobar la pertenencia como conjunto hacía que un par invertido —o con los
+ * mismos dos miembros en otro orden— presentara una evidencia que no le corresponde.
+ *
+ * Es una comprobación de correspondencia, no de estadística: no decide nada sobre las
+ * métricas, solo si esa evidencia es la de este par.
+ */
+export function evidenciaCorrespondeAlPar(
+  referencia: readonly string[],
+  candidata: readonly string[],
+  antesId: string | null,
+  despuesId: string | null
+): boolean {
+  if (antesId == null || despuesId == null) return false;
+  if (referencia.length !== 1 || candidata.length !== 1) return false;
+  return referencia[0] === antesId && candidata[0] === despuesId;
 }
+
 
 // `sufijoOrigen` y `textoComando` viven en `lib/pruebaLabel` para compartirse con el
 // tooltip de `PruebaN` y con «Mis pruebas» sin dependencias circulares.
@@ -1068,50 +656,49 @@ export function BenchmarksView({
       ? grupoDelJuego
       : shown;
 
-  // Se compara siempre la más reciente contra la siguiente más antigua **del mismo juego**.
-  const antesId = delMismoJuego[1]?.id;
-  const despuesId = delMismoJuego[0]?.id;
-
-  const {
-    comparison,
-    evaluacion,
-    confirmacion: confirmacionComparacion,
-    isSaved: isCurrentSaved,
-    saving: savingComparison,
-    save: saveCurrentComparison,
-    clear: clearComparison,
-    guardadoPerdido: guardadoPerdidoComparacion,
-  } = useComparison(antesId, despuesId, notify);
-
-  // Regla única de «se puede guardar»: vive en el hook, no se reimplementa aquí.
-  const sePuedeGuardar = puedeGuardar({
-    confirmacion: confirmacionComparacion,
-    isSaved: isCurrentSaved,
-    saving: savingComparison,
-    guardadoPerdido: guardadoPerdidoComparacion,
-  });
+  // La comparación individual se declara más abajo, cuando ya se conoce la identidad
+  // resuelta por Rust: sin ella no se puede saber qué grabaciones son elegibles.
 
   // La comparación de dos grabaciones es una pista; el grupo dice si es real. La
   // selección es explícita: la pantalla no reparte el historial por su cuenta.
   // Identidad resuelta por Rust para lo que se está mostrando. Misma fuente que la ficha
   // del juego (`identidadesDelHistorial`), para que las dos superficies no puedan discrepar.
   //
-  // Si la consulta falla o llega vacía, el mapa queda vacío y **nada** resulta comparable:
-  // no se asume autorización por defecto.
+  // [C.1.D.2 · R4] Además del mapa se guarda el **estado de la consulta**. Antes, empezar y
+  // fallar dejaban el mapa vacío sin más, así que «no hay ficha» significaba
+  // indefinidamente «recarga pendiente» y una consulta fallida se presentaba como una
+  // consulta en curso. Los tres estados se distinguen:
+  //
+  //  - `pendiente`: hay consulta en vuelo. No se concede acreditación y no se afirma pérdida.
+  //  - `resuelta`: Rust contestó. Lo que falte en el mapa es una **respuesta**, no una espera.
+  //  - `fallida`: la consulta falló. **No** concede acreditación y **no** destruye por sí
+  //    sola una selección anterior: solo impide iniciar o guardar.
   const [identidades, setIdentidades] = useState<Record<string, IdentidadParaFicha>>({});
+  const [consultaIdentidad, setConsultaIdentidad] = useState<
+    'pendiente' | 'resuelta' | 'fallida'
+  >('pendiente');
   useEffect(() => {
     let vigente = true;
     // Se vacía **antes** de pedir las nuevas: si no, el mapa del juego anterior autorizaba
     // comparaciones del actual mientras su respuesta estaba en vuelo.
     setIdentidades({});
-    if (benchmarks.length === 0) return;
+    if (benchmarks.length === 0) {
+      // Sin grabaciones no hay nada que consultar: la consulta está resuelta (vacía).
+      setConsultaIdentidad('resuelta');
+      return;
+    }
+    setConsultaIdentidad('pendiente');
     api
       .identidadesDelHistorial(benchmarks)
       .then((r) => {
-        if (vigente) setIdentidades(r ?? {});
+        if (!vigente) return;
+        setIdentidades(r ?? {});
+        setConsultaIdentidad('resuelta');
       })
       .catch(() => {
-        if (vigente) setIdentidades({});
+        if (!vigente) return;
+        setIdentidades({});
+        setConsultaIdentidad('fallida');
       });
     // Al cambiar de juego o de historial esta limpieza descarta la respuesta anterior: una
     // identidad del juego anterior no puede autorizar nada del actual.
@@ -1120,15 +707,213 @@ export function BenchmarksView({
     };
   }, [benchmarks]);
 
-  const seleccionDeGrupos = useSeleccionDeGrupos(benchmarks, identidades);
-  const groupRows =
-    seleccionDeGrupos.estado.tipo === 'resultado'
-      ? seleccionDeGrupos.estado.filas
+  /**
+   * [C.1.D.2] Selección **explícita** de las dos grabaciones de la comparación individual.
+   *
+   * Antes el par era `delMismoJuego[1]` / `delMismoJuego[0]`: no lo elegía nadie, y por eso
+   * la vista comparaba sola al entrar y cada vez que el historial cambiaba (guardar una
+   * grabación, recogerla sola, borrar). Aquí el usuario marca las dos pruebas y la
+   * evaluación solo sale de pulsar «Comparar».
+   *
+   * Reglas de la selección:
+   *
+   *  - Solo son elegibles las que Rust declara `comparable === true`. No se deduce
+   *    identidad por nombre: eso sería una segunda política de identidad.
+   *  - La preselección (las dos más recientes elegibles) se hace **una vez por contexto de
+   *    juego**. No vuelve a imponerse si el usuario cambia la selección ni si llegan
+   *    grabaciones nuevas.
+   *  - Si el usuario la limpia, no se rellena sola. Si borra una de las seleccionadas, no
+   *    se sustituye por otra: se queda a la espera de que elija.
+   *  - Cambiar de juego invalida la selección: pertenecía al contexto anterior.
+   */
+  /**
+   * ¿Hay un guardado en vuelo?
+   *
+   * [C.1.D.2 · U3] **Un solo** cerrojo, escrito en el gesto y no durante el render.
+   *
+   * Antes se refrescaba en el cuerpo del componente (`ref.current = saving`), lo que tiene
+   * dos problemas: no protege en el mismo tick —entre el clic de «Guardar» y el render
+   * siguiente el ref todavía dice `false`— y crea una segunda fuente de verdad que puede
+   * desincronizarse del estado que ve el usuario. Aquí el ref se escribe **solo** en
+   * `guardarComparacion` y en el `finally` que cierra el gesto, así que el cerrojo síncrono
+   * y el bloqueo visual hablan siempre de lo mismo.
+   */
+  const guardadoEnVueloRef = useRef(false);
+
+  /**
+   * Cerrojo de guardado **para la interfaz**.
+   *
+   * [C.1.D.2 · U3] El ref protege de forma síncrona (dos gestos en el mismo tick), pero un
+   * ref no provoca render: por sí solo dejaría el botón habilitado hasta que algo más
+   * repintara. Este estado es el que mueve la interfaz, y se escribe en el mismo gesto que
+   * el ref para que ambos digan lo mismo. El ref se libera en el `finally` del intento; el
+   * estado, cuando `useComparison` termina.
+   */
+  const [guardadoEnVuelo, setGuardadoEnVuelo] = useState(false);
+
+  /**
+   * Coordinador **único** de la comparación (C.1.D.2).
+   *
+   * Antes había dos selecciones independientes —una pareja elegida con desplegables y un
+   * marcado por lados— y dos botones «Comparar». Cada una tenía su propio ciclo de
+   * invalidación, y presentar el resultado de una junto al marco de la otra permitía enseñar
+   * una evaluación que no correspondía a lo seleccionado. Ahora hay **una** selección, **un**
+   * botón y **un** coordinador, compartido con «Mis pruebas».
+   *
+   * El coordinador no es un tercer motor: decide a qué comando se pregunta según cuántas
+   * pruebas haya por lado (1+1 pareja, más de una conjunto), y delega en Rust la identidad,
+   * la comparabilidad y el veredicto.
+   */
+  const comparacionUnificada = useComparacionUnificada({
+    benchmarks,
+    identidades,
+    consulta: consultaIdentidad,
+    guardadoEnVuelo,
+  });
+
+  /**
+   * La pareja que se entrega a `useComparison`.
+   *
+   * [C.1.D.2] Solo existe cuando la composición es **exactamente** 1+1: el coordinador
+   * devuelve `null` en cualquier otro caso, así que `useComparison` nunca recibe el primer
+   * miembro de una lista más larga. Al dejar de ser 1+1, el par pasa a `undefined` y su
+   * ciclo de guardado se invalida por la vía de siempre.
+   */
+  const antesIdIndividual = comparacionUnificada.parIndividual?.antesId ?? undefined;
+  const despuesIdIndividual = comparacionUnificada.parIndividual?.despuesId ?? undefined;
+
+  /**
+   * La confirmación que se presenta y se guarda. **Fuente única.**
+   *
+   * Sale del coordinador —la evaluación que el botón pidió—, no de `useComparison`, que ya
+   * solo guarda. Así se presenta **la evaluación de la selección vigente** y no la última
+   * que produjo el ciclo de guardado.
+   *
+   * [C.1.D.2 · U1] Este mismo objeto se entrega a `useComparison` más abajo: lo que se
+   * guarda es exactamente lo que se está viendo, sin copiarlo ni reinterpretarlo.
+   */
+  const confirmacionIndividual =
+    comparacionUnificada.seleccion.estado.tipo === 'individual'
+      ? comparacionUnificada.seleccion.estado.confirmacion
       : null;
-  // Estado global del conjunto, decidido en Rust. Sin él la tarjeta no pinta veredicto.
-  const evaluacionDeGrupo =
-    seleccionDeGrupos.estado.tipo === 'resultado'
-      ? seleccionDeGrupos.estado.evaluacion
+
+  /**
+   * ¿Esa confirmación describe todavía la pareja que `useComparison` tiene delante?
+   *
+   * [C.1.D.2 · U3] Exige las tres cosas a la vez: que la operación siga siendo de pareja,
+   * que el resultado sea el vigente del coordinador y que exista confirmación. Con una
+   * composición de grupos, o con un resultado ya descartado, no hay nada que guardar y no
+   * se presenta nada.
+   */
+  const confirmacionVigenteParaElPar =
+    comparacionUnificada.operacion === 'individual' &&
+    comparacionUnificada.seleccion.hayResultadoVigente &&
+    confirmacionIndividual != null;
+
+  /**
+   * Guardado de la pareja. **No evalúa**: recibe los ids que ya decidió el coordinador.
+   *
+   * [C.1.D.2] `useComparison` conserva todo su ciclo de guardado —identidad ordenada,
+   * dudas por pareja, bloqueo de reintento, cerrojo síncrono, relectura ante respuesta
+   * perdida y protección contra duplicados—, pero deja de ser el que dispara la
+   * evaluación: se le entrega la confirmación del coordinador y solo la guarda.
+   */
+  const {
+    confirmacion: confirmacionDelGuardado,
+    isSaved: isCurrentSaved,
+    saving: savingComparison,
+    save: saveCurrentComparison,
+    guardadoPerdido: guardadoPerdidoComparacion,
+  } = useComparison(antesIdIndividual, despuesIdIndividual, notify, null, {
+    confirmacion: confirmacionVigenteParaElPar ? confirmacionIndividual : null,
+    vigente: confirmacionVigenteParaElPar,
+  });
+
+  /**
+   * Qué se presenta: la evaluación individual **vigente** para la selección actual.
+   *
+   * Solo existe si la composición es 1+1 y el resultado es de esa composición: un resultado
+   * de grupos, o el de una selección anterior, no se convierte en tarjeta individual.
+   */
+  const evaluacionDeLaPareja =
+    comparacionUnificada.operacion === 'individual' &&
+    comparacionUnificada.seleccion.hayResultadoVigente
+      ? confirmacionIndividual?.evaluacion ?? null
+      : null;
+
+  /** Acreditación **vigente** de la pareja. Bloquea guardar; no purga el resultado. */
+  const acreditadasAhora =
+    comparacionUnificada.operacion === 'individual' &&
+    comparacionUnificada.seleccion.puedeComparar;
+
+  /**
+   * ¿Se puede guardar lo que se está presentando?
+   *
+   * Hace falta la evaluación presentada **y** que el guardado sea del mismo par: si la
+   * composición cambió, no se ofrece guardar algo que ya no se está viendo.
+   */
+  const guardadoCorrespondeALoPresentado =
+    confirmacionIndividual != null && confirmacionDelGuardado === confirmacionIndividual;
+
+  const sePuedeGuardar =
+    acreditadasAhora &&
+    guardadoCorrespondeALoPresentado &&
+    puedeGuardar({
+      confirmacion: confirmacionDelGuardado,
+      isSaved: isCurrentSaved,
+      saving: savingComparison,
+      guardadoPerdido: guardadoPerdidoComparacion,
+    });
+
+  /**
+   * Guardado con la autorización comprobada **también** en el manejador.
+   *
+   * [C.1.D.2 · D4] No basta con deshabilitar el botón: el manejador no debe iniciar el IPC
+   * sin acreditación vigente. Un botón deshabilitado es una pista visual, no un contrato.
+   */
+  const guardarComparacion = useCallback(() => {
+    if (!acreditadasAhora) {
+      notify('No se puede guardar mientras no conste la identidad de las dos pruebas.');
+      return;
+    }
+    // [C.1.D.2 · U1/U3] Se comprueban **todas** las condiciones del gesto, no solo la
+    // acreditación: sin confirmación vigente del par no hay nada que guardar, y con un
+    // cerrojo ya tomado no se abre un segundo intento. El cerrojo se escribe **aquí**, en
+    // el mismo tick del clic, para que un «Comparar» inmediato encuentre la puerta cerrada.
+    if (!confirmacionVigenteParaElPar) return;
+    if (guardadoEnVueloRef.current) return;
+    guardadoEnVueloRef.current = true;
+    setGuardadoEnVuelo(true);
+    // El `finally` libera el ref síncrono; el estado lo libera `useComparison` al terminar.
+    // Se sueltan ambos en el mismo gesto, así que no quedan dos fuentes de verdad.
+    void saveCurrentComparison().finally(() => {
+      guardadoEnVueloRef.current = false;
+      setGuardadoEnVuelo(false);
+    });
+  }, [
+    acreditadasAhora,
+    confirmacionVigenteParaElPar,
+    saveCurrentComparison,
+    notify,
+  ]);
+
+  /**
+   * Cierra la tarjeta: descarta el resultado **en su dueño**.
+   *
+   * [C.1.D.2 · U2] La evaluación la pinta el coordinador, así que el cierre tiene que ir al
+   * coordinador. La selección se conserva y las dudas de guardado también: cerrar una
+   * tarjeta no deselecciona ni borra incertidumbre sobre un guardado anterior.
+   */
+  const cerrarResultadoIndividual = useCallback(() => {
+    comparacionUnificada.seleccion.descartarResultado();
+  }, [comparacionUnificada.seleccion]);
+
+  /** Evidencia de grupo: solo la del conjunto presentado, nunca la de otra composición. */
+  const groupRowsDeEstePar =
+    comparacionUnificada.operacion === 'grupos' &&
+    comparacionUnificada.seleccion.hayResultadoVigente &&
+    comparacionUnificada.seleccion.estado.tipo === 'resultado'
+      ? comparacionUnificada.seleccion.estado.filas
       : null;
 
   /**
@@ -1821,21 +1606,24 @@ export function BenchmarksView({
               <p className="text-xs text-[var(--text)]">
                 <strong className="text-[#38bdf8]">Punto de partida guardado.</strong> Cambia una sola cosa en el juego, graba otra vez
                 y pulsa <strong className="text-[var(--action)]">Analizar y guardar</strong>: la nueva grabación se guardará
-                en el historial y se comparará sola con esta.
+                en el historial y podrás compararla con esta cuando pulses «Comparar».
               </p>
             </div>
           )}
         </article>
       )}
 
-      {/* ¿La diferencia es real? La selección de grupos es explícita: el usuario marca
-          referencia y candidata, y sin selección en los dos lados no se compara nada. */}
+      {/* [C.1.D.2] Selector **único**. Marcar pruebas no evalúa nada; solo el botón
+          «Comparar» pide la evaluación. Qué motor interviene depende de cuántas pruebas haya
+          por lado —una y una, o un conjunto— y lo decide `useComparacionUnificada`, no el
+          usuario. La app no reparte el historial por su cuenta. */}
       {delMismoJuego.length >= 2 && (
         <SelectorDeGrupos
           benchmarks={delMismoJuego}
-          resultado={seleccionDeGrupos}
+          resultado={comparacionUnificada.seleccion}
           identidades={identidades}
-          descripcion="Marca qué pruebas son la referencia y cuáles la candidata. La app no divide el historial por su cuenta."
+          onComparar={comparacionUnificada.comparar}
+          puedeCompararAhora={comparacionUnificada.puedeComparar}
           juegos={
             juegos.length > 1
               ? juegos.map((j) => ({
@@ -1850,25 +1638,38 @@ export function BenchmarksView({
             if (clave === juegoElegido) return;
             // Cambiar de juego invalida todo lo anterior: la selección, el resultado y
             // los errores pertenecían a las grabaciones del juego anterior.
-            seleccionDeGrupos.limpiar();
+            comparacionUnificada.seleccion.limpiar();
             setJuegoElegido(clave);
           }}
         />
       )}
-      {groupRows &&
-        groupRows.some((r) => r.referencia.validas + r.candidata.validas > 0) && (
-        <GroupComparisonCard rows={groupRows} evaluacion={evaluacionDeGrupo} />
-      )}
 
-      {/* Resultado de la comparación. Se pinta **con** su evaluación: si no hay
+      {/* Resultado del **conjunto**, solo si la composición vigente es de grupos. Un
+          resultado de grupos con 1+1 no se pinta aquí: esa evaluación es la individual y
+          tiene su propia tarjeta con su botón de guardar. */}
+      {comparacionUnificada.operacion === 'grupos' &&
+        comparacionUnificada.seleccion.hayResultadoVigente &&
+        comparacionUnificada.seleccion.estado.tipo === 'resultado' &&
+        comparacionUnificada.seleccion.estado.filas.some(
+          (r) => r.referencia.validas + r.candidata.validas > 0
+        ) && (
+          <GroupComparisonCard
+            rows={comparacionUnificada.seleccion.estado.filas}
+            evaluacion={comparacionUnificada.seleccion.estado.evaluacion}
+          />
+        )}
+
+
+      {/* Resultado de la **pareja** (1+1). Se pinta **con** su evaluación: si no hay
           evaluación vigente no hay comparación, así que no existe una tarjeta sin
-          veredicto del motor. */}
-      {comparison && evaluacion && (
+          veredicto del motor. Solo aparece cuando la composición vigente es exactamente
+          una por lado; un resultado de grupos tiene su propia tarjeta. */}
+      {evaluacionDeLaPareja && confirmacionIndividual && (
         <ComparisonResultCard
-          evaluacion={evaluacion}
-          comparison={comparison}
-          groupRows={groupRows}
-          onClose={clearComparison}
+          evaluacion={evaluacionDeLaPareja}
+          comparison={confirmacionIndividual.comparacion}
+          groupRows={groupRowsDeEstePar}
+          onClose={cerrarResultadoIndividual}
         >
           {/* Con el resultado del guardado en duda no se ofrece repetir: podría chocar
               con el duplicado y el usuario no sabría cuál de los dos estados es el real. */}
@@ -1891,7 +1692,7 @@ export function BenchmarksView({
           )}
           <button
             type="button"
-            onClick={saveCurrentComparison}
+            onClick={guardarComparacion}
             disabled={!sePuedeGuardar || isCurrentSaved}
             className={`w-full mt-4 px-4 py-3 rounded-lg text-sm font-semibold transition-all duration-200 flex items-center justify-center gap-2 ${
               isCurrentSaved
@@ -1939,7 +1740,7 @@ export function BenchmarksView({
                 <span className="text-sm font-bold text-[#38bdf8]">La más reciente</span>
               </div>
               <p className="text-xs text-[var(--text-muted)]">
-                La última que grabaste. Se compara sola con la de antes, así ves al momento si el cambio sirvió.
+                La última que grabaste. Elígela junto a otra y pulsa «Comparar» para ver si el cambio sirvió.
               </p>
             </div>
             <div className="p-3 rounded-lg bg-[var(--surface)] border-2 border-[var(--border)]">

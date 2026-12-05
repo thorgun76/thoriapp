@@ -14862,8 +14862,38 @@ mod pruebas_c3_activacion {
                 },
                 "escritura_fallida",
             ),
+            (
+                ErrorDeEvaluacion::IdentidadNoComparable {
+                    situacion: "pendiente".into(),
+                    mensaje: "x".into(),
+                },
+                "identidad_no_comparable",
+            ),
         ] {
             assert_eq!(serde_json::to_value(&e).unwrap()["tipo"], esperado);
+        }
+    }
+
+    /// [C.1.D.2] R-17: `identidad_no_comparable` llega al contrato IPC con sus **dos**
+    /// campos y con la `situacion` como código.
+    ///
+    /// La interfaz decide con qué texto avisar leyendo `situacion`, no `mensaje`: si el
+    /// código se renombrara o se perdiera, el aviso de identidad pendiente dejaría de
+    /// reconocerse y volvería a presentarse como un fallo de lectura. `mensaje` es texto
+    /// ya redactado en Rust y viaja tal cual.
+    #[test]
+    fn c1d2_identidad_no_comparable_conserva_situacion_y_mensaje() {
+        for codigo in ["pendiente", "contradictoria", "juegos_distintos"] {
+            let e = ErrorDeEvaluacion::IdentidadNoComparable {
+                situacion: codigo.into(),
+                mensaje: "texto de Rust".into(),
+            };
+            let json = serde_json::to_value(&e).expect("serializar");
+            assert_eq!(json["tipo"], "identidad_no_comparable");
+            assert_eq!(json["situacion"], codigo);
+            assert_eq!(json["mensaje"], "texto de Rust");
+            // No se añaden campos que el cliente no espere.
+            assert_eq!(json.as_object().unwrap().len(), 3);
         }
     }
 
@@ -22487,5 +22517,333 @@ mod pruebas_guardado_transaccional {
             supervivientes, esperado_supervivientes,
             "la proyección y trim_history deben retirar las mismas posiciones"
         );
+    }
+}
+
+/// Contrato IPC de lo que consume el selector unificado (C.1.D.2).
+///
+/// Las uniones de `src/lib/types.ts` se escribieron a mano contra estos tipos, así que
+/// pueden desincronizarse en silencio. Estas pruebas fijan la **forma serializada real**
+/// (obtenida con `serde_json`, no copiada de un tipo de TypeScript) de los tres sobres que
+/// el selector y las tarjetas leen:
+///
+/// - `ResultadoDeGrupos`: sobre de la comparación de grupos, con y sin evaluación.
+/// - `GroupComparison`: una fila por métrica.
+/// - `IdentidadParaFicha`: lo que gobierna qué se puede seleccionar.
+///
+/// No se duplican las pruebas de `FallaDeGrupo` (`pruebas_contrato_rechazos`) ni las de
+/// `ErrorDeEvaluacion`/`IdentidadNoComparable` (`c1d2_identidad_no_comparable_conserva_situacion_y_mensaje`):
+/// son **contratos distintos** y cada uno ya tiene quien lo fije.
+#[cfg(test)]
+mod pruebas_contrato_selector_unificado {
+    use super::*;
+    use crate::stats::{
+        ConceptosDeVariacion, CondicionDeComparabilidad, CondicionEvaluada, EstadoDeComparabilidad,
+        EstadoGlobal, EvaluacionGlobal, ExclusionContada, GroupComparison, Metric, MotivoDeExclusion,
+        RecuentoDeGrabaciones,
+        ResultadoDeGrupos, RangoDeIncertidumbre, VariabilidadEntreGrabaciones, Veredicto,
+        VeredictoDeMetrica,
+    };
+
+    /// Fila completa: **todos** los campos opcionales presentes. Es la forma que la
+    /// interfaz tiene que poder leer sin suponer nada.
+    fn fila_completa() -> GroupComparison {
+        GroupComparison {
+            version_metodologia: 2,
+            metric: Metric::AvgFps,
+            veredicto: Veredicto::Mejora,
+            referencia: RecuentoDeGrabaciones {
+                presentadas: 3,
+                validas: 2,
+                exclusiones: vec![ExclusionContada {
+                    motivo: MotivoDeExclusion::NoPositivo,
+                    cuantas: 1,
+                }],
+            },
+            candidata: RecuentoDeGrabaciones {
+                presentadas: 2,
+                validas: 2,
+                exclusiones: Vec::new(),
+            },
+            mediana_referencia: Some(60.0),
+            mediana_candidata: Some(70.0),
+            change_percent: Some(16.666666666666668),
+            variacion: ConceptosDeVariacion {
+                ruido_intragrabacion_referencia_percent: Some(2.5),
+                ruido_intragrabacion_candidata_percent: Some(2.0),
+                margen_practico_percent: 3.0,
+                incertidumbre_bootstrap_percent: Some(RangoDeIncertidumbre {
+                    bajo_percent: 8.0,
+                    alto_percent: 26.0,
+                }),
+                variabilidad_entre_grabaciones_percent: Some(VariabilidadEntreGrabaciones {
+                    referencia_percent: 1.5,
+                    candidata_percent: 2.5,
+                }),
+            },
+            comparabilidad: vec![CondicionDeComparabilidad {
+                condicion: CondicionEvaluada::MetodologiaDeCalculo,
+                estado: EstadoDeComparabilidad::Compatible,
+            }],
+            variable_evaluada: Some("upgrade_driver".to_string()),
+        }
+    }
+
+    /// Fila sin ningún valor calculable: la ausencia viaja como **ausencia**, no como 0.
+    fn fila_sin_datos() -> GroupComparison {
+        GroupComparison {
+            version_metodologia: 2,
+            metric: Metric::Fps01PercentLow,
+            veredicto: Veredicto::DatosInsuficientes,
+            referencia: RecuentoDeGrabaciones {
+                presentadas: 1,
+                validas: 0,
+                exclusiones: vec![ExclusionContada {
+                    motivo: MotivoDeExclusion::NoFinito,
+                    cuantas: 1,
+                }],
+            },
+            candidata: RecuentoDeGrabaciones {
+                presentadas: 1,
+                validas: 1,
+                exclusiones: Vec::new(),
+            },
+            mediana_referencia: None,
+            mediana_candidata: Some(40.0),
+            change_percent: None,
+            variacion: ConceptosDeVariacion {
+                ruido_intragrabacion_referencia_percent: None,
+                ruido_intragrabacion_candidata_percent: None,
+                margen_practico_percent: 8.0,
+                incertidumbre_bootstrap_percent: None,
+                variabilidad_entre_grabaciones_percent: None,
+            },
+            comparabilidad: Vec::new(),
+            variable_evaluada: None,
+        }
+    }
+
+    fn evaluacion() -> EvaluacionGlobal {
+        EvaluacionGlobal {
+            version_metodologia: 2,
+            estado: EstadoGlobal::Parcial,
+            codigo: "parcial".to_string(),
+            favor: None,
+            concluyentes_a_favor: vec!["avg_fps".to_string()],
+            concluyentes_en_contra: Vec::new(),
+            sin_datos_suficientes: vec!["fps_0_1_percent_low".to_string()],
+            no_comparables: Vec::new(),
+            evaluadas: vec!["avg_fps".to_string()],
+            sin_peso_en_el_conjunto: vec!["fps_1_percent_low".to_string()],
+            comparabilidad: EstadoDeComparabilidad::Compatible,
+            por_metrica: vec![VeredictoDeMetrica {
+                metrica: "avg_fps".to_string(),
+                veredicto: "mejora".to_string(),
+                descartadas: 1,
+                exclusiones: vec!["no_positivo".to_string()],
+            }],
+        }
+    }
+
+    /// `{ metricas, evaluacion }`, con la evaluación presente.
+    #[test]
+    fn resultado_de_grupos_serializa_metricas_y_evaluacion() {
+        let sobre = ResultadoDeGrupos {
+            metricas: vec![fila_completa()],
+            evaluacion: Some(evaluacion()),
+        };
+        let v = serde_json::to_value(&sobre).expect("serializa");
+
+        // El sobre es un objeto con **dos** claves: `api.ts` lee `r.metricas` y
+        // `r.evaluacion ?? null`, no una lista suelta.
+        assert!(v.is_object(), "el sobre no puede ser una lista suelta");
+        assert_eq!(v.as_object().unwrap().len(), 2);
+        assert!(v["metricas"].is_array());
+        assert!(v["evaluacion"].is_object());
+
+        assert_eq!(v["evaluacion"]["estado"], "parcial");
+        assert_eq!(v["evaluacion"]["codigo"], "parcial");
+        assert_eq!(v["evaluacion"]["comparabilidad"], "compatible");
+        // `favor` ausente = no hay ganadora. Es `null` lógico, no una cadena "ninguno".
+        assert!(v["evaluacion"].get("favor").is_none(), "favor: None se omite");
+    }
+
+    /// Sin evaluación, el campo **se omite**. El selector lee `evaluacion ?? null` y la
+    /// tarjeta se niega a pintar veredicto sin él, así que la ausencia es el contrato.
+    #[test]
+    fn resultado_de_grupos_sin_evaluacion_omite_el_campo() {
+        let sobre = ResultadoDeGrupos {
+            metricas: vec![fila_sin_datos()],
+            evaluacion: None,
+        };
+        let v = serde_json::to_value(&sobre).expect("serializa");
+        assert!(
+            v.get("evaluacion").is_none(),
+            "`evaluacion: None` tiene que omitirse, no viajar como null"
+        );
+        // Y un consumidor que lo reciba como null tampoco lo distingue de omitido.
+        let vuelta: ResultadoDeGrupos =
+            serde_json::from_value(v).expect("el sobre sin evaluacion vuelve a leerse");
+        assert_eq!(vuelta.evaluacion, None);
+        assert_eq!(vuelta.metricas.len(), 1);
+    }
+
+    /// Los campos que `GroupComparisonCard` y `useSeleccionDeGrupos` leen, con sus nombres
+    /// y tipos reales. Se fija la lista **completa** de claves para detectar renombrados.
+    #[test]
+    fn group_comparison_serializa_los_campos_que_lee_la_interfaz() {
+        let v = serde_json::to_value(fila_completa()).expect("serializa");
+
+        // Códigos de enum, no variantes de Rust.
+        assert_eq!(v["metric"], "avg_fps");
+        assert_eq!(v["veredicto"], "mejora");
+        assert_eq!(v["version_metodologia"], 2);
+
+        // Recuentos: `presentadas` y `validas` son los que resta `descartadas()` en
+        // TypeScript; `exclusiones` lleva el **código** del motivo.
+        assert_eq!(v["referencia"]["presentadas"], 3);
+        assert_eq!(v["referencia"]["validas"], 2);
+        assert_eq!(v["referencia"]["exclusiones"][0]["motivo"], "no_positivo");
+        assert_eq!(v["referencia"]["exclusiones"][0]["cuantas"], 1);
+
+        // Números del cálculo.
+        assert_eq!(v["mediana_referencia"], 60.0);
+        assert_eq!(v["mediana_candidata"], 70.0);
+        assert!(v["change_percent"].is_number());
+
+        // Variación: margen práctico siempre; el resto opcional.
+        assert_eq!(v["variacion"]["margen_practico_percent"], 3.0);
+        assert_eq!(
+            v["variacion"]["incertidumbre_bootstrap_percent"]["bajo_percent"],
+            8.0
+        );
+        assert_eq!(
+            v["variacion"]["variabilidad_entre_grabaciones_percent"]["candidata_percent"],
+            2.5
+        );
+
+        // Comparabilidad: la condición y su estado viajan como códigos.
+        assert_eq!(
+            v["comparabilidad"][0]["condicion"],
+            "metodologia_de_calculo"
+        );
+        assert_eq!(v["comparabilidad"][0]["estado"], "compatible");
+
+        // La variable **declarada**, nunca inferida.
+        assert_eq!(v["variable_evaluada"], "upgrade_driver");
+    }
+
+    /// Sin datos, las claves opcionales **no existen**. Ningún opcional se convierte en 0.
+    #[test]
+    fn group_comparison_omite_lo_que_no_se_pudo_calcular() {
+        let v = serde_json::to_value(fila_sin_datos()).expect("serializa");
+        for clave in [
+            "mediana_referencia",
+            "change_percent",
+            "variable_evaluada",
+        ] {
+            assert!(
+                v.get(clave).is_none(),
+                "`{clave}` ausente no puede viajar: se leería como cero"
+            );
+        }
+        assert!(v["variacion"].get("incertidumbre_bootstrap_percent").is_none());
+        assert!(v["variacion"]
+            .get("variabilidad_entre_grabaciones_percent")
+            .is_none());
+        assert!(v.get("comparabilidad").is_none(), "lista vacía se omite");
+        // Lo que sí hay se conserva: la mediana de la candidata existe.
+        assert_eq!(v["mediana_candidata"], 40.0);
+        assert_eq!(v["veredicto"], "datos_insuficientes");
+    }
+
+    /// Códigos de `Veredicto` y `Metric` que `types.ts` declara como unión cerrada.
+    ///
+    /// Un renombrado en Rust rompería el `switch` de la tarjeta sin que nada lo dijera.
+    #[test]
+    fn los_codigos_de_metrica_y_veredicto_coinciden_con_la_union_de_typescript() {
+        let mut fila = fila_completa();
+        // Códigos reales que fija `MetricaDeGrupo` en `types.ts`. Un `snake_case` de serde
+        // sobre `Fps1PercentLow` da `fps1_percent_low`, no `fps_1_percent_low`.
+        for (metrica, esperado) in [
+            (Metric::AvgFps, "avg_fps"),
+            (Metric::Fps1PercentLow, "fps1_percent_low"),
+            (Metric::Fps01PercentLow, "fps01_percent_low"),
+        ] {
+            fila.metric = metrica;
+            let v = serde_json::to_value(&fila).expect("serializa");
+            assert_eq!(v["metric"], esperado, "{metrica:?}");
+        }
+        for (veredicto, esperado) in [
+            (Veredicto::Mejora, "mejora"),
+            (Veredicto::Empeora, "empeora"),
+            (Veredicto::NoConcluyente, "no_concluyente"),
+            (Veredicto::DatosInsuficientes, "datos_insuficientes"),
+        ] {
+            fila.veredicto = veredicto;
+            let v = serde_json::to_value(&fila).expect("serializa");
+            assert_eq!(v["veredicto"], esperado, "{veredicto:?}");
+        }
+    }
+
+    /// `IdentidadParaFicha`: cinco campos planos, con `pertenencia` como **texto estable**.
+    ///
+    /// El selector decide con `comparable`, y la ficha avisa con `aviso`/`explicacion`.
+    /// `pertenencia` es el **motivo**, y viaja como texto ya traducido, no como variante.
+    #[test]
+    fn identidad_para_ficha_serializa_los_cinco_campos_y_el_motivo() {
+        for (pertenencia, esperado) in [
+            (Pertenencia::Acreditada, "acreditada"),
+            (Pertenencia::PorNombre, "por_nombre"),
+            (Pertenencia::Pendiente, "pendiente"),
+            (Pertenencia::Desconocida, "desconocida"),
+            (Pertenencia::Contradictoria, "contradictoria"),
+        ] {
+            let ficha = IdentidadParaFicha {
+                pertenencia: esperado.to_string(),
+                se_muestra: true,
+                comparable: pertenencia == Pertenencia::Acreditada,
+                aviso: "aviso".to_string(),
+                explicacion: "explicacion".to_string(),
+            };
+            let v = serde_json::to_value(&ficha).expect("serializa");
+
+            // Exactamente los campos que lee `SelectorDeGrupos`/`BenchmarksView`; ni uno más.
+            let mut claves: Vec<&str> = v.as_object().unwrap().keys().map(|k| k.as_str()).collect();
+            claves.sort_unstable();
+            assert_eq!(
+                claves,
+                vec!["aviso", "comparable", "explicacion", "pertenencia", "se_muestra"],
+                "campos de IdentidadParaFicha"
+            );
+
+            assert_eq!(v["pertenencia"], esperado);
+            assert!(v["comparable"].is_boolean(), "`comparable` es booleano");
+            assert!(v["se_muestra"].is_boolean());
+            assert!(v["aviso"].is_string());
+            assert!(v["explicacion"].is_string());
+            // La acreditación y la seleccionabilidad coinciden solo cuando Rust lo dice.
+            assert_eq!(
+                v["comparable"].as_bool().unwrap(),
+                esperado == "acreditada",
+                "{esperado} no puede quedar acreditada"
+            );
+        }
+    }
+
+    /// Round-trip del sobre completo: lo que se serializa se puede volver a leer igual.
+    ///
+    /// No es decorativo: `useComparison` guarda la confirmación tal cual se recibió, y si
+    /// la ida y vuelta no fuera fiel, `comprobar_confirmacion` rechazaría con
+    /// `entradas_cambiadas` un guardado legítimo.
+    #[test]
+    fn el_sobre_de_grupos_sobrevive_a_ida_y_vuelta() {
+        let sobre = ResultadoDeGrupos {
+            metricas: vec![fila_completa(), fila_sin_datos()],
+            evaluacion: Some(evaluacion()),
+        };
+        let json = serde_json::to_string(&sobre).expect("serializa");
+        let vuelta: ResultadoDeGrupos = serde_json::from_str(&json).expect("deserializa");
+        assert_eq!(vuelta, sobre);
     }
 }

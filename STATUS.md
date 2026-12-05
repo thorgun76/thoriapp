@@ -4692,3 +4692,139 @@ THORIAPP_DIAGNOSTICO_PROCESOS=/tmp/diag_topologia.json npx tauri dev
 Con eso se puede comprobar por fin si los grupos separados comparten ancestro —la
 fragmentación del árbol— y en qué paso se pierde el `exec` de Heroic. **No se corrige A–G
 hasta tener esa captura.**
+
+## 5.4.3.C.1.D.2 — Selector unificado de comparaciones (**implementado y validado funcionalmente; cierre definitivo pendiente de commit, push y CI verde**)
+
+Hasta aquí, «Benchmarks» y «Mis pruebas» tenían **dos** selecciones independientes —una
+pareja elegida con desplegables y un marcado por lados— y **dos** botones «Comparar». Cada
+una llevaba su propio ciclo de invalidación, y presentar el resultado de una junto al marco
+de la otra permitía enseñar una evaluación que no correspondía a lo seleccionado. C.1.D.2
+las une en **una** selección, **un** botón y **un** coordinador, compartidos por las dos
+superficies.
+
+### Qué se consolidó
+
+- **Un selector compartido.** `SelectorDeGrupos` es el único componente de selección, y lo
+  usan `BenchmarksView` y `PruebasJuego`. No hay una segunda ruta de selección.
+- **Evaluación exclusivamente bajo demanda.** Marcar pruebas deja la selección preparada y
+  **no** pide nada a Rust. Solo el botón «Comparar» evalúa: ningún efecto observa el estado
+  para lanzar una petición.
+- **Despacho por cardinalidad.** `useComparacionUnificada` decide a qué comando se pregunta
+  según cuántas pruebas haya por lado: **1+1** → `compare_benchmarks_evaluada` (pareja);
+  **más de una** → `compare_benchmark_groups` (conjunto). La decisión es orquestación de
+  interfaz; la comparabilidad no se decide aquí.
+- **Autoridad de Rust.** Identidad, elegibilidad, comparabilidad, medianas, márgenes,
+  intervalos y veredictos son de Rust. El frontend no recalcula ni reinterpreta: pinta
+  códigos y cifras que recibe.
+- **Invalidación de resultados obsoletos.** Cada petición lleva una **clave de composición**
+  y una **generación**. Un resultado se presenta solo si ambas siguen vigentes, así que
+  cambiar de selección —o pedir la misma composición dos veces (A→B→A)— no resucita una
+  respuesta anterior (R6).
+- **Se guarda la confirmación exacta presentada.** `useComparison` recibe la confirmación
+  del coordinador como **fuente única** (`ConfirmacionExterna`): el objeto que se guarda es
+  el mismo que se está mostrando, sin copiarlo ni reinterpretarlo, y **sin una segunda
+  evaluación** (U1). Dicho con precisión: guardar la confirmación presentada **no provoca una
+  segunda petición de evaluación desde el frontend** —no se vuelve a llamar a
+  `compare_benchmarks_evaluada` al guardar—. Lo que **sí** se conserva es la **comprobación
+  defensiva de Rust** durante el guardado: `save_comparison_evaluada` revalida por su cuenta,
+  como debe hacer toda frontera que escribe. Esa revalidación es del backend y no es una
+  evaluación pedida por la interfaz; ambas cosas conviven y no deben confundirse.
+- **Respuestas perdidas y concurrencia.** El cerrojo de guardado es **síncrono** (ref escrita
+  en el gesto) y el botón refleja el mismo estado, sin una segunda fuente de verdad (U3). Una
+  respuesta perdida **no** se declara «no guardado»: se relee la lista y se busca el par; si
+  no consta, se registra la duda **por pareja** —sobrevive a reevaluar, a cerrar la tarjeta y
+  a pasar a grupos— y no se ofrece repetir (D3, R1, R2). El cierre de la tarjeta va a su
+  dueño real, el coordinador, y no borra las dudas (U2).
+- **Retirada de `useSeleccionIndividual`.** Sin consumidores; su lógica vive en el hook
+  único para que generaciones y cerrojos sean los mismos en los dos caminos.
+
+### Correcciones de presentación
+
+- **F1 — contador de grabaciones de grupos.** `GroupComparisonCard` usaba
+  `Math.min(referencia.validas, candidata.validas)` de **una** métrica, y eso no es el tamaño
+  de ningún grupo: es el mínimo de grabaciones **válidas para esa métrica**. Con 1 referencia
+  y 2 candidatas donde una no aportaba un percentil, el texto decía «1 grabación(es) por
+  lado». Ahora usa `presentadas` —lo que Rust documenta como «lo que el usuario eligió»,
+  estable entre métricas— y dice «1 grabación de referencia y 2 candidatas», con singular y
+  plural correctos. El aviso de «menos de 3 grabaciones por lado» **no** se tocó: depende de
+  `MIN_RUNS` de Rust, que se evalúa sobre las válidas de la métrica, y reutilizar el recuento
+  descriptivo habría ocultado el aviso. Cálculos, medianas, márgenes, intervalos y veredictos
+  intactos.
+- **F3 — mensaje antes de comparar.** `enAlgunoTexto` se alcanzaba con
+  `estado.tipo === 'sin_seleccion'`, que también es el estado de una selección **completa
+  todavía sin evaluar**; solo distinguía «vacía» de «incompleta», así que con 1+2 y el botón
+  ya habilitado decía «Faltan pruebas en uno de los dos grupos». Ahora
+  `textoDeSeleccionSinEvaluar` distingue tres casos: vacía (invita a seleccionar), incompleta
+  (avisa de que falta un lado) y completa sin evaluar («Pulsa «Comparar» para evaluar las
+  pruebas seleccionadas.»). No se oculta ningún estado de acreditación pendiente, error,
+  guardado en vuelo ni evaluación en curso.
+
+### Contratos IPC comprobados
+
+`mod pruebas_contrato_selector_unificado` en `src-tauri/src/benchmarks.rs` (7 pruebas): forma
+del sobre de respuesta, omisión de campos opcionales, códigos de las métricas, forma de la
+identidad de cinco campos y vuelta de ida. Una discrepancia real quedó aclarada: el serde
+`snake_case` de Rust emite `fps1_percent_low`/`fps01_percent_low`, que es lo que ya declaraba
+`types.ts`. No hay pruebas Rust nuevas sin una laguna de contrato concreta.
+
+### Validación funcional real (CachyOS)
+
+Confirmado por el usuario en su equipo: selector unificado funcionando en las dos
+superficies; evaluaciones individuales y de grupo; guardado de comparaciones nuevas;
+**coexistencia de parejas con orientación inversa**; consulta de comparaciones históricas;
+transición de grupos a individual **sin reevaluación automática** ni resurrección del
+resultado anterior; cierre y reapertura de PruebasJuego con selección vacía; **persistencia
+de las 10 comparaciones guardadas tras reiniciar**; apertura correcta de Prueba 2 → Prueba 5
+tras reiniciar; **integridad SHA-256 de los seis archivos originales**. Esto es la única
+evidencia que prueba el comportamiento en el equipo real.
+
+**F1 y F3 validados visualmente.** F1: el contador de grupos muestra «1 grabación de
+referencia y 2 candidatas» con las estadísticas intactas. F3: captura en CachyOS del
+**05/12/2026** con selección **1+2**, el botón «Comparar» **habilitado y sin pulsar**, el
+mensaje «Pulsa «Comparar» para evaluar las pruebas seleccionadas.» en lugar de «Faltan
+pruebas…», y **ninguna evaluación automática** disparada al marcar. Con esto la validación
+funcional real del bloque queda **completada**; lo que falta es administrativo (commit, push
+y CI), no funcional.
+
+### Pruebas
+
+Frontend **1508** (88 ficheros); Rust **1683** pasan y 33 ignoradas, igual con
+`--test-threads=2`, `=4` y sin límite. `tsc`, `build`, `clippy -D warnings` y
+`git diff --check` limpios. Las corridas de `cargo test --locked --bins` y
+`cargo clippy --locked --bins -- -D warnings` se repitieron al cierre para acreditar el
+`--locked`: los registros de las corridas anteriores guardaban solo el resultado, no la
+invocación, así que no servían como prueba del flag. Nuevas en esta intervención: 5 de F1 en
+`GroupComparisonCard.test.tsx` y 7 de F3 en `SelectorDeGrupos.test.tsx` (nuevo), más las 16
+de `useComparacionUnificada.test.tsx` y las 9 de `ComparacionUnificadaIntegracion.test.tsx`.
+
+### Pendientes registrados
+
+- **Fechas de comparaciones guardadas (F2) y guía rápida** → **C.1.D.4**.
+- **Complejidad ciclomática del selector.** `useSeleccionDeGrupos` ~56 y `SelectorDeGrupos`
+  ~26. No se abordó: fuera de alcance.
+- **Duplicación del umbral `MIN_RUNS_UI`.** El 3 está copiado a mano porque `MIN_RUNS` no
+  cruza el IPC; si Rust lo cambia, la copia se desincroniza en silencio.
+- **Cobertura del bloqueo del coordinador no exhaustiva.** La **protección síncrona** del
+  guardado está implementada (ref escrita en el gesto, botón reflejando el mismo estado), pero
+  la cobertura del **bloqueo del coordinador antes del siguiente render** no es exhaustiva: no
+  hay una prueba que garantice que ningún camino intermedio pueda despachar entre el gesto y
+  el render en que el botón queda deshabilitado. No se ha observado el fallo; tampoco está
+  demostrado que no exista.
+- **La regresión A→B→A no reproduce exactamente el retorno a la pareja original.** La prueba
+  auditada cubre la respuesta tardía y la invalidación por generación, pero el caso literal
+  —volver a la **misma pareja** y descartar la respuesta de la visita anterior— no queda
+  reproducido con exactitud. La garantía se sostiene por la clave de composición más la
+  generación; la prueba es una aproximación, no la reproducción exacta del escenario.
+- **Otras limitaciones de cobertura.** CI sin ejecutar; el contraste del `<select>` y los
+  estados de botón están probados por DOM y comportamiento, no a ojo. No hay evidencia de GUI
+  real desde Docker (sin pantalla).
+
+### Limitación vigente (sin cambios)
+
+La detección **simultánea** de Eslabong (Heronite) y Tattoo Tycoon (Heroic) sigue incompleta
+en ambos órdenes. La causa no está demostrada y la incidencia está aplazada: no bloquea la
+fase siguiente y no se reabre sin una captura nueva del diagnóstico.
+
+**C.1.D.2 no se declara cerrada.** La implementación y la validación funcional real están
+terminadas —F1 y F3 validados visualmente en CachyOS—, así que el cierre es cuestión de
+**commit, push y CI verde**, no de trabajo pendiente en el código.

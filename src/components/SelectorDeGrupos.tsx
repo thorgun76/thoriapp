@@ -5,12 +5,17 @@ import { etiquetaPrueba } from '../lib/pruebaLabel';
 import type { EstadoDeComparacion, ResultadoDeSeleccion } from '../hooks/useSeleccionDeGrupos';
 
 /**
- * Selector **explícito** de los dos grupos que se van a comparar.
+ * Selector **único** de comparación: elige qué pruebas se comparan y con qué papel.
  *
- * Sustituye al reparto automático por mitades. Aquí el usuario marca qué pruebas son la
- * referencia y cuáles la candidata; la pantalla no elige por él. El componente no decide
- * nada de identidad ni de estadística: solo pinta el historial y las marcas que el hook
- * mantiene.
+ * [C.1.D.2] Sustituye a los dos selectores que había (dos desplegables para una pareja y
+ * este marcado por lados) y a la preselección automática. Hay **un solo** gesto de
+ * evaluación —el botón «Comparar»— y una sola selección. Qué motor evalúa no lo decide el
+ * usuario: si marca una prueba por lado se evalúa la pareja; si marca más, el conjunto. La
+ * orquestación la hace `useComparacionUnificada`, y la identidad, la comparabilidad y el
+ * veredicto los decide Rust.
+ *
+ * El componente no decide nada: pinta el historial, las marcas y el estado que le da el
+ * hook.
  *
  * Cada grabación se nombra como «Prueba N», igual que en el resto de la app, para que el
  * usuario reconozca lo que ya vio en el historial.
@@ -36,6 +41,26 @@ interface Props {
    * **Ausente o sin entrada** = no comparable: no se asume lo contrario.
    */
   identidades?: Record<string, IdentidadParaFicha> | null;
+  /**
+   * Gesto de evaluación del **coordinador** (`useComparacionUnificada.comparar`).
+   *
+   * Si falta, se usa el camino de grupos del propio hook. Ese respaldo existe para las
+   * pruebas del hook, **no** para las superficies: una pareja 1+1 nunca debe llegar al motor
+   * de grupos, así que las dos superficies pasan el gesto del coordinador.
+   */
+  onComparar?: () => boolean;
+  /**
+   * ¿Se puede iniciar la comparación **ahora mismo**, según el coordinador?
+   *
+   * [C.1.D.2 · U3] `resultado.puedeComparar` describe la **selección**: hay par completo y
+   * acreditado. No incluye si hay un guardado en vuelo, porque eso no es una propiedad de la
+   * selección sino del momento. Con un guardado pendiente hay que bloquear el botón —y el
+   * manejador— aunque la selección siga siendo válida.
+   *
+   * Si falta, se usa `resultado.puedeComparar`: así el selector sigue sirviendo a quien
+   * solo quiera el criterio de selección (sus pruebas), sin inventar un segundo criterio.
+   */
+  puedeCompararAhora?: boolean;
 }
 
 /** Códigos del rechazo del backend, en castellano. No se analiza ningún texto. */
@@ -102,8 +127,21 @@ export function SelectorDeGrupos({
   juegoElegido,
   onElegirJuego,
   identidades,
+  onComparar,
+  puedeCompararAhora,
 }: Props) {
-  const { seleccion, alternar, quitar, limpiar, estado } = resultado;
+  const { seleccion, alternar, quitar, limpiar, estado, puedeComparar, ejecutar, comparando } =
+    resultado;
+
+  /**
+   * Condición **efectiva** del botón.
+   *
+   * [C.1.D.2 · U3] Se combinan las dos cosas que tienen que darse: la selección es
+   * comparable y el coordinador no está ocupado guardando. El `&&` con el valor del
+   * coordinador se aplica **sea** cual sea su estado, para que un coordinador que diga
+   * «todavía no» nunca quede tapado por el criterio de selección.
+   */
+  const sePuedeCompararAhora = puedeComparar && (puedeCompararAhora ?? true);
 
   // Del historial se pinta lo más reciente arriba, pero la selección conserva su orden.
   const filas = [...benchmarks].reverse();
@@ -115,10 +153,10 @@ export function SelectorDeGrupos({
     <section className="p-4 rounded-xl bg-[var(--surface)] border border-[var(--border)]">
       <header className="flex items-start justify-between gap-3 mb-3">
         <div className="min-w-0">
-          <h3 className="text-sm font-bold text-[var(--text)]">Comparar grupos de pruebas</h3>
+          <h3 className="text-sm font-bold text-[var(--text)]">Comparar pruebas</h3>
           <p className="mt-1 text-xs text-[var(--text-muted)] leading-relaxed">
             {descripcion ??
-              'Marca qué pruebas son la referencia y cuáles la candidata. La app no reparte el historial por su cuenta.'}
+              'Marca las pruebas que quieras comparar: una por lado compara esas dos; varias, el conjunto. La app no reparte el historial por su cuenta.'}
           </p>
         </div>
         {(seleccion.referencia.length > 0 || seleccion.candidata.length > 0) && (
@@ -147,10 +185,25 @@ export function SelectorDeGrupos({
             id="juego-a-comparar"
             value={juegoElegido ?? juegos[0].clave}
             onChange={(e) => onElegirJuego?.(e.target.value)}
+            /* [C.1.D.2] `color-scheme: dark` hace que WebKitGTK pinte el desplegable
+               **nativo** con los colores del tema oscuro. Sin él, el control sale con fondo
+               claro del sistema y el texto, heredado del tema, casi blanco: ilegible.
+               Es una propiedad CSS, no un color inventado, y se limita a este control:
+               el tema global no cambia. Los `<option>` van explícitos porque el desplegable
+               abierto lo pinta el motor y algunos no respetan `color-scheme`. */
+            style={{
+              colorScheme: 'dark',
+              backgroundColor: 'var(--bg)',
+              color: 'var(--text)',
+            }}
             className="min-w-0 flex-1 px-2 py-1.5 rounded-lg text-xs bg-[var(--bg)] border border-[var(--border)] text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
           >
             {juegos.map((j) => (
-              <option key={j.clave} value={j.clave}>
+              <option
+                key={j.clave}
+                value={j.clave}
+                style={{ backgroundColor: 'var(--surface)', color: 'var(--text)' }}
+              >
                 {j.etiqueta} ({j.grabaciones} {j.grabaciones === 1 ? 'prueba' : 'pruebas'})
               </option>
             ))}
@@ -246,23 +299,88 @@ export function SelectorDeGrupos({
         })}
       </ul>
 
+      {/* [C.1.D.2] La evaluación es una **acción explícita**. Marcar pruebas deja la
+          selección preparada y no pide nada a Rust; solo este botón evalúa.
+
+          El gesto va al **coordinador**, no al hook de grupos: es él quien decide a qué
+          comando se pregunta según la cardinalidad. Llamar a `ejecutar` directamente
+          mandaría una pareja 1+1 al motor de grupos, que es justo lo que no se debe hacer. */}
+      <div className="mt-3 flex items-center gap-2">
+        <button
+          type="button"
+          onClick={onComparar ?? ejecutar}
+          disabled={!sePuedeCompararAhora}
+          data-testid="comparar-pruebas"
+          className="px-3 py-1.5 rounded-lg text-[11px] font-bold bg-[var(--action)] text-white hover:bg-[var(--action-hover)] disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+        >
+          {comparando ? 'Comparando…' : 'Comparar'}
+        </button>
+      </div>
+
       {/* Sin selección válida no se pide nada al backend, y se dice por qué. */}
-      <p className="mt-3 text-[11px] text-[var(--text-muted)] leading-relaxed" role="status">
-        {estado.tipo === 'sin_seleccion'
-          ? enAlgunoTexto(seleccion)
-          : estado.tipo === 'comparando'
-            ? 'Comparando la selección…'
-            : estado.tipo === 'rechazada'
-              ? textoDelRechazo(estado)
-              : 'Comparación hecha con la selección actual.'}
+      <p className="mt-2 text-[11px] text-[var(--text-muted)] leading-relaxed" role="status">
+        {estado.tipo === 'comparando'
+          ? 'Comparando la selección…'
+          : estado.tipo === 'rechazada'
+            ? textoDelRechazo(estado)
+            : estado.tipo === 'rechazada_individual'
+              ? textoDelRechazoIndividual(estado.error)
+              : estado.tipo === 'sin_seleccion'
+                ? textoDeSeleccionSinEvaluar(seleccion)
+                : 'Comparación hecha con la selección actual.'}
       </p>
     </section>
   );
 }
 
-function enAlgunoTexto(seleccion: { referencia: string[]; candidata: string[] }): string {
-  if (seleccion.referencia.length === 0 && seleccion.candidata.length === 0) {
+/**
+ * Texto del estado **sin evaluación**, que son tres situaciones distintas.
+ *
+ * [C.1.D.2 · F3] Antes había solo dos textos —vacía e incompleta— y se aplicaban a
+ * `estado.tipo === 'sin_seleccion'`, que también es el estado de una selección **completa
+ * todavía sin evaluar**. Con 1 referencia y 2 candidatas el selector ya permitía pulsar
+ * «Comparar» y, a la vez, decía «Faltan pruebas en uno de los dos grupos»: se contradecía
+ * consigo mismo, y el mensaje era falso.
+ *
+ * Los tres casos se distinguen por la **composición**, que es lo único que este texto
+ * describe. La acreditación de identidad no entra aquí: tiene su propia presentación
+ * (`puedeComparar`, los avisos por ficha y el estado del botón), y mezclarla haría que este
+ * texto afirmara cosas sobre datos que no le toca juzgar.
+ */
+function textoDeSeleccionSinEvaluar(seleccion: {
+  referencia: string[];
+  candidata: string[];
+}): string {
+  const hayReferencia = seleccion.referencia.length > 0;
+  const hayCandidata = seleccion.candidata.length > 0;
+  if (!hayReferencia && !hayCandidata) {
     return 'Selecciona al menos una prueba en cada grupo para comparar.';
   }
+  // Completa y sin resultado todavía: lo único que falta es el gesto.
+  if (hayReferencia && hayCandidata) {
+    return 'Pulsa «Comparar» para evaluar las pruebas seleccionadas.';
+  }
   return 'Faltan pruebas en uno de los dos grupos: no se compara hasta que haya al menos una en cada uno.';
+}
+
+/**
+ * Texto del rechazo del camino **individual**.
+ *
+ * Lo redacta Rust cuando puede (`mensaje`), y aquí solo se traduce el **código** de la
+ * situación. No se analiza ningún texto libre, y no se reutiliza el mensaje de los grupos:
+ * un rechazo de `compare_benchmarks_evaluada` no es una `FallaDeGrupo`.
+ */
+function textoDelRechazoIndividual(error: unknown): string {
+  if (error && typeof error === 'object') {
+    const e = error as { tipo?: string; situacion?: string; mensaje?: string };
+    if (e.tipo === 'identidad_no_comparable') {
+      return (
+        mensajeDeSituacion(e.situacion) ??
+        e.mensaje ??
+        'Las dos pruebas seleccionadas no se pueden comparar por su identidad.'
+      );
+    }
+    if (e.mensaje) return e.mensaje;
+  }
+  return 'No se pudo comparar la pareja seleccionada.';
 }

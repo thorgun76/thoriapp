@@ -31,10 +31,20 @@ presentación, porque lo primero no puede plegarse a lo segundo.
   modificada externamente; indicador de grabación ausente en el diseño horizontal de MangoHud
   (observado en 0.8.4-1+; **no imponer un diseño al usuario**).
 - **C.1.D.2** — eliminar comparaciones automáticas y avisos de identidad derivados de
-  comparaciones no solicitadas.
+  comparaciones no solicitadas. **Implementada** (selector unificado compartido por Benchmarks
+  y PruebasJuego, evaluación solo bajo demanda, despacho 1+1 / grupos, guardado de la
+  confirmación exacta presentada, correcciones F1 y F3). **Implementada y validada
+  funcionalmente**: F1 y F3 validados visualmente en CachyOS (F3 el 05/12/2026, con selección
+  1+2, botón habilitado y el mensaje correcto sin evaluación automática). **No cerrada**: el
+  cierre definitivo queda pendiente de **commit, push y CI verde**, no de trabajo de código.
+  Ver `STATUS.md`.
 - **C.1.D.3 y D.4** — claridad de identidad pendiente y numeración histórica; revisión de avisos
   de guardado y errores demasiado técnicos; puntuación redundante en el aviso de guardado con
-  expulsión y comando no registrado.
+  expulsión y comando no registrado. **D.4 recoge además** (trasladado desde C.1.D.2): la
+  fecha que se muestra en «Mis pruebas» es la de la grabación candidata
+  (`comparison.test.timestamp`), no la del guardado (`saved_at`, que existe y está bien
+  escrito pero no se consume), y de ahí el orden del listado y el «última hace N días»; y la
+  guía rápida reservada a esa fase.
 
 Todo esto toca **cómo se mide y qué se puede afirmar**, no cómo se pinta:
 
