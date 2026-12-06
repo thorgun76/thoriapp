@@ -812,3 +812,73 @@ describe('F1 · recuento de grabaciones por lado', () => {
     expect(screen.queryByText(/0 candidatas|1 candidata\b/i)).toBeNull();
   });
 });
+
+/* ═══════════ F5.B · los encabezados de grupo nombran grupos, no momentos ═══════════ */
+
+/*
+ * Las dos columnas comparadas son **grupos** (varias pruebas por lado). «Antes» y
+ * «Después» describían una cronología que no tiene por qué cumplirse: el grupo de
+ * referencia es la configuración de partida, no la más antigua. Estos casos fijan la
+ * orientación (referencia primero, candidata después) y que las palabras «Antes» y
+ * «Después» no aparecen en los encabezados visibles.
+ */
+describe('GroupComparisonCard · F5.B encabezados de grupo', () => {
+  /** Los `<th>` de la tabla, en orden, para comprobar también la orientación. */
+  function cabeceras(): string[] {
+    const tabla = document.querySelector('table');
+    expect(tabla).not.toBeNull();
+    return Array.from(tabla!.querySelectorAll('thead th')).map((th) =>
+      (th.textContent ?? '').trim()
+    );
+  }
+
+  it('sin etiquetas del llamador, los encabezados dicen «Grupo de referencia» y «Grupo candidato»', () => {
+    render(<GroupComparisonCard rows={percentiles} evaluacion={evaluacion()} />);
+    const th = cabeceras();
+
+    expect(th).toContain('Grupo de referencia');
+    expect(th).toContain('Grupo candidato');
+    // El defecto: los encabezados decían «Antes» y «Después».
+    expect(th).not.toContain('Antes');
+    expect(th).not.toContain('Después');
+  });
+
+  it('orientación correcta: la referencia va antes que la candidata', () => {
+    render(<GroupComparisonCard rows={percentiles} evaluacion={evaluacion()} />);
+    const th = cabeceras();
+
+    // No basta con que aparezcan las dos: el orden de las columnas es la orientación.
+    expect(th.indexOf('Grupo de referencia')).toBeLessThan(th.indexOf('Grupo candidato'));
+    // Y la referencia es la primera columna de datos, después de «Métrica».
+    expect(th.indexOf('Métrica')).toBeLessThan(th.indexOf('Grupo de referencia'));
+  });
+
+  it('las etiquetas explícitas del llamador se respetan tal cual', () => {
+    render(
+      <GroupComparisonCard
+        rows={percentiles}
+        evaluacion={evaluacion()}
+        etiquetas={{ antes: 'Perfil A', despues: 'Perfil B' }}
+      />
+    );
+    const th = cabeceras();
+
+    expect(th).toContain('Perfil A');
+    expect(th).toContain('Perfil B');
+    // El valor por defecto no se cuela cuando el llamador ya nombra los lados.
+    expect(th).not.toContain('Grupo de referencia');
+    expect(th).not.toContain('Antes');
+  });
+
+  it('los dos flujos reales (BenchmarksView y PruebasJuego) no pasan etiquetas: usan el defecto nuevo', () => {
+    // Los dos llamadores del producto renderizan sin `etiquetas`, así que el texto que ve
+    // el usuario en ambos es el del valor por defecto. Se comprueba sobre el componente
+    // tal como lo invocan, que es lo que hace que este caso cubra los dos flujos.
+    render(<GroupComparisonCard rows={percentiles} evaluacion={evaluacion()} />);
+    const th = cabeceras();
+
+    expect(th).not.toContain('Antes');
+    expect(th).not.toContain('Después');
+    expect(th).toContain('Grupo de referencia');
+  });
+});

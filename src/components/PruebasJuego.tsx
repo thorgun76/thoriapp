@@ -481,7 +481,8 @@ export function PruebasJuego({
 
         <footer className="px-6 py-4 border-t border-[var(--border)] bg-[var(--surface)] shrink-0 flex items-center justify-between gap-3">
           <p className="text-[11px] text-[var(--text-dim)] leading-relaxed">
-            El detalle de cada prueba está en «Mis pruebas».
+            Pulsa «Ver detalle» en cada grabación para consultar sus datos, su comando y su
+            identidad sin salir de esta ventana.
           </p>
           <button
             type="button"

@@ -31,9 +31,13 @@ export function textoComando(b: Benchmark | null | undefined): string | null {
  * El comando **pegable**: sin `Steam:`/`Comando:` delante ni la marca de origen.
  *
  * Es lo que se lleva el botón de copiar. Se usa la misma prioridad que
- * {@link textoComando} (Steam primero, porque es lo que de verdad se ejecutó), pero
- * devolviendo solo el texto: pegar «Comando: mangohud %command% (origen desconocido)» en
- * Steam rompería el lanzamiento.
+ * {@link textoComando} (Steam primero, porque es la configuración de lanzamiento que Steam
+ * tenía registrada al analizar la prueba), pero devolviendo solo el texto: pegar «Comando:
+ * mangohud %command% (origen desconocido)» en Steam rompería el lanzamiento.
+ *
+ * Ojo con lo que esta elección **no** afirma: es la línea que Steam tenía configurada, no
+ * una observación del proceso que se ejecutó. Sirve para saber qué ajustes estaban puestos;
+ * no demuestra qué se lanzó realmente.
  *
  * Devuelve `null` si no hay comando registrado. Nunca se inventa `%command%`: copiar un
  * comando que el usuario no tuvo sería peor que no copiar nada.

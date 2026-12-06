@@ -46,19 +46,70 @@ pub enum ErrorDeEstado {
 }
 
 impl ErrorDeEstado {
-    /// Mensaje para el usuario. Dice qué **no** ha pasado, porque el miedo real es
-    /// «¿he perdido mis grabaciones?».
+    /// Situación, en lenguaje del usuario: qué ha pasado y qué **no** ha pasado.
+    ///
+    /// [T5] El texto de usuario y el detalle técnico van **separados**. Antes el error de
+    /// E/S se interpolaba dentro de la misma frase que la explicación, así que un mensaje
+    /// como «No se pudo leer el registro de grabaciones (No such file or directory (os
+    /// error 2)). La recogida automática queda suspendida…» mezclaba en un solo párrafo lo
+    /// que el usuario necesita entender y el código de sistema que solo sirve para
+    /// diagnosticar.
+    ///
+    /// Aquí solo hay frase; el detalle va en [`ErrorDeEstado::detalle`]. Se mantiene
+    /// además **distinción de causa**: corrupto (se leyó y no es el JSON esperado) no es
+    /// lo mismo que ilegible (no se pudo leer).
     pub fn mensaje(&self) -> String {
         match self {
-            ErrorDeEstado::Ilegible(e) => format!(
-                "No se pudo leer el registro de grabaciones ({e}). \
-                 La recogida automática queda suspendida para no sobrescribirlo."
-            ),
-            ErrorDeEstado::Corrupto(e) => format!(
-                "El registro de grabaciones está dañado ({e}). \
-                 La recogida automática queda suspendida para no sobrescribirlo."
-            ),
+            ErrorDeEstado::Ilegible(_) => "No se pudo leer el registro de grabaciones. \
+                 La recogida automática queda suspendida para no sobrescribirlo; \
+                 tus grabaciones guardadas no se tocan. Revisa los permisos del archivo \
+                 o vuelve a intentarlo."
+                .to_string(),
+            ErrorDeEstado::Corrupto(_) => "El registro de grabaciones está dañado: se pudo \
+                 leer, pero su contenido no es el que Thoriapp espera. La recogida \
+                 automática queda suspendida para no sobrescribirlo; tus grabaciones \
+                 guardadas no se tocan."
+                .to_string(),
         }
+    }
+
+    /// Detalle técnico de la causa, para diagnóstico.
+    ///
+    /// **No** es el texto para el usuario: es el error del sistema o del lector de JSON,
+    /// que se enseña en un segundo plano plegable. Se conserva íntegro porque es lo único
+    /// que permite distinguir un permiso denegado de un enlace roto o de un JSON truncado.
+    pub fn detalle(&self) -> String {
+        match self {
+            ErrorDeEstado::Ilegible(e) | ErrorDeEstado::Corrupto(e) => e.clone(),
+        }
+    }
+
+    /// Mensaje para los comandos que **solo** pueden devolver un `String`.
+    ///
+    /// [F1] Varios comandos del vigilante (`scan_new_mangohud_logs`,
+    /// `mark_logs_processed`, `processed_logs_count`) devolvían `e.mensaje()` y perdían el
+    /// detalle técnico: el error de E/S o de JSON desaparecía, y con él la única pista para
+    /// saber *por qué* el registro no se pudo leer. La firma de esos comandos no cambia (no
+    /// se amplía el IPC); lo que cambia es que el `String` que ya devolvían lleva también el
+    /// detalle, en una línea aparte y rotulado, para que no se confunda con la explicación.
+    ///
+    /// Sigue siendo **una sola cadena**: el texto de usuario va primero y el detalle después.
+    /// La separación en campos (`mensaje`/`detalle`/`corrupto`) es la de [`EstadoDeRecogida`],
+    /// que es donde la interfaz puede presentarlos por separado.
+    pub fn mensaje_con_detalle(&self) -> String {
+        let detalle = self.detalle();
+        if detalle.trim().is_empty() {
+            return self.mensaje();
+        }
+        format!("{} Detalle técnico: {}", self.mensaje(), detalle)
+    }
+
+    /// ¿El registro se leyó y su contenido no es válido?
+    ///
+    /// Distinguir esto de «no se pudo leer» es obligatorio: un archivo ilegible puede estar
+    /// intacto (un problema de permisos) y uno corrupto no.
+    pub fn es_corrupto(&self) -> bool {
+        matches!(self, ErrorDeEstado::Corrupto(_))
     }
 }
 
@@ -390,5 +441,87 @@ mod tests {
             .collect();
         assert!(sobrantes.is_empty(), "quedaron temporales: {:?}", sobrantes);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ─────────────────── T5 · mensaje de usuario vs detalle técnico ───────────────────
+
+    #[test]
+    fn t5_el_mensaje_de_usuario_no_interpola_el_error_del_sistema() {
+        // El defecto: el error de E/S iba dentro de la misma frase que la explicación, así
+        // que el usuario leía «No se pudo leer (No such file or directory (os error 2))».
+        let e = ErrorDeEstado::Ilegible("No such file or directory (os error 2)".to_string());
+        let msg = e.mensaje();
+        assert!(!msg.contains("os error"), "el código de sistema no va en la frase: {msg}");
+        assert!(!msg.contains("No such file"), "el error crudo no va en la frase: {msg}");
+        // Y sigue diciendo lo importante: qué pasa y que no se pierde nada.
+        assert!(msg.contains("suspendida"), "{msg}");
+        assert!(msg.contains("no se tocan"), "{msg}");
+    }
+
+    #[test]
+    fn t5_el_detalle_tecnico_si_conserva_el_error_crudo() {
+        let raw = "Permission denied (os error 13)";
+        let e = ErrorDeEstado::Ilegible(raw.to_string());
+        // Es lo único que permite distinguir un permiso denegado de un enlace roto.
+        assert_eq!(e.detalle(), raw);
+        assert!(!e.mensaje().contains(raw));
+    }
+
+    #[test]
+    fn t5_corrupto_e_ilegible_se_dicen_distinto() {
+        // «Se leyó y no vale» no es «no se pudo leer»: se corrige de otra forma.
+        let ilegible = ErrorDeEstado::Ilegible("io".into());
+        let corrupto = ErrorDeEstado::Corrupto("json".into());
+        assert_ne!(ilegible.mensaje(), corrupto.mensaje());
+        assert!(corrupto.mensaje().contains("dañado"), "{}", corrupto.mensaje());
+        assert!(!ilegible.mensaje().contains("dañado"), "{}", ilegible.mensaje());
+        // La clasificación la decide Rust, no el frontend a partir del texto.
+        assert!(!ilegible.es_corrupto());
+        assert!(corrupto.es_corrupto());
+    }
+
+    #[test]
+    fn t5_ningun_mensaje_de_usuario_expone_la_causa_tecnica() {
+        for e in [
+            ErrorDeEstado::Ilegible("disk quota exceeded".into()),
+            ErrorDeEstado::Corrupto("expected value at line 1 column 1".into()),
+        ] {
+            let msg = e.mensaje();
+            assert!(!msg.contains("disk quota"), "{msg}");
+            assert!(!msg.contains("expected value"), "{msg}");
+            assert!(!msg.contains("column"), "{msg}");
+            // El mensaje no está vacío ni es solo el detalle.
+            assert!(msg.len() > 40, "mensaje demasiado corto: {msg}");
+        }
+    }
+
+    #[test]
+    fn f1_mensaje_con_detalle_conserva_la_causa_tecnica() {
+        // [F1] Los comandos que solo pueden devolver un `String` perdían el detalle: se
+        // quedaban con `mensaje()` y el error de E/S o de JSON desaparecía. La regresión
+        // era invisible en la interfaz porque el comando que sí devuelve el estado ya
+        // enviaba el detalle aparte.
+        for (e, esperado) in [
+            (ErrorDeEstado::Ilegible("os error 13".into()), "os error 13"),
+            (
+                ErrorDeEstado::Corrupto("expected value at line 1 column 1".into()),
+                "expected value at line 1 column 1",
+            ),
+        ] {
+            let completo = e.mensaje_con_detalle();
+            // El detalle ya no se pierde.
+            assert!(completo.contains(esperado), "se perdió el detalle: {completo}");
+            // Y sigue conteniendo la explicación del usuario íntegra.
+            assert!(completo.contains(&e.mensaje()), "{completo}");
+            // El texto de usuario no se altera: el contrato de `mensaje()` no cambia.
+            assert!(!e.mensaje().contains(esperado), "{}", e.mensaje());
+        }
+    }
+
+    #[test]
+    fn f1_sin_detalle_no_se_añade_ruido() {
+        // Un detalle vacío no debe dejar un rótulo huérfano («Detalle técnico: »).
+        let e = ErrorDeEstado::Ilegible("   ".into());
+        assert_eq!(e.mensaje_con_detalle(), e.mensaje());
     }
 }

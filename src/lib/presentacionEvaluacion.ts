@@ -341,9 +341,16 @@ const TEXTO_DIRECCION: Record<string, string> = {
   no_consta: 'no consta',
 };
 
+/**
+ * Preferencia del motor, en palabras.
+ *
+ * [T1] «A favor de la nueva» / «a favor de la anterior» afirmaban un orden temporal que
+ * el registro no acredita: los dos participantes se eligen en cualquier orden, así que el
+ * lado candidato puede haberse grabado **antes** que la referencia. Se nombra el papel.
+ */
 const TEXTO_PREFERENCIA: Record<string, string> = {
-  favor_de_candidata: 'a favor de la nueva',
-  favor_de_referencia: 'a favor de la anterior',
+  favor_de_candidata: 'a favor de la candidata',
+  favor_de_referencia: 'a favor de la referencia',
   indistinto: 'indistinto',
   no_establecida: 'sin preferencia establecida',
 };
@@ -372,8 +379,11 @@ const TEXTO_DETALLE: Record<string, string> = {
   no_elegible: 'no pudo juzgar esta métrica: no reúne las condiciones para decidir',
   apoyo_insuficiente: 'las muestras no bastan para sostener una preferencia',
   apoyo_no_consta: 'no consta cuántas muestras hay, así que no se puede decidir',
-  // Cobertura de la decisión.
-  evaluacion_parcial: 'la evaluación solo juzgó parte de las métricas',
+  // Cobertura de la decisión. [F9.B] Redacción neutra sobre el hecho, no sobre una
+  // supuesta cantidad: Rust emite `evaluacion_parcial` también cuando no se juzgó
+  // **ninguna** métrica, y entonces «solo juzgó parte» se contradecía con el propio
+  // recuento. Dice lo que pasó sin afirmar que se juzgara una parte.
+  evaluacion_parcial: 'no se pudieron juzgar todas las métricas',
   perdida_observada_sin_evaluar:
     'hay una pérdida observada en una métrica que no se pudo juzgar',
   cobertura_insuficiente_para_conclusion_global:
@@ -392,8 +402,8 @@ const TEXTO_DETALLE: Record<string, string> = {
   hardware_no_acreditado:
     'no hay información suficiente para acreditar la compatibilidad del hardware',
   dentro_del_margen: 'la diferencia entra dentro del margen',
-  favorece_candidata: 'favorece a la grabación nueva',
-  favorece_referencia: 'favorece a la grabación anterior',
+  favorece_candidata: 'favorece a la candidata',
+  favorece_referencia: 'favorece a la referencia',
   participo: 'cuenta en la decisión',
 };
 

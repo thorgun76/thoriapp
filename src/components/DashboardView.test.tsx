@@ -532,3 +532,238 @@ describe('Mis pruebas · detalle individual de un participante (C.1.D.3)', () =>
     expect(screen.queryByTestId('detalle-grabacion')).toBeNull();
   });
 });
+
+describe('Mis pruebas · T6: el orden es el de guardado, y se ve', () => {
+  /** Guarda con una fecha de guardado explícita y una fecha de grabación distinta. */
+  function conFechas(
+    id: string,
+    savedAt: string,
+    grabacion: string,
+    antes: Partial<Benchmark> = {},
+    despues: Partial<Benchmark> = {}
+  ): SavedComparison {
+    const c = guardada(id, antes, despues, 10);
+    return {
+      ...c,
+      saved_at: savedAt,
+      comparison: {
+        ...c.comparison,
+        test: { ...c.comparison.test, timestamp: grabacion },
+      },
+    } as SavedComparison;
+  }
+
+  it('ordena por fecha de guardado, no por la fecha de la grabación', () => {
+    // La grabación vieja se guarda la última: si se ordenara por la fecha de la grabación,
+    // «recién guardada» aparecería al final del listado.
+    guardadas.push(
+      conFechas('vieja', '2026-03-01 10:00:00', '2026-01-01 09:00:00', { game_name: 'Vieja Guardada Tarde' }),
+      conFechas('nueva', '2026-01-01 10:00:00', '2026-03-01 09:00:00', { game_name: 'Nueva Guardada Pronto' })
+    );
+
+    render(<DashboardView />);
+
+    const texto = document.body.textContent ?? '';
+    const posVieja = texto.indexOf('Vieja Guardada Tarde');
+    const posNueva = texto.indexOf('Nueva Guardada Pronto');
+    expect(posVieja).toBeGreaterThanOrEqual(0);
+    expect(posNueva).toBeGreaterThanOrEqual(0);
+    // La última guardada encabeza la lista.
+    expect(posVieja).toBeLessThan(posNueva);
+  });
+
+  it('cada fila dice la fecha de guardado, además de la de la prueba', () => {
+    guardadas.push(conFechas('uno', '2026-11-24 19:20:05', '2026-11-02 14:43:52'));
+    render(<DashboardView />);
+
+    const guardadaEn = screen.getByTestId('guardada-uno');
+    expect(guardadaEn.textContent).toMatch(/guardada/i);
+    // La fecha se presenta en formato local legible, no el texto crudo de Rust.
+    expect(guardadaEn.textContent).not.toContain('2026-11-24 19:20:05');
+    expect(guardadaEn.textContent).toMatch(/24\/11\/2026/);
+    // Y la de la prueba sigue presente, rotulada, sin confundirse con la de guardado.
+    const texto = document.body.textContent ?? '';
+    expect(texto).toMatch(/prueba/i);
+    expect(texto).toMatch(/02\/11\/2026/);
+  });
+
+  it('el subtítulo habla de la última guardada, la misma que encabeza la lista', () => {
+    guardadas.push(
+      conFechas('vieja', '2026-03-01 10:00:00', '2026-01-01 09:00:00', { game_name: 'Juego A' }),
+      conFechas('nueva', '2026-01-01 10:00:00', '2026-03-01 09:00:00', { game_name: 'Juego B' })
+    );
+    render(<DashboardView />);
+    // «última» se refiere al orden real de la lista (por guardado), no a la grabación superior.
+    expect(document.body.textContent).toMatch(/última/i);
+  });
+
+  it('el detalle enseña la fecha de guardado rotulada', async () => {
+    guardadas.push(conFechas('det', '2026-11-24 19:20:05', '2026-11-02 14:43:52'));
+    render(<DashboardView />);
+
+    // El botón de la fila se anuncia con juego, papeles y titular: se pulsa ese.
+    const fila = (await screen.findAllByRole('button')).find((b) =>
+      (b.getAttribute('aria-label') ?? '').includes('FPS')
+    )!;
+    fireEvent.click(fila);
+    const guardadaEn = await screen.findByTestId('detalle-guardada-en');
+    expect(guardadaEn.textContent).toMatch(/Guardada el/);
+    expect(guardadaEn.textContent).toMatch(/24\/11\/2026/);
+    expect(document.body.textContent).toMatch(/Prueba del/);
+  });
+});
+
+// ==================== F2: fechas de guardado imposibles, ausentes o futuras ====================
+//
+// Defectos que estas pruebas acreditan:
+//   F2.A  `formatRelative` hacía `Math.floor(diffMs / 3600000)`, y `diffHours < 1` también es
+//         cierto para **cualquier** valor negativo. Toda fecha futura se rotulaba «hace menos
+//         de 1 hora».
+//   F2.B  la fila y el detalle formateaban `saved_at` sin validarla: una fecha imposible o
+//         ausente se pintaba con el formato de otra cosa, o no se pintaba.
+//   F2.C  el subtítulo leía `sorted[0].saved_at` sin comprobar que fuera utilizable.
+
+describe('F2 · fechas de guardado', () => {
+  function conFecha(id: string, savedAt: string, juego: string): SavedComparison {
+    const c = guardada(id, { game_name: juego }, { game_name: juego }, 10);
+    return { ...c, saved_at: savedAt } as SavedComparison;
+  }
+
+  it('una fecha de guardado futura no se presenta como reciente', () => {
+    // F2.A: antes salía «hace menos de 1 hora» porque el diff negativo nunca llegaba a 1.
+    guardadas.push(conFecha('futura', '2099-06-01 10:00:00', 'Juego Futuro'));
+    render(<DashboardView />);
+
+    const texto = document.body.textContent ?? '';
+    expect(texto).not.toMatch(/hace menos de 1 hora/i);
+    expect(texto).toMatch(/fecha futura/i);
+  });
+
+  it('una fecha de guardado imposible se declara no disponible', () => {
+    // F2.B: `2026-02-30` no existe; no se le inventa un 2 de marzo.
+    guardadas.push(conFecha('imposible', '2026-02-30 10:00:00', 'Juego Imposible'));
+    render(<DashboardView />);
+
+    const fila = screen.getByTestId('guardada-imposible');
+    expect(fila.textContent).toMatch(/Fecha de guardado no disponible/i);
+    expect(fila.textContent).not.toContain('30/02/2026');
+    expect(fila.textContent).not.toContain('02/03/2026');
+    // La fecha de la prueba se conserva: solo falta la de guardado.
+    expect(document.body.textContent).toMatch(/prueba/i);
+  });
+
+  it('una fecha de guardado vacía se declara no disponible', () => {
+    guardadas.push(conFecha('vacia', '', 'Juego Sin Fecha'));
+    render(<DashboardView />);
+
+    const fila = screen.getByTestId('guardada-vacia');
+    expect(fila.textContent).toMatch(/Fecha de guardado no disponible/i);
+  });
+
+  it('una fecha de guardado con texto inesperado se declara no disponible', () => {
+    guardadas.push(conFecha('rara', 'ayer por la tarde', 'Juego Raro'));
+    render(<DashboardView />);
+
+    const fila = screen.getByTestId('guardada-rara');
+    expect(fila.textContent).toMatch(/Fecha de guardado no disponible/i);
+    // No se muestra la cadena cruda como si fuera una fecha.
+    expect(fila.textContent).not.toContain('ayer por la tarde');
+  });
+
+  it('con todas las fechas inválidas no se anuncia una última guardada', () => {
+    // F2.C: antes se tomaba `sorted[0].saved_at` sin comprobar y se describía como «última».
+    guardadas.push(
+      conFecha('a', '2026-02-30 10:00:00', 'Juego A'),
+      conFecha('b', '', 'Juego B')
+    );
+    render(<DashboardView />);
+
+    const texto = document.body.textContent ?? '';
+    // Las dos siguen apareciendo: no se ocultan registros del usuario.
+    expect(texto).toContain('Juego A');
+    expect(texto).toContain('Juego B');
+    // Pero no se afirma una fecha de última guardada.
+    expect(texto).not.toMatch(/última (hace|con fecha|fecha)/i);
+    expect(texto).not.toMatch(/hace menos de 1 hora/i);
+  });
+
+  it('una mezcla de válidas e inválidas: la última guardada sale de las válidas', () => {
+    guardadas.push(
+      conFecha('valida', '2026-11-24 19:20:05', 'Juego Válido'),
+      conFecha('invalida', '2026-02-30 10:00:00', 'Juego Inválido')
+    );
+    render(<DashboardView />);
+
+    // La válida encabeza la lista (las inválidas van al final) y el subtítulo habla de ella.
+    const texto = document.body.textContent ?? '';
+    expect(texto.indexOf('Juego Válido')).toBeLessThan(texto.indexOf('Juego Inválido'));
+    expect(texto).toMatch(/última/i);
+    expect(texto).not.toMatch(/hace menos de 1 hora/i);
+  });
+
+  it('el detalle declara la fecha de guardado no disponible sin ocultar la de la prueba', async () => {
+    // F2.B en el detalle: antes, con `savedAt` inutilizable no se pintaba nada.
+    guardadas.push(conFecha('det-inv', '2026-02-30 10:00:00', 'Juego Detalle'));
+    render(<DashboardView />);
+
+    const fila = (await screen.findAllByRole('button')).find((b) =>
+      (b.getAttribute('aria-label') ?? '').includes('FPS')
+    )!;
+    fireEvent.click(fila);
+
+    const guardadaEn = await screen.findByTestId('detalle-guardada-en');
+    expect(guardadaEn.textContent).toMatch(/Fecha de guardado no disponible/i);
+    // La fecha de la grabación sigue ahí: son datos distintos.
+    expect(document.body.textContent).toMatch(/Prueba del/);
+  });
+
+  it('las fechas de grabación no se sustituyen por la de guardado', () => {
+    // Coherencia: cada fecha se conserva en su papel. La de la prueba no hereda la de
+    // guardado aunque esta falte.
+    guardadas.push(conFecha('conserva', '2026-02-30 10:00:00', 'Juego Conserva'));
+    render(<DashboardView />);
+
+    const fila = screen.getByTestId('guardada-conserva');
+    expect(fila.textContent).toMatch(/Fecha de guardado no disponible/i);
+    // La fecha de la grabación de la candidata sigue mostrándose con su propio formato.
+    const texto = document.body.textContent ?? '';
+    expect(texto).toMatch(/prueba/i);
+  });
+
+/* ══════════════ F6 · la fecha de guardado no se compone por trozos ══════════════ */
+
+describe('DashboardView · F6 texto exacto de la fecha de guardado', () => {
+  it('fecha válida: exactamente «guardada el <fecha>»', () => {
+    // `conFecha` es el ayudante de **este** bloque: crea la guardada con la fecha dada.
+    guardadas.push(conFecha('exacta', '2026-11-24 19:20:05', 'Juego Exacto'));
+    render(<DashboardView />);
+
+    // Aserción **exacta**: no basta con que aparezca la fecha ni con que aparezca la
+    // palabra «guardada». Anteponer el rótulo a una frase entera producía
+    // «Guardada el Fecha de guardado no disponible», que `toMatch` no detectaba.
+    expect(screen.getByTestId('guardada-exacta').textContent).toBe(
+      'guardada el 24/11/2026, 19:20:05'
+    );
+  });
+
+  it('fecha inválida: exactamente «Fecha de guardado no disponible», sin prefijo', () => {
+    guardadas.push(conFecha('no-disp', '2026-02-30 10:00:00', 'Juego Imposible'));
+    render(<DashboardView />);
+
+    // El defecto exacto: «Guardada el Fecha de guardado no disponible».
+    expect(screen.getByTestId('guardada-no-disp').textContent).toBe(
+      'Fecha de guardado no disponible'
+    );
+  });
+
+  it('fecha ausente: el mismo texto exacto, sin prefijo', () => {
+    guardadas.push(conFecha('sin', '', 'Juego Sin Fecha'));
+    render(<DashboardView />);
+
+    expect(screen.getByTestId('guardada-sin').textContent).toBe(
+      'Fecha de guardado no disponible'
+    );
+  });
+});
+
+});

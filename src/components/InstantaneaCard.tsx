@@ -401,9 +401,12 @@ export function InstantaneaCard({
           {/* Comando: literal, tal como lo confirmó el motor. */}
           <section className="py-3">
             <div className="flex items-center justify-between gap-2 mb-1.5">
-              <span className="font-semibold text-[var(--text)]">
-                Comando confirmado por Thoriapp
-              </span>
+            <span className="font-semibold text-[var(--text)]">
+              {/* [T8] Rótulo de procedencia: es el comando que Thoriapp **confirmó** al
+                  configurar, no el que se observó en la ejecución. El texto de debajo ya
+                  aclara que no prueba que Steam lo ejecutara. */}
+              Comando confirmado por Thoriapp
+            </span>
               {cfg.comando_confirmado && onCopy && (
                 <button
                   type="button"
@@ -435,7 +438,11 @@ export function InstantaneaCard({
           </section>
 
           <section className="py-3">
-            <Fila etiqueta="Opciones de Steam" valor={cfg.opciones_steam} vacio="No se pudieron leer" />
+            <Fila
+              etiqueta="Opciones leídas de Steam"
+              valor={cfg.opciones_steam}
+              vacio="No consta una lectura de Steam"
+            />
             <Fila etiqueta="Modo Proton" valor={cfg.modo_proton} vacio="No consta" />
             <Fila
               etiqueta="Cambios sin guardar"

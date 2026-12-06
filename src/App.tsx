@@ -1781,7 +1781,13 @@ function App() {
                       carpetaVigilada={carpetaVigilada}
                       onCarpetaVigiladaChange={elegirCarpetaVigilada}
                       // Estado **confirmado** por Rust; la vista no mantiene el suyo.
-                      recogida={recogida}
+                      // [T5] El detalle técnico viaja aparte del motivo: la vista lo enseña
+                      // en un desplegable, nunca como la explicación principal.
+                      recogida={{
+                        ...recogida,
+                        detalle: recogida.detalleSuspension,
+                        corrupto: recogida.corruptoSuspension,
+                      }}
                       // Un solo guardado: lo que recoja sola la app aparece en el historial
                       // sin recargar, y a mano y automático no pueden discrepar.
                       guardado={guardado}

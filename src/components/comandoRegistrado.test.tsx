@@ -171,7 +171,11 @@ describe('pruebas antiguas sin comando', () => {
   it('si solo falta uno, se identifica cuál', () => {
     const t = textoDe(cmp({ launch_command: '' }, { launch_command: COMANDO_PALWORLD }));
     expect(t).toContain('Comando no registrado');
-    expect(t).toMatch(/«Antes» no guardó el comando/);
+    // [T1] La grabación se identifica por su **papel** en la comparación («Referencia» /
+    // «Candidata»), no por un orden temporal que el registro no afirma.
+    /* [F11] «no guardó el comando» atribuía la ausencia a un momento (no se registró
+       entonces). Ahora se dice lo que consta: la grabación no conserva el comando asociado. */
+    expect(t).toMatch(/«Referencia» no conserva el comando asociado/);
     // El que sí está registrado se sigue viendo.
     expect(t).toContain(COMANDO_PALWORLD);
   });

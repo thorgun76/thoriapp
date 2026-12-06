@@ -126,9 +126,13 @@ cualquier llamada habría provocado una reimportación masiva. No tenía consumi
 | `inicializar_recogida` | `folder?: string \| null`, `heredada?: boolean \| null` | `EstadoDeRecogida` |
 | `configurar_recogida` | `folder: string`, `activo: boolean` | `EstadoDeRecogida` |
 
-`EstadoDeRecogida` (serde `camelCase`): `activo`, `decidido`, `referenciaVigente`,
-`suspendida: string | null`. **La decisión es de Rust**: el frontend consume estos campos, no
-deduce ninguno a partir de `localStorage`.
+`EstadoDeRecogida` **no** lleva `#[serde(rename_all)]`: el JSON usa los nombres del struct,
+`activo`, `decidido`, `referencia_vigente`, `suspendida`, más los opcionales **`detalle`** y
+**`corrupto`** (C.1.D.4), ambos con `skip_serializing_if` —ausentes cuando no hay suspensión,
+lo que los hace distinguibles de una cadena vacía—. El tipo TypeScript declara el nombre
+**serializado** (`referencia_vigente`), no una traducción a camelCase: un alias ocultaría una
+divergencia futura en vez de exponerla. **La decisión es de Rust**: el frontend consume estos
+campos, no deduce ninguno a partir de `localStorage`.
 
 **Inicializar no es configurar.** `inicializar_recogida` aplica la preferencia heredada de
 otra versión (`heredada`: `null` = no había clave, `true`/`false` = elección explícita) **solo**

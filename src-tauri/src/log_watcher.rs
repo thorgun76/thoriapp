@@ -397,7 +397,24 @@ pub struct EstadoDeRecogida {
     pub referencia_vigente: bool,
     /// El estado en disco no se pudo usar: la recogida queda suspendida y **no** se
     /// escribe encima.
+    ///
+    /// [T5] Texto para el **usuario**: dice qué pasó y qué no pasó, sin códigos del sistema.
     pub suspendida: Option<String>,
+    /// [T5] Detalle técnico de la causa, en segundo plano.
+    ///
+    /// Es el error de E/S o del lector de JSON. Nunca se presenta como la explicación
+    /// principal, y **no** sustituye a `suspendida`: un registro dañado y uno que no se pudo
+    /// leer se dicen distinto en `suspendida` y aquí solo viaja la causa literal.
+    ///
+    /// Ausente cuando no hay suspensión, lo que lo hace distinguible de una cadena vacía.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detalle: Option<String>,
+    /// [T5] El registro se leyó y su contenido no es válido (frente a «no se pudo leer»).
+    ///
+    /// Lo decide Rust, que es quien abrió el archivo: el frontend no clasifica el error a
+    /// partir del texto. Ausente cuando no hay suspensión.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub corrupto: Option<bool>,
 }
 
 /// Estado de la recogida automática para `folder`.
@@ -425,14 +442,11 @@ fn estado_recogida_en(
                     decidido,
                     referencia_vigente: !folder.is_empty() && st.referencia_vigente_para(&folder),
                     suspendida: None,
+                    detalle: None,
+                    corrupto: None,
                 })
             }
-            Err(e) => Ok(EstadoDeRecogida {
-                activo: false,
-                decidido: false,
-                referencia_vigente: false,
-                suspendida: Some(e.mensaje()),
-            }),
+            Err(e) => Ok(suspendido(&e)),
         }
     })
 }
@@ -578,12 +592,18 @@ const ENUMERACION_INCOMPLETA: &str =
      activado para no importar de golpe lo que no se pudo enumerar. Vuelve a intentarlo.";
 
 /// Estado suspendido por un registro que no se puede usar. No escribe nada.
+///
+/// [T5] El texto de usuario (`suspendida`) y el detalle técnico (`detalle`) viajan en campos
+/// separados, y `corrupto` deja que el frontend distinga «se leyó y no es válido» de «no se
+/// pudo leer» sin inspeccionar el texto del error.
 fn suspendido(e: &ErrorDeEstado) -> EstadoDeRecogida {
     EstadoDeRecogida {
         activo: false,
         decidido: false,
         referencia_vigente: false,
         suspendida: Some(e.mensaje()),
+        detalle: Some(e.detalle()),
+        corrupto: Some(e.es_corrupto()),
     }
 }
 
@@ -594,6 +614,8 @@ fn estado_de(st: &WatchState, folder: &str) -> EstadoDeRecogida {
         decidido: st.activo().is_some(),
         referencia_vigente: !folder.trim().is_empty() && st.referencia_vigente_para(folder),
         suspendida: None,
+        detalle: None,
+        corrupto: None,
     }
 }
 
@@ -627,7 +649,7 @@ fn scan_new_mangohud_logs_en(file: &Path, folder: &str) -> Result<Vec<FinishedLo
         let st = match WatchState::load(file) {
             Ok(Some(st)) => st,
             Ok(None) => return Ok(Vec::new()),
-            Err(e) => return Err(e.mensaje()),
+            Err(e) => return Err(e.mensaje_con_detalle()),
         };
         if !st.recoge() || !st.referencia_vigente_para(folder) {
             return Ok(Vec::new());
@@ -666,7 +688,7 @@ pub fn mark_logs_processed(paths: Vec<String>) -> Result<(), String> {
 fn mark_logs_processed_en(file: &Path, paths: Vec<String>) -> Result<(), String> {
     con_cerrojo(|| {
         let mut st = WatchState::load(file)
-            .map_err(|e| e.mensaje())?
+            .map_err(|e| e.mensaje_con_detalle())?
             .unwrap_or_default();
         for p in paths {
             st.mark(&ruta_normalizada(&p));
@@ -685,7 +707,7 @@ pub fn processed_logs_count() -> Result<usize, String> {
 fn processed_logs_count_en(file: &Path) -> Result<usize, String> {
     con_cerrojo(|| {
         let st = WatchState::load(file)
-            .map_err(|e| e.mensaje())?
+            .map_err(|e| e.mensaje_con_detalle())?
             .unwrap_or_default();
         Ok(st.len())
     })
@@ -951,6 +973,14 @@ mod pruebas_recogida {
         let est = estado_recogida_en(&e.estado, Some(e.carpeta())).unwrap();
         assert!(!est.activo);
         assert!(est.suspendida.is_some(), "se informa del motivo");
+        // [T5] El motivo de usuario y el detalle técnico van separados, y Rust clasifica la
+        // causa: el frontend no tiene que adivinarla leyendo el texto.
+        assert_eq!(est.corrupto, Some(true), "se leyó y no vale");
+        assert!(est.detalle.is_some(), "el detalle técnico viaja aparte");
+        let mensaje = est.suspendida.clone().unwrap();
+        let detalle = est.detalle.clone().unwrap();
+        assert_ne!(mensaje, detalle, "no son el mismo texto");
+        assert!(!mensaje.contains(&detalle), "el detalle no se cuela en la frase");
 
         // Ni inicializar, ni configurar, ni escanear, ni marcar lo sobrescriben.
         assert!(inicializar_recogida_en(&e.estado, Some(e.carpeta()), Some(true))
@@ -964,6 +994,18 @@ mod pruebas_recogida {
         assert!(scan_new_mangohud_logs_en(&e.estado, &e.carpeta()).is_err());
         assert!(mark_logs_processed_en(&e.estado, vec!["/x.csv".into()]).is_err());
         assert_eq!(fs::read_to_string(&e.estado).unwrap(), "{ roto");
+    }
+
+    #[test]
+    fn un_estado_legible_no_lleva_detalle_ni_causa() {
+        // [T5] Los campos nuevos distinguen «no hay suspensión» de «hay suspensión con causa»:
+        // un `None` en los tres, no una cadena vacía que se pudiera pintar como aviso.
+        let e = Entorno::nuevo("legible");
+        configurar_recogida_en(&e.estado, &e.carpeta(), true).unwrap();
+        let est = estado_recogida_en(&e.estado, Some(e.carpeta())).unwrap();
+        assert!(est.suspendida.is_none());
+        assert!(est.detalle.is_none());
+        assert!(est.corrupto.is_none());
     }
 
     #[test]

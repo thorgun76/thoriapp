@@ -17,11 +17,13 @@ import {
   textoDeCompatibilidad,
   textoDeEtiqueta,
   type EstadoDeLectura,
+  type EtiquetaDeCodigo,
   type MetricaPresentada,
   type ModeloDePresentacion,
   type Tono,
 } from '../lib/presentacionEvaluacion';
 import { estabilidadDe, estabilidadLabel } from '../lib/estabilidad';
+import { parseFechaLocal, textoDeFechaDeGuardado } from '../lib/format';
 import { textoDeDuracion, duraMenosDe } from '../lib/duracion';
 import { GraficoTemporal } from './GraficoTemporal';
 import { PruebaN } from './PruebaN';
@@ -58,12 +60,13 @@ const PREFERENCIA_STYLE = {
   favor_de_candidata: {
     chip: 'bg-compatible/15 text-[var(--compatible)]',
     Icon: TrendingUp,
-    word: 'A favor de la nueva',
+    // [T1] El papel, no el orden de grabación: «la nueva» podía ser la anterior.
+    word: 'A favor de la candidata',
   },
   favor_de_referencia: {
     chip: 'bg-error/15 text-[var(--error)]',
     Icon: TrendingDown,
-    word: 'A favor de la anterior',
+    word: 'A favor de la referencia',
   },
   indistinto: {
     chip: 'bg-border/40 text-[var(--text-muted)]',
@@ -572,12 +575,18 @@ function Participante({
           <button
             type="button"
             onClick={() => onOpenDetalle(bench)}
-            className="shrink-0 rounded p-1 text-[var(--text-dim)] transition-colors hover:bg-[var(--bg)] hover:text-[var(--action)] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--action)]"
+            className="shrink-0 inline-flex items-center gap-1 rounded px-1 py-0.5 text-[10px] font-semibold text-[var(--text-muted)] transition-colors hover:bg-[var(--bg)] hover:text-[var(--action)] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--action)]"
             aria-label={`Ver el detalle de ${etiquetaPrueba(bench)}`}
             title={`Ver el detalle de ${etiquetaPrueba(bench)}`}
             data-testid={`abrir-detalle-participante-${bench.id}`}
           >
             <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+            {/* [T7] Nombrar la acción; el icono solo no la explica. El botón sigue siendo
+                pequeño y no convierte la tarjeta del participante en una zona pulsable.
+
+                [F4] Visible siempre: `hidden sm:inline` lo ocultaba en pantallas estrechas
+                y dejaba un ojo sin nombre. */}
+            <span>Ver detalle</span>
           </button>
         )}
 
@@ -609,6 +618,50 @@ function Participante({
  * registro **malformado** se presenta como no legible, sin lanzar: perder una fila de la
  * lista es aceptable, perder la pantalla no.
  */
+/**
+ * [F9] Qué decir de una comparación descriptiva, según el motivo **real** del motor.
+ *
+ * Antes esta línea afirmaba siempre «sin comparabilidad metodológica». Pero una evaluación
+ * queda descriptiva por tres razones distintas, y el motor las declara por separado: la
+ * metodología no está acreditada, el hardware no consta, o el hardware era otro. Atribuir
+ * siempre la metodología a un caso que era de hardware decía una causa que Rust no dijo —y
+ * que el propio listado de motivos, justo debajo, desmentía.
+ *
+ * No se enumeran los motivos aquí: se nombra el **titular** que corresponde y los motivos
+ * concretos siguen mostrándose desde `m.motivos`. Si el motor no declaró ninguno de los
+ * reconocibles, no se atribuye causa: se dice que el motor no lo detalló.
+ */
+/** [F12] Se exporta para que el resultado **actual** diga los mismos motivos que la
+ * comparación guardada. Es la misma función, no una copia: una segunda traducción acabaría
+ * diciendo cosas distintas en las dos pantallas. */
+export function motivoDeDescriptiva(motivos: EtiquetaDeCodigo[]): string {
+  const codigos = new Set(motivos.map((m) => m.codigo));
+  const incompatible = codigos.has('hardware_incompatible');
+  const noAcreditado = codigos.has('hardware_no_acreditado');
+  const metodologia = codigos.has('compatibilidad_no_establecida');
+
+  // Los tres pueden coincidir: entonces se dice que el caso acumula limitaciones.
+  const cuantos = [incompatible, noAcreditado, metodologia].filter(Boolean).length;
+  if (cuantos > 1) {
+    return 'El motor no pudo comparar: este caso acumula limitaciones de metodología y de ' +
+      'hardware. Están detalladas debajo.';
+  }
+  if (incompatible) {
+    return 'El hardware declarado no era el mismo, así que no se puede decir cuál rindió ' +
+      'mejor: solo describir las diferencias observadas.';
+  }
+  if (noAcreditado) {
+    return 'No consta que el hardware fuera el mismo, así que no se puede decir cuál rindió ' +
+      'mejor. No es que se sepa que era otro: es que no está acreditado.';
+  }
+  if (metodologia) {
+    return 'La metodología no está acreditada como comparable, así que no se puede decir ' +
+      'cuál rindió mejor.';
+  }
+  return 'El motor no emitió veredicto y no detalló por qué. Los motivos registrados están ' +
+    'debajo.';
+}
+
 function presentarModelo(m: ModeloDePresentacion): {
   tono: Tono;
   titulo: string;
@@ -706,15 +759,23 @@ function presentarModelo(m: ModeloDePresentacion): {
         avisos: [],
       };
     case 'solo_descriptiva':
+      /*
+       * [F9] El motivo **real** lo declara Rust y no siempre es metodológico: puede ser que
+       * el hardware no conste, que sea incompatible, o que la metodología no esté
+       * acreditada. «Sin comparabilidad metodológica» atribuía siempre la limitación a la
+       * metodología y contradecía a `motivos`, que estaba justo debajo diciendo otra cosa.
+       * Aquí se nombra lo que el motor declaró, y sin nombrar nada cuando no consta: no se
+       * reconstruye un motivo ausente.
+       */
       return {
         tono: 'neutro',
         titulo: 'Evaluación descriptiva',
         explicacion:
-          'Las metodologías de cálculo de las dos grabaciones no son comparables, así que la ' +
-          'evaluación registrada describe las diferencias sin concluir cuál es mejor.',
+          'La evaluación guardada de este caso no emitió veredicto: describe las diferencias ' +
+          'sin concluir cuál rindió mejor. Los motivos que registró el motor están debajo.',
         chip: 'Descriptiva',
-        chipTitulo: 'Metodologías no comparables: la evaluación no emite veredicto.',
-        sinGanadora: 'Sin comparabilidad metodológica no se puede decir cuál rindió mejor.',
+        chipTitulo: 'La evaluación no emite veredicto: solo describe. El motivo lo dice el motor.',
+        sinGanadora: motivoDeDescriptiva(m.motivos),
         avisos: [],
       };
     case 'mixto':
@@ -748,8 +809,9 @@ function presentarModelo(m: ModeloDePresentacion): {
       return {
         tono: 'positivo',
         titulo: 'Mejora',
+        // [T1] El papel de cada lado, no un orden temporal que el registro no acredita.
         explicacion:
-          'La evaluación guardada concluyó que la grabación nueva rinde mejor que la anterior.',
+          'La evaluación guardada concluyó que la grabación candidata rinde mejor que la referencia.',
         chip: confianza,
         chipTitulo:
           'Esta prueba compara dos grabaciones. Para confirmar una mejora hacen falta varias ' +
@@ -762,7 +824,7 @@ function presentarModelo(m: ModeloDePresentacion): {
         tono: 'negativo',
         titulo: 'Empeora',
         explicacion:
-          'La evaluación guardada concluyó que la grabación nueva rinde peor que la anterior.',
+          'La evaluación guardada concluyó que la grabación candidata rinde peor que la referencia.',
         chip: confianza,
         chipTitulo:
           'Esta prueba compara dos grabaciones. Para confirmar un empeoramiento hacen falta ' +
@@ -1024,11 +1086,11 @@ function PanelVS({
                             Apoyo por lado:{' '}
                             {m.apoyoReferencia
                               ? `${m.apoyoReferencia.muestras} muestras (${etiquetas.antes})`
-                              : 'no consta (la anterior)'}
+                              : `no consta (${etiquetas.antes})`}
                             {' · '}
                             {m.apoyoCandidata
                               ? `${m.apoyoCandidata.muestras} muestras (${etiquetas.despues})`
-                              : 'no consta (la nueva)'}
+                              : `no consta (${etiquetas.despues})`}
                           </span>
                         )}
                       </li>
@@ -1271,12 +1333,15 @@ function ConfiguracionComparada({
         Configuración comparada
       </h3>
       <p className="text-xs text-[var(--text-muted)] mb-1">
-        Comando registrado al iniciar cada prueba
+        Comandos asociados a las grabaciones
       </p>
-      <p className="text-[11px] text-[var(--text-dim)] mb-4 leading-relaxed">
-        Es lo que Thoriapp tenía configurado cuando se capturó cada grabación, no lo que se
-        ejecutó de verdad. Si cambiaste las opciones de lanzamiento en Steam a mano, esta
-        pantalla no puede saberlo.
+      <p className="text-[11px] text-[var(--text-muted)] mb-4 leading-relaxed">
+        {/* [F11] Antes decía «lo que Thoriapp tenía configurado cuando se capturó cada
+            grabación». Ese «cuando» no vale para todos los orígenes registrados: una
+            instantánea, el lanzador o un comando escrito a mano no describen el estado de
+            Thoriapp en ese instante. Se enuncia lo que sí acredita el registro. */}
+        Se muestran los comandos asociados a cada grabación según la información registrada
+        y su procedencia. No acreditan qué comando se ejecutó realmente.
       </p>
     </>
   );
@@ -1293,8 +1358,8 @@ function ConfiguracionComparada({
             <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
             <span>
               {faltaAntes && faltaDespues
-                ? 'Ninguna de las dos grabaciones guardó el comando que tenías configurado. No se puede decir si cambió algo.'
-                : `La grabación «${faltaAntes ? etiquetas.antes : etiquetas.despues}» no guardó el comando que tenías configurado. No se puede decir si cambió algo.`}
+                ? 'Ninguna de las dos grabaciones conserva el comando asociado. No se puede decir si cambió algo.'
+                : `La grabación «${faltaAntes ? etiquetas.antes : etiquetas.despues}» no conserva el comando asociado. No se puede decir si cambió algo.`}
             </span>
           </p>
         </div>
@@ -1303,8 +1368,12 @@ function ConfiguracionComparada({
           <Caja titulo={etiquetas.despues} color={SERIE.despues.hex} comando={despues} />
         </div>
         <p className="mt-3 text-xs text-[var(--text-muted)] leading-relaxed">
-          Las grabaciones anteriores a la versión que empezó a registrar el comando no lo
-          conservan, y no se inventa: no hay forma de saber con qué se hicieron.
+          {/* [F11] Antes se atribuía la ausencia a grabaciones «anteriores a la versión que
+              empezó a registrar el comando». No consta: la ausencia no demuestra antigüedad
+              de versión, ni que la grabación fuera de otra procedencia. Se dice solo lo
+              comprobable. */}
+          Cuando una grabación no conserva el comando asociado, Thoriapp no lo reconstruye
+          ni lo sustituye por la configuración actual.
         </p>
       </section>
     );
@@ -1388,8 +1457,12 @@ function ConfiguracionComparada({
 /* ─────────────────────────── Vista de detalle ─────────────────────────── */
 
 function formatFull(dateString: string): string {
-  const date = new Date(dateString.replace(' ', 'T'));
-  if (Number.isNaN(date.getTime())) return dateString;
+  // [T6] `new Date(texto.replace(' ', 'T'))` interpretaba el texto como hora local o como
+  // UTC según el motor y el sufijo. `parseFechaLocal` compone los campos a mano y no
+  // convierte zona: la hora que se enseña es la que Rust escribió. Una fecha del calendario
+  // inexistente se devuelve **tal cual**, sin inventarle un día cercano.
+  const date = parseFechaLocal(dateString);
+  if (!date) return dateString;
   return date.toLocaleString('es-ES', {
     day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit',
   });
@@ -1406,11 +1479,21 @@ function TablaMetricasGuardadas({
   modelo,
   interpretable,
   lectura,
+  etiquetas,
 }: {
   modelo: ModeloDePresentacion;
   interpretable: boolean;
   /** A: por qué no se puede leer la evaluación, si ese es el caso. */
   lectura: EstadoDeLectura;
+  /**
+   * [F5] Nombres de los dos participantes, los mismos que enseña el resto de la pantalla.
+   *
+   * Esta tabla tenía «Antes»/«Después» fijos y era la única superficie que se saltaba
+   * `etiquetasDe`: con grabaciones numeradas el resto decía «Prueba 3 → Prueba 5» y aquí
+   * se leía «Antes»/«Después», dos nombres para la misma prueba. Se pasan ya calculadas
+   * (no se recalculan aquí) para que la cabecera y los participantes no puedan discrepar.
+   */
+  etiquetas: Etiquetas;
 }) {
   const filas = modelo.metricas;
   if (filas.length === 0) return null;
@@ -1437,8 +1520,8 @@ function TablaMetricasGuardadas({
         <thead>
           <tr className="text-[var(--text-muted)]">
             <th className="text-left px-3 py-1.5 font-semibold">Métrica</th>
-            <th className="text-right px-2 py-1.5 font-semibold">Antes</th>
-            <th className="text-right px-2 py-1.5 font-semibold">Después</th>
+            <th className="text-right px-2 py-1.5 font-semibold">{etiquetas.antes}</th>
+            <th className="text-right px-2 py-1.5 font-semibold">{etiquetas.despues}</th>
             <th className="text-right px-2 py-1.5 font-semibold">Diferencia</th>
             {/* C3-24: dirección y preferencia son conceptos distintos y de fuentes
                 distintas. En una sola columna se leían como una sola cosa. */}
@@ -1483,6 +1566,7 @@ export function SavedComparisonDetail({
   comparison,
   evaluacion,
   estadoDeLaEvaluacion,
+  savedAt,
   onBack,
   onDelete,
   onCopy,
@@ -1490,6 +1574,16 @@ export function SavedComparisonDetail({
 }: {
   comparison: BenchmarkComparison;
   evaluacion?: EvaluacionPersistida | null;
+  /**
+   * [T6] Fecha en la que se **guardó** la comparación (`saved_at`), distinta de la fecha de
+   * la grabación.
+   *
+   * [F2.B] Si no se puede usar —ausente, vacía o no interpretable— se dice «no disponible».
+   * Antes no se pintaba nada, y esa ausencia silenciosa deja al usuario sin saber si la
+   * comparación no tiene fecha de guardado o si la interfaz no la enseña. **No** se rellena
+   * con la fecha de la prueba: sería presentar una fecha por otra.
+   */
+  savedAt?: string | null;
   /**
    * La clasificación **de Rust** (`load_comparisons`). Se transporta tal cual hasta aquí.
    *
@@ -1585,7 +1679,22 @@ export function SavedComparisonDetail({
             {nombreLegible(comparison.test.game_name)}
           </h2>
           <p className="text-sm text-[var(--text-muted)] mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span>{formatFull(comparison.test.timestamp)}</span>
+            {/* [T6] Dos fechas distintas y rotuladas: la de la **grabación** candidata y la
+                de **guardado** de la comparación. Antes solo se enseñaba la primera y
+                `saved_at` no aparecía en ninguna superficie, así que el orden del listado
+                no tenía explicación visible. No se rellena con la otra.
+
+                [F2.B] La de guardado se enseña **siempre**, también cuando no se puede
+                interpretar: «Fecha de guardado no disponible» es información, mientras que
+                la ausencia silenciosa no permite distinguir «no consta» de «no se pinta». */}
+            <span>
+              <span className="text-[var(--text-dim)]">Prueba del </span>
+              {formatFull(comparison.test.timestamp)}
+            </span>
+            <span className="text-[var(--text-dim)]" aria-hidden="true">•</span>
+            <span data-testid="detalle-guardada-en">
+              {textoDeFechaDeGuardado(savedAt)}
+            </span>
             <span className="text-[var(--text-dim)]" aria-hidden="true">•</span>
             {/* Con las etiquetas visibles el «→» conserva su dirección: se lee
                 «Prueba 1 → Prueba 2», no «Prueba 2 vs …». */}
@@ -1647,7 +1756,12 @@ export function SavedComparisonDetail({
         {/* 3b. Lo que la evaluación guardada dijo de cada métrica, si se registró. No se
             recalcula: se copian sus cifras, su dirección y su preferencia. */}
         {modelo.metricas.length > 0 && (
-          <TablaMetricasGuardadas modelo={modelo} interpretable={interpretable} lectura={lectura} />
+          <TablaMetricasGuardadas
+            modelo={modelo}
+            interpretable={interpretable}
+            lectura={lectura}
+            etiquetas={etiquetas}
+          />
         )}
 
         {/* Un solo bloque de notas. El aviso del 0,1 % low aparece una única vez y
@@ -1689,7 +1803,7 @@ export function SavedComparisonDetail({
             <Terminal className="w-4 h-4 text-[var(--action)] shrink-0" aria-hidden="true" />
             <span className="truncate">Configuración comparada</span>
             <span className="text-[11px] font-normal text-[var(--text-dim)] hidden sm:inline truncate">
-              · Comando registrado al iniciar cada prueba
+              · Comandos asociados a las grabaciones
             </span>
           </span>
           <ChevronDown

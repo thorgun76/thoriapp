@@ -142,6 +142,25 @@ const TEXTO_DE_PERTENENCIA: Record<IdentidadParaFicha['pertenencia'], string> = 
   contradictoria: 'Contradictoria (los datos no coinciden)',
 };
 
+/**
+ * [T4] Chapa neutra de «Pendiente».
+ *
+ * Una identidad **pendiente** no es un error ni una pérdida: Rust todavía no la confirmó y
+ * la grabación se conserva. Se marca con una chapa de aviso neutra —sin verde de válido ni
+ * rojo de error— para que se distinga de un vistazo de lo acreditado, sin cambiar de
+ * estado, de IPC ni de contrato.
+ */
+function ChapaPendiente({ testid }: { testid?: string }) {
+  return (
+    <span
+      className="ml-1 inline-flex items-center rounded-full border border-caution/50 bg-[var(--caution-bg)] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--caution)] align-middle"
+      data-testid={testid}
+    >
+      Pendiente
+    </span>
+  );
+}
+
 /** Motivos de calentamiento no aplicado, en el idioma del contrato. */
 const TEXTO_SIN_CALENTAMIENTO: Record<MotivoSinCalentamiento, string> = {
   no_solicitado: 'no se solicitó',
@@ -195,6 +214,11 @@ function IdentidadRegistrada({
           <span data-testid="detalle-pertenencia">
             {TEXTO_DE_PERTENENCIA[identidad.pertenencia] ?? identidad.pertenencia}
           </span>
+          {/* [T4] Solo la pendiente lleva chapa: es la única situación en la que la
+              grabación espera una respuesta que puede cambiar su elegibilidad. */}
+          {identidad.pertenencia === 'pendiente' ? (
+            <ChapaPendiente testid="detalle-pertenencia-pendiente" />
+          ) : null}
         </Fila>
         {identidad.aviso ? (
           <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]">
@@ -213,24 +237,49 @@ function IdentidadRegistrada({
   if (procedencia === 'comparacion_guardada') {
     // En «Mis pruebas» no se consulta el historial vivo ni se reclasifican los
     // participantes: lo que consta es lo que la comparación llevaba embebido al guardarse.
+    // [T4] Es una situación **distinta** de «no consta la identidad»: aquí no hay una
+    // pregunta en curso ni un fallo, es que esta superficie no vuelve a preguntar.
     return (
-      <p className="text-[11px] leading-relaxed text-[var(--text-dim)]">
-        Esta vista muestra la evidencia que la comparación guardada llevaba embebida: no
-        consulta el historial actual ni vuelve a clasificar al participante.
-      </p>
+      <>
+        <Fila etiqueta="Pertenencia">
+          <span className="italic text-[var(--text-dim)]" data-testid="detalle-pertenencia-no-consultada">
+            no se vuelve a consultar
+          </span>
+        </Fila>
+        <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-dim)]">
+          Esta vista muestra la evidencia que la comparación guardada llevaba embebida: no
+          consulta el historial actual ni vuelve a clasificar al participante.
+        </p>
+      </>
     );
   }
 
+  // [T4] Tres situaciones distintas, y se dicen distinto: hay una consulta en curso, la
+  // consulta falló, o Rust contestó y no hay ficha. Antes las tres acababan en el mismo
+  // párrafo gris «no consta», que no distingue esperar de no tener el dato.
   const texto =
     estadoIdentidad === 'pendiente'
       ? 'La identidad de esta grabación todavía se está consultando: no se afirma nada sobre ella.'
       : estadoIdentidad === 'fallida'
         ? 'La consulta de identidad falló, así que no hay ficha para esta grabación. No se supone acreditada.'
-        : 'No consta una ficha de identidad para esta grabación. No se supone acreditada.';
+        : 'Rust contestó y no hay ficha de identidad para esta grabación. No se supone acreditada.';
   return (
-    <p className="text-[11px] leading-relaxed text-[var(--text-dim)]" data-testid="detalle-sin-ficha">
-      {texto}
-    </p>
+    <>
+      <Fila etiqueta="Pertenencia">
+        <span className="italic text-[var(--text-dim)]" data-testid="detalle-sin-ficha">
+          no consta
+        </span>
+        {estadoIdentidad === 'pendiente' ? <ChapaPendiente testid="detalle-sin-ficha-pendiente" /> : null}
+      </Fila>
+      {/* La explicación va aquí y no dentro de la celda: `detalle-sin-ficha` es el valor
+          («no consta»); el porqué es un texto aparte, con su propio gancho de prueba. */}
+      <p
+        className="mt-1 text-[11px] leading-relaxed text-[var(--text-dim)]"
+        data-testid="detalle-sin-ficha-motivo"
+      >
+        {texto}
+      </p>
+    </>
   );
 }
 
@@ -585,7 +634,11 @@ export function DetalleGrabacion({
         icono={<Terminal className="h-3.5 w-3.5" />}
         testid="detalle-trazabilidad"
       >
-        <Fila etiqueta="Comando registrado por Thoriapp">
+        {/* [T8] Cada comando va rotulado por su **procedencia**, no por un nombre genérico.
+            «Comando registrado por Thoriapp» no decía de qué comando se trataba: el que
+            Thoriapp confirmó al configurar, o el que llevaba esta grabación. El valor no se
+            reconstruye ni se completa; lo único que cambia es el rótulo que lo explica. */}
+        <Fila etiqueta="Comando asociado a la grabación">
           {comandoRegistrado ? (
             <span className="break-all font-mono text-[11px]" data-testid="detalle-comando">
               {comandoRegistrado}
@@ -611,7 +664,7 @@ export function DetalleGrabacion({
             <NoConsta>origen desconocido</NoConsta>
           )}
         </Fila>
-        <Fila etiqueta="Opciones de Steam">
+        <Fila etiqueta="Opciones de lanzamiento leídas de Steam">
           {steamRegistrado ? (
             bench.steam_command === '' ? (
               /* Cadena vacía registrada: se leyó Steam y no había opciones. Es un dato. */

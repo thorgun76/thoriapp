@@ -337,10 +337,16 @@ describe('PruebasJuego (historial del juego abierto)', () => {
     expect(screen.queryByText(/Borrar todas/)).toBeNull();
   });
 
-  it('explica el límite de 10 por juego junto al borrado', async () => {
+  it('explica la retención de grabaciones junto al borrado, sin inventar un límite de comparaciones', async () => {
+    /* [F10] Este historial pinta `RankingCard`, así que el texto era el mismo defecto: decía
+       «como máximo 10 pruebas por juego» y que la número 11 borraba la más antigua. Ni las
+       comparaciones guardadas tienen límite ni la retención expulsa siempre otra grabación. */
     loadBenchmarksForGame.mockResolvedValue([bench('a', 1), bench('b', 2, { low1: 70 })]);
     renderVista();
-    expect(await screen.findByText(/como máximo 10 pruebas por juego/)).toBeTruthy();
+    expect(
+      await screen.findByText(/El límite de 10 se aplica a las grabaciones/)
+    ).toBeTruthy();
+    expect(screen.queryByText(/como máximo 10 pruebas por juego/)).toBeNull();
   });
 
   it('con una sola grabación no se compara nada ni se ofrece el selector', async () => {
@@ -408,7 +414,8 @@ describe('PruebasJuego (historial del juego abierto)', () => {
     // El veredicto lo pone la evaluación de Rust que devolvió el IPC: la tarjeta lo
     // presenta, no lo deduce de las cifras.
     await waitFor(() =>
-      expect(screen.getByText(/Mejor con Después/i)).toBeTruthy()
+      // [T1] El veredicto nombra la grabación por su papel: la candidata, no «Después».
+      expect(screen.getByText(/Mejor con Candidata/i)).toBeTruthy()
     );
   });
 

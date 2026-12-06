@@ -228,7 +228,7 @@ describe('U1 · guardado de la evaluación individual', () => {
     await elegirParejaYComparar();
 
     // 5. Se presenta la evaluación individual.
-    await waitFor(() => expect(screen.getByText(/Mejor con Después/i)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/Mejor con Candidata/i)).toBeTruthy());
 
     // 6. El botón de guardar está **habilitado** si de verdad está conectado.
     const boton = await screen.findByRole('button', { name: /Guardar en Mis pruebas/i });
@@ -256,7 +256,7 @@ describe('U2 · cierre de la tarjeta individual', () => {
   it('cerrar la tarjeta quita el resultado sin reevaluar y sin resucitar', async () => {
     renderVista();
     await elegirParejaYComparar();
-    await waitFor(() => expect(screen.getByText(/Mejor con Después/i)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/Mejor con Candidata/i)).toBeTruthy());
     expect(compareBenchmarksEvaluada).toHaveBeenCalledTimes(1);
 
     // Se cierra la tarjeta.
@@ -265,28 +265,28 @@ describe('U2 · cierre de la tarjeta individual', () => {
 
     // Desaparece el resultado presentado…
     await waitFor(() =>
-      expect(screen.queryByText(/Mejor con Después/i)).toBeNull()
+      expect(screen.queryByText(/Mejor con Candidata/i)).toBeNull()
     );
     // …no se pide otra evaluación para conseguirlo…
     expect(compareBenchmarksEvaluada).toHaveBeenCalledTimes(1);
 
     // …y no vuelve sola en un render posterior.
     await new Promise((r) => setTimeout(r, 50));
-    expect(screen.queryByText(/Mejor con Después/i)).toBeNull();
+    expect(screen.queryByText(/Mejor con Candidata/i)).toBeNull();
 
     // Volver a pulsar «Comparar» sí produce un resultado nuevo.
     fireEvent.click(screen.getByTestId('comparar-pruebas'));
     await waitFor(() => expect(compareBenchmarksEvaluada).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(screen.getByText(/Mejor con Después/i)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/Mejor con Candidata/i)).toBeTruthy());
   });
 
   it('cerrar la tarjeta conserva la selección', async () => {
     renderVista();
     await elegirParejaYComparar();
-    await waitFor(() => expect(screen.getByText(/Mejor con Después/i)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/Mejor con Candidata/i)).toBeTruthy());
 
     fireEvent.click(screen.getByRole('button', { name: /Cerrar comparación/i }));
-    await waitFor(() => expect(screen.queryByText(/Mejor con Después/i)).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/Mejor con Candidata/i)).toBeNull());
 
     // La selección sigue puesta: cerrar una tarjeta no es deseleccionar.
     expect(
@@ -305,7 +305,7 @@ describe('U2 · cierre de la tarjeta individual', () => {
 
     renderVista();
     await elegirParejaYComparar();
-    await waitFor(() => expect(screen.getByText(/Mejor con Después/i)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/Mejor con Candidata/i)).toBeTruthy());
 
     fireEvent.click(await screen.findByRole('button', { name: /Guardar en Mis pruebas/i }));
     await waitFor(() => expect(saveComparisonEvaluada).toHaveBeenCalledTimes(1));
@@ -333,7 +333,7 @@ describe('U3 · cerrojo de guardado sobre la evaluación', () => {
 
     renderVista([A, B, C]);
     await elegirParejaYComparar();
-    await waitFor(() => expect(screen.getByText(/Mejor con Después/i)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/Mejor con Candidata/i)).toBeTruthy());
 
     // 1. Se guarda y el guardado **queda pendiente**.
     fireEvent.click(await screen.findByRole('button', { name: /Guardar en Mis pruebas/i }));
@@ -369,7 +369,7 @@ describe('U3 · cerrojo de guardado sobre la evaluación', () => {
 
     renderVista();
     await elegirParejaYComparar();
-    await waitFor(() => expect(screen.getByText(/Mejor con Después/i)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/Mejor con Candidata/i)).toBeTruthy());
 
     const botonComparar = screen.getByTestId('comparar-pruebas') as HTMLButtonElement;
     expect(botonComparar.disabled).toBe(false);
@@ -409,7 +409,7 @@ describe('garantías de integración del guardado', () => {
     renderVista([A, B, C]);
     await elegirParejaYComparar();
 
-    await waitFor(() => expect(screen.getByText(/Mejor con Después/i)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/Mejor con Candidata/i)).toBeTruthy());
 
     fireEvent.click(await screen.findByRole('button', { name: /Guardar en Mis pruebas/i }));
     await waitFor(() =>
@@ -424,7 +424,7 @@ describe('garantías de integración del guardado', () => {
     fireEvent.click(marca(3, 'candidata')); // desmarca
     fireEvent.click(screen.getByTestId('comparar-pruebas'));
     await waitFor(() => expect(compareBenchmarksEvaluada).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(screen.getByText(/Mejor con Después/i)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/Mejor con Candidata/i)).toBeTruthy());
 
     // La duda del guardado sigue constando: es del par, no de esta evaluación.
     expect(document.body.textContent).toMatch(/No se pudo confirmar si esta comparación se guardó|Ya hay una comparación guardada de estas dos pruebas|No se pudo confirmar si se guardó/i);
@@ -449,6 +449,6 @@ describe('garantías de integración del guardado', () => {
     await new Promise((r) => setTimeout(r, 50));
 
     // No se presenta: describe una composición que ya no está seleccionada.
-    expect(screen.queryByText(/Mejor con Después/i)).toBeNull();
+    expect(screen.queryByText(/Mejor con Candidata/i)).toBeNull();
   });
 });

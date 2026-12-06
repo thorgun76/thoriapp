@@ -261,11 +261,18 @@ documentada: motor puro en Rust, sin recálculo en la interfaz.
   `src/lib/presentacionEvaluacion.ts` (`presentarEvaluacion`, `tituloDeCabecera`) →
   `src/components/BenchmarksView.tsx`, `PruebasJuego.tsx`.
 - **Lógica pura TS**: `src/lib/etiquetas.ts`.
-- **Deuda conocida (C.1.D)**: entrar en la pestaña Benchmarks intenta una comparación que
-  nadie ha pedido, y por eso aparece un aviso de rechazo por identidad pendiente. La
-  protección funciona; lo que falta es no disparar la comparación. Causa sin diagnosticar.
-  En esa misma pantalla, la guía rápida sigue diciendo que «se comparan siempre las dos
-  últimas» y que cada grabación «se guarda sola», cuando la selección es explícita.
+- **Resuelto en C.1.D.4 (presentación)**: la guía rápida decía que «se comparan siempre las
+  dos últimas» y que cada grabación «se guarda sola», cuando la selección es explícita.
+  Ahora describe el flujo real de C.1.D.2 (se elige, y se evalúa al pulsar «Comparar»).
+  Los participantes se nombran por su papel —«Referencia» / «Candidata»— y no por un orden
+  temporal que el registro no afirma: `etiquetas.ts` deriva del número persistente.
+- **Motivos de comparabilidad en la tarjeta de resultado (C.1.D.4)**: `presentarEvaluacion`
+  ya exponía `modelo.motivos` (`EtiquetaDeCodigo[]`); `motivoDeDescriptiva`
+  (`SavedComparisonDetail.tsx`, exportada) los traduce en una sola función, reutilizada por
+  `ComparisonResultCard.tsx`. El bloque se muestra cuando el veredicto es
+  `sin_veredicto` + `solo_descriptiva` **y** hay motivos —no por la mera ausencia de
+  ganadora, que también ocurre en `mixto` y en `datos_insuficientes`—. Los motivos son de
+  Rust; TypeScript no los clasifica ni los inventa.
 - **Tests**: `evaluacion.rs::pruebas`, `::pruebas_c2`, `::pruebas_c3_20` (en
   `src-tauri/src/evaluacion/`) · `benchmarks.rs::tests` · `hooks/useComparison.test.tsx` ·
   `lib/presentacionEvaluacion.test.ts`, `sinReinterpretacion.test.ts`,
@@ -704,6 +711,7 @@ Arquitectura y garantías: `docs/sesiones-de-ejecucion.md`.
 - **Hook/UI**: sin hook propio. Consumidores directos: `src/App.tsx`
   (`fijarConfiguracionDeSesion`), `src/components/InstantaneaCard.tsx`
   (`sesionDeBenchmark`), `src/components/BenchmarksView.tsx` (`fijarPistaDeJuego`).
+
 - **Tests**: `sessions.rs::tests`, `sessions_service.rs::tests`, `pruebas_id_de_sesion`,
   `pruebas_continuidad_de_sesion`, **`pruebas_reparacion_transaccional`** (C1–C34: guardado
   transaccional, refresco bajo demanda, exclusividad de atribución, contadores de escaneo) ·
@@ -712,6 +720,28 @@ Arquitectura y garantías: `docs/sesiones-de-ejecucion.md`.
 - **Antes de tocar concurrencia**: respeta el orden de cerrojos
   `CERROJO_BENCHMARKS → CERROJO_DE_PASADAS → CERROJO_SESIONES → CACHE/configuracion`
   (`docs/ARCHITECTURE.md` §7). El inverso interbloquea.
+
+## Recogida automática: ciclo de consulta y avisos (C.1.D.4)
+
+- **Rust**: `log_watcher.rs` — `EstadoDeRecogida` (campos `activo`, `decidido`,
+  `referencia_vigente`, `suspendida`, y los opcionales **`detalle`** y **`corrupto`**),
+  `estado_recogida`, `inicializar_recogida`, `configurar_recogida`; `log_watcher_state.rs`.
+- **Contrato TS**: `src/lib/types.ts::EstadoDeRecogida`, con los nombres **serializados** de
+  Rust (`referencia_vigente`, no `referenciaVigente`) y los opcionales como `detalle?` y
+  `corrupto?`: ausentes significa «no hay suspensión», no cadena vacía ni `false`.
+- **Ciclo de consulta**: `src/hooks/useRecogidaAutomatica.ts` modela el sondeo con un valor
+  único `{ carpeta, fase, motivo }` —fase `pendiente` | `fallida` | `resuelta`—, más el reposo.
+  Un valor único impide combinaciones contradictorias que sí eran representables con banderas
+  sueltas. **Fallida no es desactivada**: el aviso de fallo es persistente y no presenta la
+  recogida como apagada por el usuario. El ciclo se serializa (`enSerie`) para que una
+  respuesta antigua no pise a una nueva.
+- **UI**: `src/components/BenchmarksView.tsx` — el mensaje de usuario sale de `suspendida`
+  (español, sin códigos del sistema); `detalle` se muestra aparte, dentro de un desplegable
+  «Ver detalle técnico». Su indicador visual usa `--action` y el `group` va en el `<details>`
+  —cuyo `open` alimenta el selector `group-open:`—, no en el `<summary>`.
+- **Tests**: `hooks/useRecogidaAutomatica.test.tsx` (fases, serialización, fallo persistente)
+  · `components/BenchmarksView.test.tsx` (rotulado, desplegable, ausencia de estado React) ·
+  `log_watcher.rs::tests`.
 
 ---
 
@@ -727,8 +757,14 @@ No hay comando propio: cada operación escribe a través de su módulo dueño.
   `sessions_service.rs::ruta_por_defecto`, `CERROJO_DE_PASADAS`, `CERROJO_SESIONES`.
   `log_watcher_state.rs::state_file`.
 - **Guardado de un benchmark**: la detección de duplicados por ruta y el recorte por retención
-  (`MAX_BENCHMARKS_PER_GAME`) ocurren **dentro** de la sección crítica, sobre el estado
+  (`MAX_BENCHMARKS_PER_GAME = 10`) ocurren **dentro** de la sección crítica, sobre el estado
   releído. Un rechazo no escribe, no numera y no recorta.
+- **Alcance de la retención (C.1.D.4)**: la retención es **por historial** (`game_key`, que
+  usa `app_id` y cae al nombre normalizado) y afecta **solo a grabaciones**. Se conserva el
+  conjunto de las 10 más recientes de esa clave; los demás historiales no se tocan.
+- **Las comparaciones guardadas no tienen retención**: `saved_comparisons.json` solo pierde
+  una entrada si el usuario la borra (`delete_comparison`, `delete_all_comparisons`). La
+  retención de 10 grabaciones no lo recorta, y la presentación no sugiere lo contrario.
 - **IPC**: `load_comparisons`, `delete_comparison`, `delete_all_comparisons` (en
   `benchmarks.rs`).
 - **Contrato TS**: `SavedComparison`, `ComparacionLeida`, `EstadoDeLaEvaluacionLeida`.
@@ -769,7 +805,13 @@ Afecta a todas las vistas; no pertenece a una funcionalidad.
   `presentarGuardada`, `estadoDeEvaluacionGuardada`, `tituloDeCabecera`,
   `ModeloDePresentacion`.
 - **Etiquetas sin interpretar**: `src/lib/etiquetas.ts`.
-- **Consumidores**: `BenchmarksView.tsx`, `SavedComparisonDetail.tsx`, `DashboardView.tsx`.
+- **Fechas de guardado (C.1.D.4)**: `src/lib/format.ts` — `parseFechaLocal`,
+  `formatearFechaDeGuardado`, `hayFechaDeGuardado` y `textoDeFechaDeGuardado`. Esta última
+  compone rótulo y valor **de una vez**, para que una fecha inválida no se lea como si fuera
+  una fecha («Guardada el Fecha de guardado no disponible»). El formato es local, estable, y
+  una fecha ausente o inválida se declara como tal: nunca se convierte en cero.
+- **Consumidores**: `BenchmarksView.tsx`, `SavedComparisonDetail.tsx`, `DashboardView.tsx`,
+  `RankingCard.tsx`, `ComparisonResultCard.tsx`.
 - **Envoltorio de errores y UI base**: `src/components/BarreraDeErrores.tsx`,
   `Toggle.tsx`, `ConfirmDialog.tsx`, `Topbar.tsx`, `Sidebar.tsx`; hooks `useConfirm.ts`.
   `Sidebar.tsx` y `Topbar.tsx` los monta `src/App.tsx`; no tienen hook ni comando propio.
@@ -778,6 +820,11 @@ Afecta a todas las vistas; no pertenece a una funcionalidad.
   `regresionPantallaNegra.test.tsx`, `regresionesResiduales.test.tsx`,
   `BarreraDeErrores.test.tsx`, `Toggle.test.tsx`, `Sidebar.test.tsx`, `Topbar.test.tsx` ·
   `lib/presentacionEvaluacion.test.ts`, `sinReinterpretacion.test.ts` · `src/build.test.ts`.
+- **Coherencia de textos (C.1.D.4)**: `components/coherenciaTextos.test.tsx` comprueba de
+  forma transversal que las vistas no reintroducen la terminología temporal ni las promesas
+  de retención retiradas · `components/comandoRegistrado.test.tsx` cubre el texto de
+  procedencia del comando asociado · `lib/pruebaLabel.test.ts` y `lib/pruebaLabel.ts` fijan
+  el rótulo de prueba.
 
 ---
 

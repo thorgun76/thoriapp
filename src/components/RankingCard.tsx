@@ -30,11 +30,47 @@ function subtituloDeLaTarjeta(cuantas: number): string {
   return CRITERIO_RANKING;
 }
 
-/** Motivo del bloqueo, redactado por Rust. */
+/**
+ * Motivo del bloqueo, redactado por Rust.
+ *
+ * [T4] Tres situaciones que antes se decían igual y no lo son:
+ *
+ *  - `pendiente`: **Rust todavía no acreditó** la identidad. No es un juicio, es una espera.
+ *  - `desconocida`: Rust contestó y no hay información de identidad.
+ *  - cualquier otra no acreditada (`por_nombre`, `contradictoria`): hay dato, pero no acredita.
+ *
+ * [F3] **No** se usa «pendiente» como texto de reserva. Antes, cuando la ficha no traía
+ * `aviso`, se escribía «Identidad pendiente de confirmar» sobre un dato que sencillamente
+ * no estaba: la ausencia de información pasaba a leerse como una espera en curso. Si Rust no
+ * dijo nada, lo que hay que decir es que no hay información, no que esté pendiente.
+ *
+ * El texto sale de la ficha de Rust (`aviso`/`explicacion`); lo único que se añade aquí es
+ * el texto de reserva neutro y la frase de cierre, y **no** se inventa ningún estado nuevo.
+ */
 function textoDeLaPendiente(id: IdentidadParaFicha | undefined): string {
-  const aviso = id?.aviso || 'Identidad pendiente de confirmar';
+  const aviso = id?.aviso || 'Información de identidad no disponible';
   const explicacion = id?.explicacion ? ` ${id.explicacion}` : '';
   return `${aviso}${explicacion} No se usa para comparar.`;
+}
+
+/**
+ * [T4] Chapa neutra para la identidad que aún no está acreditada.
+ *
+ * «Pendiente» solo cuando **Rust** dice `pendiente`. En los demás casos no acreditados la
+ * chapa no se pinta: decir «pendiente» de una identidad desconocida convertiría una
+ * respuesta en una espera. No se introduce ningún estado nuevo: solo se lee
+ * `pertenencia`, que ya viaja en el contrato.
+ */
+function ChapaIdentidad({ id }: { id: IdentidadParaFicha | undefined }) {
+  if (id?.pertenencia !== 'pendiente') return null;
+  return (
+    <span
+      className="ml-1.5 inline-flex items-center rounded-full border border-caution/50 bg-[var(--caution-bg)] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--caution)] align-middle"
+      data-testid="chapa-identidad-pendiente"
+    >
+      Pendiente
+    </span>
+  );
 }
 
 export function RankingCard({
@@ -130,11 +166,14 @@ export function RankingCard({
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-semibold text-[var(--text)] truncate">
                   {etiquetaPrueba(r.bench)}
+                  {/* [T4] Chapa junto a la prueba a la que afecta: un aviso suelto no dice
+                      de cuál de las grabaciones habla. */}
+                  <ChapaIdentidad id={identidad} />
                 </p>
                 {pendiente ? (
                   <p
                     className="text-[11px] text-[var(--text-muted)]"
-                    data-testid="identidad-pendiente-ranking"
+                    data-testid="identidad-no-comparable-ranking"
                   >
                     {textoDeLaPendiente(identidad)}
                   </p>
@@ -165,12 +204,19 @@ export function RankingCard({
                 <button
                   type="button"
                   onClick={() => onOpenDetalle(r.bench)}
-                  className="shrink-0 p-1.5 rounded-lg text-[var(--text-dim)] hover:text-[var(--action)] hover:bg-action/10 transition-colors"
+                  className="shrink-0 inline-flex items-center gap-1 px-1.5 py-1 rounded-lg text-[11px] font-semibold text-[var(--text-muted)] hover:text-[var(--action)] hover:bg-action/10 transition-colors"
                   aria-label={`Ver el detalle de ${etiquetaPrueba(r.bench)}`}
                   title={`Ver el detalle de ${etiquetaPrueba(r.bench)}`}
                   data-testid={`abrir-detalle-${r.bench.id}`}
                 >
-                  <Eye className="w-4 h-4" />
+                  <Eye className="w-4 h-4" aria-hidden="true" />
+                  {/* [T7] El icono solo no dice qué hace: el texto lo nombra y sigue
+                      siendo un botón pequeño, no una fila entera pulsable.
+
+                      [F4] El texto es **visible siempre**. Con `hidden sm:inline`
+                      desaparecía en pantallas estrechas y quedaba un ojo sin nombre
+                      justo donde más falta hace: el icono no es evidente por sí solo. */}
+                  <span>Ver detalle</span>
                 </button>
               )}
 
@@ -210,9 +256,15 @@ export function RankingCard({
       </div>
 
       {hayBorrado && ordenadas.length > 1 && (
-        <p className="text-[11px] text-[var(--text-dim)] mt-3 leading-relaxed">
-          Se guardan como máximo 10 pruebas por juego: al guardar la número 11 se borra
-          sola la más antigua.
+        <p className="text-[11px] text-[var(--text-muted)] mt-3 leading-relaxed">
+          {/* [F10] «10 pruebas por juego» y «la número 11 borra la más antigua» eran dos
+              afirmaciones falsas. La retención de 10 se aplica a las **grabaciones**
+              (`MAX_BENCHMARKS_PER_GAME`), no a las comparaciones guardadas, que no tienen
+              límite: Rust comprueba que la retención no reescribe `saved_comparisons.json`.
+              Además, una grabación con fecha antigua puede quedar fuera de la retención
+              (`fuera_de_retencion`) sin expulsar ninguna otra. */}
+          Las comparaciones guardadas no se borran solas: solo desaparecen si las borras tú.
+          El límite de 10 se aplica a las grabaciones de cada historial.
         </p>
       )}
     </article>

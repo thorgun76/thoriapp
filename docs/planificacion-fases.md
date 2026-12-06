@@ -154,6 +154,30 @@ Pendientes visuales ya detectados que caen aquí (registrados, sin tocar):
 - **Mostrar el estado del proceso de benchmark de forma persistente** cuando exista evidencia
   suficiente.
 
+### Deuda visual diferida desde C.1.D.4 (NO corregida)
+
+C.1.D.4 corrigió **textos y coherencia**, no el sistema visual. Lo que salió de esa ronda y
+queda **explícitamente para la fase 6**, sin corregir ahora:
+
+- **Contraste general de textos secundarios.** Solo se corrigió el caso concreto del detalle
+  técnico; el resto de textos secundarios no se ha medido. Un contraste puntual aprobado no
+  acredita el conjunto.
+- **Criterio visual común de controles interactivos y desplegables.** Cada superficie resolvió
+  su indicador a su manera. Falta una regla única de color, peso, foco y rotación.
+- **Códigos técnicos de evaluación poco legibles.** Un motivo desconocido se muestra por su
+  código. Es honesto —no se inventa una traducción— pero no es legible para un usuario.
+- **Jerarquía y densidad de las comparaciones.** La tarjeta de resultado acumula bloques y la
+  jerarquía no está resuelta.
+- **Tablas comprimidas en ventanas estrechas.** El desbordamiento horizontal está contenido,
+  no resuelto.
+- **Navegación interna de «Mis pruebas».** No hay atajos ni filtros; se recorre la lista.
+- **Redundancias visuales y precisión de métricas.** Hay datos repetidos entre bloques, y la
+  presentación de métricas no distingue con suficiente claridad lo declarado, lo inferido y lo
+  observado.
+
+**C.1.D.5 será la consolidación de la fase 5, no el inicio del rediseño visual.** Estos puntos
+pertenecen a la fase 6 y no bloquean ese cierre.
+
 ### Principios de UX
 
 - La aplicación **guía** al usuario; no le obliga a aprender su funcionamiento interno.

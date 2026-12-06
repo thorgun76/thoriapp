@@ -987,6 +987,99 @@ describe('C.1.D.1.B: consumidores de analyze', () => {
     expect(screen.getByText(/Puedes seguir guardando grabaciones manualmente/i)).toBeTruthy();
   });
 
+  // ==================== T5: motivo de usuario y detalle técnico separados ====================
+
+  it('el detalle técnico va plegado y no se mezcla con el motivo', async () => {
+    // El defecto: el error del sistema iba dentro de la misma frase que la explicación.
+    const motivo = 'No se pudo leer el registro de grabaciones. La recogida automática queda suspendida.';
+    const detalle = 'Permission denied (os error 13)';
+
+    render(
+      <BenchmarksView
+        recogida={{
+          activo: false,
+          ultima: null,
+          checking: false,
+          suspendida: motivo,
+          detalle,
+          corrupto: false,
+          configurar: vi.fn(),
+        }}
+      />
+    );
+
+    // La frase principal no contiene la causa técnica.
+    const aviso = screen.getByText(motivo);
+    expect(aviso.textContent).not.toContain('os error');
+
+    // No se repite la causa en una línea aparte: el mensaje de Rust ya la dice.
+    expect(screen.queryByTestId('suspension-causa')).toBeNull();
+
+    // El detalle existe, pero dentro de un desplegable rotulado como técnico.
+    const tecnico = screen.getByTestId('suspension-detalle-tecnico');
+    expect(tecnico.tagName.toLowerCase()).toBe('details');
+    expect(tecnico.textContent).toContain(detalle);
+    expect(tecnico.querySelector('summary')?.textContent).toMatch(/Detalle técnico/i);
+  });
+
+  it('un registro dañado se distingue de uno ilegible sin repetir la causa', async () => {
+    // La distinción la hace Rust en `suspendida`; la interfaz no la reformula. Lo que sí
+    // cambia entre ambos casos es el detalle técnico que se ofrece.
+    const { unmount } = render(
+      <BenchmarksView
+        recogida={{
+          activo: false,
+          ultima: null,
+          checking: false,
+          suspendida: 'El registro está dañado: se pudo leer, pero su contenido no es el que Thoriapp espera.',
+          detalle: 'expected value at line 1 column 1',
+          corrupto: true,
+          configurar: vi.fn(),
+        }}
+      />
+    );
+    expect(screen.getByText(/está dañado/)).toBeTruthy();
+    expect(screen.getByTestId('suspension-detalle-tecnico').textContent).toContain(
+      'expected value at line 1 column 1'
+    );
+    expect(screen.queryByTestId('suspension-causa')).toBeNull();
+    unmount();
+
+    render(
+      <BenchmarksView
+        recogida={{
+          activo: false,
+          ultima: null,
+          checking: false,
+          suspendida: 'No se pudo leer el registro de grabaciones.',
+          detalle: 'os error 13',
+          corrupto: false,
+          configurar: vi.fn(),
+        }}
+      />
+    );
+    expect(screen.getByText(/No se pudo leer el registro/)).toBeTruthy();
+    expect(screen.getByTestId('suspension-detalle-tecnico').textContent).toContain('os error 13');
+    expect(screen.queryByTestId('suspension-causa')).toBeNull();
+  });
+
+  it('sin detalle técnico no se pinta un desplegable vacío', async () => {
+    render(
+      <BenchmarksView
+        recogida={{
+          activo: false,
+          ultima: null,
+          checking: false,
+          suspendida: 'El registro está dañado.',
+          configurar: vi.fn(),
+        }}
+      />
+    );
+    expect(screen.getByText('El registro está dañado.')).toBeTruthy();
+    expect(screen.queryByTestId('suspension-detalle-tecnico')).toBeNull();
+    expect(screen.queryByTestId('suspension-causa')).toBeNull();
+  });
+
   // ==================== Carpeta confirmada frente a transición ====================
 
   it('mientras se confirma la carpeta vigilada, no anuncia vigilancia efectiva', async () => {
@@ -995,7 +1088,16 @@ describe('C.1.D.1.B: consumidores de analyze', () => {
       <BenchmarksView
         carpetaVigilada={VIGILADA}
         // `recogida.estado: null` → Rust todavía no confirmó esta carpeta.
-        recogida={{ activo: true, ultima: null, checking: false, configurar: vi.fn() }}
+        // [F8] «Pendiente» lo dice `confirmando` del hook (`!!folder && estado === null`).
+        // Antes esta prueba lo simulaba omitiendo `carpetaConfirmada`, que es justo la
+        // inferencia que la vista hacía por su cuenta; ahora se declara el dato real.
+        recogida={{
+          activo: true,
+          ultima: null,
+          checking: false,
+          confirmando: true,
+          configurar: vi.fn(),
+        }}
       />
     );
 
@@ -1543,5 +1645,597 @@ describe('C1D3: detalle individual de una grabación', () => {
     );
 
     expect(screen.getByTestId('detalle-grabacion').textContent).toBe(antes);
+  });
+});
+
+// ==================== F4: «Ver detalle» se lee siempre ====================
+//
+// El defecto: el rótulo iba en `<span className="hidden sm:inline">`, así que en pantallas
+// estrechas desaparecía y quedaba un icono de ojo sin nombre.
+
+describe('BenchmarksView · F4 «Ver detalle» siempre visible', () => {
+  const fila = {
+    id: 'b-f4',
+    profile_id: '',
+    game_name: 'F4 Game',
+    appid: 999001,
+    timestamp: '2026-11-24 19:20:05',
+    duration_seconds: 60,
+    avg_fps: 60,
+    fps_1_percent_low: 50,
+    fps_0_1_percent_low: 40,
+    max_fps: 80,
+    min_fps: 30,
+    frame_time_avg: 16.6,
+    frame_time_1_percent_high: 20,
+    total_frames: 600,
+    notes: null,
+    number: 1,
+    snapshot: null,
+  };
+
+  it('el botón de detalle nombra la acción sin ocultarla', async () => {
+    (api.loadBenchmarks as ReturnType<typeof vi.fn>).mockResolvedValue([fila]);
+    (api.loadBenchmarksForGame as ReturnType<typeof vi.fn>).mockResolvedValue([fila]);
+
+    render(<BenchmarksView />);
+
+    const boton = await screen.findByTestId('abrir-detalle-b-f4');
+    const rotulo = Array.from(boton.querySelectorAll('span')).find((s) =>
+      (s.textContent ?? '').includes('Ver detalle')
+    );
+
+    expect(rotulo).toBeTruthy();
+    expect(rotulo!.textContent).toBe('Ver detalle');
+    // No se oculta por ancho de pantalla: `hidden` no aparece en su clase.
+    expect((rotulo!.getAttribute('class') ?? '')).not.toMatch(/\bhidden\b/);
+    // El nombre accesible se conserva.
+    expect(boton.getAttribute('aria-label')).toMatch(/Ver el detalle de/);
+  });
+});
+
+/* ══════════════ F7 · legibilidad del «Detalle técnico» ══════════════ */
+
+describe('BenchmarksView · F7 el detalle técnico es legible', () => {
+  it('usa --text-muted (no --text-dim) y 12 px, sin perder desplegable ni foco', () => {
+    render(
+      <BenchmarksView
+        recogida={{
+          activo: false,
+          ultima: null,
+          checking: false,
+          suspendida: 'No se pudo leer el registro de Mangohud.',
+          detalle: 'io error: Permission denied (os error 13)',
+          configurar: vi.fn(),
+        }}
+      />
+    );
+
+    const tecnico = screen.getByTestId('suspension-detalle-tecnico');
+    const summary = tecnico.querySelector('summary')!;
+    const detalle = tecnico.querySelector('p')!;
+
+    /* F7 fijaba `--text-muted` en los **dos** elementos. [F13] cambió el rótulo del
+       desplegable al violeta de interacción (`--action`), a propósito: un control tiene que
+       parecer un control. El **contenido técnico** sigue con el token neutro y a 12 px, que
+       es lo que F7 protegía. Se acota la comprobación en vez de debilitarla. */
+    const claseDetalle = detalle.getAttribute('class') ?? '';
+    expect(claseDetalle).toContain('text-[var(--text-muted)]');
+    expect(claseDetalle).not.toContain('text-[var(--text-dim)]');
+    // 12 px: `text-xs`. Antes el detalle iba a 10 px.
+    expect(claseDetalle).toContain('text-xs');
+    expect(claseDetalle).not.toContain('text-[10px]');
+
+    // El rótulo del desplegable ya no usa el token de texto secundario (F13).
+    const claseSummary = summary.getAttribute('class') ?? '';
+    expect(claseSummary).not.toContain('text-[var(--text-dim)]');
+    expect(claseSummary).toContain('text-[var(--action)]');
+
+    // El desplegable sigue siendo un <details> con su <summary>, no un div pulsable.
+    expect(tecnico.tagName.toLowerCase()).toBe('details');
+    expect(summary.tagName.toLowerCase()).toBe('summary');
+    // Foco visible por teclado, conservado.
+    expect(summary.getAttribute('class')).toMatch(/focus-visible:ring/);
+    expect(summary.textContent).toMatch(/Detalle técnico/i);
+    expect(tecnico.textContent).toContain('os error 13');
+  });
+});
+
+/* ══════════════ F8 · estado de comprobación de la carpeta ══════════════ */
+
+describe('BenchmarksView · F8 la carpeta resuelta no se queda «comprobando»', () => {
+  const VIGILADA = '/home/thor/.local/share/goverlay/logs';
+
+  it('resuelta sin referencia vigente y activo false: no dice «Comprobando»', () => {
+    // El defecto: `carpetaConfirmada === null` se leía como «consulta pendiente». Rust ya
+    // contestó —activo false, sin referencia vigente— y la vista se quedaba comprobando.
+    render(
+      <BenchmarksView
+        carpetaVigilada={VIGILADA}
+        recogida={{
+          activo: false,
+          ultima: null,
+          checking: false,
+          // El hook ya resolvió: no está confirmando y no hay carpeta confirmada.
+          confirmando: false,
+          carpetaConfirmada: null,
+          configurar: vi.fn(),
+        }}
+      />
+    );
+
+    expect(screen.queryByText(/Comprobando la carpeta vigilada/i)).toBeNull();
+    // Tampoco promete vigilancia.
+    expect(screen.queryByText(/Vigilando la carpeta/i)).toBeNull();
+    // Y dice lo que sí consta: está desactivado.
+    expect(screen.getByText(/Desactivado/i)).toBeTruthy();
+  });
+
+  it('consulta realmente pendiente: sí dice «Comprobando»', () => {
+    render(
+      <BenchmarksView
+        carpetaVigilada={VIGILADA}
+        recogida={{
+          activo: true,
+          ultima: null,
+          checking: false,
+          confirmando: true,
+          configurar: vi.fn(),
+        }}
+      />
+    );
+
+    expect(screen.getByText(/Comprobando la carpeta vigilada/i)).toBeTruthy();
+    expect(screen.queryByText(/Vigilando la carpeta/i)).toBeNull();
+  });
+
+  it('suspensión con activo false: prevalece el aviso de suspensión', () => {
+    render(
+      <BenchmarksView
+        carpetaVigilada={VIGILADA}
+        recogida={{
+          activo: false,
+          ultima: null,
+          checking: false,
+          suspendida: 'No se pudo leer el registro de Mangohud.',
+          // Aunque no haya confirmación, la suspensión manda.
+          confirmando: true,
+          configurar: vi.fn(),
+        }}
+      />
+    );
+
+    expect(screen.getByText(/No se pudo leer el registro de Mangohud\./)).toBeTruthy();
+    expect(screen.queryByText(/Comprobando la carpeta vigilada/i)).toBeNull();
+  });
+
+  it('vigilancia confirmada: se conserva el comportamiento anterior', () => {
+    render(
+      <BenchmarksView
+        carpetaVigilada={VIGILADA}
+        recogida={{
+          activo: true,
+          ultima: null,
+          checking: false,
+          confirmando: false,
+          carpetaConfirmada: VIGILADA,
+          configurar: vi.fn(),
+        }}
+      />
+    );
+
+    expect(screen.getByText(/Vigilando la carpeta/i)).toBeTruthy();
+    expect(screen.queryByText(/Comprobando la carpeta vigilada/i)).toBeNull();
+  });
+});
+
+/* ═════ F8.B · el fallo de consulta no se presenta como desactivación ═════ */
+
+/*
+ * Antes, un fallo de la consulta de estado dejaba `estado` a `null` y la vista lo
+ * interpretaba como «todavía comprobando» (o, sin `confirmando`, como «Desactivado»). Un
+ * fallo no acredita ninguno de los dos: no hay dato de Rust que afirmar.
+ *
+ * Prioridad comprobada: suspensión > fallo > pendiente > vigilancia > desactivado.
+ */
+describe('BenchmarksView · F8.B fallo de la consulta de estado', () => {
+  const VIGILADA = '/tmp/goverlay-logs';
+  const base = { activo: true, ultima: null, checking: false, configurar: vi.fn() };
+
+  it('consulta fallida: dice que no se pudo consultar, no que esté desactivada', () => {
+    render(
+      <BenchmarksView
+        carpetaVigilada={VIGILADA}
+        recogida={{ ...base, falloDeConsulta: 'No se pudo consultar la recogida automática: IPC caído' }}
+      />
+    );
+
+    expect(screen.getByText(/No se pudo consultar el estado de la recogida automática/i)).toBeTruthy();
+    // El defecto: se afirmaba una desactivación que nadie confirmó.
+    expect(screen.queryByText(/^Desactivado:/)).toBeNull();
+    // Y no se finge una espera viva.
+    expect(screen.queryByText(/Comprobando la carpeta vigilada/)).toBeNull();
+    expect(screen.queryByText(/Vigilando la carpeta/)).toBeNull();
+  });
+
+  it('el aviso de fallo permanece con su detalle técnico, sin depender del toast', () => {
+    render(
+      <BenchmarksView
+        carpetaVigilada={VIGILADA}
+        recogida={{ ...base, falloDeConsulta: 'No se pudo consultar la recogida automática: IPC caído' }}
+      />
+    );
+
+    // Es un aviso persistente en la pantalla, no un mensaje transitorio.
+    expect(screen.getByTestId('recogida-consulta-fallida')).toBeTruthy();
+    expect(screen.getByTestId('consulta-detalle-tecnico')).toBeTruthy();
+    expect(screen.getByText(/IPC caído/)).toBeTruthy();
+    // No se ofrece reintento manual (no se añaden mecanismos nuevos).
+    expect(screen.queryByRole('button', { name: /reintentar/i })).toBeNull();
+  });
+
+  it('consulta pendiente real: sigue diciendo «Comprobando», sin aviso de fallo', () => {
+    render(
+      <BenchmarksView carpetaVigilada={VIGILADA} recogida={{ ...base, confirmando: true }} />
+    );
+
+    expect(screen.getByText(/Comprobando la carpeta vigilada/)).toBeTruthy();
+    expect(screen.queryByTestId('recogida-consulta-fallida')).toBeNull();
+  });
+
+  it('la suspensión tiene prioridad absoluta sobre el fallo de consulta', () => {
+    render(
+      <BenchmarksView
+        carpetaVigilada={VIGILADA}
+        recogida={{
+          ...base,
+          // Con el registro ilegible Rust devuelve `activo: false` y el motivo.
+          activo: false,
+          suspendida: 'El registro de grabaciones no se puede leer.',
+          falloDeConsulta: 'No se pudo consultar la recogida automática: IPC caído',
+        }}
+      />
+    );
+
+    expect(screen.getByText(/Recogida automática suspendida/i)).toBeTruthy();
+    expect(screen.queryByTestId('recogida-consulta-fallida')).toBeNull();
+  });
+
+  it('respuesta válida sin referencia vigente y activo false: ni fallo ni «Comprobando» eterno', () => {
+    render(
+      <BenchmarksView
+        carpetaVigilada={VIGILADA}
+        recogida={{
+          ...base,
+          activo: false,
+          confirmando: false,
+          falloDeConsulta: null,
+          carpetaConfirmada: null,
+        }}
+      />
+    );
+
+    expect(screen.queryByTestId('recogida-consulta-fallida')).toBeNull();
+    expect(screen.queryByText(/Comprobando la carpeta vigilada/)).toBeNull();
+    // Resuelta y apagada: aquí sí procede decir que está desactivada.
+    expect(screen.getByText(/^Desactivado:/)).toBeTruthy();
+  });
+
+  it('activo true sin referencia vigente: no se afirma desactivación voluntaria', () => {
+    render(
+      <BenchmarksView
+        carpetaVigilada={VIGILADA}
+        recogida={{
+          ...base,
+          activo: true,
+          confirmando: false,
+          falloDeConsulta: null,
+          carpetaConfirmada: null,
+        }}
+      />
+    );
+
+    // Ni desactivada (el usuario la dejó activa) ni vigilando (no hay referencia vigente).
+    expect(screen.queryByText(/^Desactivado:/)).toBeNull();
+    expect(screen.queryByText(/Vigilando la carpeta/)).toBeNull();
+    expect(screen.getByText(/Preparando la recogida/)).toBeTruthy();
+  });
+
+  it('vigilancia confirmada: se conserva el comportamiento anterior', () => {
+    render(
+      <BenchmarksView
+        carpetaVigilada={VIGILADA}
+        recogida={{ ...base, carpetaConfirmada: VIGILADA, ultima: 'Palworld · 10:00' }}
+      />
+    );
+
+    expect(screen.getByText(/Vigilando la carpeta/)).toBeTruthy();
+    expect(screen.queryByTestId('recogida-consulta-fallida')).toBeNull();
+  });
+});
+
+/* ═════════ F10 · la guía no describe una retención que Rust no aplica ═════════ */
+
+/*
+ * «¿Y si grabo muchas veces?» afirmaba que al grabar la número 11 «se borra la más antigua de
+ * ese juego». Rust agrupa por **clave de historial** (`game_key`) y admite
+ * `fuera_de_retencion`: una grabación con fecha antigua puede quedar fuera de la retención
+ * **sin** expulsar ninguna otra. La tarjeta superior ya lo explicaba bien; el apartado
+ * inferior se había quedado atrás.
+ */
+describe('BenchmarksView · F10 la guía de retención es coherente', () => {
+  const renderGuia = () => render(<BenchmarksView carpetaVigilada={null} />);
+
+  it('ningún texto de la guía promete que la número 11 borre otra grabación', () => {
+    const { container } = renderGuia();
+    const texto = container.textContent ?? '';
+
+    expect(texto).not.toMatch(/n[uú]mero 11/i);
+    expect(texto).not.toMatch(/11 se borra/i);
+    expect(texto).not.toMatch(/se borra la m[aá]s antigua/i);
+  });
+
+  it('las dos superficies de la guía usan la misma redacción de retención', () => {
+    const { container } = renderGuia();
+    const texto = container.textContent ?? '';
+
+    // Tarjeta superior («Las 10 últimas») y apartado inferior coinciden en lo esencial.
+    const coincidencias = texto.match(/10 grabaciones por historial/g) ?? [];
+    expect(coincidencias.length).toBeGreaterThanOrEqual(2);
+    expect(texto.match(/Al superar ese l[ií]mite, se conserva el conjunto de grabaciones m[aá]s recientes/g)?.length ?? 0)
+      .toBeGreaterThanOrEqual(2);
+  });
+
+  it('el apartado inferior no atribuye el límite a «ese juego» como si borrara otra', () => {
+    const { container } = renderGuia();
+    const texto = container.textContent ?? '';
+
+    expect(texto).not.toMatch(/se borra la m[aá]s antigua de ese juego/i);
+    // Sí se conserva la idea correcta: cada historial es independiente.
+    expect(texto).toMatch(/historias no se tocan/i);
+  });
+});
+
+/* ════════ F13 · el detalle técnico se reconoce como control, no como texto ════════ */
+
+/*
+ * El resumen del detalle se pintaba con `--text-muted` y sin rótulo de acción: se leía como
+ * información, no como algo que se puede desplegar. Se aplica el violeta de interacción que
+ * Thoriapp ya usa en el resto de la interfaz, se nombra la acción y se añade un indicador.
+ */
+describe('BenchmarksView · F13 el detalle técnico se ve interactivo', () => {
+  const VIGILADA = '/tmp/goverlay-logs';
+
+  const conSuspension = (detalle: string) =>
+    render(
+      <BenchmarksView
+        carpetaVigilada={VIGILADA}
+        recogida={{
+          activo: false,
+          ultima: null,
+          checking: false,
+          suspendida: 'El registro de grabaciones no se puede leer.',
+          detalle,
+          configurar: vi.fn(),
+        }}
+      />
+    );
+
+  const conFallo = (motivo: string) =>
+    render(
+      <BenchmarksView
+        carpetaVigilada={VIGILADA}
+        recogida={{
+          activo: true,
+          ultima: null,
+          checking: false,
+          falloDeConsulta: motivo,
+          configurar: vi.fn(),
+        }}
+      />
+    );
+
+  it('el detalle de la suspensión se rotula «Ver detalle técnico» y usa el color de acción', () => {
+    const { container } = conSuspension('os error 13');
+    const summary = container.querySelector('[data-testid="suspension-detalle-tecnico"] summary')!;
+
+    expect(summary.textContent).toMatch(/Ver detalle técnico/i);
+    expect(summary.textContent).toMatch(/Ocultar detalle técnico/i);
+    // El color semántico de interacción, no el token de texto secundario.
+    const clase = summary.getAttribute('class') ?? '';
+    expect(clase).toContain('text-[var(--action)]');
+    expect(clase).not.toContain('text-[var(--text-muted)]');
+    // Peso moderado, no el mismo que un título.
+    expect(clase).toContain('font-semibold');
+  });
+
+  it('el detalle del fallo de consulta recibe el mismo tratamiento', () => {
+    const { container } = conFallo('IPC caído');
+    const summary = container.querySelector('[data-testid="consulta-detalle-tecnico"] summary')!;
+
+    expect(summary.textContent).toMatch(/Ver detalle técnico/i);
+    expect(summary.textContent).toMatch(/Ocultar detalle técnico/i);
+    const clase = summary.getAttribute('class') ?? '';
+    expect(clase).toContain('text-[var(--action)]');
+    expect(clase).not.toContain('text-[var(--text-muted)]');
+  });
+
+  it('conserva la semántica nativa: sigue siendo <summary> con su foco y su teclado', () => {
+    const { container } = conSuspension('os error 13');
+    const details = container.querySelector('[data-testid="suspension-detalle-tecnico"]')!;
+
+    expect(details.tagName.toLowerCase()).toBe('details');
+    const summary = details.querySelector('summary')!;
+    // No se convierte en botón: el desplegable nativo mantiene teclado y lector de pantalla.
+    expect(summary.tagName.toLowerCase()).toBe('summary');
+    expect(summary.getAttribute('class') ?? '').toContain('focus-visible:ring-2');
+    // Sin fondo nuevo ni borde permanente.
+    const clase = summary.getAttribute('class') ?? '';
+    expect(clase).not.toMatch(/\bbg-\[/);
+    expect(clase).not.toMatch(/\bborder\b/);
+  });
+
+  it('lleva un indicador de despliegue que se oculta a Lectores como decoración', () => {
+    const { container } = conSuspension('os error 13');
+    const details = container.querySelector('[data-testid="suspension-detalle-tecnico"]')!;
+    const summary = details.querySelector('summary')!;
+    const icono = summary.querySelector('svg');
+
+    expect(icono).not.toBeNull();
+    // Decorativo: el texto ya nombra la acción.
+    expect(icono!.getAttribute('aria-hidden')).toBe('true');
+    /* [ajuste F13] El `group` tiene que estar en el <details>, que es el elemento cuyo
+       estado `open` alimenta `group-open:`. Ponerlo en el <summary> dejaba el selector sin
+       ancestro que cumplir: ni el rótulo cambiaba ni la flecha giraba. */
+    expect(details.getAttribute('class') ?? '').toContain('group');
+    expect(summary.getAttribute('class') ?? '').not.toContain('group');
+  });
+
+  it('el contenido técnico sigue siendo neutro y del tamaño legible ya establecido', () => {
+    const { container } = conSuspension('os error 13');
+    const detalle = container.querySelector('[data-testid="suspension-detalle-tecnico"] p')!;
+    const clase = detalle.getAttribute('class') ?? '';
+
+    expect(clase).toContain('text-xs');
+    expect(clase).toContain('text-[var(--text-muted)]');
+    expect(detalle.textContent).toContain('os error 13');
+  });
+});
+
+/* ═══════ F13 · el desplegable responde al estado real del <details> ═══════ */
+
+/*
+ * [ajuste F13] `group` estaba en el `<summary>`. Tailwind v3 genera para `group-open:` el
+ * selector `.group[open] .group-open\:X`, que exige que el `.group` sea **ancestro** del
+ * elemento. Puesto en el `<summary>`, ningún descendiente lo cumplía: el rótulo no cambiaba
+ * y la flecha no giraba. Se comprueba la semántica del selector generado, no la presencia de
+ * cadenas de clase en el DOM.
+ */
+describe('BenchmarksView · ajuste F13 el selector group-open alcanza al rótulo y a la flecha', () => {
+  const SEL_HIDDEN = '.group[open] .group-open\\:hidden';
+  const SEL_INLINE = '.group[open] .group-open\\:inline';
+  const SEL_ROTATE = '.group[open] .group-open\\:rotate-90';
+
+  it('las reglas que emite Tailwind usan el combinador de descendiente', () => {
+    /* Se fija la forma del selector para que este contrato no se rompa en silencio si
+       cambia la versión de Tailwind: si dejara de ser descendiente, estas pruebas fallarían
+       y habría que revisar la colocación de `group`. */
+    /* `open` no es un atributo válido en <div>, así que la mecánica del selector se prueba
+       con un <details> real, que es el caso de uso. */
+    const d = document.createElement('details');
+    d.className = 'group';
+    const s = document.createElement('span');
+    s.className = 'group-open:inline';
+    d.append(s);
+    d.open = true;
+    document.body.append(d);
+    expect(s.matches(SEL_INLINE)).toBe(true);
+    d.open = false;
+    expect(s.matches(SEL_INLINE)).toBe(false);
+    d.remove();
+  });
+
+  it('plegado: se lee «Ver detalle técnico» y la flecha apunta a la derecha', () => {
+    const { container } = render(
+      <BenchmarksView
+        carpetaVigilada="/tmp/goverlay-logs"
+        recogida={{
+          activo: false,
+          ultima: null,
+          checking: false,
+          suspendida: 'El registro no se puede leer.',
+          detalle: 'os error 13',
+          configurar: vi.fn(),
+        }}
+      />
+    );
+    const details = container.querySelector('[data-testid="suspension-detalle-tecnico"]')!;
+    const ver = details.querySelector('summary .group-open\\:hidden')!;
+    const ocultar = details.querySelector('summary .group-open\\:inline')!;
+    const icono = details.querySelector('summary svg')!;
+
+    // Cerrado: la regla de abierto no se cumple, así que rige el estado plegado.
+    expect(details.hasAttribute('open')).toBe(false);
+    expect(ver.textContent).toBe('Ver detalle técnico');
+    expect(ocultar.textContent).toBe('Ocultar detalle técnico');
+    expect(icono.matches(SEL_ROTATE)).toBe(false);
+  });
+
+  it('abierto: rige «Ocultar detalle técnico» y la flecha gira 90°', () => {
+    const { container } = render(
+      <BenchmarksView
+        carpetaVigilada="/tmp/goverlay-logs"
+        recogida={{
+          activo: false,
+          ultima: null,
+          checking: false,
+          suspendida: 'El registro no se puede leer.',
+          detalle: 'os error 13',
+          configurar: vi.fn(),
+        }}
+      />
+    );
+    const details = container.querySelector('[data-testid="suspension-detalle-tecnico"]')!;
+    details.setAttribute('open', '');
+
+    const ver = details.querySelector('summary .group-open\\:hidden')!;
+    const ocultar = details.querySelector('summary .group-open\\:inline')!;
+    const icono = details.querySelector('summary svg')!;
+
+    // Con el <details> abierto y `group` en él, el selector sí se cumple.
+    expect(ver.matches(SEL_HIDDEN)).toBe(true);
+    expect(ocultar.matches(SEL_INLINE)).toBe(true);
+    expect(icono.matches(SEL_ROTATE)).toBe(true);
+    expect(ocultar.textContent).toBe('Ocultar detalle técnico');
+  });
+
+  it('el violeta sigue en reposo: --action, no el token secundario', () => {
+    const { container } = render(
+      <BenchmarksView
+        carpetaVigilada="/tmp/goverlay-logs"
+        recogida={{
+          activo: false,
+          ultima: null,
+          checking: false,
+          suspendida: 'El registro no se puede leer.',
+          detalle: 'os error 13',
+          configurar: vi.fn(),
+        }}
+      />
+    );
+    const summary = container.querySelector(
+      '[data-testid="suspension-detalle-tecnico"] summary'
+    )!;
+    const clase = summary.getAttribute('class') ?? '';
+
+    expect(clase).toContain('text-[var(--action)]');
+    // Sin hover ni focus: la clase del color es la del estado de reposo.
+    expect(clase).not.toContain('text-[var(--text-muted)]');
+    expect(clase).not.toContain('text-[var(--text-dim)]');
+  });
+
+  it('sin estado React añadido: el desplegable sigue siendo nativo y conserva testid y foco', () => {
+    const { container } = render(
+      <BenchmarksView
+        carpetaVigilada="/tmp/goverlay-logs"
+        recogida={{
+          activo: false,
+          ultima: null,
+          checking: false,
+          suspendida: 'El registro no se puede leer.',
+          detalle: 'os error 13',
+          configurar: vi.fn(),
+        }}
+      />
+    );
+    const details = container.querySelector('[data-testid="suspension-detalle-tecnico"]')!;
+    const summary = details.querySelector('summary')!;
+
+    expect(details.tagName.toLowerCase()).toBe('details');
+    expect(summary.tagName.toLowerCase()).toBe('summary');
+    expect(summary.getAttribute('class') ?? '').toContain('focus-visible:ring-2');
+    // El estado lo lleva el atributo `open` del propio elemento, no un useState.
+    details.setAttribute('open', '');
+    expect(details.hasAttribute('open')).toBe(true);
   });
 });

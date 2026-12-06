@@ -178,10 +178,23 @@ const LEVEL_STYLE: Record<Level, { chip: string; word: string }> = {
 
 export { LEVEL_STYLE };
 
-/** Texto de la cabecera del modelo. Vive aquí porque es redacción, no metodología. */
+/**
+ * Texto de la cabecera del modelo. Vive aquí porque es redacción, no metodología.
+ *
+ * [T1] Sin etiquetas se usa «la referencia» y «la candidata», que son los **papeles** de
+ * cada lado. «La nueva» y «la anterior» afirmaban un orden de grabación que el registro no
+ * acredita: los participantes se eligen en cualquier orden y el lado `test` puede ser
+ * anterior al `baseline`.
+ *
+ * [T3] Un caso `solo_descriptiva` **no** se enuncia como «las metodologías no son
+ * comparables»: esa es solo una de las causas posibles. Rust emite el motivo real
+ * (`compatibilidad_no_establecida`, `hardware_incompatible`, `hardware_no_acreditado`…) y
+ * el titular no puede contradecirlo ni atribuir al método un impedimento que fue del
+ * equipo. La cabecera dice el estado; los motivos de Rust se enseñan debajo, tal cual.
+ */
 export function tituloDeCabecera(m: ModeloDePresentacion, etiquetas?: ReturnType<typeof etiquetasDe>): string {
-  const despues = etiquetas?.despues ?? 'la nueva';
-  const antes = etiquetas?.antes ?? 'la anterior';
+  const despues = etiquetas?.despues ?? 'la candidata';
+  const antes = etiquetas?.antes ?? 'la referencia';
   // `cambio_parcial` se interroga **antes** que el titular: un caso con cobertura parcial
   // conserva `titulo: 'mejora' | 'empeora'`, pero no puede enunciarse como victoria.
   if (m.veredicto.tipo === 'cambio_parcial') {
@@ -198,7 +211,8 @@ export function tituloDeCabecera(m: ModeloDePresentacion, etiquetas?: ReturnType
     case 'datos_insuficientes':
       return 'Sin datos suficientes para decidir';
     case 'solo_descriptiva':
-      return 'Solo descriptiva: las metodologías no son comparables';
+      // El motivo lo dice Rust en `motivos`/`limitaciones`; aquí solo el estado.
+      return 'Comparación descriptiva';
     case 'mixto':
       return 'Unas métricas mejoran y otras empeoran';
     case 'sin_cambio':

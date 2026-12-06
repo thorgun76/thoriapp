@@ -59,6 +59,8 @@ import { InstantaneaCard } from './InstantaneaCard';
 import {
   Upload, Trash2, BarChart3, AlertCircle, Zap, FileText, Search, Eye,
   Clock, Gamepad2, Timer, Info, Save, Check, ExternalLink, AlertTriangle,
+  /* [F13] Indicador de despliegue del detalle técnico. */
+  ChevronRight,
 } from 'lucide-react';
 
 /* ── Documentación que se enlaza desde esta pantalla ── */
@@ -150,12 +152,42 @@ interface BenchmarksViewProps {
      */
     suspendida?: string | null;
     /**
+     * [T5] Detalle técnico de la suspensión, para diagnóstico.
+     *
+     * Es información **secundaria**: se enseña en un desplegable bajo la explicación, nunca
+     * como el motivo principal. Ausente cuando no hay suspensión o cuando Rust no lo envía.
+     */
+    detalle?: string | null;
+    /**
+     * [T5] `true` si el registro se leyó y su contenido no es válido; `false` si no se pudo
+     * leer. Lo decide Rust; aquí solo se redacta.
+     */
+    corrupto?: boolean | null;
+    /**
      * Carpeta cuya vigilancia **Rust confirmó**, o `null` si aún no hay confirmación.
      *
      * Distinta de `carpetaVigilada`, que es la que el usuario tiene elegida (y que puede
      * estar todavía confirmándose). Solo con esta se anuncia vigilancia efectiva.
      */
     carpetaConfirmada?: string | null;
+    /**
+     * [F8] Hay una consulta a Rust **sin respuesta** para la carpeta vigente.
+     *
+     * Es la única fuente que distingue «aún preguntando» de «ya contestó, y contestó que no
+     * hay referencia vigente»: en los dos casos `carpetaConfirmada` es `null`. Lo calcula el
+     * hook (`!!folder && estado === null`); esta vista no lo reimplementa.
+     */
+    confirmando?: boolean;
+    /**
+     * [F8.B] Motivo del **fallo** de la consulta de estado vigente, o `null` si la última
+     * consulta de esta carpeta no falló.
+     *
+     * Distinto de `confirmando`: un fallo no es una espera. Lo aporta el hook, que ahora
+     * representa el ciclo de vida de la consulta (`pendiente` / `resuelta` / `fallida`) en
+     * vez de deducir «pendiente» de la ausencia de estado. Además permite un aviso que
+     * permanece, en lugar de depender del toast, que se desvanece.
+     */
+    falloDeConsulta?: string | null;
     configurar: (activo: boolean) => void | Promise<void>;
   } | null;
   /**
@@ -989,17 +1021,36 @@ export function BenchmarksView({
    */
   const suspendidaPorRegistro = recogida?.suspendida ?? null;
   const recogidaSuspendida = suspendidaPorRegistro !== null;
+  /** [T5] Detalle técnico de la suspensión vigente, decidido por Rust. */
+  const detalleSuspension = recogida?.detalle ?? null;
   const carpetaConfirmada = recogida?.carpetaConfirmada ?? null;
   /**
-   * La carpeta está elegida pero Rust todavía no la confirmó, y no hay suspensión.
+   * ¿Hay una consulta a Rust **sin respuesta todavía**? Lo dice el hook, no esta vista.
    *
-   * No se anuncia vigilancia hasta que Rust confirma: decir «vigilando» sobre una carpeta
-   * que aún se está comprobando sería prometer algo que no consta.
+   * [F8] Antes se deducía aquí de `carpetaConfirmada === null`, y eso confundía dos cosas
+   * distintas: «todavía no ha respondido» y «respondió que no hay referencia vigente». Con
+   * el registro restaurado (`activo:false`, `carpeta:null`) Rust **sí** contesta, pero sin
+   * referencia vigente, así que `carpetaConfirmada` es `null` y la vista se quedaba diciendo
+   * «Comprobando la carpeta vigilada…» para siempre sobre una consulta ya resuelta.
+   *
+   * `recogida.confirmando` es la única fuente que distingue esos dos casos. Se usa **tal
+   * cual**; no se reimplementa la condición aquí para no volver a tener dos verdades sobre
+   * lo mismo.
+   *
+   * [F8.B] El hook ya distingue además «la consulta falló» (`falloDeConsulta`), que antes se
+   * confundía con «pendiente» porque el `catch` dejaba el estado a `null`. Un fallo **no** se
+   * presenta como espera ni como desactivación confirmada: no hay dato de Rust que afirmar.
    */
-  const confirmandoCarpeta = !recogidaSuspendida && !!carpetaVigilada && carpetaConfirmada === null;
+  const confirmandoCarpeta = recogida?.confirmando ?? false;
+  /** [F8.B] Fallo vigente de la consulta de estado, si lo hay. */
+  const falloDeConsulta = recogida?.falloDeConsulta ?? null;
   /** Vigilancia efectiva: lo único que permite decir «Vigilando la carpeta». */
   const vigilandoDeVerdad =
-    !recogidaSuspendida && !confirmandoCarpeta && autoRecoger && carpetaConfirmada !== null;
+    !recogidaSuspendida &&
+    !confirmandoCarpeta &&
+    falloDeConsulta === null &&
+    autoRecoger &&
+    carpetaConfirmada !== null;
 
   /**
    * Instantánea del comando configurado, tomada en el momento de la acción.
@@ -1569,6 +1620,77 @@ export function BenchmarksView({
               <p className="text-[11px] text-[var(--text-muted)] mt-1 leading-relaxed break-words">
                 {suspendidaPorRegistro}
               </p>
+              {/* [T5] Información técnica secundaria: plegada, y rotulada como tal. Sin
+                  esto el error del sistema iba dentro de la frase principal.
+
+                  No se añade una línea aparte con la «causa» (corrupto / ilegible): el
+                  mensaje de Rust ya la dice con sus palabras, y repetirla en la interfaz
+                  era redundante. `corrupto` sigue en el contrato y lo usa el backend para
+                  distinguir los dos casos; aquí solo hace falta el detalle. */}
+              {detalleSuspension ? (
+                <details className="group mt-1.5" data-testid="suspension-detalle-tecnico">
+                  {/* [F7] `--text-dim` (#5A5F75) sobre el fondo del aviso (#221F1D) daba
+                      2,60:1: por debajo de 4,5:1 el rótulo del desplegable se perdía en el
+                      fondo y no se veía que era desplegable. `--text-muted` da 5,19:1 sobre
+                      ese mismo fondo. No se toca la paleta ni el fondo del aviso.
+
+                      El tamaño sube de 10 a 12 px: el detalle es monoespaciado y de una
+                      sola tirada, y a 10 px con tres parpadeos de animación al lado se leía
+                      peor de lo que su contraste permitía. */}
+                  {/* [F13] El resumen parecía texto informativo. Ahora usa el violeta de
+                      interacción de Thoriapp (`--action`) en reposo, con peso moderado y el
+                      rótulo de la acción («Ver» / «Ocultar»), y un indicador que gira al
+                      desplegar. Contraste medido sobre el fondo efectivo del aviso
+                      (`--caution-bg` al 10 % sobre `--bg`): 6,01:1; sobre `--surface`,
+                      5,06:1. Pasa 4,5:1 en los dos casos. Sin fondo nuevo, sin borde
+                      permanente y sin botón grande: sigue siendo `<summary>` con su foco y
+                      su teclado. */}
+                  <summary className="cursor-pointer list-none inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--action)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--action)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--caution-bg)] rounded">
+                    <ChevronRight className="w-3.5 h-3.5 shrink-0 transition-transform duration-200 group-open:rotate-90" aria-hidden="true" />
+                    <span className="group-open:hidden">Ver detalle técnico</span>
+                    <span className="hidden group-open:inline">Ocultar detalle técnico</span>
+                  </summary>
+                  <p className="mt-1 break-all font-mono text-xs text-[var(--text-muted)]">
+                    {detalleSuspension}
+                  </p>
+                </details>
+              ) : null}
+              <p className="text-[11px] text-[var(--text-muted)] mt-1 leading-relaxed">
+                Puedes seguir guardando grabaciones manualmente.
+              </p>
+            </div>
+          ) : falloDeConsulta ? (
+            /* [F8.B] Consulta fallida: se dice que **no se pudo consultar**, no que esté
+               desactivada. Afirmar «Desactivado» sería convertir una avería en una decisión
+               del usuario, y decir «Comprobando» sería fingir que la espera sigue viva.
+               Este aviso sustituye al toast transitorio: permanece mientras la consulta
+               vigente siga fallida y lo retira una consulta posterior que responda. */
+            <div
+              role="status"
+              data-testid="recogida-consulta-fallida"
+              className="mt-3 p-3 rounded-lg bg-[var(--caution-bg)] border border-caution/40"
+            >
+              <p className="flex items-center gap-2 text-xs font-semibold text-[var(--caution)]">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                No se pudo consultar el estado de la recogida automática
+              </p>
+              <p className="text-[11px] text-[var(--text-muted)] mt-1 leading-relaxed break-words">
+                No se sabe si la recogida está activada: la consulta no llegó a responder.
+                Esto no es una desactivación; se reintentará al volver a consultar el estado.
+              </p>
+              <details className="group mt-1.5" data-testid="consulta-detalle-tecnico">
+                {/* [F13] Mismo tratamiento que el detalle de la suspensión: comparten
+                    propósito (información técnica secundaria dentro de un aviso), así que
+                    se ven igual. */}
+                <summary className="cursor-pointer list-none inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--action)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--action)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--caution-bg)] rounded">
+                  <ChevronRight className="w-3.5 h-3.5 shrink-0 transition-transform duration-200 group-open:rotate-90" aria-hidden="true" />
+                  <span className="group-open:hidden">Ver detalle técnico</span>
+                  <span className="hidden group-open:inline">Ocultar detalle técnico</span>
+                </summary>
+                <p className="mt-1 break-all font-mono text-xs text-[var(--text-muted)]">
+                  {falloDeConsulta}
+                </p>
+              </details>
               <p className="text-[11px] text-[var(--text-muted)] mt-1 leading-relaxed">
                 Puedes seguir guardando grabaciones manualmente.
               </p>
@@ -1783,12 +1905,19 @@ export function BenchmarksView({
                           grabación y no toca la selección de comparación. */}
                       <button
                         onClick={() => abrirDetalle(bench)}
-                        className="p-2 rounded-lg text-[var(--text-muted)] hover:bg-action/10 hover:text-[var(--action)] transition-all duration-200"
+                        className="flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold text-[var(--text-muted)] hover:bg-action/10 hover:text-[var(--action)] transition-all duration-200"
                         title={`Ver el detalle de ${etiquetaPrueba(bench)}`}
                         aria-label={`Ver el detalle de ${etiquetaPrueba(bench)}`}
                         data-testid={`abrir-detalle-${bench.id}`}
                       >
-                        <Eye className="w-4 h-4" />
+                        <Eye className="w-4 h-4" aria-hidden="true" />
+                        {/* [T7] El icono solo no dice qué hace. El texto lo nombra sin
+                            convertir la fila entera en pulsable: la acción sigue siendo
+                            este botón, y el resto de la fila no cambia de comportamiento.
+
+                            [F4] Visible también en pantallas estrechas: `hidden sm:inline`
+                            dejaba solo el ojo, que no nombra nada por sí solo. */}
+                        <span>Ver detalle</span>
                       </button>
                       <button
                         onClick={() => askDeleteBenchmark(bench.id)}
@@ -1939,16 +2068,18 @@ export function BenchmarksView({
         <div className="mb-6 p-4 rounded-lg bg-[var(--bg)] border border-[var(--border)]">
           <h4 className="text-sm font-bold text-[var(--text)] mb-1">¿Cómo funciona el historial?</h4>
           <p className="text-xs text-[var(--text-muted)] mb-3">
-            No tienes que elegir nada: cada grabación se guarda sola y se compara con la anterior.
+            Cada grabación se guarda sola al analizarla. Nada se compara hasta que tú lo pides:
+            eliges los participantes y pulsas «Comparar».
           </p>
           <div className="grid grid-cols-2 gap-3">
             <div className="p-3 rounded-lg bg-[var(--surface)] border-2 border-[#38bdf8]/30">
               <div className="flex items-center gap-2 mb-2">
                 <span className="w-5 h-5 rounded-full bg-[#38bdf8] text-[10px] font-bold text-white flex items-center justify-center">1</span>
-                <span className="text-sm font-bold text-[#38bdf8]">La más reciente</span>
+                <span className="text-sm font-bold text-[#38bdf8]">Tú eliges qué comparar</span>
               </div>
               <p className="text-xs text-[var(--text-muted)]">
-                La última que grabaste. Elígela junto a otra y pulsa «Comparar» para ver si el cambio sirvió.
+                Marca una prueba como referencia y otra como candidata, en el orden que quieras.
+                Cada lado puede llevar varias pruebas para comparar conjuntos.
               </p>
             </div>
             <div className="p-3 rounded-lg bg-[var(--surface)] border-2 border-[var(--border)]">
@@ -1957,7 +2088,8 @@ export function BenchmarksView({
                 <span className="text-sm font-bold text-[var(--text)]">Las 10 últimas</span>
               </div>
               <p className="text-xs text-[var(--text-muted)]">
-                Guardamos las <strong className="text-[var(--text)]">10 últimas</strong> de cada juego. La número 11 borra la más antigua: no tienes que limpiar nada.
+                Se conservan hasta 10 grabaciones por historial. Al superar ese límite, se
+                conserva el conjunto de grabaciones más recientes.
               </p>
             </div>
           </div>
@@ -1974,7 +2106,7 @@ export function BenchmarksView({
               <p className="text-xs text-[var(--text-muted)] leading-relaxed">
                 Arriba, elige cuánto debe durar la grabación (lo ideal es 1 minuto). En el juego pulsa <kbd className="px-1.5 py-0.5 rounded bg-[var(--surface)] border border-[var(--border)] text-[var(--text)] font-mono text-[10px]">Shift + F2</kbd> y
                 juega siempre por la misma zona. Cuando termine, pulsa <strong className="text-[var(--action)]">Analizar y guardar</strong>.
-                Esa grabación queda guardada sola como <strong className="text-[#38bdf8]">punto de partida</strong>.
+                Esa grabación queda guardada y podrás seleccionarla después para comparar.
               </p>
             </div>
           </div>
@@ -2000,9 +2132,9 @@ export function BenchmarksView({
             <div className="flex-1">
               <p className="font-bold text-[var(--text)] mb-1">Mira el resultado</p>
               <p className="text-xs text-[var(--text-muted)] leading-relaxed">
-                La comparación aparece sola, sin pulsar nada más. Verás qué cambió entre las
-                dos grabaciones y qué se puede afirmar con ellas: no todo cambio medido basta
-                para concluir que una configuración es mejor.
+                Elige los participantes y pulsa <strong className="text-[var(--action)]">Comparar</strong>.
+                Entonces verás qué cambió entre las grabaciones y qué se puede afirmar con
+                ellas: no todo cambio medido basta para concluir que una configuración es mejor.
               </p>
               <div className="mt-2 p-2 rounded bg-caution/10 border border-caution/30">
                 <p className="text-[11px] text-[var(--caution)] font-semibold">
@@ -2018,18 +2150,18 @@ export function BenchmarksView({
           <h4 className="text-sm font-bold text-[var(--text)] mb-2">¿Y si grabo muchas veces?</h4>
           <ul className="space-y-1.5 text-xs text-[var(--text-muted)] leading-relaxed list-disc pl-4">
             <li>
-              Cada grabación se guarda sola. Se comparan siempre las <strong className="text-[var(--text)]">dos últimas</strong>, así que
-              no necesitas anotar nada a mano.
+              Cada grabación se guarda sola al analizarla. <strong className="text-[var(--text)]">No se compara nada
+              automáticamente</strong>: tú eliges los participantes y pulsas «Comparar».
             </li>
             <li>
-              De cada juego se conservan las <strong className="text-[var(--text)]">10 grabaciones más recientes</strong>. Al grabar la
-              número 11 se borra la más antigua de ese juego, sin tocar los demás.
+              Se conservan hasta <strong className="text-[var(--text)]">10 grabaciones por historial</strong>. Al superar ese límite, se
+              conserva el conjunto de grabaciones más recientes. Las demás historias no se tocan.
             </li>
             <li>
               Si quieres empezar una serie limpia, pulsa <strong className="text-[var(--text)]">Borrar historial</strong>. Los otros juegos no se tocan.
             </li>
             <li>
-              Para comparar, Thoriapp enfrenta las <strong className="text-[var(--text)]">dos últimas grabaciones</strong> del juego. Elegir a mano otras dos todavía no está disponible; el historial de <strong className="text-[var(--text)]">Mis pruebas</strong> sirve para consultar las anteriores.
+              Al comparar eliges <strong className="text-[var(--text)]">una o varias pruebas por lado</strong>: una por lado enfrenta esas dos; varias comparan el conjunto. El historial de <strong className="text-[var(--text)]">Mis pruebas</strong> guarda las comparaciones que decidas conservar.
             </li>
           </ul>
         </div>
@@ -2040,7 +2172,7 @@ export function BenchmarksView({
           <div className="space-y-2 text-xs text-[var(--text-muted)]">
             <div className="flex items-center gap-2">
               <span className="text-[var(--compatible)] font-bold">✓</span>
-              <span>Grabación 1: Palworld sin optimizar → 60 FPS → queda como <strong className="text-[#38bdf8]">punto de partida</strong></span>
+              <span>Grabación 1: Palworld sin optimizar → 60 FPS → queda guardada como una <strong className="text-[#38bdf8]">prueba</strong></span>
             </div>
             <div className="flex items-center gap-2">
               <span className="text-[var(--compatible)] font-bold">✓</span>
@@ -2052,10 +2184,9 @@ export function BenchmarksView({
             </div>
             <div className="flex items-center gap-2">
               <span className="text-[var(--compatible)] font-bold">✓</span>
-              {/* G: «más FPS + estabilidad mantenida = gana» no es la regla de Rust. Una
-                  comparación puede ser mixta, parcial o quedar dentro del margen; cuál de
-                  las dos rinde mejor lo decide la evaluación, y a veces no lo decide. */}
-              <span>La comparación aparece sola → <strong className="text-[var(--compatible)]">+16.7 % de FPS</strong>; si esa diferencia supera el margen y el resto de métricas acompañan, la evaluación dirá que una grabación rinde mejor. Si no, lo dirá como mixto, parcial o dentro del margen.</span>
+              {/* T2: la comparación solo ocurre al pulsarla. «Aparece sola» describía un
+                  flujo anterior y contradecía el selector real. */}
+              <span>Eliges la Grabación 2 como candidata y la Grabación 1 como referencia, y pulsas «Comparar» → <strong className="text-[var(--compatible)]">+16.7 % de FPS</strong>; si esa diferencia supera el margen y el resto de métricas acompañan, la evaluación dirá que una grabación rinde mejor. Si no, lo dirá como mixto, parcial o dentro del margen.</span>
             </div>
           </div>
         </div>

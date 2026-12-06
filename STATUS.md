@@ -4967,3 +4967,129 @@ Las cuatro pruebas serde aceptadas **no se modificaron**.
   encabezado a 22 y se añadió la fila que faltaba (`identidades_del_historial`).
 
 **C.1.D.3 no se declara cerrada.** Queda auditoría, validación real en CachyOS y CI verde.
+
+## 5.4.3.C.1.D.4 — Textos y coherencia funcional (**implementada, auditada y validada en el equipo; cierre pendiente de CI verde**)
+
+Ronda de **presentación y coherencia**, no de cálculo. La validación real de las rondas
+anteriores no encontró defectos en persistencia, identidad, estadística ni recuperación de
+recogida; lo que quedaba eran textos que decían más de lo que el registro acredita, o menos
+de lo que Rust ya sabía. **Ninguna regla estadística, de identidad, de retención o de
+persistencia cambió aquí**: se corrigió cómo se cuentan las cosas, no las cosas.
+
+### Qué quedó consolidado
+
+- **Terminología neutral de referencia y candidata.** Los dos participantes se nombran por su
+  **papel en la comparación** («Grupo de referencia» / «Grupo candidato», «Referencia» /
+  «Candidata»), nunca por un orden temporal que el registro no afirma. El usuario elige el
+  orden que quiera, así que el lado `test` puede ser anterior.
+- **Guía rápida coherente con la comparación bajo demanda.** El texto describe el flujo real
+  de C.1.D.2: se elige qué comparar y la evaluación ocurre al pulsar «Comparar». Se retiraron
+  las descripciones de un pilotaje automático que ya no existe.
+- **Identidad pendiente frente a identidad desconocida.** Son estados distintos y se dicen
+  distinto: `pendiente` es «aún no se ha acreditado», `desconocida` es «no consta». La chapa
+  de identidad solo aparece en el caso pendiente; la política de pertenencia sigue viviendo en
+  Rust (`pertenencia: acreditada | por_nombre | pendiente | desconocida | contradictoria`).
+- **Retención por historial e independencia de las comparaciones guardadas.** Se conservan
+  hasta 10 **grabaciones** por historial (clave histórica), y al superar el límite se conserva
+  el conjunto más reciente: **no** hay una «11.ª que borre la más antigua» de forma
+  sistemática. Las **comparaciones guardadas no tienen retención**: solo desaparecen si las
+  borra el usuario. El límite de 10 no se aplica a `saved_comparisons.json`.
+- **Fechas de guardado desde `saved_at`.** El texto sale de `saved_at`, con formato local
+  `dd/mm/aaaa hh:mm:ss` y orden **estable**. Una fecha inválida o ausente se declara como
+  «Fecha de guardado no disponible» en vez de inventarse o presentarse como cero. El rótulo y
+  el valor se componen en un solo sitio (`textoDeFechaDeGuardado`), lo que evita frases como
+  «Guardada el Fecha de guardado no disponible».
+- **Acceso explícito «Ver detalle».** El acceso al detalle no depende de adivinar que una
+  tarjeta es pulsable: hay un control visible y rotulado.
+- **Separación de procedencias de comandos.** El comando asociado a una grabación se presenta
+  junto con su **procedencia** y sin atribuirle la ejecución real: «Se muestran los comandos
+  asociados… según la información registrada y su procedencia. No acreditan qué comando se
+  ejecutó realmente.» Cuando una grabación no conserva el comando, **no se reconstruye** ni se
+  sustituye por la configuración actual.
+- **Motivos específicos de comparabilidad proporcionados por Rust.** La tarjeta de resultado
+  actual presenta los motivos que el motor ya registraba (`compatibilidad_no_establecida`,
+  `hardware_incompatible`, `hardware_no_acreditado`), distinguiendo metodología no comparable,
+  hardware incompatible, hardware no acreditado y las limitaciones combinadas. **Los motivos
+  vienen de Rust**; TypeScript solo los traduce, reutilizando una única función.
+- **Avisos de suspensión en español y detalle técnico separado.** El mensaje de usuario
+  (`suspendida`) dice qué pasó y qué no pasó, sin códigos del sistema. La causa literal viaja
+  aparte en `detalle`, en segundo plano, y no sustituye al mensaje.
+- **Campos opcionales incorporados al contrato `EstadoDeRecogida`.** Se añadieron `detalle` y
+  `corrupto`, ambos `Option` con `skip_serializing_if`, de modo que **su ausencia es
+  distinguible de una cadena vacía**. Quién decide que un registro está corrupto es Rust, que
+  fue quien lo abrió; el frontend no clasifica el error a partir del texto.
+- **Ciclo de consulta explícito.** El estado de la consulta se modela como un valor único
+  (`carpeta`, `fase`, `motivo`) con tres fases además del reposo, y se distinguen sin
+  ambigüedad: **consulta pendiente** (aún no respondió), **consulta fallida** (no llegó a
+  responder: se avisa y **no** se presenta como desactivación), **consulta resuelta** (hay
+  dato de Rust) y **recogida desactivada** (decisión del usuario, con dato de Rust). Un valor
+  único impide estados contradictorios, que con banderas sueltas sí eran representables.
+- **Identificación visual del desplegable técnico.** El detalle técnico usa el violeta de
+  interacción (`--action`) en reposo, con peso moderado, rótulo de la acción («Ver detalle
+  técnico» / «Ocultar detalle técnico») e indicador que gira. El `group` va en el `<details>`
+  —cuyo atributo `open` alimenta el selector—, no en el `<summary>`; el desplegable sigue
+  siendo nativo, con su foco y su teclado, y **sin estado React añadido**.
+
+### Documentación de apoyo
+
+`docs/ARCHITECTURE.md` (§ contrato `EstadoDeRecogida`, § contratos persistidos) recoge los
+campos opcionales y la independencia de las comparaciones guardadas. `docs/CODE_MAP.md`
+actualiza las rutas y símbolos tocados. `docs/planificacion-fases.md` registra las
+limitaciones diferidas a la fase 6.
+
+### Validación de C.1.D.4
+
+**Técnica (rondas de cierre, sobre el árbol final):**
+
+| Comprobación | Resultado |
+|---|---|
+| `npx tsc --noEmit` | rc=0, sin diagnósticos |
+| `npx vitest run` | **1724 pruebas superadas**, **91 archivos** |
+| `cargo test --locked --bins` | **1694 superadas, 33 ignoradas** |
+| `npm run build` | rc=0 |
+| `cargo clippy --locked --bins -- -D warnings` | rc=0 |
+| `git diff --check` | rc=0, salida vacía |
+
+Las ejecuciones Rust con **2 hilos**, **4 hilos** y **paralelismo predeterminado** quedaron
+acreditadas en rondas anteriores de la misma tanda; en el ajuste final de presentación Rust no
+se repitió por ser byte-idéntico (verificado por checksum contra el paquete anterior), cuyo
+`cargo test` y `clippy` ya se habían ejecutado.
+
+**Auditorías y demostraciones:** cada ronda entregó un paquete con manifiesto SHA-256 y
+verificación independiente (`sha256sum -c`, sin fallos): diseño, implementación, correcciones,
+F5–F9, final, F10–F13 y ajuste F12–F13. Las correcciones se respaldaron con **pruebas
+discriminantes** sobre una copia desechable del árbol —nunca revirtiendo el repositorio— en las
+que el código defectuoso fallaba y el corregido pasaba (p. ej. F12·F13: **6 fallos → 115/115**;
+T5: 12 fallos → 178/178).
+
+**Validación real en CachyOS:** mediante un **entorno XDG experimental aislado**, de modo que
+la sesión del usuario y su registro no se tocaron. **W01–W05 satisfactorias.** El registro
+experimental se restauró al terminar, y los **seis archivos originales conservan su SHA-256**
+intacto.
+
+**Comprobación visual final:** el desplegable técnico se comprobó visualmente **en estado
+abierto** —rótulo «Ocultar detalle técnico», flecha girada y violeta en reposo—. El estado
+**plegado** está respaldado por pruebas automatizadas, no por una captura.
+
+**CI no está verde todavía**: estas cifras son de ejecución local en el contenedor. La
+confirmación corresponde al usuario tras el commit y el push.
+
+### Limitaciones de C.1.D.4
+
+- **El contraste del detalle técnico es un cálculo analítico** sobre los tokens
+  (`--action` sobre el fondo efectivo: 6,01:1 y 5,06:1, por encima de 4,5:1), no una medición
+  en pantalla con instrumento.
+- **No hay selector de tema claro** en Thoriapp, así que la comprobación se limita al tema
+  oscuro.
+- **La demostración discriminante usa jsdom**: acredita la semántica del selector y la lógica
+  de presentación, no el render real en WebKit/GTK.
+- **Lo ya documentado en rondas anteriores de la fase 5 sigue vigente** (detalle en sus
+  secciones): la detección **simultánea** de Eslabong (Heronite) y Tattoo Tycoon (Heroic) es
+  incompleta en ambos órdenes, con causa no demostrada y la incidencia aplazada; y los avisos
+  de `cargo audit` conocidos se mantienen sin cambios, sin que C.1.D.4 haya alterado ninguna
+  dependencia.
+- **W01–W05 no cubren todo el sistema visual**: el resto de la deuda visual queda diferida a
+  la fase 6 (véase `docs/planificacion-fases.md`).
+
+**C.1.D.4 no se declara cerrada.** Implementación, auditoría y validación real han terminado;
+el cierre oficial queda pendiente de **CI verde**, que confirma el usuario.

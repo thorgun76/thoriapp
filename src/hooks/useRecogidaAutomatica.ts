@@ -31,6 +31,30 @@ export function preferenciaHeredada(storage: Pick<Storage, 'getItem'>): boolean 
   return valor !== '0';
 }
 
+/**
+ * [F8.B] Ciclo de vida de la consulta de estado a Rust.
+ *
+ * Antes esto era un booleano derivado (`confirmando: !!folder && estado === null`) y un
+ * `catch` que dejaba `confirmado` a `null`: como `estado` también es `null` sin respuesta,
+ * una consulta **fallida** y una **pendiente** quedaban indistinguibles, y el fallo solo se
+ * anunciaba en un toast que se desvanece.
+ *
+ * Es una unión discriminada y no dos o tres booleanos porque esos estados son mutuamente
+ * excluyentes: con banderas sueltas se pueden construir combinaciones imposibles
+ * (`pendiente && fallida`). Un solo valor no las admite por construcción.
+ *
+ * No es una segunda autoridad sobre nada: `confirmado` sigue siendo lo único que dice qué
+ * hay (activo, referencia vigente, suspensión). Esto solo describe **la consulta**.
+ *
+ * - `inicial`   — aún no se ha preguntado nada (primer render). No es «pendiente»: no hay
+ *                 consulta en vuelo, y anunciar «comprobando» sería inventarse una espera.
+ * - `pendiente` — hay una consulta para la carpeta actual **sin respuesta**.
+ * - `resuelta`  — Rust respondió para la carpeta actual y su estado mandó.
+ * - `fallida`   — la consulta para la carpeta actual falló. Lleva el motivo para no perder
+ *                 el diagnóstico, y **no** afirma nada sobre activo ni sobre la referencia.
+ */
+export type FaseDeConsulta = 'inicial' | 'pendiente' | 'resuelta' | 'fallida';
+
 interface UseRecogidaAutomaticaOptions {
   /** Carpeta de grabaciones (la vigilada, no la del fichero elegido a mano). */
   folder: string | null;
@@ -80,9 +104,29 @@ export function useRecogidaAutomatica({
     carpeta: string | null;
     estado: EstadoDeRecogida;
   } | null>(null);
-  // El registro está roto: ni se sondea ni se insiste sola. Solo lo levanta una consulta
-  // posterior que **compruebe** que ya se puede leer.
+  /**
+   * Suspensión **declarada por el vigilante** (no por Rust), con su motivo.
+   *
+   * El registro está roto: ni se sondea ni se insiste sola. Solo lo levanta una consulta
+   * posterior que **compruebe** que ya se puede leer. `null` = el vigilante no declara nada.
+   *
+   * Vive aparte de la suspensión de Rust porque su origen manda: si la puso el vigilante
+   * (fallo de escritura), los datos diagnósticos de Rust describen **otra** cosa y no deben
+   * acompañarla. Una sola suspensión, una sola fuente.
+   */
   const [suspendidaPorFallo, setSuspendidaPorFallo] = useState<string | null>(null);
+  /**
+   * [F8.B] Ciclo de vida de la consulta **de la carpeta actual**, con su motivo si falló.
+   *
+   * Se guarda junto a la carpeta a la que pertenece para que una respuesta o un fallo de
+   * otra carpeta no pueda pintarse sobre esta: el descarte ya lo hacen `turnoRef` (lecturas)
+   * y la comprobación de carpeta de `estado`, y aquí se aplica el mismo criterio.
+   */
+  const [consulta, setConsulta] = useState<{
+    carpeta: string | null;
+    fase: FaseDeConsulta;
+    motivo: string | null;
+  }>({ carpeta: null, fase: 'inicial', motivo: null });
   const [ultima, setUltima] = useState<{ etiqueta: string; desenlace: DesenlaceAutomatico } | null>(
     null
   );
@@ -125,6 +169,9 @@ export function useRecogidaAutomatica({
   const consultar = useCallback(async () => {
     const turno = ++turnoRef.current;
     const deEstaCarpeta = folder;
+    // La consulta pasa a «pendiente» **para esta carpeta** antes de encolarse. No se marca
+    // como pendiente la de otra carpeta: una respuesta vieja no debe cambiar lo que se ve.
+    setConsulta({ carpeta: deEstaCarpeta, fase: 'pendiente', motivo: null });
     // La inicialización **escribe** (fija la preferencia y la referencia), así que va por la
     // misma cola que las órdenes del usuario: si se cruzan, la última intención manda.
     await enSerie(async () => {
@@ -149,11 +196,27 @@ export function useRecogidaAutomatica({
         }
 
         setConfirmado({ carpeta: deEstaCarpeta, estado: siguiente });
-        setSuspendidaPorFallo(siguiente.suspendida ?? null);
+        // Consulta resuelta: el estado confirmado manda y se retira cualquier aviso de
+        // fallo anterior. Esto es lo que hace que una consulta posterior válida (por
+        // ejemplo tras `refrescar`) limpie el aviso, sin temporizadores ni reintentos.
+        setConsulta({ carpeta: deEstaCarpeta, fase: 'resuelta', motivo: null });
+        // Una sola fuente: la suspensión y sus datos diagnósticos viajan juntos en
+        // `siguiente` (el estado confirmado de esta carpeta). Aquí solo se refleja el
+        // aviso del vigilante, que es **otra** suspensión y por eso vive aparte.
+        setSuspendidaPorFallo(null);
         if (siguiente.suspendida) onNotifyRef.current?.(siguiente.suspendida);
       } catch (e) {
         if (turno !== turnoRef.current) return;
         setConfirmado(null);
+        // [F8.B] El fallo queda **representado en el estado**, no solo en un toast que se
+        // desvanece: la vista distingue «falló» de «aún no ha respondido». No se guarda
+        // ningún dato de Rust, porque no lo hay: un fallo no acredita ni `activo` ni la
+        // ausencia de referencia vigente.
+        setConsulta({
+          carpeta: deEstaCarpeta,
+          fase: 'fallida',
+          motivo: `No se pudo consultar la recogida automática: ${e}`,
+        });
         onNotifyRef.current?.(`No se pudo consultar la recogida automática: ${e}`);
       }
     });
@@ -192,6 +255,11 @@ export function useRecogidaAutomatica({
       // Invalidación inmediata: el estado confirmado anterior deja de autorizar nada en
       // cuanto se pide un cambio que puede modificar la decisión persistida.
       setConfirmado(null);
+      // [F8.B] La escritura es también «esperar respuesta de Rust»: sin esto, durante el
+      // cambio de preferencia no habría ni estado confirmado ni consulta pendiente, y la
+      // vista no tendría fase que enseñar. Se reutiliza `pendiente`; el desenlace de la
+      // escritura escribe su propia fase al llegar.
+      setConsulta({ carpeta: deEstaCarpeta, fase: 'pendiente', motivo: null });
 
       await enSerie(async () => {
         try {
@@ -200,7 +268,12 @@ export function useRecogidaAutomatica({
           // la escritura **sí** se envió; lo que se descarta es la respuesta.
           if (intencion !== intencionRef.current) return;
           setConfirmado({ carpeta: deEstaCarpeta, estado: siguiente });
-          setSuspendidaPorFallo(siguiente.suspendida ?? null);
+          // La escritura respondió: hay estado confirmado, así que la consulta queda
+          // resuelta (y se retira cualquier aviso de fallo anterior de esta carpeta).
+          setConsulta({ carpeta: deEstaCarpeta, fase: 'resuelta', motivo: null });
+          // Igual que en `consultar`: el estado confirmado es la única fuente de la
+          // suspensión de Rust, y con ella vuelven sus datos diagnósticos.
+          setSuspendidaPorFallo(null);
           if (siguiente.suspendida) {
             onNotifyRef.current?.(siguiente.suspendida);
           } else if (!activo) {
@@ -218,6 +291,14 @@ export function useRecogidaAutomatica({
           }
         } catch (e) {
           if (intencion !== intencionRef.current) return;
+          // [F8.B] La escritura falló: se presenta como consulta fallida (no hay estado que
+          // enseñar, y afirmar lo contrario sería inventarlo). La relectura de abajo la
+          // sustituirá por una fase resuelta en cuanto Rust conteste.
+          setConsulta({
+            carpeta: deEstaCarpeta,
+            fase: 'fallida',
+            motivo: `No se pudo cambiar la recogida automática: ${e}`,
+          });
           onNotifyRef.current?.(`No se pudo cambiar la recogida automática: ${e}`);
           // Se relee: si Rust rechazó activar (enumeración incompleta), el estado real no es
           // el que se pidió.
@@ -231,7 +312,35 @@ export function useRecogidaAutomatica({
   // El estado solo vale para **su** carpeta. Con esto, una respuesta lenta de la carpeta
   // anterior no puede autorizar un sondeo sobre la nueva.
   const estado = confirmado?.carpeta === folder ? confirmado.estado : null;
-  const suspendida = suspendidaPorFallo ?? estado?.suspendida ?? null;
+  /**
+   * La suspensión **vigente**, con su origen y sus datos diagnósticos juntos.
+   *
+   * Hay dos orígenes y **solo uno manda a la vez** (el del vigilante prevalece, igual que
+   * antes), pero cada uno arrastra sus propios datos: el de Rust lleva `detalle` y `corrupto`
+   * de **esa** respuesta; el del vigilante no lleva diagnóstico de Rust, porque describiría
+   * otro problema.
+   *
+   * Antes eran tres estados paralelos (`suspendidaPorFallo`, `detalleSuspension`,
+   * `corruptoSuspension`) y la condición de salida se comparaba contra el primero: cuando
+   * Rust declaraba la suspensión, `suspendidaPorFallo` **no** era `null` y se ocultaban
+   * justo los campos de esa misma suspensión. Agruparlos impide que mensaje y diagnóstico
+   * puedan venir de fuentes distintas.
+   */
+  const suspensionDeRust = estado?.suspendida
+    ? {
+        motivo: estado.suspendida,
+        detalle: estado.detalle ?? null,
+        corrupto: estado.corrupto ?? null,
+      }
+    : null;
+  const suspensionVigente: {
+    motivo: string;
+    detalle: string | null;
+    corrupto: boolean | null;
+  } | null = suspendidaPorFallo
+    ? { motivo: suspendidaPorFallo, detalle: null, corrupto: null }
+    : suspensionDeRust;
+  const suspendida = suspensionVigente?.motivo ?? null;
   // Una suspensión causada por una marca que no se pudo escribir se distingue de la que
   // declara Rust: la primera solo necesita reintentar la marca, no dejar de sondear.
   const [suspendidaPorMarca, setSuspendidaPorMarca] = useState(false);
@@ -296,6 +405,16 @@ export function useRecogidaAutomatica({
     activo: estado?.activo ?? false,
     suspendida,
     /**
+     * [T5] Causa técnica de la suspensión **vigente**, para un desplegable de diagnóstico.
+     *
+     * No sustituye a `suspendida`: son dos textos distintos y con propósitos distintos. Es
+     * `null` cuando la suspensión vigente la puso el vigilante, porque entonces el detalle de
+     * Rust describiría otro problema.
+     */
+    detalleSuspension: suspensionVigente?.detalle ?? null,
+    /** [T5] `true` = contenido inválido; `false` = no se pudo leer. Lo decide Rust. */
+    corruptoSuspension: suspensionVigente?.corrupto ?? null,
+    /**
      * Carpeta cuya vigilancia **Rust confirmó**, o `null` si aún no hay confirmación.
      *
      * Es información de presentación derivada de lo que ya se sabe, no un estado nuevo:
@@ -307,11 +426,28 @@ export function useRecogidaAutomatica({
     carpetaConfirmada:
       estado === null || !estado.referencia_vigente ? null : (confirmado?.carpeta ?? null),
     /**
-     * La carpeta está elegida y la referencia vigente, pero Rust todavía no confirmó.
+     * [F8.B] La consulta de **esta** carpeta está en vuelo y aún no hay respuesta.
      *
-     * Se deriva de `folder` y de la ausencia de confirmación; no autoriza nada.
+     * Antes se derivaba de `estado === null`, y por eso un fallo se veía como «pendiente».
+     * Ahora se lee la fase de la consulta: solo es «pendiente» lo que de verdad espera.
+     * Una consulta fallida **no** es pendiente (es `falloDeConsulta`), y una resuelta sin
+     * referencia vigente tampoco.
+     *
+     * Exige además que el fallo no sea el que manda: si la consulta es de otra carpeta, no
+     * cuenta. No autoriza nada.
      */
-    confirmando: !!folder && estado === null,
+    confirmando: consulta.fase === 'pendiente' && consulta.carpeta === folder,
+    /**
+     * [F8.B] Motivo del fallo de la consulta **vigente**, o `null` si la última consulta de
+     * esta carpeta no falló.
+     *
+     * Permite un aviso persistente en vez de depender del toast transitorio. No es dato de
+     * Rust: no afirma nada sobre `activo`, sobre la referencia vigente ni sobre la
+     * suspensión. Una consulta posterior que responda lo retira.
+     */
+    falloDeConsulta: consulta.fase === 'fallida' && consulta.carpeta === folder
+      ? consulta.motivo
+      : null,
     ultima: ultima?.etiqueta ?? null,
     checking,
     configurar,

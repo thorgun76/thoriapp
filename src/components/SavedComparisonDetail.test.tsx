@@ -230,11 +230,12 @@ describe('SavedComparisonDetail: jerarquía', () => {
     expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Palworld');
   });
 
-  it('usa "Antes" y "Después", no "Inicial"/"Final"', () => {
+  it('usa "Referencia" y "Candidata", no "Inicial"/"Final"', () => {
+    // [T1] Los papeles de la comparación, no un orden temporal ni el nombre de la serie.
     const { container } = renderDetail(cmp({ avg_fps: 100 }, { avg_fps: 140 }));
     const texto = container.textContent ?? '';
-    expect(texto).toContain('Antes');
-    expect(texto).toContain('Después');
+    expect(texto).toContain('Referencia');
+    expect(texto).toContain('Candidata');
     expect(texto).not.toMatch(/\bInicial\b|\bFinal\b/);
   });
 
@@ -291,7 +292,7 @@ describe('SavedComparisonDetail: comandos', () => {
     );
     abrirConfiguracion();
     const texto = container.textContent ?? '';
-    expect(texto).toContain('Comando registrado al iniciar cada prueba');
+    expect(texto).toContain('Comandos asociados a las grabaciones');
     expect(texto).toContain('+ mangohud');
     expect(texto).toMatch(/no demuestra que sea la causa/);
   });
@@ -337,12 +338,12 @@ describe('SavedComparisonDetail: acciones y accesibilidad', () => {
     expect(texto).not.toMatch(/\(antes\)|\(después\)/i);
   });
 
-  it('las métricas avanzadas usan Antes/Después en grabaciones sin número', () => {
+  it('las métricas avanzadas usan Referencia/Candidata en grabaciones sin número', () => {
     renderDetail(cmp());
     fireEvent.click(screen.getByRole('button', { name: /Ver métricas avanzadas/i }));
     const texto = document.getElementById('detalles-tecnicos')!.textContent ?? '';
-    expect(texto).toContain('Antes');
-    expect(texto).toContain('Después');
+    expect(texto).toContain('Referencia');
+    expect(texto).toContain('Candidata');
   });
 
   it('las métricas avanzadas están plegadas y se abren con teclado', () => {
@@ -363,7 +364,8 @@ describe('SavedComparisonDetail: acciones y accesibilidad', () => {
     renderDetail(cmp({ avg_fps: 100 }, { avg_fps: 140 }));
     const barras = screen.getAllByRole('img');
     expect(barras.length).toBeGreaterThan(0);
-    expect(barras[0].getAttribute('aria-label')).toMatch(/Antes: /);
+    // [T1] La etiqueta accesible nombra el papel de la grabación, no un orden temporal.
+    expect(barras[0].getAttribute('aria-label')).toMatch(/Referencia: /);
   });
 
   it('datos con FPS cero no rompen la pantalla', () => {
@@ -583,11 +585,11 @@ describe('SavedComparisonDetail: panel VS', () => {
     expect(filas[0].className).toContain('min-h-');
   });
 
-  it('las pruebas sin número siguen diciendo Antes/Después en el VS', () => {
+  it('las pruebas sin número dicen Referencia/Candidata en el VS', () => {
     renderDetail(cmp({ avg_fps: 75 }, { avg_fps: 68.5 }));
     const texto = document.body.textContent ?? '';
-    expect(texto).toContain('Antes');
-    expect(texto).toContain('Después');
+    expect(texto).toContain('Referencia');
+    expect(texto).toContain('Candidata');
   });
 });
 
@@ -869,7 +871,7 @@ describe('SavedComparisonDetail · H3 y evaluaciones guardadas', () => {
     const { container } = renderDetail(c, {}, ev);
 
     const texto = container.textContent ?? '';
-    expect(texto).toContain('Antes');
+    expect(texto).toContain('Referencia');
     // El veredicto **original** se conserva explícitamente: la evaluación decía «mejora» y
     // sigue diciéndolo. (Ver sólo la palabra «Antes» acreditaría que se pintó la cabecera,
     // no que se respetara la conclusión histórica.)
@@ -943,5 +945,210 @@ describe('SavedComparisonDetail · H3 y evaluaciones guardadas', () => {
     // El aviso no basta: la conclusión no puede colarse por otro lado.
     expect(screen.queryByText(/Conviene la candidata/i)).toBeNull();
     expect(texto).not.toMatch(/Mejor rendimiento/i);
+  });
+});
+
+// ==================== F4: «Ver detalle» se lee siempre ====================
+//
+// El defecto: el rótulo iba en `<span className="hidden sm:inline">`, así que en pantallas
+// estrechas desaparecía y quedaba un icono de ojo sin nombre.
+
+describe('SavedComparisonDetail · F4 «Ver detalle» siempre visible', () => {
+  it('el rótulo del participante no se oculta por ancho de pantalla', () => {
+    const c = cmp({}, {});
+    render(
+      <SavedComparisonDetail
+        comparison={c}
+        evaluacion={evaluacionDe(c)}
+        onBack={() => {}}
+        onDelete={() => {}}
+        onCopy={() => {}}
+        onOpenDetalle={() => {}}
+      />
+    );
+
+    const botones = screen.queryAllByTestId(/abrir-detalle-participante-/);
+    expect(botones.length).toBeGreaterThan(0);
+
+    for (const boton of botones) {
+      const rotulo = Array.from(boton.querySelectorAll('span')).find((s) =>
+        (s.textContent ?? '').includes('Ver detalle')
+      );
+      expect(rotulo).toBeTruthy();
+      expect(rotulo!.textContent).toBe('Ver detalle');
+      // Ni el rótulo ni sus ancestros deciden ocultarlo por ancho: el botón tampoco era
+      // una zona pulsable más grande, así que no hay motivo para esconder el texto.
+      let actual: Element | null = rotulo!;
+      while (actual && actual !== boton.parentElement) {
+        expect((actual.getAttribute('class') ?? '')).not.toMatch(/\bhidden\b/);
+        actual = actual.parentElement;
+      }
+      // El nombre accesible y el título se conservan.
+      expect(boton.getAttribute('aria-label')).toMatch(/Ver el detalle de/);
+      expect(boton.getAttribute('title')).toMatch(/Ver el detalle de/);
+    }
+  });
+});
+
+/* ══════════════════ F5 · etiquetas de participantes en la tabla ══════════════════ */
+
+/*
+ * La tabla que estaba mal es `TablaMetricasGuardadas` («Métricas tal como se evaluaron»),
+ * no la tabla principal de métricas comparadas, que ya usaba `etiquetasDe`. Por eso estas
+ * pruebas localizan **esa** tabla por su encabezado y leen solo sus `<th>`: comprobar los
+ * `th` de toda la pantalla pasaba igual con el defecto, porque la otra tabla ya era correcta.
+ *
+ * Esa tabla solo se pinta cuando hay evaluación con métricas, así que los casos usan
+ * `evaluacionConMetricas`, no `evaluacionDe` (que devuelve `metricas: []`).
+ */
+describe('SavedComparisonDetail · F5 la tabla guardada usa los mismos participantes', () => {
+  /**
+   * Los `<th>` de la tabla «Métricas tal como se evaluaron», y solo de ella.
+   *
+   * El título vive en un `<h4>` **fuera** del `<table>` (mismo contenedor), así que se
+   * localiza por el contenedor del título y no por el texto de la tabla: buscar el título
+   * dentro del `<table>` no encontraba nada.
+   */
+  function encabezadosDeLaTablaGuardada(container: HTMLElement): string[] {
+    const titulo = Array.from(container.querySelectorAll('h4')).find(
+      (h) => (h.textContent ?? '').trim() === 'Métricas tal como se evaluaron'
+    );
+    expect(titulo).toBeTruthy();
+    // El título está en un `<div>` de cabecera **hermano** del `<table>`; la tabla vive en
+    // el contenedor común, un nivel más arriba. Se sube hasta encontrar ese contenedor.
+    let contenedor: Element | null = titulo!;
+    let tabla: Element | null = null;
+    while (contenedor && !tabla) {
+      tabla = contenedor.querySelector('table');
+      contenedor = contenedor.parentElement;
+    }
+    expect(tabla).toBeTruthy();
+    return Array.from(tabla!.querySelectorAll('th')).map((th) => (th.textContent ?? '').trim());
+  }
+
+  function conMetricas(c: BenchmarkComparison): EvaluacionPersistida {
+    return evaluacionConMetricas(c, [
+      { clave: 'fps_avg', preferencia: 'favor_de_candidata', apoyo: 5 },
+    ]);
+  }
+
+  it('participantes numerados: la cabecera dice «Prueba N», no «Antes/Después»', () => {
+    const c = cmp({ number: 3 }, { number: 4 });
+    const { container } = renderDetail(c, {}, conMetricas(c));
+    const th = encabezadosDeLaTablaGuardada(container);
+
+    expect(th).toContain('Prueba 3');
+    expect(th).toContain('Prueba 4');
+    // El defecto: esta tabla rotulaba por su cuenta, sin pasar por `etiquetasDe`.
+    expect(th).not.toContain('Antes');
+    expect(th).not.toContain('Después');
+  });
+
+  it('orientación cronológica inversa: manda baseline/test, no la fecha', () => {
+    // La referencia (baseline) es la prueba 7 y es la **más reciente**: si la etiqueta
+    // saliera de la cronología, los números aparecerían intercambiados.
+    const c = cmp(
+      { number: 7, timestamp: '2026-12-01 10:00:00' },
+      { number: 2, timestamp: '2026-11-01 10:00:00' }
+    );
+    const { container } = renderDetail(c, {}, conMetricas(c));
+    const th = encabezadosDeLaTablaGuardada(container);
+
+    expect(th).toContain('Prueba 7');
+    expect(th).toContain('Prueba 2');
+    // Referencia primero (baseline), candidata después: el orden de la tabla no cambia.
+    expect(th.indexOf('Prueba 7')).toBeLessThan(th.indexOf('Prueba 2'));
+  });
+
+  it('participantes sin numeración: Referencia y Candidata', () => {
+    const c = cmp({ number: null }, { number: null });
+    const { container } = renderDetail(c, {}, conMetricas(c));
+    const th = encabezadosDeLaTablaGuardada(container);
+
+    expect(th).toContain('Referencia');
+    expect(th).toContain('Candidata');
+    expect(th).not.toContain('Antes');
+    expect(th).not.toContain('Después');
+  });
+
+  it('coherencia: la cabecera guardada coincide con las etiquetas de los participantes', () => {
+    const c = cmp({ number: 4 }, { number: 3 });
+    const { container } = renderDetail(c, {}, conMetricas(c));
+    const th = encabezadosDeLaTablaGuardada(container);
+    const texto = container.textContent ?? '';
+
+    // Los dos nombres los usa también el resto de la pantalla: una sola verdad.
+    for (const etiqueta of ['Prueba 4', 'Prueba 3']) {
+      expect(th).toContain(etiqueta);
+      expect(texto.split(etiqueta).length - 1).toBeGreaterThan(1);
+    }
+  });
+});
+
+/* ══════════════ F9 · motivos reales de la comparación descriptiva ══════════════ */
+
+describe('SavedComparisonDetail · F9 motivos reales de la comparación descriptiva', () => {
+  /** Pinta una evaluación descriptiva con los motivos dados y devuelve el texto visible. */
+  function descriptiva(motivos: string[]): string {
+    const c = cmp();
+    const ev = { ...evaluacionDe(c, 'solo_descriptiva'), motivos } as EvaluacionPersistida;
+    const { container } = renderDetail(c, {}, ev);
+    return container.textContent ?? '';
+  }
+
+  it('limitación exclusivamente metodológica: habla de metodología', () => {
+    const texto = descriptiva(['compatibilidad_no_establecida']);
+    expect(texto).toMatch(/metodología no está acreditada/i);
+    // No se atribuye al hardware lo que el motor no dijo.
+    expect(texto).not.toMatch(/hardware declarado no era el mismo/i);
+  });
+
+  it('limitación de hardware no acreditado: no la llama metodológica', () => {
+    const texto = descriptiva(['hardware_no_acreditado']);
+    expect(texto).toMatch(/No consta que el hardware fuera el mismo/i);
+    // El defecto: se decía siempre «sin comparabilidad metodológica».
+    expect(texto).not.toMatch(/Sin comparabilidad metodológica/i);
+  });
+
+  it('hardware incompatible: lo distingue de «no acreditado»', () => {
+    const texto = descriptiva(['hardware_incompatible']);
+    expect(texto).toMatch(/hardware declarado no era el mismo/i);
+    expect(texto).not.toMatch(/No consta que el hardware fuera el mismo/i);
+  });
+
+  it('limitaciones combinadas: se dice que se acumulan', () => {
+    const texto = descriptiva(['hardware_no_acreditado', 'compatibilidad_no_establecida']);
+    expect(texto).toMatch(/acumula limitaciones de metodología y de hardware/i);
+  });
+
+  it('sin motivo reconocible: no se inventa una causa', () => {
+    const texto = descriptiva([]);
+    expect(texto).toMatch(/no detalló por qué/i);
+    expect(texto).not.toMatch(/metodología no está acreditada/i);
+    expect(texto).not.toMatch(/hardware/i);
+  });
+});
+
+/* ══════════════ F9 · procedencia del comando ══════════════ */
+
+describe('SavedComparisonDetail · F9 procedencia del comando', () => {
+  it('dice «Comandos asociados a las grabaciones», no que se registrara al iniciar', () => {
+    const c = cmp(
+      { launch_command: '%command%' },
+      { launch_command: 'gamemoderun mangohud %command%' }
+    );
+    const { container } = renderDetail(c, {}, evaluacionDe(c));
+    abrirConfiguracion();
+    const texto = container.textContent ?? '';
+
+    // [F9] Tres de los cuatro orígenes posibles no son «al iniciar cada prueba».
+    expect(texto).toContain('Comandos asociados a las grabaciones');
+    expect(texto).not.toContain('Comando registrado al iniciar cada prueba');
+    /* [F11] La explicación ya no afirma un momento («cuando se capturó cada grabación»):
+       ese «cuando» no vale para todos los orígenes registrados. Dice lo que acredita el
+       registro y su procedencia, y que no acredita la ejecución real. */
+    expect(texto).toMatch(/según la informaci[oó]n registrada\s+y su procedencia/i);
+    expect(texto).toMatch(/No acreditan qué comando se ejecutó realmente/i);
+    expect(texto).not.toMatch(/tenía configurado cuando se capturó/i);
   });
 });

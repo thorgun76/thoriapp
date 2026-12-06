@@ -140,24 +140,33 @@ describe('DetalleGrabacion · identidad ausente', () => {
   it('consulta pendiente no se presenta como acreditada', () => {
     renderDetalle(base(), { identidad: null, estadoIdentidad: 'pendiente' });
 
-    expect(screen.getByTestId('detalle-sin-ficha').textContent).toContain(
+    // [T4] La espera se dice como espera, y la chapa la distingue de un «no consta» cerrado.
+    expect(screen.getByTestId('detalle-sin-ficha-motivo').textContent).toContain(
       'todavía se está consultando'
     );
+    expect(screen.getByTestId('detalle-sin-ficha-pendiente')).toBeTruthy();
     expect(texto()).not.toContain('Acreditada');
   });
 
   it('consulta fallida se distingue de una consulta en curso', () => {
     renderDetalle(base(), { identidad: null, estadoIdentidad: 'fallida' });
 
-    expect(screen.getByTestId('detalle-sin-ficha').textContent).toContain('falló');
+    // [T4] Un fallo no es una consulta en curso: se dice «falló» y no lleva chapa.
+    expect(screen.getByTestId('detalle-sin-ficha-motivo').textContent).toContain('falló');
+    expect(screen.queryByTestId('detalle-sin-ficha-pendiente')).toBeNull();
   });
 
   it('consulta resuelta sin ficha tampoco acredita nada', () => {
     renderDetalle(base(), { identidad: null, estadoIdentidad: 'resuelta' });
 
-    const celda = screen.getByTestId('detalle-sin-ficha');
-    expect(celda.textContent).toContain('No consta una ficha');
-    expect(celda.textContent).toContain('No se supone acreditada');
+    // [T4] Rust contestó: hay ficha ausente, no consulta en curso. Tampoco es lo mismo que
+    // una consulta fallida, así que el texto lo distingue.
+    const motivo = screen.getByTestId('detalle-sin-ficha-motivo');
+    expect(screen.getByTestId('detalle-sin-ficha').textContent).toContain('no consta');
+    expect(motivo.textContent).toContain('Rust contestó y no hay ficha');
+    expect(motivo.textContent).toContain('No se supone acreditada');
+    expect(motivo.textContent).not.toContain('falló');
+    expect(screen.queryByTestId('detalle-sin-ficha-pendiente')).toBeNull();
   });
 
   it('desde una comparación guardada no afirma haber consultado el historial', () => {

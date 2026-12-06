@@ -156,10 +156,17 @@ export function GroupComparisonCard({
    * Nombres de los dos grupos. Aquí se comparan **varias** pruebas por lado, así que no
    * se puede hablar de una «Prueba N» concreta: las etiquetas dicen qué lado es cuál
    * («antes del cambio» / «después del cambio»), que es lo que de verdad representa.
+   *
+   * [F5.B] Si el llamador no las da, el valor por defecto nombra **grupos** («Grupo de
+   * referencia» / «Grupo candidato»), no momentos. Antes decía «Antes»/«Después», que
+   * describe una cronología y no lo que se compara: el lado de referencia es la
+   * configuración de partida, no necesariamente la más antigua, y ninguna de las dos
+   * etiquetas decía de qué lado del veredicto estaba cada columna. Las etiquetas
+   * explícitas del llamador se respetan tal cual.
    */
   etiquetas?: { antes: string; despues: string };
 }) {
-  const et = etiquetas ?? { antes: 'Antes', despues: 'Después' };
+  const et = etiquetas ?? { antes: 'Grupo de referencia', despues: 'Grupo candidato' };
 
   /**
    * Ruido dentro de una misma grabación: cuánto varía la métrica entre pasadas de la

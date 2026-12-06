@@ -10,21 +10,31 @@
  */
 
 /**
- * Nombres por defecto de las dos grabaciones.
+ * Nombres por defecto de las dos grabaciones **sin número**.
+ *
+ * Las constantes conservan su nombre (`ANTES`/`DESPUES`) porque son el nombre interno de
+ * los campos `baseline`/`test`, que no cambia. Lo que **sí** cambia es el texto: «Antes» y
+ * «Después» afirmaban un orden temporal entre las dos grabaciones que el registro no
+ * acredita.
+ *
+ * El usuario elige los dos participantes en el orden que quiera (C.1.D.2), así que el
+ * participante que ocupa el lado `test` puede ser **anterior** a la referencia. Cuando hay
+ * número, la interfaz usa `Prueba N` y el problema no existe; cuando no lo hay, «Referencia»
+ * y «Candidata» nombran **el papel en la comparación**, que sí consta, sin afirmar nada del
+ * tiempo.
  *
  * Se conservan para las comparaciones guardadas cuyas grabaciones son anteriores a la
- * numeración: no se les inventa un número. Cuando la grabación sí tiene número, la
- * interfaz pasa `Prueba N` en su lugar (ver `etiquetasDe`).
+ * numeración: no se les inventa un número.
  */
-export const ANTES = 'Antes';
-export const DESPUES = 'Después';
+export const ANTES = 'Referencia';
+export const DESPUES = 'Candidata';
 
 /**
  * Etiquetas a usar para las dos grabaciones de una comparación.
  *
- * `baseline` es la de referencia y `test` la que se probó después. Se derivan del número
- * persistente de cada grabación, que no cambia nunca; si falta, se queda «Antes»/«Después»,
- * que es lo único honesto que se puede decir.
+ * `baseline` es la de referencia y `test` la candidata. Se derivan del número persistente
+ * de cada grabación, que no cambia nunca; si falta, se queda «Referencia»/«Candidata», que
+ * nombra el papel de cada lado sin afirmar cuál se grabó antes.
  */
 export interface Etiquetas {
   antes: string;

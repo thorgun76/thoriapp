@@ -64,14 +64,16 @@ describe('etiquetasDe', () => {
     expect(et).toEqual({ antes: 'Prueba 1', despues: 'Prueba 2' });
   });
 
-  it('mantiene Antes/Después en comparaciones antiguas sin número', () => {
+  it('distingue referencia y candidata en comparaciones antiguas sin número', () => {
+    // [T1] El papel en la comparación, no un orden temporal: la candidata no tiene por qué
+    // ser posterior, y el registro nunca lo afirmó.
     const et = etiquetasDe({ baseline: bench(), test: bench() });
-    expect(et).toEqual({ antes: 'Antes', despues: 'Después' });
+    expect(et).toEqual({ antes: 'Referencia', despues: 'Candidata' });
   });
 
   it('mezcla: una con número y otra sin él', () => {
     const et = etiquetasDe({ baseline: bench(), test: bench({ number: 5 }) });
-    expect(et).toEqual({ antes: 'Antes', despues: 'Prueba 5' });
+    expect(et).toEqual({ antes: 'Referencia', despues: 'Prueba 5' });
   });
 });
 
@@ -124,7 +126,7 @@ describe('comandoPegable', () => {
     expect(comandoPegable(b)).toBe('mangohud gamemoderun %command%');
   });
 
-  it('prefiere Steam: es lo que de verdad se ejecutó al entrar al juego', () => {
+  it('prefiere la configuración de Steam: es la que estaba puesta al analizar', () => {
     const b = bench({ launch_command: '%command%', steam_command: 'DXVK_HUD=1 %command%' });
     expect(comandoPegable(b)).toBe('DXVK_HUD=1 %command%');
   });

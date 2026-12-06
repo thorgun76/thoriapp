@@ -4,7 +4,13 @@ import { AlertTriangle, BarChart3, Trash2, ChevronRight } from 'lucide-react';
 import { nombreLegible, etiquetasDe } from '../lib/etiquetas';
 import { presentarGuardada } from '../lib/presentacionEvaluacion';
 import type { ModeloDePresentacion } from '../lib/presentacionEvaluacion';
-import { formatTimestamp } from '../lib/format';
+import {
+  formatTimestamp,
+  hayFechaDeGuardado,
+  ordenarPorFechaDesc,
+  parseFechaLocal,
+  textoDeFechaDeGuardado,
+} from '../lib/format';
 import { PruebaN } from './PruebaN';
 import { SavedComparisonDetail } from './SavedComparisonDetail';
 import { DetalleGrabacion } from './DetalleGrabacion';
@@ -15,10 +21,14 @@ import { useConfirm, useToast } from '../hooks/useConfirm';
 import { ConfirmDialog, Toast } from './ConfirmDialog';
 import { desplazar, desplazamientoDe } from '../lib/desplazamiento';
 
-// "2026-11-03 10:47:42" -> formato ISO, que todos los motores web entienden
-const parseDate = (s: string) => new Date(s.replace(' ', 'T'));
-
-// La fecha de la prueba es la de la grabación nueva (el "después"), no la de cuando se guardó.
+// Fecha de la prueba: la de la grabación **candidata**.
+//
+// [T6] Antes se ordenaba el listado por esta fecha. Pero aquí se consultan **pruebas
+// guardadas**, y el orden que se pide es el de guardado: la fecha de la grabación puede
+// ser muy anterior a la de guardado (se importa una grabación vieja y se guarda hoy), así
+// que ordenar por ella descolocaba lo recién guardado y coincidía con el subtítulo solo
+// por casualidad. Se conserva el nombre porque la ficha de cada fila **sí** muestra la
+// fecha de la prueba.
 const testDateOf = (c: SavedComparison) => c.comparison.test.timestamp;
 
 const normGame = (n: string) => n.trim().toLowerCase();
@@ -223,23 +233,37 @@ export function DashboardView() {
       onConfirm: deleteAll,
     });
 
-  // Fecha relativa: la de la prueba más reciente, para el subtítulo.
+  /**
+   * Fecha relativa del subtítulo. [T6] Es la de **guardado**, no la de la grabación: el
+   * listado se ordena por `saved_at`, así que el subtítulo tiene que hablar de lo mismo.
+   *
+   * [F2.A] Se usa el mismo intérprete validado que el orden (`parseFechaLocal`): la versión
+   * anterior hacía `new Date(s.replace(' ', 'T'))` y, ante una fecha futura, `diffHours`
+   * salía negativo. Como la condición era `diffHours < 1`, **toda** fecha futura —y también
+   * un `saved_at` ilegible— acababa rotulada «hace menos de 1 hora». Una fecha futura no es
+   * «reciente»: es una fecha futura, y se dice tal cual.
+   */
   const formatRelative = (dateString: string) => {
-    const date = parseDate(dateString);
+    const date = parseFechaLocal(dateString);
+    // Sin fecha utilizable no se inventa una relación temporal.
+    if (!date) return 'fecha no disponible';
+
     const diffMs = Date.now() - date.getTime();
+    // Una fecha posterior a ahora no se puede describir en pasado.
+    if (diffMs < 0) {
+      return `con fecha futura (${date.toLocaleDateString('es-ES')})`;
+    }
+
     const diffHours = Math.floor(diffMs / (1000 * 60 * 60));
     const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
 
-    if (Number.isNaN(diffMs)) return dateString;
     if (diffHours < 1) return 'hace menos de 1 hora';
     if (diffHours < 24) return `hace ${diffHours} hora${diffHours > 1 ? 's' : ''}`;
     if (diffDays < 7) return `hace ${diffDays} día${diffDays > 1 ? 's' : ''}`;
     return date.toLocaleDateString('es-ES');
   };
 
-  const sorted = [...items].sort(
-    (a, b) => parseDate(testDateOf(b)).getTime() - parseDate(testDateOf(a)).getTime()
-  );
+  const sorted = ordenarPorFechaDesc(items, (c) => c.saved_at);
   const selected = items.find((c) => c.id === selectedId) ?? null;
 
   // ── Cuadro de confirmación y aviso (se muestran en todas las pantallas) ──
@@ -290,6 +314,9 @@ export function DashboardView() {
           comparison={selected.comparison}
           evaluacion={selected.evaluacion}
           estadoDeLaEvaluacion={selected.estado_de_la_evaluacion}
+          // [T6] La fecha de guardado, que es la que ordena el listado y la que el detalle
+          // enseña rotulada junto a la de la grabación.
+          savedAt={selected.saved_at}
           onBack={() => setSelectedId(null)}
           onDelete={() => askDeleteOne(selected)}
           onCopy={copyText}
@@ -360,14 +387,22 @@ export function DashboardView() {
 
   /* ───────────────────────────── Estadísticas ───────────────────────────── */
   const idiomas = new Set(items.map((c) => normGame(c.game_name)));
-  const lastTestDate = sorted.length > 0 ? testDateOf(sorted[0]) : null;
+  // [F2.C] La más reciente del listado: como `sorted` va por `saved_at`, esta es la última
+  // **guardada**. Antes se leía la fecha de la grabación de la fila superior, que no es lo
+  // que ordena la lista.
+  //
+  // `ordenarPorFechaDesc` deja al final las inválidas, así que `sorted[0]` solo es la última
+  // guardada si su fecha es utilizable. Con todas inválidas no hay «última guardada»: el
+  // subtítulo no puede afirmar una fecha que no se puede leer.
+  const primera = sorted.length > 0 ? sorted[0].saved_at : null;
+  const ultimaGuardada = hayFechaDeGuardado(primera) ? primera : null;
 
   // El subtítulo resume lo mismo que antes ocupaba tres tarjetas (pruebas, juegos y
   // última fecha) en una línea: sin cajas, sin iconos grandes y sin contadores sueltos.
   const subtitulo = [
     `${items.length} ${items.length === 1 ? 'comparación guardada' : 'comparaciones guardadas'}`,
     `${idiomas.size} ${idiomas.size === 1 ? 'juego' : 'juegos'}`,
-    lastTestDate ? `última ${formatRelative(lastTestDate)}` : null,
+    ultimaGuardada ? `última ${formatRelative(ultimaGuardada)}` : null,
   ]
     .filter(Boolean)
     .join(' · ');
@@ -446,7 +481,25 @@ export function DashboardView() {
                       <span className="text-[var(--text-dim)]"> FPS</span>
                     </span>
                     <span className="text-[var(--text-dim)]" aria-hidden="true">·</span>
-                    <span className="font-mono tabular-nums">{formatTimestamp(testDateOf(test))}</span>
+                    {/* [T6] La fecha de la **prueba**, que es la que se comparaba antes y
+                        sigue siendo útil. Va rotulada: sin rótulo, junto a la de guardado,
+                        las dos parecerían la misma. */}
+                    <span className="font-mono tabular-nums">
+                      <span className="text-[var(--text-dim)]">prueba </span>
+                      {formatTimestamp(testDateOf(test))}
+                    </span>
+                    <span className="text-[var(--text-dim)]" aria-hidden="true">·</span>
+                    {/* [T6] La fecha por la que se ordena la lista. Antes `saved_at` no se
+                        enseñaba en ninguna superficie, así que el orden no tenía
+                        explicación visible. Se rotula «guardada» para no confundirla con la
+                        de la prueba. */}
+                    {/* [F2.B] La fecha por la que se ordena la lista, leída con el mismo
+                        intérprete validado que el orden. Si no se puede interpretar se dice
+                        que no está disponible, en vez de pintar la cadena cruda con el
+                        formato del timestamp de la prueba. */}
+                    <span className="font-mono tabular-nums" data-testid={`guardada-${test.id}`}>
+                      {textoDeFechaDeGuardado(test.saved_at, 'guardada el')}
+                    </span>
                   </p>
                 </div>
 

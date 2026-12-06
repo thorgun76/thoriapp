@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { RankingCard } from './RankingCard';
 import type { Benchmark, IdentidadParaFicha } from '../lib/types';
@@ -150,14 +150,16 @@ describe('RankingCard', () => {
     expect(onDeleteAll).toHaveBeenCalledTimes(1);
   });
 
-  it('avisa de que hay 10 por juego cuando se puede borrar', () => {
+  it('avisa de la retención de grabaciones cuando se puede borrar', () => {
+    // [F10] Antes esta prueba acreditaba «como máximo 10 pruebas por juego», que es falso:
+    // ese límite rige las **grabaciones**, no las comparaciones guardadas.
     render(<RankingCard rows={[bench('a', 1), bench('b', 2)]} onDelete={vi.fn()} />);
-    expect(screen.getByText(/como máximo 10 pruebas por juego/)).toBeTruthy();
+    expect(screen.getByText(/El límite de 10 se aplica a las grabaciones/)).toBeTruthy();
   });
 
   it('no enseña el aviso de límite en modo solo lectura', () => {
     render(<RankingCard rows={[bench('a', 1), bench('b', 2)]} />);
-    expect(screen.queryByText(/como máximo 10 pruebas por juego/)).toBeNull();
+    expect(screen.queryByText(/El límite de 10 se aplica a las grabaciones/)).toBeNull();
   });
 
   it('nombra las pruebas con su número, sin inventarlo', () => {
@@ -178,21 +180,24 @@ describe('RankingCard · identidad frente a cantidad', () => {
     const { container } = render(
       <RankingCard rows={[bench('a', 1)]} identidades={identidades(['a'])} />
     );
-    expect(screen.queryByTestId('identidad-pendiente-ranking')).toBeNull();
+    expect(screen.queryByTestId('identidad-no-comparable-ranking')).toBeNull();
+    expect(screen.queryByTestId('chapa-identidad-pendiente')).toBeNull();
     expect(container.textContent).not.toMatch(/Identidad pendiente/);
   });
 
-  it('una acreditada junto a pendientes conserva su identidad y las demás su aviso', () => {
+  it('una acreditada junto a una sin información conserva su identidad y no la inventa', () => {
     const { container } = render(
       <RankingCard
         rows={[bench('a', 1, { low1: 50 }), bench('b', 2, { low1: 70 })]}
         identidades={identidades(['a'])}
       />
     );
-    // Solo la pendiente lleva aviso.
-    expect(screen.getAllByTestId('identidad-pendiente-ranking')).toHaveLength(1);
+    // `b` no tiene ficha: hay **ausencia** de información, no una pendiente declarada. La
+    // chapa «Pendiente» no se pinta (no la dijo Rust) y el texto no la convierte en espera.
+    expect(screen.queryByTestId('chapa-identidad-pendiente')).toBeNull();
+    expect(container.textContent).toMatch(/Información de identidad no disponible/);
+    expect(container.textContent).not.toMatch(/Identidad pendiente de confirmar/);
     // La acreditada recibe la posición 1 aunque su 1 % low no sea el mayor.
-    expect(container.textContent).toMatch(/Identidad pendiente de confirmar/);
     const puesto1 = screen.getByText('1');
     expect(puesto1).toBeTruthy();
   });
@@ -204,7 +209,7 @@ describe('RankingCard · identidad frente a cantidad', () => {
         identidades={identidades([])}
       />
     );
-    expect(screen.getByTestId('identidad-pendiente-ranking')).toBeTruthy();
+    expect(screen.getByTestId('identidad-no-comparable-ranking')).toBeTruthy();
     // Sin posición competitiva, pero las cifras siguen visibles.
     expect(screen.getByText('42 FPS')).toBeTruthy();
     expect(screen.getByText(/88 medios/)).toBeTruthy();
@@ -213,7 +218,37 @@ describe('RankingCard · identidad frente a cantidad', () => {
 
   it('sin identidades no se presume acreditada', () => {
     render(<RankingCard rows={[bench('a', 1)]} />);
-    expect(screen.getByTestId('identidad-pendiente-ranking')).toBeTruthy();
+    // No compite (no hay dato), pero tampoco se inventa una chapa de pendiente.
+    expect(screen.getByTestId('identidad-no-comparable-ranking')).toBeTruthy();
+    expect(screen.queryByTestId('chapa-identidad-pendiente')).toBeNull();
+  });
+
+  // ==================== F3: ausencia no es «pendiente» ====================
+
+  it('la ausencia de información no se rotula como pendiente', () => {
+    // El defecto: `aviso || 'Identidad pendiente de confirmar'` hacía que una ficha vacía
+    // se leyera como una espera en curso. La ausencia y la pendiente confirmada se
+    // distinguen ahora por lo que dijo Rust, no por el texto de reserva.
+    const { container } = render(<RankingCard rows={[bench('a', 1)]} identidades={{}} />);
+    expect(container.textContent).toMatch(/Información de identidad no disponible/);
+    expect(container.textContent).not.toMatch(/pendiente de confirmar/i);
+    // Sin ficha de Rust tampoco hay chapa de pendiente.
+    expect(screen.queryByTestId('chapa-identidad-pendiente')).toBeNull();
+  });
+
+  it('la pendiente confirmada por Rust conserva su chapa y su motivo', () => {
+    // Contraste con el caso anterior: aquí Rust **sí** afirma `pertenencia: pendiente` con
+    // su propio motivo, y eso es una espera real que hay que mostrar como tal.
+    render(
+      <RankingCard
+        rows={[bench('a', 1)]}
+        identidades={identidades(['a'], { noComparables: ['a'] })}
+      />
+    );
+    expect(screen.getByTestId('chapa-identidad-pendiente')).toBeTruthy();
+    expect(screen.getAllByText(/Pendiente/).length).toBeGreaterThan(0);
+    // El motivo es el de Rust, no uno inventado por la interfaz.
+    expect(document.body.textContent).toMatch(/Identidad pendiente de confirmar/);
   });
 });
 
@@ -334,5 +369,118 @@ describe('RankingCard · acceso al detalle (C.1.D.3)', () => {
 
     expect(onCopy).not.toHaveBeenCalled();
     expect(onDelete).not.toHaveBeenCalled();
+  });
+
+// ==================== F4: «Ver detalle» se lee siempre ====================
+//
+// El defecto: el rótulo iba en `<span className="hidden sm:inline">`, así que en pantallas
+// estrechas desaparecía y quedaba un icono de ojo sin nombre. Es justo donde el texto hace
+// más falta: un ojo no dice «ver detalle» por sí solo.
+//
+// No se prueba el diseño responsive (eso es CSS real), sino que la decisión de ocultar el
+// rótulo por ancho de pantalla no esté escrita en el componente.
+
+describe('F4 · «Ver detalle» siempre visible', () => {
+  beforeEach(() => localStorage.clear());
+
+  it('el botón de detalle nombra la acción sin ocultarla', () => {
+    render(
+      <RankingCard
+        rows={[bench('a', 1)]}
+        identidades={identidades(['a'])}
+        onOpenDetalle={vi.fn()}
+      />
+    );
+
+    const boton = screen.getByTestId('abrir-detalle-a');
+    const rotulo = Array.from(boton.querySelectorAll('span')).find((s) =>
+      (s.textContent ?? '').includes('Ver detalle')
+    );
+
+    expect(rotulo).toBeTruthy();
+    expect(rotulo!.textContent).toBe('Ver detalle');
+    // Ni él ni sus ancestros deciden ocultarlo por ancho: `hidden` no aparece en la cadena.
+    expect((rotulo!.getAttribute('class') ?? '')).not.toMatch(/\bhidden\b/);
+    // El nombre accesible y el título se conservan.
+    expect(boton.getAttribute('aria-label')).toMatch(/Ver el detalle de/);
+    expect(boton.getAttribute('title')).toMatch(/Ver el detalle de/);
+  });
+});
+});
+
+/* ══════════════ F7 · «Ver detalle» legible ══════════════ */
+
+describe('RankingCard · F7 el control «Ver detalle» no usa el token de bajo contraste', () => {
+  it('usa --text-muted y no --text-dim', () => {
+    // Esta prueba acredita **qué token se aplica**, no el contraste resultante: jsdom no
+    // resuelve variables CSS ni pinta nada. El contraste se midió aparte (--text-dim daba
+    // 2,49:1 sobre --card; --text-muted, 4,97:1) y se documenta en el informe.
+    const { container } = render(
+      <RankingCard
+        rows={[bench('a', 1), bench('b', 2)]}
+        identidades={identidades(['a', 'b'])}
+        onOpenDetalle={() => {}}
+      />
+    );
+    const boton = container.querySelector('[data-testid^="abrir-detalle-"]');
+    expect(boton).not.toBeNull();
+    const clase = boton!.getAttribute('class') ?? '';
+    expect(clase).toContain('text-[var(--text-muted)]');
+    expect(clase).not.toContain('text-[var(--text-dim)]');
+  });
+});
+
+describe('RankingCard · F10 el pie no inventa una retención de comparaciones', () => {
+  /*
+   * Antes decía: «Se guardan como máximo 10 pruebas por juego: al guardar la número 11 se
+   * borra sola la más antigua.» Son dos afirmaciones falsas:
+   *
+   * - Las comparaciones guardadas (`saved_comparisons.json`) **no tienen límite**. Rust
+   *   comprueba expresamente que la retención de benchmarks no reescribe ese archivo.
+   * - La retención de 10 es por **clave de historial** y una grabación antigua puede quedar
+   *   `fuera_de_retencion` sin expulsar ninguna otra.
+   */
+  const conBorrado = (extra = {}) => ({
+    rows: [bench('a', 1), bench('b', 2)],
+    identidades: identidades(['a', 'b']),
+    onDelete: () => {},
+    ...extra,
+  });
+
+  it('no afirma que la número 11 borre la más antigua', () => {
+    const { container } = render(<RankingCard {...conBorrado()} />);
+    const texto = container.textContent ?? '';
+
+    expect(texto).not.toMatch(/n[uú]mero 11/i);
+    // Ojo: «no se borran solas» sí contiene «se borran». Se busca la afirmación concreta.
+    expect(texto).not.toMatch(/al guardar la n[uú]mero 11 se borra/i);
+    expect(texto).not.toMatch(/se borra sola/i);
+    expect(texto).not.toMatch(/la m[aá]s antigua/i);
+  });
+
+  it('no atribuye el límite a las comparaciones ni lo expressa «por juego»', () => {
+    const { container } = render(<RankingCard {...conBorrado()} />);
+    const texto = container.textContent ?? '';
+
+    expect(texto).not.toMatch(/10 pruebas por juego/i);
+    // El límite de 10 sí se menciona, pero referido a las grabaciones.
+    expect(texto).toMatch(/l[ií]mite de 10/i);
+    expect(texto).toMatch(/grabaciones/i);
+  });
+
+  it('dice explícitamente que las comparaciones guardadas no se borran solas', () => {
+    const { container } = render(<RankingCard {...conBorrado()} />);
+    const texto = container.textContent ?? '';
+
+    expect(texto).toMatch(/no se borran solas/i);
+    expect(texto).toMatch(/solo desaparecen si las borras t[uú]/i);
+  });
+
+  it('sin acciones de borrado el pie no aparece, y el texto tampoco se cuela', () => {
+    const { container } = render(
+      <RankingCard rows={[bench('a', 1), bench('b', 2)]} identidades={identidades(['a', 'b'])} />
+    );
+
+    expect(container.textContent ?? '').not.toMatch(/l[ií]mite de 10/i);
   });
 });

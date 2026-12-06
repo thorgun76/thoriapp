@@ -15,6 +15,7 @@ import {
   tituloDeCabecera,
   TONO_STYLE,
 } from './comparisonRows';
+import { motivoDeDescriptiva } from './SavedComparisonDetail';
 import { CompareMeter } from './BenchmarksView';
 import { DetailsTable } from './BenchmarksView';
 
@@ -127,12 +128,31 @@ export function ComparisonResultCard({
             )}
           </div>
 
-          {/* Cobertura: una evaluación parcial no es una victoria global, y se dice. */}
-          {modelo.cobertura.parcial && (
+          {/* Cobertura: una evaluación parcial no es una victoria global, y se dice.
+              [F9] Se distinguen **tres** coberturas, no dos. Rust emite
+              `evaluacion_parcial` en cuanto alguna métrica decisoria no se pudo juzgar
+              —incluso si **ninguna** se juzgó (`evaluadas === 0`)—, así que la etiqueta
+              «solo juzgó parte» contradecía el número que la propia frase enseñaba al lado.
+              Con cero no se juzgó parte: no se juzgó nada. Sigue siendo Rust quien decide
+              que la evaluación es parcial; aquí solo se elige la redacción que no se
+              contradice con el recuento.
+
+              [F9.B] La etiqueta de `evaluacion_parcial` ya no dice «solo juzgó parte»:
+              esa frase era una **traducción de presentación de TypeScript**
+              (`presentacionEvaluacion.ts`), no un texto que emitiera Rust. Ahora dice «no
+              se pudieron juzgar todas las métricas», que se cumple tanto con cero
+              evaluadas como con una parte. */}
+          {modelo.cobertura.parcial && modelo.cobertura.evaluadas === 0 && (
+            <p className="text-sm text-[var(--text)] mt-1">
+              Ninguna de las {modelo.cobertura.totales} métricas se pudo juzgar. El veredicto
+              describe lo que se observó en los datos, no una preferencia entre pruebas.
+            </p>
+          )}
+          {modelo.cobertura.parcial && modelo.cobertura.evaluadas > 0 && (
             <p className="text-sm text-[var(--text)] mt-1">
               Se pudieron juzgar {modelo.cobertura.evaluadas} de {modelo.cobertura.totales}{' '}
-              métricas. Lo que favorece a una prueba no convierte el resultado en una
-              victoria: las demás no se pudieron decidir.
+              métricas; el resto no se pudo decidir. Lo que favorece a una prueba no convierte
+              el resultado en una victoria: las demás quedaron fuera.
             </p>
           )}
           {/* C3-18: `evaluadas` incluye las indistintas a propósito (participaron), pero
@@ -179,6 +199,49 @@ export function ComparisonResultCard({
           {/* C3-23: el aviso dice lo que el resultado permite decir. «Dentro del ruido»
               solo se afirma cuando el motor concluye `no_concluyente` con repeticiones; si
               lo que falta son grabaciones, se pide grabar, no se diagnostica el ruido. */}
+          {/* [F12] Los motivos **concretos** que Rust registró, en el resultado actual.
+              Antes solo los veía la comparación guardada, así que la misma evaluación
+              descriptiva decía menos en la pantalla donde se acababa de calcular. Se
+              reutiliza `motivoDeDescriptiva` —la misma función que usa «Mis pruebas»— para
+              no tener dos traducciones que puedan divergir.
+
+              No se inventa un titular cuando no hay veredicto y los motivos son otros: se
+              enseña el motivo tal como lo nombró el motor. El veredicto, la cobertura y las
+              preferencias no se tocan: esto solo explica lo que ya venía decidido.
+
+              [ajuste F12] La condición era `quienFavorece == null && motivos.length > 0`, y
+              la ausencia de ganadora **no** implica que la comparación sea descriptiva. Rust
+              rellena `motivos` en dos estados más: `datos_insuficientes` registra
+              `sin_margen` o `sin_metricas_medibles` (evaluacion.rs, ramas `margen.is_none()`
+              y `elegibles_medibles == 0`). Con esos códigos `motivoDeDescriptiva` caía en su
+              texto de reserva —«no detalló por qué»—, que es **falso**: el motor sí lo había
+              detallado. Y el bloque hablaba de comparabilidad en un caso que no lo es.
+
+              La condición ahora pregunta por el estado que el propio contrato ya publica:
+              `veredicto.motivo === 'solo_descriptiva'`. Es justo el único estado en el que
+              Rust emite los motivos de metodología y hardware (`!permiso_interpretativo`), así
+              que no se duplica ninguna regla de negocio: se lee lo que ya venía decidido. */}
+          {modelo.veredicto.tipo === 'sin_veredicto' &&
+            modelo.veredicto.motivo === 'solo_descriptiva' &&
+            modelo.motivos.length > 0 && (
+            <div className="mt-2 space-y-1" data-testid="motivos-comparabilidad">
+              <p className="text-xs text-[var(--text)] font-semibold">
+                {motivoDeDescriptiva(modelo.motivos)}
+              </p>
+              <ul className="space-y-1">
+                {modelo.motivos.map((m) => (
+                  <li
+                    key={m.codigo}
+                    className="text-xs text-[var(--text-muted)] flex items-start gap-1.5"
+                    data-testid={`motivo-${m.codigo}`}
+                  >
+                    <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                    <span>{textoDeEtiqueta(m)}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           {evidencia.tipo === 'sin_repeticiones' && (
             <p className="text-xs font-semibold text-[var(--caution)] mt-2 flex items-start gap-1.5">
               <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />

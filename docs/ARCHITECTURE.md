@@ -209,6 +209,19 @@ struct, `EstadoDeRecogida` (`log_watcher.rs`). Deriva `Serialize` **sin**
 `#[serde(rename_all)]`, así que el JSON usa los nombres del struct: `activo`, `decidido`,
 **`referencia_vigente`**, `suspendida`.
 
+**Campos opcionales (C.1.D.4).** El contrato incorpora `detalle` y `corrupto`, ambos
+`Option` con `#[serde(skip_serializing_if = "Option::is_none")]`. La ausencia es, por tanto,
+**distinguible de una cadena vacía**, y es la que corresponde cuando no hay suspensión:
+
+| Campo | Tipo | Qué es |
+|---|---|---|
+| `detalle` | `Option<String>` | Causa técnica literal (E/S, lector de JSON). Nunca es la explicación principal y **no** sustituye a `suspendida`. |
+| `corrupto` | `Option<bool>` | El registro se leyó y su contenido no es válido, frente a «no se pudo leer». |
+
+Quién decide `corrupto` es **Rust**, que fue quien abrió el archivo: el frontend no clasifica
+el error a partir del texto. `suspendida` sigue siendo el mensaje **de usuario**, en español y
+sin códigos del sistema; `detalle` viaja en segundo plano dentro de un desplegable.
+
 `api.ts` no transforma respuestas, de modo que la interfaz TypeScript debe declarar el nombre
 serializado, no una traducción a camelCase. Un alias o una conversión ocultarían cualquier
 divergencia futura entre ambos lados en vez de exponerla.
@@ -257,6 +270,15 @@ la interpreta.
   no escribe, no numera y no recorta. Un historial ilegible **no** se sobrescribe: la carga es
   estricta. Las `expulsadas` que llegan al frontend son las reales. Sin migraciones,
   renumeración ni deduplicación por contenido.
+  - **La retención es por historial, y solo afecta a grabaciones.** La clave histórica
+    (`game_key`) agrupa por `app_id` y cae al nombre normalizado cuando no lo hay. Al superar
+    el límite se conserva el **conjunto de grabaciones más recientes** de esa clave; no hay
+    una «11.ª que expulse exactamente la más antigua» como regla. Los demás historiales no se
+    tocan.
+  - **Las comparaciones guardadas son independientes de esa retención.** `saved_comparisons.json`
+    **no** se recorta: una comparación guardada solo desaparece si la borra el usuario. El
+    límite de 10 no se le aplica, y la presentación lo dice así para no sugerir un borrado
+    automático que no existe.
 - **Escritura atómica**: `.tmp` + `rename` + `sync_dir`. Un corte deja el fichero anterior
   íntegro o el nuevo completo, no una mezcla.
 - **Recogida automática global (C.1.D.1.C)**: el vigilante es **uno solo y global**, vive en

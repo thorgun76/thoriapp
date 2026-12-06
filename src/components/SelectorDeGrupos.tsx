@@ -91,6 +91,34 @@ function textoDelRechazo(estado: Extract<EstadoDeComparacion, { tipo: 'rechazada
   }
 }
 
+/**
+ * [T4] Motivo por el que una fila no es seleccionable, con su situación de identidad.
+ *
+ * La ficha de Rust distingue una identidad **pendiente** (aún no confirmada) de una
+ * desconocida o contradictoria (ya contestada). Antes las tres caían en el mismo
+ * «pendiente de confirmar», que de un dato que falta hacía una espera en curso. No se
+ * introduce ningún estado nuevo: solo se lee `pertenencia`, que ya viaja en el contrato.
+ *
+ * [F3] La chapa «Pendiente» solo se pinta cuando Rust dice `pendiente`. Cuando no hay
+ * `aviso` el texto es neutro («Información de identidad no disponible»): decir
+ * «pendiente de confirmar» sobre una ficha vacía convertía la ausencia en espera.
+ */
+function MotivoNoSeleccionable({ identidad }: { identidad: IdentidadParaFicha | undefined }) {
+  return (
+    <span className="block text-[11px] text-[var(--text-muted)]" data-testid="selector-no-comparable">
+      {identidad?.pertenencia === 'pendiente' ? (
+        <span
+          className="mr-1 inline-flex items-center rounded-full border border-caution/50 bg-[var(--caution-bg)] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--caution)] align-middle"
+          data-testid="selector-identidad-pendiente"
+        >
+          Pendiente
+        </span>
+      ) : null}
+      {identidad?.aviso || 'Información de identidad no disponible'}
+    </span>
+  );
+}
+
 /** Estilo del botón Ref./Cand.: marcado, disponible o bloqueado por identidad. */
 function claseDelBoton(activo: boolean, seleccionable: boolean): string {
   if (activo) return 'bg-[var(--action)] text-white border-[var(--action)]';
@@ -257,14 +285,7 @@ export function SelectorDeGrupos({
             >
               <span className="min-w-0 text-xs text-[var(--text)] truncate">
                 {etiquetaPrueba(b)}
-                {seleccionable ? null : (
-                  <span
-                    className="block text-[11px] text-[var(--text-muted)]"
-                    data-testid="selector-no-comparable"
-                  >
-                    {identidad?.aviso || 'Identidad pendiente de confirmar'}
-                  </span>
-                )}
+                {seleccionable ? null : <MotivoNoSeleccionable identidad={identidad} />}
               </span>
               <div className="flex items-center gap-1 shrink-0">
                 {(['referencia', 'candidata'] as LadoDeGrupo[]).map((lado) => {
@@ -284,7 +305,7 @@ export function SelectorDeGrupos({
                       title={
                         seleccionable
                           ? undefined
-                          : `${identidad?.aviso || 'Identidad pendiente de confirmar'}. ${identidad?.explicacion || ''}`.trim()
+                          : `${identidad?.aviso || 'Información de identidad no disponible'}. ${identidad?.explicacion || ''}`.trim()
                       }
                       className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold border transition-colors ${claseDelBoton(activo, seleccionable)}`}
                     >

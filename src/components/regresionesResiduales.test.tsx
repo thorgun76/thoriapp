@@ -579,10 +579,21 @@ describe('3.3 · dirección y preferencia se distinguen en la tabla inferior', (
     const contenedor = abrirDetalleDe(porNombre('PARCIAL_PERDIDA'));
     // La tabla inferior es la de «Métricas tal como se evaluaron»; la superior es la de
     // evaluación por métrica y no es la que mezclaba dirección y preferencia.
-    const tablas = Array.from(contenedor.querySelectorAll('table'));
-    const tabla = tablas.find((t) =>
-      /Antes/.test(LIMPIO(t.querySelector('thead')!.textContent))
+    // [F5] Esta tabla rotulaba con «Antes/Después» y dejó de hacerlo: ahora usa los mismos
+    // participantes que el resto de la pantalla («Prueba N» o «Referencia/Candidata»). Se
+    // localiza por el título del bloque, que es lo que la identifica, y no por un rótulo
+    // que ya no existe. La afirmación que importa —«Dirección» y «Preferencia» separadas—
+    // se conserva tal cual.
+    const tituloTabla = Array.from(contenedor.querySelectorAll('h4')).find((h) =>
+      /M[ée]tricas tal como se evaluaron/i.test(LIMPIO(h.textContent))
     );
+    expect(tituloTabla).toBeDefined();
+    let contenedorTabla: Element | null = tituloTabla!;
+    let tabla: Element | undefined;
+    while (contenedorTabla && !tabla) {
+      tabla = Array.from(contenedorTabla.querySelectorAll('table'))[0];
+      contenedorTabla = contenedorTabla.parentElement;
+    }
     expect(tabla).toBeDefined();
     expect(LIMPIO(contenedor.textContent)).toMatch(/M[ée]tricas tal como se evaluaron/i);
     const cabeceras = Array.from(tabla!.querySelectorAll('thead th')).map((th) =>

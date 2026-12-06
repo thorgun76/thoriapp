@@ -1020,8 +1020,26 @@ export interface EstadoDeRecogida {
   /**
    * Motivo por el que la recogida está suspendida (registro de grabaciones ilegible o
    * corrupto). Si viene, no se sondea y no se sobrescribe el registro.
+   *
+   * [T5] Es el texto **para el usuario**: Dice qué pasó y qué no pasó. El código del
+   * sistema o del lector de JSON no va aquí; viaja en `detalle`.
    */
   suspendida: string | null;
+  /**
+   * [T5] Detalle técnico de la causa de la suspensión (error de E/S, JSON inválido).
+   *
+   * Es información **secundaria**: se enseña en un desplegable, nunca como la explicación
+   * principal. Ausente cuando no hay suspensión.
+   */
+  detalle?: string | null;
+  /**
+   * [T5] `true` si el registro se leyó y su contenido no es válido; `false` si no se pudo
+   * leer. Lo decide Rust, que es quien abrió el archivo: el frontend **no** clasifica el
+   * error a partir del texto.
+   *
+   * Ausente cuando no hay suspensión.
+   */
+  corrupto?: boolean | null;
 }
 
 // ==================== Sesiones de ejecución (subfase 5.3) ====================
