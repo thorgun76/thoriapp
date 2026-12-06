@@ -1,4 +1,4 @@
-import { Copy, Trash2 } from 'lucide-react';
+import { Copy, Eye, Trash2 } from 'lucide-react';
 import { formatTimestamp } from '../lib/format';
 import { clasificar, CRITERIO_RANKING, MAX_RANKING, type EntradaRanking } from '../lib/ranking';
 import { comandoPegable, etiquetaPrueba, textoComando } from '../lib/pruebaLabel';
@@ -43,6 +43,7 @@ export function RankingCard({
   onDelete,
   onDeleteAll,
   onCopy,
+  onOpenDetalle,
 }: {
   /** Grabaciones del juego, sin ordenar (la tarjeta las clasifica). */
   rows: Benchmark[];
@@ -65,6 +66,14 @@ export function RankingCard({
    * buscarla en la pestaña Benchmarks para poder copiarla.
    */
   onCopy?: (comando: string) => void;
+  /**
+   * Abre el detalle individual de una grabación (C.1.D.3). Sin esto no se pinta el botón.
+   *
+   * Es una acción **de lectura**: consultar una grabación no la selecciona, no la evalúa y
+   * no la borra. Va antes que copiar y borrar para que el orden de la fila sea
+   * ver → usar → descartar.
+   */
+  onOpenDetalle?: (b: Benchmark) => void;
 }) {
   // Solo cuenta como comparable lo que Rust afirma explícitamente.
   const mapa = new Map<string, boolean>();
@@ -151,6 +160,19 @@ export function RankingCard({
                   {r.estabilidad != null && ` · ${Math.round(r.estabilidad)}/100`}
                 </p>
               </div>
+
+              {onOpenDetalle && (
+                <button
+                  type="button"
+                  onClick={() => onOpenDetalle(r.bench)}
+                  className="shrink-0 p-1.5 rounded-lg text-[var(--text-dim)] hover:text-[var(--action)] hover:bg-action/10 transition-colors"
+                  aria-label={`Ver el detalle de ${etiquetaPrueba(r.bench)}`}
+                  title={`Ver el detalle de ${etiquetaPrueba(r.bench)}`}
+                  data-testid={`abrir-detalle-${r.bench.id}`}
+                >
+                  <Eye className="w-4 h-4" />
+                </button>
+              )}
 
               {onCopy &&
                 (() => {

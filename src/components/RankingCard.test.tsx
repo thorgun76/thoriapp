@@ -281,3 +281,58 @@ describe('RankingCard: copiar el comando', () => {
     expect(onCopy).toHaveBeenCalledWith('mangohud %command%');
   });
 });
+
+/**
+ * C.1.D.3: acceso al detalle individual desde cada fila del ranking.
+ *
+ * El botón es de **consulta**, y por eso convive con copiar y borrar sin pisarlos: mismo
+ * tamaño y sitio, pero su propia etiqueta accesible y su propio sitio en el orden de tabulación.
+ */
+describe('RankingCard · acceso al detalle (C.1.D.3)', () => {
+  const a = bench('a', 1);
+  const b = bench('b', 2, { low1: 70 });
+
+  it('sin onOpenDetalle no pinta el botón, y el resto sigue igual', () => {
+    const onCopy = vi.fn();
+    const onDelete = vi.fn();
+    render(<RankingCard rows={[a]} onCopy={onCopy} onDelete={onDelete} />);
+
+    expect(screen.queryByTestId('abrir-detalle-a')).toBeNull();
+    // Los botones de siempre no desaparecen por el hecho de no ofrecer el detalle.
+    expect(screen.getByLabelText('Copiar el comando de Prueba 1')).toBeTruthy();
+    expect(screen.getByLabelText('Borrar Prueba 1')).toBeTruthy();
+  });
+
+  it('con onOpenDetalle cada fila abre su propia grabación', () => {
+    const onOpenDetalle = vi.fn();
+    render(<RankingCard rows={[a, b]} onOpenDetalle={onOpenDetalle} />);
+
+    fireEvent.click(screen.getByTestId('abrir-detalle-b'));
+    // Se entrega la grabación de esa fila, no la de la primera.
+    expect(onOpenDetalle).toHaveBeenCalledTimes(1);
+    expect(onOpenDetalle.mock.calls[0]![0].id).toBe('b');
+  });
+
+  it('el botón tiene nombre accesible que identifica la prueba', () => {
+    render(<RankingCard rows={[a]} onOpenDetalle={vi.fn()} />);
+
+    const boton = screen.getByTestId('abrir-detalle-a');
+    expect(boton.getAttribute('aria-label')).toBe('Ver el detalle de Prueba 1');
+    // Es un botón de verdad: alcanzable con el teclado.
+    expect(boton.tagName).toBe('BUTTON');
+    expect(boton.getAttribute('type')).toBe('button');
+  });
+
+  it('abrir el detalle no copia ni borra nada', () => {
+    const onCopy = vi.fn();
+    const onDelete = vi.fn();
+    render(
+      <RankingCard rows={[a]} onCopy={onCopy} onDelete={onDelete} onOpenDetalle={vi.fn()} />
+    );
+
+    fireEvent.click(screen.getByTestId('abrir-detalle-a'));
+
+    expect(onCopy).not.toHaveBeenCalled();
+    expect(onDelete).not.toHaveBeenCalled();
+  });
+});

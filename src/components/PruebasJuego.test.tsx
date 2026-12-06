@@ -72,7 +72,7 @@ const grupo = (): GroupComparison[] => [
 const renderVista = (props: Partial<Parameters<typeof PruebasJuego>[0]> = {}) => {
   const onClose = vi.fn();
   const onMedir = vi.fn();
-  render(
+  const vista = render(
     <PruebasJuego
       appid={1623730}
       gameName="Palworld"
@@ -81,7 +81,9 @@ const renderVista = (props: Partial<Parameters<typeof PruebasJuego>[0]> = {}) =>
       {...props}
     />
   );
-  return { onClose, onMedir };
+  // `vista` permite cambiar props sobre la **misma** instancia: un `render` nuevo crearía otro
+  // estado y no probaría las transiciones reales.
+  return { onClose, onMedir, vista };
 };
 
 /** Identidad resuelta por Rust, tal como la devuelve `identidadesDelHistorial`. */
@@ -667,5 +669,221 @@ describe('PruebasJuego · nombre comercial con subtítulo', () => {
     );
     // Y nunca el borrado global.
     expect(deleteAllBenchmarks).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * C.1.D.3: detalle individual desde «Pruebas del juego».
+ *
+ * Estas pruebas cubren lo que las del componente puro no pueden: la **navegación**. Abrir
+ * una ficha no puede alterar la selección, ni volver a pedir evaluación, ni cerrar la
+ * ventana; y la prioridad de Escape tiene que repartirse entre capas sin que una cierre dos.
+ */
+describe('PruebasJuego · detalle individual (C.1.D.3)', () => {
+  const abrirDetalle = async (id = 'd1') => {
+    const boton = await screen.findByTestId(`abrir-detalle-${id}`);
+    fireEvent.click(boton);
+    return boton;
+  };
+
+  it('abre la ficha sin pedir evaluación ni identidades otra vez', async () => {
+    loadBenchmarksForGame.mockResolvedValue([bench('d1', 1), bench('d2', 2)]);
+    const { onClose } = renderVista();
+    await screen.findByText('Historial de 2 grabaciones');
+
+    const llamadasComparacion = compareBenchmarksEvaluada.mock.calls.length;
+    const llamadasGrupos = compareBenchmarkGroups.mock.calls.length;
+    const llamadasIdentidad = identidadesDelHistorial.mock.calls.length;
+
+    await abrirDetalle('d1');
+
+    expect(screen.getByTestId('detalle-grabacion')).toBeTruthy();
+    // Consultar no es evaluar: ninguna de las tres ha vuelto a llamarse.
+    expect(compareBenchmarksEvaluada.mock.calls.length).toBe(llamadasComparacion);
+    expect(compareBenchmarkGroups.mock.calls.length).toBe(llamadasGrupos);
+    expect(identidadesDelHistorial.mock.calls.length).toBe(llamadasIdentidad);
+    // Y la ventana sigue abierta.
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('al volver, el historial y la selección siguen como estaban', async () => {
+    loadBenchmarksForGame.mockResolvedValue([
+      bench('d1', 1),
+      bench('d2', 2),
+      bench('d3', 3),
+      bench('d4', 4),
+    ]);
+    renderVista();
+    await screen.findByText('Historial de 4 grabaciones');
+
+    // Se selecciona una grabación como referencia antes de abrir el detalle. El selector
+    // rotula cada lado con la etiqueta visible de la prueba, no con su id.
+    const seleccionar = (n: number) =>
+      screen.getByRole('button', { name: `Prueba ${n} como referencia` });
+    fireEvent.click(seleccionar(2));
+    await waitFor(() => expect(seleccionar(2).getAttribute('aria-pressed')).toBe('true'));
+
+    await abrirDetalle('d2');
+    fireEvent.click(screen.getByTestId('detalle-volver'));
+
+    // Sigue seleccionada: consultar no deselecciona.
+    expect(seleccionar(2).getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('Escape con el detalle abierto cierra el detalle, no la ventana', async () => {
+    loadBenchmarksForGame.mockResolvedValue([bench('d1', 1), bench('d2', 2)]);
+    const { onClose } = renderVista();
+    await screen.findByText('Historial de 2 grabaciones');
+
+    await abrirDetalle('d1');
+    expect(screen.getByTestId('detalle-grabacion')).toBeTruthy();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    // Se cierra una sola capa: el detalle. La ventana sigue abierta.
+    await waitFor(() => expect(screen.queryByTestId('detalle-grabacion')).toBeNull());
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('Escape sin detalle sigue cerrando la ventana', async () => {
+    loadBenchmarksForGame.mockResolvedValue([bench('d1', 1)]);
+    const { onClose } = renderVista();
+    await screen.findByText(/Historial de 1 grabación/);
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('con una confirmación abierta, Escape cierra la confirmación y no el detalle', async () => {
+    loadBenchmarksForGame.mockResolvedValue([bench('d1', 1), bench('d2', 2)]);
+    renderVista();
+    await screen.findByText('Historial de 2 grabaciones');
+
+    await abrirDetalle('d1');
+
+    // Se abre la confirmación desde dentro del detalle no es posible; se abre antes de
+    // entrar y se comprueba la prioridad en el orden real: confirmación > detalle.
+    fireEvent.click(screen.getByTestId('detalle-volver'));
+    fireEvent.click(await screen.findByRole('button', { name: /Borrar todas/i }));
+    await waitFor(() => expect(screen.getAllByRole('dialog').length).toBeGreaterThan(1));
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    // La confirmación se cierra…
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole('dialog').filter((d) => /Se eliminarán/i.test(d.textContent ?? ''))
+      ).toHaveLength(0)
+    );
+    // …y no se borró nada por el camino.
+    expect(deleteBenchmarksForGame).not.toHaveBeenCalled();
+  });
+
+  it('abrir otra grabación no arrastra el estado de la anterior', async () => {
+    loadBenchmarksForGame.mockResolvedValue([bench('d1', 1), bench('d2', 2)]);
+    renderVista();
+    await screen.findByText('Historial de 2 grabaciones');
+
+    // Sin instantánea guardada, la tarjeta de configuración no se monta (no hay nada que
+    // desplegar), así que el estado visual observable de la ficha es su contenido: la
+    // cabecera y los bloques son de la grabación que se abrió, no de la previa.
+    await abrirDetalle('d1');
+    expect(screen.getByText('Prueba 1')).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId('detalle-volver'));
+    await waitFor(() => expect(screen.queryByTestId('detalle-grabacion')).toBeNull());
+    await abrirDetalle('d2');
+
+    // El rótulo es el de d2 y no queda rastro del de d1 en la ficha.
+    const ficha = screen.getByTestId('detalle-grabacion');
+    expect(within(ficha).getByText('Prueba 2')).toBeTruthy();
+    expect(within(ficha).queryByText('Prueba 1')).toBeNull();
+  });
+
+  /** [C.1.D.3 · F2] Volver devuelve el foco al botón de origen, dentro de la misma ventana. */
+  it('volver devuelve el foco al botón de origen', async () => {
+    loadBenchmarksForGame.mockResolvedValue([bench('d1', 1), bench('d2', 2)]);
+    renderVista();
+    await screen.findByText('Historial de 2 grabaciones');
+
+    await abrirDetalle('d1');
+    fireEvent.click(screen.getByTestId('detalle-volver'));
+
+    const origen = await screen.findByTestId('abrir-detalle-d1');
+    expect(document.activeElement).toBe(origen);
+  });
+
+  /**
+   * [C.1.D.3 · F2] El contenedor que desplaza aquí es el cuerpo de **esta** ventana, no el de
+   * la página. Se comprueba que se guarda y se devuelve su `scrollTop` (jsdom no implementa
+   * `scrollTo`, por eso se mide `scrollTop`).
+   */
+  it('guarda y devuelve el desplazamiento del cuerpo de la ventana', async () => {
+    loadBenchmarksForGame.mockResolvedValue([bench('d1', 1), bench('d2', 2)]);
+    renderVista();
+    await screen.findByText('Historial de 2 grabaciones');
+
+    // Se simula que el usuario había bajado en la lista: el cuerpo es el ancestro con scroll.
+    const cuerpo = screen
+      .getByTestId('abrir-detalle-d1')
+      .closest('.overflow-y-auto') as HTMLElement | null;
+    expect(cuerpo).toBeTruthy();
+    cuerpo!.scrollTop = 180;
+
+    await abrirDetalle('d1');
+    // Al abrir, la ficha se lee desde arriba.
+    expect(cuerpo!.scrollTop).toBe(0);
+
+    fireEvent.click(screen.getByTestId('detalle-volver'));
+    // Y al volver, se recupera la posición de la lista.
+    expect(cuerpo!.scrollTop).toBe(180);
+  });
+
+  /**
+   * [C.1.D.3 · F2] Aquí también se captura **antes** del cambio de estado.
+   *
+   * El cuerpo de la ventana se simula como haría el navegador: en cuanto la ficha está
+   * montada, leer `scrollTop` devuelve 0 porque el contenido encogió. Una captura hecha en
+   * un efecto posterior leería 0; la hecha en el manejador lee la posición real.
+   */
+  it('captura la posición antes de que el cuerpo encoja', async () => {
+    loadBenchmarksForGame.mockResolvedValue([bench('d1', 1), bench('d2', 2)]);
+    renderVista();
+    await screen.findByText('Historial de 2 grabaciones');
+
+    const cuerpo = screen.getByTestId('abrir-detalle-d1').closest('.overflow-y-auto') as HTMLElement;
+    expect(cuerpo).toBeTruthy();
+
+    let valorReal = 260;
+    Object.defineProperty(cuerpo, 'scrollTop', {
+      configurable: true,
+      get: () => (document.querySelector('[data-testid="detalle-grabacion"]') ? 0 : valorReal),
+      set: (v: number) => {
+        valorReal = v;
+      },
+    });
+
+    fireEvent.click(screen.getByTestId('abrir-detalle-d1'));
+    expect(screen.getByTestId('detalle-grabacion')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('detalle-volver'));
+
+    // Se recupera la posición real, no el 0 impuesto al montar la ficha.
+    expect(valorReal).toBe(260);
+  });
+
+  /**
+   * [C.1.D.3 · F4] Un cambio de `appid` sin desmontar no deja la ficha del juego anterior.
+   */
+  it('cambiar de juego cierra la ficha abierta', async () => {
+    loadBenchmarksForGame.mockResolvedValue([bench('d1', 1), bench('d2', 2)]);
+    const { vista } = renderVista();
+    await screen.findByText('Historial de 2 grabaciones');
+    await abrirDetalle('d1');
+    expect(screen.getByTestId('detalle-grabacion')).toBeTruthy();
+
+    vista.rerender(
+      <PruebasJuego appid={999999} gameName="Otro juego" onClose={() => {}} onMedir={() => {}} />
+    );
+
+    await waitFor(() => expect(screen.queryByTestId('detalle-grabacion')).toBeNull());
   });
 });

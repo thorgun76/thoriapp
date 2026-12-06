@@ -430,6 +430,88 @@ describe('resumen de MangoHud (cierre 5.2)', () => {
 });
 
 /**
+ * C.1.D.3: modo **exclusivamente registrado**.
+ *
+ * El detalle individual promete que abrir una grabación no consulta nada fuera de lo
+ * persistido. `sessions.json` es estado vivo —puede haberse recortado o borrado desde que se
+ * guardó la prueba— así que la consulta se apaga en ese modo, incluso al desplegar.
+ *
+ * Lo que se fija aquí:
+ *
+ *  - el valor predeterminado conserva el comportamiento de siempre (pide la sesión);
+ *  - en modo registrado **no** se pide nunca, ni al desplegar;
+ *  - y por tanto **no** se usa la frase «no consta una ejecución observada», que sería la
+ *    conclusión de una consulta que no se ha hecho.
+ */
+describe('InstantaneaCard · modo exclusivamente registrado (C.1.D.3)', () => {
+  it('el modo predeterminado sigue pidiendo la sesión al desplegar', async () => {
+    const { sesionDeBenchmark } = vi.mocked(api);
+    sesionDeBenchmark.mockClear();
+    sesionDeBenchmark.mockResolvedValue(null);
+
+    render(<InstantaneaCard bench={bench()} />);
+    fireEvent.click(screen.getByRole('button', { expanded: false }));
+
+    await vi.waitFor(() => expect(sesionDeBenchmark).toHaveBeenCalledWith('b1'));
+    // Y con la respuesta, el texto de ausencia de siempre.
+    expect(await screen.findByText(/No consta una ejecución observada/)).toBeTruthy();
+  });
+
+  it('con soloRegistrado no consulta la sesión al desplegar', async () => {
+    const { sesionDeBenchmark } = vi.mocked(api);
+    sesionDeBenchmark.mockClear();
+
+    render(<InstantaneaCard bench={bench()} soloRegistrado />);
+    fireEvent.click(screen.getByRole('button', { expanded: false }));
+
+    // Se deja correr el ciclo de efectos para que un encolado tardío no pase desapercibido.
+    await Promise.resolve();
+    expect(sesionDeBenchmark).not.toHaveBeenCalled();
+  });
+
+  it('con soloRegistrado no presenta la ausencia de sesión como si se hubiera consultado', () => {
+    render(<InstantaneaCard bench={bench()} soloRegistrado />);
+    fireEvent.click(screen.getByRole('button', { expanded: false }));
+
+    expect(screen.queryByText(/No consta una ejecución observada/)).toBeNull();
+    expect(screen.getByText(/no consulta sesiones de ejecución/)).toBeTruthy();
+  });
+
+  it('con soloRegistrado enseña el enlace y la asociación registrados en la grabación', () => {
+    render(
+      <InstantaneaCard
+        bench={bench({ sesion_id: 'ses_1', asociacion_sesion: 'verificada' })}
+        soloRegistrado
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { expanded: false }));
+
+    expect(screen.getByText('ses_1')).toBeTruthy();
+    expect(screen.getByText('verificada')).toBeTruthy();
+    // Un enlace no acredita ejecución verificada, y se dice. El texto está partido en varias
+    // líneas de JSX, así que se comprueba sobre el contenido del documento y no por nodo.
+    expect(document.body.textContent).toMatch(/tampoco acredita una ejecución verificada/);
+  });
+
+  it('con soloRegistrado y sin asociación, no le supone acreditación', () => {
+    render(<InstantaneaCard bench={bench({ sesion_id: null })} soloRegistrado />);
+    fireEvent.click(screen.getByRole('button', { expanded: false }));
+
+    expect(screen.getByText(/No consta una sesión enlazada/)).toBeTruthy();
+    expect(screen.getByText(/no se le supone acreditada/)).toBeTruthy();
+  });
+
+  it('con soloRegistrado se ve igualmente la configuración y el hardware registrados', () => {
+    render(<InstantaneaCard bench={bench()} soloRegistrado />);
+    fireEvent.click(screen.getByRole('button', { expanded: false }));
+
+    // La instantánea persistida se sigue presentando: es lo único que se lee.
+    expect(screen.getByText(/AMD Radeon RX 6800/)).toBeTruthy();
+    expect(screen.getByText(/AMD Ryzen 7 5800X/)).toBeTruthy();
+  });
+});
+
+/**
  * Subfase 5.3: la tarjeta dice qué se pudo observar de la ejecución.
  *
  * La tentación aquí es escribir «el juego no estaba corriendo» cuando el observador no ve

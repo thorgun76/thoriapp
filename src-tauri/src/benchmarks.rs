@@ -10201,6 +10201,118 @@ mod tests {
         assert!(apoyo.frame_time_1_percent_high.is_none());
     }
 
+    /// C.1.D.3: `sesion_id` y `asociacion_sesion` viajan en el JSON persistido.
+    ///
+    /// El detalle individual necesita ambos para mostrar la trazabilidad registrada, así que
+    /// el contrato real —no el de TypeScript— tiene que quedar fijado. Se comprueba la forma
+    /// exacta que se escribe, que es lo que el frontend va a leer.
+    #[test]
+    fn la_trazabilidad_de_sesion_se_serializa_con_su_forma_exacta() {
+        // Con enlace y asociación resuelta.
+        let mut b = bench(1, "Palworld");
+        b.sesion_id = Some("ses_abc".to_string());
+        b.asociacion_sesion = Some("verificada".to_string());
+
+        let json = serde_json::to_value(&b).expect("serializar");
+        assert_eq!(json["sesion_id"], serde_json::json!("ses_abc"));
+        assert_eq!(json["asociacion_sesion"], serde_json::json!("verificada"));
+
+        // Ida y vuelta: es como llega desde disco.
+        let vuelta: Benchmark = serde_json::from_str(&json.to_string()).expect("deserializar");
+        assert_eq!(vuelta.sesion_id.as_deref(), Some("ses_abc"));
+        assert_eq!(vuelta.asociacion_sesion.as_deref(), Some("verificada"));
+    }
+
+    /// Sin sesión, `sesion_id` se escribe como `null` y `asociacion_sesion` **no se escribe**.
+    ///
+    /// La asimetría es deliberada y está en los atributos `serde`: `sesion_id` no lleva
+    /// `skip_serializing_if`, así que deja `null` explícito; `asociacion_sesion` sí, así que
+    /// su ausencia es la de siempre. Ninguna de las dos formas se lee como acreditación.
+    #[test]
+    fn una_grabacion_sin_sesion_deja_la_asociacion_ausente_y_no_inventada() {
+        let mut b = bench(1, "Palworld");
+        b.sesion_id = None;
+        b.asociacion_sesion = None;
+
+        let json = serde_json::to_value(&b).expect("serializar");
+        assert_eq!(json["sesion_id"], serde_json::Value::Null);
+        assert!(
+            json.get("asociacion_sesion").is_none(),
+            "sin asociación no se escribe la clave: {json}"
+        );
+
+        let vuelta: Benchmark = serde_json::from_str(&json.to_string()).expect("deserializar");
+        assert_eq!(vuelta.sesion_id, None);
+        // Ausente = no acreditada, nunca `Probable`/`Verificada` reconstruidas.
+        assert_eq!(vuelta.asociacion_sesion, None);
+    }
+
+    /// Una grabación anterior a 5.3 se sigue leyendo sin estos campos.
+    #[test]
+    fn una_grabacion_anterior_a_la_trazabilidad_de_sesion_se_sigue_leyendo() {
+        // JSON mínimo de una versión previa: sin `sesion_id` ni `asociacion_sesion`.
+        let json = serde_json::json!({
+            "id": "vieja_1",
+            "profile_id": "",
+            "game_name": "Palworld",
+            "appid": 1623730,
+            "timestamp": "2025-01-01 10:00:00",
+            "duration_seconds": 45,
+            "avg_fps": 55.0,
+            "fps_1_percent_low": 40.0,
+            "fps_0_1_percent_low": 30.0,
+            "max_fps": 90.0,
+            "min_fps": 20.0,
+            "frame_time_avg": 18.0,
+            "frame_time_1_percent_high": 30.0,
+            "total_frames": 450,
+            "notes": null,
+            "launch_command": "",
+            "number": null
+        });
+
+        let b: Benchmark = serde_json::from_value(json).expect("una grabación antigua se lee");
+        assert_eq!(b.sesion_id, None);
+        assert_eq!(b.asociacion_sesion, None);
+    }
+
+    /// Un valor de asociación de una versión futura se conserva y **no** acredita nada.
+    ///
+    /// `asociacion_sesion` se persiste como texto justo para esto: el campo no es una unión
+    /// cerrada en Rust. Se guarda tal cual y la interpretación (`evidencia_de_identidad_guardada`)
+    /// lo trata como no acreditado hasta que lo reconozca.
+    #[test]
+    fn una_asociacion_futura_se_conserva_y_no_acredita() {
+        let mut b = bench(1, "Palworld");
+        b.sesion_id = Some("ses_abc".to_string());
+        b.asociacion_sesion = Some("criterio_del_futuro".to_string());
+
+        let json = serde_json::to_value(&b).expect("serializar");
+        assert_eq!(json["asociacion_sesion"], serde_json::json!("criterio_del_futuro"));
+
+        let vuelta: Benchmark = serde_json::from_str(&json.to_string()).expect("deserializar");
+        // El texto sobrevive íntegro: no se descarta ni se reconvierte en `None`.
+        assert_eq!(vuelta.asociacion_sesion.as_deref(), Some("criterio_del_futuro"));
+
+        // Un AppID usable acredita la identidad por sí solo: la asociación de sesión no
+        // interviene en ese camino, y un valor ilegible no la degrada. Se fija tal cual,
+        // porque es el comportamiento real y no el que uno esperaría de «texto desconocido».
+        let con_appid = evidencia_de_identidad_guardada(&vuelta);
+        assert_eq!(con_appid.pertenencia, Pertenencia::Acreditada);
+
+        // Donde el texto ilegible **sí** manda es en el camino sin AppID: allí no se puede
+        // leer como «no se intentó asociarse» y queda pendiente, no acreditada por nombre.
+        let mut sin_appid = vuelta.clone();
+        sin_appid.appid = 0;
+        sin_appid.snapshot = None;
+        let evidencia = evidencia_de_identidad_guardada(&sin_appid);
+        assert_eq!(
+            evidencia.pertenencia,
+            Pertenencia::Pendiente,
+            "un intento de asociación ilegible no se convierte en pertenencia por nombre"
+        );
+    }
+
     /// `ApoyoDeMetrica` (por métrica) no puede llevar el apoyo de otra métrica.
     #[test]
     fn el_apoyo_por_metrica_no_mezcla_metricas() {

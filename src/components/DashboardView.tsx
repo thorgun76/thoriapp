@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { AlertTriangle, BarChart3, Trash2, ChevronRight } from 'lucide-react';
 import { nombreLegible, etiquetasDe } from '../lib/etiquetas';
@@ -7,10 +7,13 @@ import type { ModeloDePresentacion } from '../lib/presentacionEvaluacion';
 import { formatTimestamp } from '../lib/format';
 import { PruebaN } from './PruebaN';
 import { SavedComparisonDetail } from './SavedComparisonDetail';
+import { DetalleGrabacion } from './DetalleGrabacion';
+import type { Benchmark } from '../lib/types';
 import type { SavedComparison } from '../hooks/useSavedComparisons';
 import { useSavedComparisons } from '../hooks/useSavedComparisons';
 import { useConfirm, useToast } from '../hooks/useConfirm';
 import { ConfirmDialog, Toast } from './ConfirmDialog';
+import { desplazar, desplazamientoDe } from '../lib/desplazamiento';
 
 // "2026-11-03 10:47:42" -> formato ISO, que todos los motores web entienden
 const parseDate = (s: string) => new Date(s.replace(' ', 'T'));
@@ -102,6 +105,89 @@ export function DashboardView() {
   const { items, loading, remove, removeAll, error } = useSavedComparisons(setToast);
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
+  /**
+   * Detalle individual de un participante (C.1.D.3).
+   *
+   * **Copia de lectura**: guarda el `Benchmark` embebido en la comparación guardada y la
+   * procedencia, no el `id`. Los participantes de una comparación guardada no se rebuscan en
+   * el historial vivo: la comparación es autosuficiente (sobrevive al borrado de sus
+   * grabaciones), y consultar el historial para «reclasificarlos» sería inventar una
+   * identidad que no es la que se guardó.
+   *
+   * Que se mantenga por copia y no por `id` tiene una consecuencia deliberada: si la
+   * colección de comparaciones se recarga, falla o la comparación seleccionada desaparece, lo
+   * que el usuario está leyendo **no** cambia ni se vacía. Y no se afirma que desapareciera,
+   * porque desde aquí no hay evidencia de la causa.
+   */
+  const [detalleParticipante, setDetalleParticipante] = useState<{
+    bench: Benchmark;
+    procedencia: 'comparacion_guardada';
+  } | null>(null);
+
+  /**
+   * Scroll y foco del acceso de origen.
+   *
+   * El contenedor que de verdad desplaza esta superficie **no** es este componente: es el
+   * `div.flex-1.overflow-y-auto` de `App.tsx`, compartido por varias vistas. Al sustituir el
+   * cuerpo por la ficha, el contenido se acorta pero ese contenedor conserva su `scrollTop`,
+   * así que se guarda aquí y se devuelve al volver. El botón de origen se localiza por su
+   * `data-testid`, que es estable y no depende de que la fila siga en la colección.
+   */
+  const desplazamientoPrevio = useRef<number | null>(null);
+  const testidDeOrigen = useRef<string | null>(null);
+
+  const cerrarDetalle = useCallback(() => {
+    setDetalleParticipante(null);
+  }, []);
+
+  // Al presentar la ficha se sube a una posición de lectura coherente: si se abrió desde el
+  // final de una lista larga, mantener ese desplazamiento dejaría la ficha cortada arriba.
+  // El contenedor es el de `App.tsx` (`main > div.flex-1.overflow-y-auto`), compartido por
+  // varias vistas: se acota al `<main>` para no capturar el de un panel interno.
+  //
+  // [C.1.D.3 · F2] La **captura** no se hace aquí sino en `onOpenDetalle`, antes de cambiar
+  // el estado: en este efecto el contenido anterior ya se ha sustituido.
+  useEffect(() => {
+    const scroller = document.querySelector<HTMLElement>('main .overflow-y-auto');
+    if (detalleParticipante) {
+      desplazar(scroller, 0);
+      return;
+    }
+    // Al volver, se restaura el desplazamiento y luego el foco, para que enfocar no arrastre
+    // el contenedor y anule la posición restaurada.
+    const previo = desplazamientoPrevio.current;
+    if (previo === null) return;
+    desplazamientoPrevio.current = null;
+    desplazar(scroller, previo);
+    const testid = testidDeOrigen.current;
+    testidDeOrigen.current = null;
+    const origen = testid
+      ? document.querySelector<HTMLElement>(`[data-testid="${testid}"]`)
+      : null;
+    // Si la fila desapareció (por ejemplo, se borró la comparación), el foco va a un destino
+    // coherente —la primera comparación de la lista— y no a uno inventado.
+    const destino =
+      origen ?? document.querySelector<HTMLElement>('[data-testid^="abrir-detalle-participante-"]');
+    if (destino) destino.focus({ preventScroll: true });
+    else scroller?.focus({ preventScroll: true });
+  }, [detalleParticipante]);
+
+  /**
+   * Escape cierra **solo** la ficha. Una confirmación abierta tiene prioridad: mientras haya
+   * una, este manejador no hace nada, porque `useConfirm` ya la cierra por su cuenta.
+   * No se toca la comparación guardada ni la selección vigente.
+   */
+  useEffect(() => {
+    if (!detalleParticipante) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (confirmState) return;
+      setDetalleParticipante(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [detalleParticipante, confirmState]);
+
   const copyText = async (text: string) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -164,6 +250,27 @@ export function DashboardView() {
     </>
   );
 
+  /**
+   * El detalle individual se decide **antes** que `loading`, `error` y `selected`.
+   *
+   * Ese orden es el requisito: si la rama estuviera detrás de `selected == null` o de un
+   * fallo de lectura, una recarga de la colección cerraría la ficha en la cara del usuario.
+   * Lo que se lee viene de una copia, así que no depende de que la colección siga ahí.
+   */
+  if (detalleParticipante) {
+    return (
+      <div className="max-w-4xl mx-auto">
+        <DetalleGrabacion
+          bench={detalleParticipante.bench}
+          procedencia={detalleParticipante.procedencia}
+          onCopy={copyText}
+          onVolver={cerrarDetalle}
+        />
+        {overlays}
+      </div>
+    );
+  }
+
   if (loading) {
     return (
       <div className="flex items-center justify-center h-64">
@@ -186,6 +293,16 @@ export function DashboardView() {
           onBack={() => setSelectedId(null)}
           onDelete={() => askDeleteOne(selected)}
           onCopy={copyText}
+          onOpenDetalle={(b) => {
+            // Se recuerda de dónde se abrió para poder devolver ahí el foco al volver.
+            testidDeOrigen.current = `abrir-detalle-participante-${b.id}`;
+            // [C.1.D.3 · F2] La posición se mide **antes** de cambiar el estado, con el DOM
+            // todavía en su estado previo; medirla en un efecto posterior llegaría tarde.
+            desplazamientoPrevio.current = desplazamientoDe(
+              document.querySelector<HTMLElement>('main .overflow-y-auto')
+            );
+            setDetalleParticipante({ bench: b, procedencia: 'comparacion_guardada' });
+          }}
         />
         {overlays}
       </>

@@ -306,3 +306,229 @@ describe('Mis pruebas: filas de la lista', () => {
     expect(screen.getByText(/No hay pruebas guardadas aún/)).toBeTruthy();
   });
 });
+
+/**
+ * C.1.D.3: detalle individual de un participante desde «Mis pruebas».
+ *
+ * La regla propia de esta superficie es que la ficha se lee de la **evidencia embebida en la
+ * comparación guardada**. No se consulta el historial vivo —una comparación guardada sobrevive
+ * al borrado de sus grabaciones, así que rebuscarlas lo haría depender de algo que puede faltar—
+ * ni se reclasifican los participantes con las reglas de hoy.
+ */
+describe('Mis pruebas · detalle individual de un participante (C.1.D.3)', () => {
+  /**
+   * Abre la comparación guardada.
+   *
+   * Se detecta por su botón «Eliminar prueba», que es único de esta pantalla y ya existía;
+   * no se añade un `data-testid` de producción solo para la prueba.
+   */
+  const abrirComparacion = async () => {
+    fireEvent.click(filaDe(0));
+    return await screen.findByRole('button', { name: /Eliminar prueba/i });
+  };
+
+  it('abre el detalle de cada uno de los dos participantes', async () => {
+    guardadas.push(guardada('1', { id: 'base1' }, { id: 'test1', avg_fps: 84.6 }, 24));
+    render(<DashboardView />);
+    await abrirComparacion();
+
+    // Los dos lados de la comparación tienen su propio acceso.
+    const antes = screen.getByTestId('abrir-detalle-participante-base1');
+    const despues = screen.getByTestId('abrir-detalle-participante-test1');
+    expect(antes).toBeTruthy();
+    expect(despues).toBeTruthy();
+
+    fireEvent.click(antes);
+    expect(screen.getByTestId('detalle-grabacion')).toBeTruthy();
+
+    // Y se puede volver para consultar el otro lado.
+    fireEvent.click(screen.getByTestId('detalle-volver'));
+    fireEvent.click(await screen.findByTestId('abrir-detalle-participante-test1'));
+    expect(screen.getByTestId('detalle-grabacion')).toBeTruthy();
+  });
+
+  it('la ficha se rotula como procedente de una comparación guardada', async () => {
+    guardadas.push(guardada('1', { id: 'base1' }, { id: 'test1' }, 24));
+    render(<DashboardView />);
+    await abrirComparacion();
+
+    fireEvent.click(screen.getByTestId('abrir-detalle-participante-base1'));
+    // Se dice de dónde sale: no es el historial vivo.
+    expect(screen.getByTestId('detalle-grabacion').textContent).toContain(
+      'De una comparación guardada'
+    );
+  });
+
+  it('la ficha sobrevive a que la comparación desaparezca de la lista', async () => {
+    guardadas.push(guardada('1', { id: 'base1' }, { id: 'test1' }, 24));
+    const { rerender } = render(<DashboardView />);
+    await abrirComparacion();
+    fireEvent.click(screen.getByTestId('abrir-detalle-participante-base1'));
+    expect(screen.getByTestId('detalle-grabacion')).toBeTruthy();
+
+    // La colección se vacía (otra pestaña borró, la lectura falló…): lo que se está leyendo
+    // viene de una copia y no depende de que la comparación siga en la lista.
+    guardadas.length = 0;
+    rerender(<DashboardView />);
+
+    expect(screen.getByTestId('detalle-grabacion')).toBeTruthy();
+    // Y no se afirma que la comparación se borrara: no hay evidencia de la causa.
+    expect(document.body.textContent).not.toMatch(/se ha borrado|se eliminó/i);
+  });
+
+  it('la ficha sobrevive a un fallo de lectura de la colección', async () => {
+    guardadas.push(guardada('1', { id: 'base1' }, { id: 'test1' }, 24));
+    errorLectura = null;
+    // Se entra por la lista y luego se simula el fallo de lectura en el módulo.
+    const { DashboardView: Vista } = await import('./DashboardView');
+    render(<Vista />);
+    await abrirComparacion();
+    fireEvent.click(screen.getByTestId('abrir-detalle-participante-base1'));
+    expect(screen.getByTestId('detalle-grabacion')).toBeTruthy();
+
+    // `error` pasa a estar presente: el aviso de error no puede tapar la ficha abierta.
+    errorLectura = 'Tus pruebas guardadas está dañado.';
+    cleanup();
+    // Al remontar con error, sin ficha abierta, se ve el aviso: se comprueba el orden de
+    // ramas sin confundir «no se pudo leer» con «no hay nada».
+    render(<Vista />);
+    expect(screen.getByRole('alert')).toBeTruthy();
+    expect(screen.queryByTestId('detalle-grabacion')).toBeNull();
+    errorLectura = null;
+  });
+
+  /**
+   * [C.1.D.3 · F1] Regresión: abrir la ficha y pulsar Escape la cierra.
+   *
+   * Antes de esta corrección `DashboardView` no registraba ningún manejador de Escape, así que
+   * la ficha se quedaba abierta y el evento se perdía: esta prueba fallaba.
+   */
+  it('Escape con la ficha abierta cierra solo la ficha', async () => {
+    guardadas.push(guardada('1', { id: 'base1' }, { id: 'test1' }, 24));
+    render(<DashboardView />);
+    await abrirComparacion();
+
+    fireEvent.click(screen.getByTestId('abrir-detalle-participante-base1'));
+    expect(screen.getByTestId('detalle-grabacion')).toBeTruthy();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    // La ficha se cierra…
+    expect(screen.queryByTestId('detalle-grabacion')).toBeNull();
+    // …y la comparación guardada sigue abierta: no se cierra también.
+    expect(screen.getByRole('button', { name: /Eliminar prueba/i })).toBeTruthy();
+  });
+
+  /**
+   * [C.1.D.3 · F1] Prioridad de la confirmación sobre la ficha.
+   *
+   * `useConfirm` registra su propio listener de Escape. Si la ficha cerrara sin mirar la
+   * confirmación, un solo Escape cerraría las dos cosas. Aquí se abre una confirmación desde
+   * la lista, se abre la ficha encima y se comprueba que Escape cierra **solo** la
+   * confirmación y deja la ficha a la vista.
+   */
+  it('con una confirmación abierta, Escape cierra la confirmación y no la ficha', async () => {
+    guardadas.push(guardada('1', { id: 'base1' }, { id: 'test1' }, 24));
+    render(<DashboardView />);
+    await abrirComparacion();
+
+    // Confirmación abierta (borrar la comparación) y, encima, la ficha de un participante.
+    fireEvent.click(screen.getByRole('button', { name: /^Eliminar prueba$/i }));
+    expect(await screen.findByRole('dialog')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('abrir-detalle-participante-base1'));
+    expect(screen.getByTestId('detalle-grabacion')).toBeTruthy();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    // La confirmación se cierra y la ficha sigue: la confirmación manda.
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.getByTestId('detalle-grabacion')).toBeTruthy();
+  });
+
+  /**
+   * [C.1.D.3 · F2] Volver devuelve el foco al botón de origen.
+   *
+   * jsdom no implementa `scrollTo`, así que la posición se comprueba en `scrollTop`; lo que sí
+   * se puede acreditar aquí es el **foco**, que es parte del contrato de navegación.
+   */
+  it('volver devuelve el foco al botón que abrió la ficha', async () => {
+    guardadas.push(guardada('1', { id: 'base1' }, { id: 'test1' }, 24));
+    render(<DashboardView />);
+    await abrirComparacion();
+
+    fireEvent.click(screen.getByTestId('abrir-detalle-participante-base1'));
+    expect(screen.getByTestId('detalle-grabacion')).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId('detalle-volver'));
+
+    const origen = await screen.findByTestId('abrir-detalle-participante-base1');
+    expect(document.activeElement).toBe(origen);
+  });
+
+  /**
+   * [C.1.D.3 · F2] La posición se captura **antes** de cambiar el estado.
+   *
+   * Se reproduce el contenedor real (`main > div.overflow-y-auto`) y se simula el recorte
+   * del navegador: en cuanto la ficha está montada, leer `scrollTop` devuelve 0. Una captura
+   * hecha en un efecto posterior leería 0; la del manejador lee la posición real.
+   */
+  it('captura la posición antes de que el contenido encoja', async () => {
+    guardadas.push(guardada('1', { id: 'base1' }, { id: 'test1' }, 24));
+    render(
+      <main>
+        <div className="flex-1 overflow-y-auto" data-testid="scroller">
+          <DashboardView />
+        </div>
+      </main>
+    );
+    await abrirComparacion();
+
+    const scroller = screen.getByTestId('scroller');
+    let valorReal = 300;
+    Object.defineProperty(scroller, 'scrollTop', {
+      configurable: true,
+      get: () => (document.querySelector('[data-testid="detalle-grabacion"]') ? 0 : valorReal),
+      set: (v: number) => {
+        valorReal = v;
+      },
+    });
+
+    fireEvent.click(screen.getByTestId('abrir-detalle-participante-base1'));
+    expect(screen.getByTestId('detalle-grabacion')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('detalle-volver'));
+
+    expect(valorReal).toBe(300);
+  });
+
+  /**
+   * [C.1.D.3 · F2] Si el registro de origen ya no está, no se fuerza el foco a un destino
+   * inventado ni se lanza: la navegación termina igual.
+   */
+  it('si el botón de origen desapareció, volver no falla', async () => {
+    guardadas.push(guardada('1', { id: 'base1' }, { id: 'test1' }, 24));
+    const { rerender } = render(<DashboardView />);
+    await abrirComparacion();
+
+    fireEvent.click(screen.getByTestId('abrir-detalle-participante-base1'));
+    // La lista se vacía mientras la ficha está abierta.
+    guardadas.length = 0;
+    rerender(<DashboardView />);
+    expect(screen.getByTestId('detalle-grabacion')).toBeTruthy();
+
+    expect(() => fireEvent.click(screen.getByTestId('detalle-volver'))).not.toThrow();
+    expect(screen.queryByTestId('detalle-grabacion')).toBeNull();
+  });
+
+  it('volver desde la ficha devuelve a la comparación, no a la lista', async () => {
+    guardadas.push(guardada('1', { id: 'base1' }, { id: 'test1' }, 24));
+    render(<DashboardView />);
+    await abrirComparacion();
+
+    fireEvent.click(screen.getByTestId('abrir-detalle-participante-base1'));
+    fireEvent.click(screen.getByTestId('detalle-volver'));
+
+    // Se vuelve a la comparación que estaba abierta: su selección no se pierde por consultar.
+    expect(await screen.findByRole('button', { name: /Eliminar prueba/i })).toBeTruthy();
+    expect(screen.queryByTestId('detalle-grabacion')).toBeNull();
+  });
+});

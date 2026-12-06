@@ -274,6 +274,73 @@ documentada: motor puro en Rust, sin recálculo en la interfaz.
 
 ---
 
+## Detalle individual de una grabación (C.1.D.3)
+
+Lectura **de una** grabación guardada, sin compararla con nada. Es la superficie que separa
+consultar de seleccionar: abrirla no dispara evaluación, no cambia la pareja elegida y no
+toca el disco.
+
+- **Componente**: `src/components/DetalleGrabacion.tsx` — presentación pura. Props
+  `bench`, `procedencia` (`'historial'` \| `'comparacion_guardada'`), `identidad?`,
+  `estadoIdentidad?` (`'pendiente'` \| `'resuelta'` \| `'fallida'`), `onCopy?`, `onVolver`.
+  No tiene IPC propio ni efectos: no consulta nada por su cuenta. Monta `InstantaneaCard`
+  en modo `soloRegistrado`.
+- **Bloques** (`data-testid`): `detalle-general`, `detalle-metricas`, `detalle-muestras`,
+  `detalle-contabilidad`, `detalle-apoyo`, `detalle-trazabilidad`, `detalle-notas`.
+- **Modo registrado**: `src/components/InstantaneaCard.tsx::soloRegistrado`. Apaga la
+  consulta de `sesion_de_benchmark` (incluso al desplegar) y sustituye la sección de sesión
+  por `TextoDeSesionRegistrada`: solo enseña `sesion_id` y `asociacion_sesion` persistidos.
+  Sin el flag, el comportamiento es el de siempre (5.3).
+- **Accesos**: `RankingCard.tsx::onOpenDetalle` (historial de Benchmarks y Pruebas del
+  juego, botón `abrir-detalle-<id>`) · `SavedComparisonDetail.tsx::onOpenDetalle`
+  (participantes de una comparación guardada, botón `abrir-detalle-participante-<id>`).
+- **Estado**: copia de lectura (`{ bench, … }`), **nunca** el `id` rebuscado en la colección
+  viva. En `DashboardView` la ficha se decide **antes** de `loading`/`error`/`selected`, para
+  que una recarga o un fallo de lectura no la cierre.
+- **Escape**: sin listener propio. La prioridad la resuelven los **tres** contenedores
+  (`BenchmarksView`, `PruebasJuego`, `DashboardView`): confirmación > ficha > ventana. En
+  `DashboardView` una confirmación abierta gana (`useConfirm` ya la cierra), y la ficha no
+  arrastra el cierre de la comparación guardada.
+- **Navegación (C.1.D.3 · F2)**: la posición se captura **en el manejador que abre**
+  (`abrirDetalle` en `BenchmarksView`/`PruebasJuego`, `onOpenDetalle` en `DashboardView`),
+  **antes** de cambiar el estado, con el DOM aún en su estado previo. Medirla en un efecto
+  posterior llega tarde: el contenido ya se sustituyó y el navegador pudo recortarla. El
+  efecto solo desplaza al inicio y, al volver, restaura la posición y devuelve el foco con
+  `preventScroll`. Hay **dos propietarios distintos** del scroll: `App.tsx:1406`
+  (`main > div.flex-1.overflow-y-auto`) para Benchmarks y Mis pruebas, y el cuerpo de la
+  ventana de `PruebasJuego` (`div.flex-1.overflow-y-auto`, con `cuerpoRef`) para Pruebas del
+  juego. Si el acceso de origen desapareció, el foco va a la primera grabación de la lista o
+  al contenedor. El desplazamiento se aplica con `src/lib/desplazamiento.ts::desplazar`
+  (jsdom no implementa `Element.scrollTo`) y se lee con `desplazamientoDe`.
+- **Correspondencia identidad/colección (C.1.D.3 · F4)**: `identidadPedida` (ref) guarda el
+  mapa **junto a la `appid` y los `id` de la colección que se envió a Rust**. Al abrir solo se
+  acepta la identidad si coincide con la colección vigente; si no, la ficha se presenta como
+  `pendiente` y sin identidad. Es procedencia, no recálculo: la pertenencia la decide Rust.
+- **Contexto (C.1.D.3 · F4)**: un cambio explícito de `currentAppid`/`appid` cierra la ficha;
+  una actualización del historial del **mismo** juego no la toca. La ficha capturada conserva
+  el `estadoIdentidad` del momento de abrir; no se reconstruye identidad en TS.
+- **Comando y trazabilidad (C.1.D.3 · F3)**: el comando de Thoriapp (`launch_command`, con su
+  procedencia según `origen_comando` y `sufijoOrigen`) y las opciones de Steam
+  (`steam_command`) se presentan **separados**. No se usa `textoComando` aquí: prioriza Steam
+  y ocultaría `launch_command` cuando ambos existen.
+- **Métricas de fluidez (C.1.D.3 · F5)**: bloque `detalle-fluidez` con `spikes_per_min`,
+  `pct_over_33ms`, `jitter_ms` y `worst_frame_ms`. Un `0` registrado es `0`; la ausencia es
+  «no consta».
+- **Contrato TS**: `src/lib/types.ts::Benchmark` incluye `sesion_id` y `asociacion_sesion`
+  (`string`, no unión cerrada: un valor futuro se conserva y no acredita).
+- **Lo que NO hace**: no usa `estabilidadDe`/`estabilidadLabel`/`smoothLabel`/`smoothScore`,
+  no clasifica el rendimiento, no emite veredictos, no dibuja gráficas ni `ShaderStutterCard`,
+  no añade avisos por duración corta y no recalcula ninguna métrica.
+- **Tests**: `components/DetalleGrabacion.test.tsx` · `components/InstantaneaCard.test.tsx`
+  (`soloRegistrado`) · `components/RankingCard.test.tsx` · `components/PruebasJuego.test.tsx`
+  · `components/BenchmarksView.test.tsx` · `components/DashboardView.test.tsx` ·
+  contrato serde: `benchmarks.rs::tests::la_trazabilidad_de_sesion_se_serializa_con_su_forma_exacta`,
+  `::una_grabacion_sin_sesion_deja_la_asociacion_ausente_y_no_inventada`,
+  `::una_grabacion_anterior_a_la_trazabilidad_de_sesion_se_sigue_leyendo`,
+  `::una_asociacion_futura_se_conserva_y_no_acredita`.
+
+---
+
 ## Comparación de grupos
 
 Resumen estadístico de varias grabaciones por lado. **No persistida y no metodológicamente

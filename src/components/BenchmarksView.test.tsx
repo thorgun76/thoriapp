@@ -1237,3 +1237,311 @@ describe('C1D2-D1/D4: recarga de identidades en la vista', () => {
     expect(api.compareBenchmarkGroups).not.toHaveBeenCalled();
   });
 });
+
+/**
+ * C.1.D.3: detalle individual desde el historial de Benchmarks.
+ *
+ * Aquí la ficha se abre desde la lista y desde el ranking. Lo que se fija es que consultar no
+ * es seleccionar: abrirla no dispara evaluación, no cambia la pareja elegida y no la pierde al
+ * volver.
+ */
+describe('C1D3: detalle individual de una grabación', () => {
+  function grabacion(id: string, number: number, timestamp = '2026-11-20 10:00:00') {
+    return {
+      id,
+      profile_id: '',
+      game_name: '7 Days to Die',
+      appid: 251570,
+      timestamp,
+      duration_seconds: 60,
+      avg_fps: 60,
+      fps_1_percent_low: 50,
+      fps_0_1_percent_low: 40,
+      max_fps: 80,
+      min_fps: 30,
+      frame_time_avg: 16.6,
+      frame_time_1_percent_high: 20,
+      total_frames: 600,
+      notes: null,
+      number,
+      snapshot: null,
+    };
+  }
+
+  const g1 = grabacion('g1', 1, '2026-11-20 10:00:00');
+  const g2 = grabacion('g2', 2, '2026-11-21 10:00:00');
+
+  const montar = async () => {
+    (api.loadBenchmarks as ReturnType<typeof vi.fn>).mockResolvedValue([g1, g2]);
+    (api.loadBenchmarksForGame as ReturnType<typeof vi.fn>).mockResolvedValue([g1, g2]);
+    // Se reproduce el contenedor real de `App.tsx` (`main > div.overflow-y-auto`): la vista
+    // no es dueña de ese scroll, lo comparte con las demás, y la ficha busca ese selector.
+    const vista = render(
+      <main>
+        <div className="flex-1 overflow-y-auto" data-testid="scroller">
+          <BenchmarksView currentAppid={251570} currentGameName="7 Days to Die" />
+        </div>
+      </main>
+    );
+    await screen.findByTestId('abrir-detalle-g1');
+    return vista;
+  };
+
+  it('abre la ficha sin disparar evaluación', async () => {
+    const evaluada = vi.fn().mockResolvedValue(null);
+    (api as Record<string, unknown>).compareBenchmarksEvaluada = evaluada;
+    await montar();
+
+    fireEvent.click(screen.getByTestId('abrir-detalle-g1'));
+
+    expect(screen.getByTestId('detalle-grabacion')).toBeTruthy();
+    // Consultar no evalúa: es una lectura de lo ya guardado.
+    expect(evaluada).not.toHaveBeenCalled();
+  });
+
+  it('se rotula como procedente del historial', async () => {
+    await montar();
+    fireEvent.click(screen.getByTestId('abrir-detalle-g1'));
+
+    expect(screen.getByTestId('detalle-grabacion').textContent).toContain(
+      'Del historial de pruebas'
+    );
+  });
+
+  it('volver conserva la selección de la pareja', async () => {
+    await montar();
+
+    // Se elige una referencia antes de abrir la ficha.
+    fireEvent.click(screen.getByRole('button', { name: 'Prueba 1 como referencia' }));
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Prueba 1 como referencia' }).getAttribute('aria-pressed')
+      ).toBe('true')
+    );
+
+    fireEvent.click(screen.getByTestId('abrir-detalle-g1'));
+    fireEvent.click(screen.getByTestId('detalle-volver'));
+
+    // La pareja sigue elegida: consultar no borra la selección.
+    expect(
+      screen.getByRole('button', { name: 'Prueba 1 como referencia' }).getAttribute('aria-pressed')
+    ).toBe('true');
+  });
+
+  it('Escape con la ficha abierta la cierra sin tocar la vista', async () => {
+    await montar();
+    fireEvent.click(screen.getByTestId('abrir-detalle-g1'));
+    expect(screen.getByTestId('detalle-grabacion')).toBeTruthy();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    await waitFor(() => expect(screen.queryByTestId('detalle-grabacion')).toBeNull());
+    // El historial sigue ahí: no se cerró nada más.
+    expect(await screen.findByTestId('abrir-detalle-g1')).toBeTruthy();
+  });
+
+  it('la ficha abierta no se rompe si el historial se recarga', async () => {
+    await montar();
+    fireEvent.click(screen.getByTestId('abrir-detalle-g1'));
+    expect(screen.getByTestId('detalle-grabacion')).toBeTruthy();
+
+    // Lo que se lee viene de una copia, no de una búsqueda por id en la colección viva.
+    (api.loadBenchmarks as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+    fireEvent.click(screen.getByTestId('detalle-volver'));
+
+    // Al volver no queda un id colgado esperando una grabación que ya no está.
+    await waitFor(() => expect(screen.queryByTestId('detalle-grabacion')).toBeNull());
+  });
+
+  /**
+   * [C.1.D.3 · F2] Volver devuelve el foco al botón que abrió la ficha.
+   *
+   * jsdom no implementa `scrollTo`; el desplazamiento se comprueba por `scrollTop` y aquí se
+   * acredita la parte que sí es observable: el foco.
+   */
+  /**
+   * [C.1.D.3 · F2] El **momento** de la captura, no solo su valor.
+   *
+   * En pantalla real, al sustituir una lista larga por una ficha corta el contenido encoge y
+   * el navegador reajusta `scrollTop` a un valor menor. Un efecto posterior a la apertura
+   * mediría ya ese valor recortado y restauraría una posición falsa. jsdom no reajusta nada
+   * por su cuenta, así que aquí se **simula el recorte** con un `MutationObserver`: en cuanto
+   * la ficha aparece en el DOM, el contenedor se recorta como haría el navegador.
+   *
+   * Si la captura se hiciera en un efecto (después del commit), leería el valor recortado y
+   * esta prueba fallaría. Solo pasa si se midió antes, en el manejador.
+   */
+  it('captura la posición antes de que el contenido encoja', async () => {
+    await montar();
+    const scroller = screen.getByTestId('scroller');
+
+    /**
+     * Aquí no basta con mirar el `scrollTop` final: jsdom no recorta nada, así que una
+     * captura hecha tarde leería el mismo 420 que una hecha a tiempo y la prueba no
+     * distinguiría nada. Se **simula** el recorte del navegador con una regla que solo
+     * depende del DOM: en cuanto la ficha está presente, leer `scrollTop` devuelve 0
+     * (el contenido ya encogió). Así, una captura posterior al commit lee 0 y una captura
+     * anterior al cambio de estado lee 420. La prueba discrimina por el **momento**.
+     */
+    let valorReal = 420;
+    Object.defineProperty(scroller, 'scrollTop', {
+      configurable: true,
+      get: () =>
+        document.querySelector('[data-testid="detalle-grabacion"]') ? 0 : valorReal,
+      set: (v: number) => {
+        valorReal = v;
+      },
+    });
+
+    fireEvent.click(screen.getByTestId('abrir-detalle-g1'));
+    expect(screen.getByTestId('detalle-grabacion')).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId('detalle-volver'));
+
+    // Se recupera 420, la posición real de origen, no el 0 que el navegador ya habría
+    // impuesto en el momento de montar la ficha.
+    expect(valorReal).toBe(420);
+  });
+
+  /**
+   * [C.1.D.3 · F4] La identidad que se captura tiene que ser la de **esta** colección.
+   *
+   * No basta con que el efecto vacíe el mapa: entre que llega una colección nueva y que corre
+   * el efecto, el render ya ve la colección nueva con el mapa viejo. Aquí se fuerza ese orden
+   * con respuestas **fuera de orden**: la consulta de la colección A queda pendiente, cambia
+   * la colección a B, y solo entonces se resuelve A (tarde) y luego B. Si la ficha se
+   * acreditara con el mapa de A, se estaría atribuyendo a una grabación una identidad que
+   * Rust calculó para otra colección.
+   */
+  it('no acredita una identidad que procede de otra colección', async () => {
+    /**
+     * Cada consulta queda retenida hasta que la prueba la resuelve, para poder controlar el
+     * orden. La primera corresponde a la colección A; la segunda, a la B.
+     */
+    const retenidas: Array<{ resolver: (v: Record<string, unknown>) => void }> = [];
+    (api.identidadesDelHistorial as ReturnType<typeof vi.fn>).mockImplementation(
+      () =>
+        new Promise((res) => {
+          retenidas.push({ resolver: res as (v: Record<string, unknown>) => void });
+        })
+    );
+    (api.deleteBenchmark as ReturnType<typeof vi.fn>).mockResolvedValue(undefined);
+    (api.loadBenchmarks as ReturnType<typeof vi.fn>).mockResolvedValue([g1, g2]);
+    (api.loadBenchmarksForGame as ReturnType<typeof vi.fn>).mockResolvedValue([g1, g2]);
+    await montar();
+
+    // La consulta de A se resuelve como **acreditada**, con una explicación reconocible.
+    expect(retenidas).toHaveLength(1);
+    retenidas[0].resolver({
+      g1: {
+        pertenencia: 'acreditada',
+        se_muestra: true,
+        comparable: true,
+        aviso: '',
+        explicacion: 'IDENTIDAD DE LA COLECCIÓN ANTIGUA',
+      },
+    });
+    await waitFor(() => expect(screen.queryByTestId('abrir-detalle-g2')).not.toBeNull());
+
+    // Cambia la colección (se borra g2) sin cambiar de juego. El historial nuevo se aplica y
+    // la consulta de B se pide; A ya está en el mapa hasta que el efecto lo vacíe.
+    (api.loadBenchmarks as ReturnType<typeof vi.fn>).mockResolvedValue([g1]);
+    (api.loadBenchmarksForGame as ReturnType<typeof vi.fn>).mockResolvedValue([g1]);
+    fireEvent.click(screen.getAllByLabelText('Eliminar benchmark')[1]);
+    fireEvent.click(await screen.findByRole('button', { name: 'Eliminar' }));
+
+    // Con la colección B vigente y sin esperar a su consulta, se abre la ficha.
+    await waitFor(() => expect(screen.queryByTestId('abrir-detalle-g2')).toBeNull());
+    fireEvent.click(screen.getByTestId('abrir-detalle-g1'));
+
+    const ficha = screen.getByTestId('detalle-grabacion').textContent ?? '';
+    // La identidad calculada para A no se atribuye a la colección B.
+    expect(ficha).not.toContain('IDENTIDAD DE LA COLECCIÓN ANTIGUA');
+  });
+
+  it('con la consulta pendiente, la ficha no acredita identidad', async () => {
+    // Respuesta que no llega: la consulta queda en vuelo.
+    (api.identidadesDelHistorial as ReturnType<typeof vi.fn>).mockImplementation(
+      () => new Promise(() => {})
+    );
+    (api.loadBenchmarks as ReturnType<typeof vi.fn>).mockResolvedValue([g1, g2]);
+    (api.loadBenchmarksForGame as ReturnType<typeof vi.fn>).mockResolvedValue([g1, g2]);
+
+    render(
+      <main>
+        <div className="flex-1 overflow-y-auto" data-testid="scroller">
+          <BenchmarksView currentAppid={251570} currentGameName="7 Days to Die" />
+        </div>
+      </main>
+    );
+    await screen.findByTestId('abrir-detalle-g1');
+    fireEvent.click(screen.getByTestId('abrir-detalle-g1'));
+
+    const ficha = screen.getByTestId('detalle-grabacion').textContent ?? '';
+    // Pendiente no es «pertenece» ni «no pertenece»: no se acredita.
+    expect(ficha).toContain('se está consultando');
+  });
+
+  it('volver devuelve el foco al botón de origen', async () => {
+    await montar();
+    fireEvent.click(screen.getByTestId('abrir-detalle-g1'));
+    expect(screen.getByTestId('detalle-grabacion')).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId('detalle-volver'));
+
+    const origen = await screen.findByTestId('abrir-detalle-g1');
+    expect(document.activeElement).toBe(origen);
+  });
+
+  /**
+   * [C.1.D.3 · F4] Un cambio explícito de juego no sigue enseñando la grabación anterior.
+   *
+   * Se abre la ficha del juego A y se cambia el contexto al juego B: la ficha no puede seguir
+   * visible bajo el contexto nuevo.
+   */
+  it('cambiar de juego cierra la ficha abierta del anterior', async () => {
+    const vista = await montar();
+    fireEvent.click(screen.getByTestId('abrir-detalle-g1'));
+    expect(screen.getByTestId('detalle-grabacion')).toBeTruthy();
+
+    // Otro juego sobre la **misma** instancia: `currentAppid` cambia en el componente ya
+    // montado, que es la transición real. Un `render` nuevo crearía otro estado y no probaría
+    // nada.
+    const otro = { ...g1, id: 'g9', appid: 999, game_name: 'Otro juego' };
+    (api.loadBenchmarks as ReturnType<typeof vi.fn>).mockResolvedValue([otro]);
+    (api.loadBenchmarksForGame as ReturnType<typeof vi.fn>).mockResolvedValue([otro]);
+    vista.rerender(
+      <main>
+        <div className="flex-1 overflow-y-auto" data-testid="scroller">
+          <BenchmarksView currentAppid={999} currentGameName="Otro juego" />
+        </div>
+      </main>
+    );
+
+    await waitFor(() => expect(screen.queryByTestId('detalle-grabacion')).toBeNull());
+  });
+
+  /**
+   * [C.1.D.3 · F4] Una actualización ordinaria del historial del **mismo** juego no cierra la
+   * ficha abierta ni cambia sus datos: lo leído es una copia.
+   */
+  it('una actualización del historial del mismo juego no cierra la ficha', async () => {
+    const vista = await montar();
+    fireEvent.click(screen.getByTestId('abrir-detalle-g1'));
+    const antes = screen.getByTestId('detalle-grabacion').textContent;
+
+    // Se guarda una grabación nueva del mismo juego: el historial cambia, el contexto no.
+    const g3 = grabacion('g3', 3, '2026-11-22 10:00:00');
+    (api.loadBenchmarks as ReturnType<typeof vi.fn>).mockResolvedValue([g1, g2, g3]);
+    (api.loadBenchmarksForGame as ReturnType<typeof vi.fn>).mockResolvedValue([g1, g2, g3]);
+    vista.rerender(
+      <main>
+        <div className="flex-1 overflow-y-auto" data-testid="scroller">
+          <BenchmarksView currentAppid={251570} currentGameName="7 Days to Die" />
+        </div>
+      </main>
+    );
+
+    expect(screen.getByTestId('detalle-grabacion').textContent).toBe(antes);
+  });
+});

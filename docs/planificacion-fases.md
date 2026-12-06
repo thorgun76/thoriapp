@@ -38,7 +38,14 @@ presentación, porque lo primero no puede plegarse a lo segundo.
   1+2, botón habilitado y el mensaje correcto sin evaluación automática). **No cerrada**: el
   cierre definitivo queda pendiente de **commit, push y CI verde**, no de trabajo de código.
   Ver `STATUS.md`.
-- **C.1.D.3 y D.4** — claridad de identidad pendiente y numeración histórica; revisión de avisos
+- **C.1.D.3 — detalle individual de una grabación.** **Implementada**, pendiente de auditoría,
+  validación real y CI; ver `STATUS.md` §5.4.3.C.1.D.3. Ficha de **una** grabación, accesible
+  desde el historial de Benchmarks, las «Pruebas del juego» y **ambos** participantes de una
+  comparación guardada. La frontera con D.4 es deliberada: **D.3 enseña lo que consta de una
+  grabación** (identidad, métricas guardadas, muestras y metodología, configuración y hardware
+  registrados, trazabilidad, notas completas) **sin tocar `saved_at` ni el orden del listado**;
+  eso, con la guía rápida, es D.4.
+- **D.4** — claridad de identidad pendiente y numeración histórica; revisión de avisos
   de guardado y errores demasiado técnicos; puntuación redundante en el aviso de guardado con
   expulsión y comando no registrado. **D.4 recoge además** (trasladado desde C.1.D.2): la
   fecha que se muestra en «Mis pruebas» es la de la grabación candidata

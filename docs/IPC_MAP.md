@@ -63,7 +63,7 @@ reevaluación. Contratos cubiertos por `benchmarks.rs::pruebas_contrato_selector
 | `fijar_pista_de_juego` | `fijarPistaDeJuego` |
 | `fijar_configuracion_de_sesion` | `fijarConfiguracionDeSesion` |
 
-### benchmarks.rs (19)
+### benchmarks.rs (22)
 
 | Comando | Método en `api.ts` |
 |---|---|
@@ -83,6 +83,7 @@ reevaluación. Contratos cubiertos por `benchmarks.rs::pruebas_contrato_selector
 | `get_mangohud_log_duration` | `getMangohudLogDuration` |
 | `set_mangohud_log_duration` | `setMangohudLogDuration` |
 | `restore_mangohud_conf` | `restoreMangohudConf` |
+| `identidades_del_historial` | `identidadesDelHistorial` |
 | `compare_benchmarks_evaluada` | `compareBenchmarksEvaluada` |
 | `save_comparison_evaluada` | `saveComparisonEvaluada` |
 | `load_comparisons` | `loadComparisons` |

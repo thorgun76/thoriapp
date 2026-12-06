@@ -116,6 +116,16 @@ Comparación (C.1.D.2: **una** selección, **un** botón, **un** coordinador):
   → guardado SOLO en la pareja 1+1: save_comparison_evaluada
        se entrega la confirmación EXACTA ya presentada (ConfirmacionExterna), sin reevaluar
        → Rust recalcula, comprueba y escribe saved_comparisons.json
+
+Detalle individual (C.1.D.3: **consultar no es seleccionar**), fuera del flujo anterior:
+  RankingCard / SavedComparisonDetail → onOpenDetalle(bench)
+  → copia de lectura { bench, contexto }  (NO el id rebuscado en la colección viva)
+  → DetalleGrabacion  (presentación pura: sin IPC propio, sin efectos)
+       ├─ snapshot persistido → InstantaneaCard en modo soloRegistrado
+       │    (apaga sesion_de_benchmark: sessions.json es estado vivo y puede haberse
+       │     recortado; la ficha solo enseña sesion_id y asociacion_sesion persistidos)
+       └─ métricas / muestras / metodología / trazabilidad / notas, ya guardadas
+  → ninguna llamada a compare_benchmarks_evaluada ni a identidades_del_historial
 ```
 
 La decisión de **a qué comando** preguntar según la cardinalidad es orquestación de

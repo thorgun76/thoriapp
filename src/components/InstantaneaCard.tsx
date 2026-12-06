@@ -138,6 +138,25 @@ export interface InstantaneaCardProps {
    * `null` significa comprobación **no registrada**.
    */
   hardwareDeclarado?: EstadoDeComparabilidad | null;
+  /**
+   * Modo **exclusivamente registrado** (C.1.D.3).
+   *
+   * Con `true`, la tarjeta presenta solo lo que consta en el `Benchmark` y su `snapshot`:
+   *
+   *  - **no** llama a `sesion_de_benchmark`, ni siquiera al desplegar;
+   *  - **no** presenta datos de una sesión consultada después;
+   *  - por tanto **no** puede decir «no consta una ejecución observada», porque esa frase
+   *    describe el resultado de una consulta que aquí no se hace. Dice lo que sí consta: que
+   *    esta vista no consulta sesiones, y enseña el enlace de sesión registrado en la
+   *    grabación, si lo hay.
+   *
+   * Lo usa el detalle individual (`DetalleGrabacion`): su contrato es que abrir una
+   * grabación no consulta nada más que lo persistido, y `sessions.json` es estado vivo que
+   * puede haber cambiado —o desaparecido— desde que se guardó.
+   *
+   * El valor predeterminado (`false`/ausente) deja el comportamiento de siempre intacto.
+   */
+  soloRegistrado?: boolean;
 }
 
 /**
@@ -188,7 +207,69 @@ function textoDeTemporalidad(snap: SnapshotConfig): ReactNode {
   );
 }
 
-export function InstantaneaCard({ bench, onCopy, hardwareDeclarado }: InstantaneaCardProps) {
+/**
+ * Texto de la sección «Sesión de ejecución» en modo **exclusivamente registrado**.
+ *
+ * ## Por qué no reaprovecha la rama normal
+ *
+ * La rama normal tiene tres finales: sesión observada, sesión agrupada sin proceso, y `null`.
+ * Ese `null` se redacta como «No consta una ejecución observada de esta grabación», que es la
+ * conclusión de **haber consultado** `sessions.json`. En modo registrado no se consulta, así
+ * que esa frase afirmaría el resultado de una comprobación que no se ha hecho. Aquí se dice
+ * lo único que consta: que esta vista no consulta sesiones, y qué enlace trae la grabación.
+ *
+ * ## Un enlace no es una ejecución verificada
+ *
+ * `sesion_id` solo dice a qué sesión se atribuyó la grabación. `asociacion_sesion` guarda la
+ * fuerza de esa atribución **tal como se resolvió al guardar**. Un valor futuro desconocido se
+ * enseña tal cual y no se le atribuye acreditación; `null`/ausente significa «no acreditada»,
+ * nunca «probable» ni «verificada».
+ */
+function TextoDeSesionRegistrada({ bench }: { bench: Benchmark }) {
+  const enlace = (bench.sesion_id ?? '').trim();
+  const asociacion = (bench.asociacion_sesion ?? '').trim();
+
+  return (
+    <>
+      <p className="py-1 text-[var(--text-dim)] leading-relaxed">
+        Esta vista muestra solo lo registrado en la grabación: no consulta sesiones de
+        ejecución, así que no puede decir si el juego se vio correr. Un enlace de sesión,
+        por sí solo, tampoco acredita una ejecución verificada.
+      </p>
+      {enlace ? (
+        <div className="mt-1 flex justify-between gap-3 py-0.5">
+          <span className="text-[var(--text-dim)]">Sesión registrada</span>
+          <span className="font-mono text-[11px] text-[var(--text)] break-all text-right">
+            {enlace}
+          </span>
+        </div>
+      ) : (
+        <p className="py-1 text-[var(--text-dim)] leading-relaxed">
+          No consta una sesión enlazada en esta grabación.
+        </p>
+      )}
+      {asociacion ? (
+        <div className="flex justify-between gap-3 py-0.5">
+          <span className="text-[var(--text-dim)]">Asociación registrada</span>
+          {/* Literal, sin traducir ni clasificar: un valor de una versión futura se enseña
+              como lo que es —texto guardado— y no se le supone más fuerza que la escrita. */}
+          <span className="text-[var(--text)] break-all text-right">{asociacion}</span>
+        </div>
+      ) : (
+        <p className="py-1 text-[var(--text-dim)] leading-relaxed">
+          La fuerza de la asociación no consta en esta grabación: no se le supone acreditada.
+        </p>
+      )}
+    </>
+  );
+}
+
+export function InstantaneaCard({
+  bench,
+  onCopy,
+  hardwareDeclarado,
+  soloRegistrado = false,
+}: InstantaneaCardProps) {
   const [abierta, setAbierta] = useState(false);
   const [sesion, setSesion] = useState<SesionDeEjecucion | null>(null);
   const [sesionBuscada, setSesionBuscada] = useState<string | null>(null);
@@ -199,7 +280,11 @@ export function InstantaneaCard({ bench, onCopy, hardwareDeclarado }: Instantane
   // La sesión se pide solo al desplegar: es un dato de apoyo y no debe costar nada al
   // pintar la lista. Si la sesión se borró, `null` es una respuesta válida y no un fallo:
   // la instantánea del benchmark sigue explicando la prueba por sí sola.
+  //
+  // En modo exclusivamente registrado no se pide nunca: `sessions.json` es estado vivo y el
+  // detalle individual promete no consultar nada que no esté en la grabación.
   useEffect(() => {
+    if (soloRegistrado) return;
     if (!abierta || !benchId || sesionBuscada === benchId) return;
     let vigente = true;
     api
@@ -216,7 +301,7 @@ export function InstantaneaCard({ bench, onCopy, hardwareDeclarado }: Instantane
     return () => {
       vigente = false;
     };
-  }, [abierta, benchId, sesionBuscada]);
+  }, [abierta, benchId, sesionBuscada, soloRegistrado]);
 
   if (!bench) return null;
 
@@ -500,7 +585,9 @@ export function InstantaneaCard({ bench, onCopy, hardwareDeclarado }: Instantane
               <MonitorPlay className="w-3.5 h-3.5" />
               Sesión de ejecución
             </h4>
-            {sesion ? (
+            {soloRegistrado ? (
+              <TextoDeSesionRegistrada bench={bench} />
+            ) : sesion ? (
               <>
                 <p className="py-1 text-[var(--text)] leading-relaxed">
                   {sesion.tipo === 'observada' ? (

@@ -4828,3 +4828,142 @@ fase siguiente y no se reabre sin una captura nueva del diagnóstico.
 **C.1.D.2 no se declara cerrada.** La implementación y la validación funcional real están
 terminadas —F1 y F3 validados visualmente en CachyOS—, así que el cierre es cuestión de
 **commit, push y CI verde**, no de trabajo pendiente en el código.
+
+---
+
+## 5.4.3.C.1.D.3 — Detalle individual de una grabación (**implementado; pendiente de auditoría, validación real y CI**)
+
+Consulta de **una** grabación guardada, desde tres sitios: cada grabación del historial de
+Benchmarks, cada una de las «Pruebas del juego» y **ambos** participantes de una comparación
+guardada en «Mis pruebas».
+
+El diseño parte de una separación: **consultar no es seleccionar ni evaluar**. Abrir la ficha
+no dispara `compare_benchmarks_evaluada`, no consulta el historial y no escribe nada. La
+pareja elegida sobrevive a abrir y cerrar, y volver devuelve al estado actual de la pantalla.
+
+### Implementación
+
+- **Componente nuevo**: `src/components/DetalleGrabacion.tsx`, presentación pura. Sin IPC
+  propio y sin efectos. Monta `InstantaneaCard` en modo `soloRegistrado`.
+- **Modo registrado**: `InstantaneaCard::soloRegistrado` apaga `sesion_de_benchmark` —también
+  al desplegar— y sustituye la sección de sesión por lo ÚNICAMENTE persistido (`sesion_id`,
+  `asociacion_sesion`). Sin el flag todo sigue como en 5.3, y hay pruebas de ambas ramas.
+  El motivo: `sessions.json` es estado **vivo** y puede haberse recortado (100 sesiones); una
+  ficha abierta no puede depender de que el enlace siga ahí.
+- **Estado por copia de lectura**: se guarda el `Benchmark` con su contexto, nunca el `id`
+  rebuscado en la colección viva. En `DashboardView` la ficha se decide **antes** de
+  `loading`/`error`/`selected`: una recarga o un fallo de lectura no la cierra.
+- **Escape**: `DetalleGrabacion` **no** registra listener propio (hay prueba de que no llama a
+  `window.addEventListener('keydown')`). La prioridad la resuelve cada contenedor:
+  confirmación > ficha > ventana.
+- **Contrato TS**: `Benchmark` incorpora `sesion_id` y `asociacion_sesion` (`string`, **no**
+  unión cerrada: un valor de una versión futura se conserva y no acredita).
+
+### Contrato serde (verificado ejecutando Rust)
+
+Asimetría real, deliberada y ahora fijada por pruebas:
+
+| Campo               | Atributos                                                          | Ausente se escribe como |
+| ------------------- | ------------------------------------------------------------------ | ----------------------- |
+| `sesion_id`         | `#[serde(default)]`                                                | `"sesion_id": null`     |
+| `asociacion_sesion` | `#[serde(default, skip_serializing_if = "Option::is_none")]`       | clave **omitida**       |
+
+Hallazgo al escribir la prueba: un `asociacion_sesion` **ilegible** (versión futura) **no**
+degrada la identidad cuando hay AppID —el AppID acredita por su propio camino—; solo en el
+camino **sin** AppID se traduce a `Pertenencia::Pendiente` (`benchmarks.rs:3458`, `:3641`).
+La primera versión de la prueba afirmaba lo contrario y falló: se corrigió la prueba, no el
+código, porque el comportamiento real es el documentado arriba.
+
+### Lo que la ficha NO hace
+
+No usa `estabilidadDe`, `estabilidadLabel`, `smoothLabel`, `smoothScore` ni
+`low01Reliability`; no clasifica el rendimiento, no emite veredictos, no añade gráficas ni
+`ShaderStutterCard`, no avisa por duración corta y no recalcula ninguna métrica. `sample_count`
+manda sobre `total_frames` (muestras, nunca fotogramas); `metodologia_calculo` ausente es «no
+registrada», nunca `v1`; `muestras_en_la_media` ausente es «percentil puro», nunca 0.
+
+### Correcciones tras auditoría independiente (F1–F5)
+
+Cinco defectos confirmados por la auditoría, ya corregidos. Cada uno con su regresión, y cada
+regresión **comprobada en rojo** revirtiendo temporalmente la corrección.
+
+| # | Defecto confirmado | Corrección |
+| --- | --- | --- |
+| F1 | `DashboardView` mostraba la ficha de un participante pero **no** atendía `Escape`: la ficha se quedaba abierta | Listener en el contenedor, con `confirmState` como prioridad. No se cierra la comparación guardada. `DetalleGrabacion` sigue sin listener propio |
+| F2 | Las ramas condicionales desmontan el contenido y **no** se restauraba scroll ni foco | Se guarda el desplazamiento y el `data-testid` de origen al abrir; al volver se restauran. Foco devuelto al botón de origen si sigue disponible. **Dos dueños distintos del scroll**: `App.tsx:1406` y el cuerpo de `PruebasJuego` |
+| F3 | `DetalleGrabacion` usaba `textoComando`, que prioriza `steam_command`: con ambos informados y distintos, **ocultaba** `launch_command` | Comando de Thoriapp y opciones de Steam en filas separadas, con procedencia por `origen_comando`. `textoComando` y sus consumidores **no** se tocan |
+| F4 | `BenchmarksView`/`PruebasJuego` capturaban identidad que podía quedar obsoleta; y una ficha abierta sobrevivía a un **cambio de juego** | Un cambio explícito de `currentAppid`/`appid` cierra la ficha. Una actualización del historial del mismo juego no la toca |
+| F5 | Se omitían `spikes_per_min`, `pct_over_33ms`, `jitter_ms`, `worst_frame_ms`; y sobraba un pie que decía «el equipo que aparece abajo» estando antes | Bloque `detalle-fluidez` con unidades; cero registrado ≠ ausente. Pie redundante sustituido |
+
+Detalle de F3: se comprobó el defecto ejecutando la lógica anterior —
+`textoComando` habría devuelto `Steam: -dx11 -windowed` y `mangohud gamemoderun %command%`
+**no** habría aparecido.
+
+F4: **no se demostró una manifestación real de identidad obsoleta** (el mapa se vacía antes de
+cada consulta). Se corrigió lo que sí estaba demostrado —la ficha sobreviviendo a un cambio de
+juego— y se añadieron regresiones de consulta pendiente y de contexto distinguible. No se
+tocaron `useComparacionUnificada` ni `useSeleccionDeGrupos`.
+
+### Ajuste final focalizado de F2 y F4
+
+Tras la segunda auditoría se corrigieron dos puntos. **F1, F3 y F5 no se tocaron.**
+
+**F2 — momento de la captura.** La posición se medía en un efecto **posterior** al commit: el
+contenido ya se había sustituido y el navegador pudo recortar el desplazamiento, así que se
+guardaba un valor falso. Ahora se mide en el **manejador**, antes de cambiar el estado. El
+efecto solo desplaza al inicio y, al volver, restaura y enfoca con `preventScroll`. Si el
+acceso de origen desapareció, el foco va a la primera grabación de la lista o al contenedor.
+
+**F4 — correspondencia identidad/colección.** `identidades` y `benchmarks` son dos estados
+distintos: entre la colección nueva y el efecto que vacía el mapa hay una ventana en la que el
+render ve la colección B con el mapa de A. Se guarda el mapa **junto a la `appid` y los `id`
+enviados a Rust** (`identidadPedida`); al abrir solo se acepta si coincide con la colección
+vigente, y si no la ficha queda `pendiente` y sin identidad. Es procedencia, no recálculo.
+
+Regresiones de F2: las tres superficies tienen una prueba que **simula el recorte** del
+navegador y por tanto discrimina el momento, no solo el valor. Las tres se verificaron en rojo
+revirtiendo la corrección (`expected +0 to be 420 / 260 / 300`).
+
+**Limitación declarada de F4**: su regresión **no discrimina todavía**. Se revirtió la
+corrección y la prueba siguió pasando; una sonda confirma que la ventana existe
+(`idsPedida:""` con el mapa viejo en `acreditada`), pero en ese escenario el resultado visible
+coincide con el correcto. Queda pendiente acreditarla con un escenario en que el mapa obsoleto
+gane el render. No se declara garantizado.
+
+### Validación ejecutada en este entorno (Docker)
+
+Tras las correcciones (F1–F5):
+
+- `cargo test --locked --bins` → **1687 passed**, 0 failed, 33 ignored.
+- `cargo clippy --locked --bins -- -D warnings` → exit 0.
+- `npx tsc --noEmit` → exit 0.
+- `npx vitest run` → **1594 passed**, 89 ficheros, 0 fallos (antes de las correcciones: 1568;
+  **+26** pruebas nuevas: +21 de F1–F5 y +5 del ajuste final de F2/F4).
+- `npm run build` → exit 0 (`✓ built in 2.65s`).
+- `git diff --check` → limpio.
+
+Las cuatro pruebas serde aceptadas **no se modificaron**.
+
+### Limitaciones
+
+- **Sin validación real.** Docker no tiene pantalla ni acceso al equipo: nada de esto prueba
+  el aspecto ni la interacción en CachyOS. El plan de validación agrupada está preparado y
+  **no ejecutado**.
+- **CI sin ejecutar** (no hay push).
+- **La ficha deja la vista en modo detalle**, no en un panel lateral: es la decisión tomada
+  para no desmontar los dueños de estado. No se ha medido su efecto visual en pantalla real.
+- **F2 en jsdom**: se acredita el foco y el `scrollTop` guardado/restaurado, pero jsdom no
+  implementa `Element.scrollTo` (de ahí `src/lib/desplazamiento.ts`). El comportamiento visual
+  del scroll en pantalla real **no** está medido.
+- **F1 en jsdom**: `fireEvent.keyDown(window, …)` simula el evento; acredita el reparto de
+  prioridad entre listeners, no el comportamiento del navegador real.
+- **Rust no se revalidó en el ajuste final**: se acreditó por checksum
+  (`d6badd07…`, idéntico al paquete anterior), cuyo `cargo test` (1687 passed) y `clippy`
+  (exit 0) ya se habían ejecutado.
+- **La regresión de F4 no discrimina** (ver arriba): la ventana está demostrada por sonda, no
+  por una prueba que falle sin la corrección.
+- **`IPC_MAP.md` tenía un recuento desviado**: la sección `benchmarks.rs` declaraba 19
+  comandos y listaba 21; el número real de `#[tauri::command]` es 22. Se corrigió el
+  encabezado a 22 y se añadió la fila que faltaba (`identidades_del_historial`).
+
+**C.1.D.3 no se declara cerrada.** Queda auditoría, validación real en CachyOS y CI verde.

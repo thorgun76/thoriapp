@@ -459,6 +459,33 @@ export interface Benchmark {
    */
   sample_count?: number | null;
   /**
+   * Sesión de ejecución a la que se atribuyó esta grabación (subfase 5.3).
+   *
+   * Es solo un **enlace**: todo lo necesario para interpretar la prueba está dentro de
+   * `snapshot`, así que la grabación sigue siendo legible aunque la sesión desaparezca.
+   *
+   * `null`/ausente en las pruebas guardadas antes de 5.3 y también cuando no hubo
+   * evidencia suficiente para atribuirlas.
+   */
+  sesion_id?: string | null;
+  /**
+   * Calidad de la asociación con `sesion_id`, **tal como se resolvió al guardar**.
+   *
+   * Se persiste porque la fuerza de la asociación no se puede recalcular después (depende
+   * de la ventana del proceso observado y de la fecha de cierre de la sesión, y ambos se
+   * pierden al recortar sesiones).
+   *
+   * Es `string` y no una unión cerrada **a propósito**: Rust lo guarda como texto para que un
+   * valor de una versión futura se lea como «sin acreditar» en vez de romper la carga. Este
+   * tipo lo reproduce: un valor desconocido se muestra tal cual, sin deducirle acreditación
+   * ni descartarlo. Valores conocidos hoy: `verificada`, `probable`,
+   * `unica_sesion_del_juego`, `ambigua`, `no_coincide`, `no_comprobable`.
+   *
+   * `null`/ausente = grabación anterior a este campo, o guardada sin sesión: **asociación no
+   * acreditada**, nunca `probable` ni `verificada` inventadas.
+   */
+  asociacion_sesion?: string | null;
+  /**
    * Serie temporal para el gráfico de frametime. Ausente en las pruebas guardadas antes
    * de que existiera este campo (no se inventan datos para ellas).
    */

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ArrowRight, Info, X } from 'lucide-react';
 import type { Benchmark } from '../lib/types';
 import { useBenchmarks } from '../hooks/useBenchmarks';
@@ -9,10 +9,12 @@ import { SelectorDeGrupos } from './SelectorDeGrupos';
 import { useComparacionUnificada } from '../hooks/useComparacionUnificada';
 import { ComparisonResultCard } from './ComparisonResultCard';
 import { RankingCard } from './RankingCard';
+import { DetalleGrabacion } from './DetalleGrabacion';
 import { api } from '../lib/api';
 import type { IdentidadParaFicha } from '../lib/types';
 import { etiquetaPrueba } from '../lib/pruebaLabel';
 import { mensajeBorradoPorJuego } from '../lib/borradoPorJuego';
+import { desplazar, desplazamientoDe } from '../lib/desplazamiento';
 
 /**
  * «Pruebas de este juego»: el historial de un juego concreto, en una ventana.
@@ -74,6 +76,26 @@ export function PruebasJuego({
   const [consultaIdentidad, setConsultaIdentidad] = useState<
     'pendiente' | 'resuelta' | 'fallida'
   >('pendiente');
+  /**
+   * [C.1.D.3 · F4] La identidad **atada a la colección para la que se pidió**.
+   *
+   * `identidades` y `benchmarks` son dos `useState` distintos: al recargarse el historial,
+   * React aplica la colección nueva antes de que corra el efecto que vacía el mapa. Leer
+   * `identidades[b.id]` desde el render no acredita de qué colección salió esa ficha, y
+   * vaciar el mapa en un efecto no arregla ese hueco: llega **después**.
+   *
+   * Se guarda junto al mapa la colección exacta enviada a Rust. La ficha solo acepta una
+   * identidad si coincide con la colección vigente (mismo juego y mismas grabaciones); si no,
+   * la identidad no consta y se presenta como pendiente. No se decide pertenencia aquí: la
+   * sigue decidiendo Rust.
+   */
+  const identidadPedida = useRef<{
+    appid: number;
+    ids: string;
+    identidades: Record<string, IdentidadParaFicha>;
+    consulta: 'pendiente' | 'resuelta' | 'fallida';
+  }>({ appid: appid, ids: '', identidades: {}, consulta: 'pendiente' });
+
   useEffect(() => {
     let vigente = true;
     // Se vacía **antes** de pedir las nuevas. Marcar `vigente = false` solo descarta la
@@ -81,27 +103,33 @@ export function PruebasJuego({
     // respuesta, el mapa **anterior** siguiera autorizando comparaciones del juego nuevo.
     // Sin mapa no hay nada comparable: es la opción segura.
     setIdentidades({});
+    identidadPedida.current = { appid, ids: '', identidades: {}, consulta: 'pendiente' };
     if (benchmarks.length === 0) {
       setConsultaIdentidad('resuelta');
+      identidadPedida.current = { appid, ids: '', identidades: {}, consulta: 'resuelta' };
       return;
     }
     setConsultaIdentidad('pendiente');
+    const ids = benchmarks.map((b) => b.id).join('\u0000');
     api
       .identidadesDelHistorial(benchmarks)
       .then((r) => {
         if (!vigente) return;
-        setIdentidades(r ?? {});
+        const mapa = r ?? {};
+        setIdentidades(mapa);
         setConsultaIdentidad('resuelta');
+        identidadPedida.current = { appid, ids, identidades: mapa, consulta: 'resuelta' };
       })
       .catch(() => {
         if (!vigente) return;
         setIdentidades({});
         setConsultaIdentidad('fallida');
+        identidadPedida.current = { appid, ids, identidades: {}, consulta: 'fallida' };
       });
     return () => {
       vigente = false;
     };
-  }, [benchmarks]);
+  }, [benchmarks, appid]);
 
   /** Las que no se pueden comparar todavía, con su explicación ya compuesta en Rust. */
   const pendientes = benchmarks
@@ -134,14 +162,136 @@ export function PruebasJuego({
     }
   }, [setToast]);
 
-  // Escape cierra: la ventana tapa la ficha del juego.
+  /**
+   * Detalle individual abierto (C.1.D.3).
+   *
+   * **Copia de lectura**: se guarda el `Benchmark` y la identidad que había al abrirlo, no el
+   * `id`. Esta ventana tiene su propio `useBenchmarks`, que se recarga cuando cambia el
+   * historial (recogida global, retención): buscar luego el `id` en la lista viva haría que
+   * la ficha desapareciera o cambiara sola mientras se lee.
+   *
+   * No es un modal apilado: sustituye el **contenido** del cuerpo de esta misma ventana, con
+   * un botón «Volver». `useComparacionUnificada` sigue montado.
+   */
+  const [detalle, setDetalle] = useState<{
+    bench: Benchmark;
+    identidad: IdentidadParaFicha | null;
+    estadoIdentidad: 'pendiente' | 'resuelta' | 'fallida';
+  } | null>(null);
+
+  /**
+   * [C.1.D.3 · F2] Desplazamiento y foco del acceso de origen.
+   *
+   * Aquí el contenedor que desplaza **no** es el de `App.tsx`: es el cuerpo de esta misma
+   * ventana (`div.flex-1.overflow-y-auto`, más abajo). Por eso se guarda una referencia al
+   * elemento y no se busca el de la página: hay un solo propietario del scroll por superficie
+   * y confundirlos restauraría una posición en el contenedor equivocado.
+   */
+  const cuerpoRef = useRef<HTMLDivElement | null>(null);
+  const desplazamientoPrevio = useRef<number | null>(null);
+  const testidDeOrigen = useRef<string | null>(null);
+
+  const abrirDetalleInterno = useCallback(
+    (b: Benchmark) => {
+      // [C.1.D.3 · F4] Solo se acepta una identidad que proceda de **esta** colección.
+      const pedida = identidadPedida.current;
+      const idsVigentes = benchmarks.map((x) => x.id).join('\u0000');
+      const corresponde = pedida.appid === appid && pedida.ids === idsVigentes;
+      setDetalle({
+        bench: b,
+        identidad: corresponde ? pedida.identidades[b.id] ?? null : null,
+        estadoIdentidad: corresponde ? pedida.consulta : 'pendiente',
+      });
+    },
+    [benchmarks, appid]
+  );
+
+  /**
+   * Abre la ficha recordando **antes de cambiar el estado** desde dónde se abrió.
+   *
+   * [C.1.D.3 · F2] El cuerpo de esta ventana es su propio contenedor de scroll. Se mide
+   * sincrónicamente en el manejador, con el DOM aún en su estado previo: en un efecto
+   * posterior el contenido ya se sustituyó y el navegador puede haber recortado la posición.
+   */
+  const abrirDetalle = useCallback(
+    (b: Benchmark) => {
+      testidDeOrigen.current = `abrir-detalle-${b.id}`;
+      desplazamientoPrevio.current = desplazamientoDe(cuerpoRef.current);
+      abrirDetalleInterno(b);
+    },
+    [abrirDetalleInterno]
+  );
+
+  /**
+   * Escape, con la prioridad **en el contenedor** (C.1.D.3 · §9).
+   *
+   * `useConfirm` y esta ventana registran listeners en `window`, y `stopPropagation` no evita
+   * que otro listener del mismo `window` se ejecute. Por eso el orden se decide aquí, en un
+   * único listener, en vez de añadir uno en `DetalleGrabacion` que competiría con ellos:
+   *
+   *  1. Confirmación abierta → la cierra su listener; esta ventana no hace nada.
+   *  2. Detalle abierto → se cierra **solo** el detalle, la ventana sigue.
+   *  3. Sin detalle → se cierra la ventana, como siempre.
+   *
+   * La rama 1 se acredita además con una prueba que abre la confirmación con el detalle
+   * abierto y comprueba que el detalle sigue visible.
+   */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key !== 'Escape') return;
+      if (confirmState) return;
+      if (detalle) {
+        setDetalle(null);
+        return;
+      }
+      onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, [onClose, detalle, confirmState]);
+
+  /**
+   * [C.1.D.3 · F2] Al presentar la ficha se sube al principio del cuerpo; al volver se
+   * restaura la posición capturada y se devuelve el foco.
+   *
+   * La captura **no** se hace aquí: se hace en `abrirDetalle`, antes de cambiar el estado,
+   * porque en este efecto el contenido anterior ya está desmontado y el navegador pudo
+   * recortar el desplazamiento al encogerse el cuerpo.
+   */
+  useEffect(() => {
+    const cuerpo = cuerpoRef.current;
+    if (detalle) {
+      desplazar(cuerpo, 0);
+      return;
+    }
+    // Al volver, el cuerpo con la lista se monta en este mismo commit: se restaura después.
+    const previo = desplazamientoPrevio.current;
+    if (previo === null) return;
+    desplazamientoPrevio.current = null;
+    desplazar(cuerpo, previo);
+    // El foco va al final y sin arrastrar el contenedor: `preventScroll` evita que enfocar
+    // anule la posición recién restaurada.
+    const testid = testidDeOrigen.current;
+    testidDeOrigen.current = null;
+    const origen = testid
+      ? document.querySelector<HTMLElement>(`[data-testid="${testid}"]`)
+      : null;
+    // Alternativa coherente si la fila ya no está: la primera grabación del historial, que
+    // es el mismo sitio donde se estaba; si tampoco hay, el propio cuerpo.
+    const destino =
+      origen ?? document.querySelector<HTMLElement>('[data-testid^="abrir-detalle-"]');
+    if (destino) destino.focus({ preventScroll: true });
+    else cuerpo?.focus({ preventScroll: true });
+  }, [detalle]);
+
+  /**
+   * [C.1.D.3 · F4] Un cambio de juego no puede seguir enseñando la grabación del anterior.
+   * El componente se monta por juego desde `App.tsx`, pero se deja explícito para que un
+   * cambio de `appid` sin desmontar no arrastre la ficha.
+   */
+  useEffect(() => {
+    setDetalle(null);
+  }, [appid]);
 
   const confirmarBorrado = (b: Benchmark) =>
     ask({
@@ -201,7 +351,22 @@ export function PruebasJuego({
           </button>
         </header>
 
-        <div className="flex-1 overflow-y-auto p-6 space-y-5">
+        <div ref={cuerpoRef} className="flex-1 overflow-y-auto p-6 space-y-5">
+          {/* [C.1.D.3] Detalle individual. Se pinta **antes** que la lista y los avisos y
+              los sustituye: es navegación interna dentro de esta misma ventana, no un modal
+              encima. La ventana, el header y su botón de cerrar siguen siendo los mismos, así
+              que no hay dos capas que puedan cerrarse a la vez. */}
+          {detalle ? (
+            <DetalleGrabacion
+              bench={detalle.bench}
+              procedencia="historial"
+              identidad={detalle.identidad}
+              estadoIdentidad={detalle.estadoIdentidad}
+              onCopy={copiarComando}
+              onVolver={() => setDetalle(null)}
+            />
+          ) : (
+          <>
           {/* No se pudieron leer: NO es «no hay ninguna». Se dice cuál de las dos cosas
               pasa, porque la pantalla vacía de abajo afirmaría lo segundo. */}
           {error && (
@@ -238,6 +403,7 @@ export function PruebasJuego({
                 onDelete={confirmarBorrado}
                 onDeleteAll={confirmarBorradoTotal}
                 onCopy={copiarComando}
+                onOpenDetalle={abrirDetalle}
               />
               {/* Una grabación conservada cuya identidad no está confirmada no es
                   «inválida» ni está corrupta: se dice qué pasa exactamente, para que no
@@ -308,6 +474,8 @@ export function PruebasJuego({
                   />
                 )}
             </>
+          )}
+          </>
           )}
         </div>
 

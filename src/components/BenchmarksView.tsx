@@ -18,6 +18,7 @@ import {
 } from '../lib/warmup';
 import { useShaderCache } from '../hooks/useShaderCache';
 import { ShaderStutterCard } from './ShaderStutterCard';
+import { DetalleGrabacion } from './DetalleGrabacion';
 import { useComparison, puedeGuardar } from '../hooks/useComparison';
 import { useConfirm, useToast } from '../hooks/useConfirm';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -50,12 +51,13 @@ export { TONO_STYLE, buildRows, type MetricRow } from './comparisonRows';
 
 import { Toggle } from './Toggle';
 import { openExternal } from '../lib/links';
-import { sufijoOrigen, textoComando } from '../lib/pruebaLabel';
+import { desplazar, desplazamientoDe } from '../lib/desplazamiento';
+import { etiquetaPrueba, sufijoOrigen, textoComando } from '../lib/pruebaLabel';
 import { mensajeBorradoPorJuego } from '../lib/borradoPorJuego';
 import { PruebaN } from './PruebaN';
 import { InstantaneaCard } from './InstantaneaCard';
 import {
-  Upload, Trash2, BarChart3, AlertCircle, Zap, FileText, Search,
+  Upload, Trash2, BarChart3, AlertCircle, Zap, FileText, Search, Eye,
   Clock, Gamepad2, Timer, Info, Save, Check, ExternalLink, AlertTriangle,
 } from 'lucide-react';
 
@@ -677,35 +679,84 @@ export function BenchmarksView({
   const [consultaIdentidad, setConsultaIdentidad] = useState<
     'pendiente' | 'resuelta' | 'fallida'
   >('pendiente');
+
+  /**
+   * [C.1.D.3 · F4] La identidad **atada a la colección para la que se pidió**.
+   *
+   * El estado (`identidades`) y la colección (`benchmarks`) son dos `useState` distintos, y
+   * entre un render y el siguiente pueden no corresponderse: al cambiar el historial, React
+   * aplica primero la colección nueva y el mapa viejo sigue ahí hasta que corre el efecto.
+   * Leer `identidades[b.id]` desde el render no acredita **de qué colección** salió esa ficha.
+   *
+   * Aquí se guarda, junto al mapa, la colección exacta que se envió a Rust. Al abrir la ficha
+   * solo se acepta una identidad si su colección es la vigente (se pregunta por el mismo
+   * `appid` y se comparan los `id` de las grabaciones); si no, la identidad no consta y la
+   * consulta se presenta como pendiente. Es una comprobación de **procedencia**, no un
+   * recálculo: la pertenencia sigue decidiéndola Rust.
+   */
+  const identidadPedida = useRef<{
+    appid: number | undefined;
+    ids: string;
+    identidades: Record<string, IdentidadParaFicha>;
+    consulta: 'pendiente' | 'resuelta' | 'fallida';
+  }>({ appid: undefined, ids: '', identidades: {}, consulta: 'pendiente' });
+
   useEffect(() => {
     let vigente = true;
     // Se vacía **antes** de pedir las nuevas: si no, el mapa del juego anterior autorizaba
     // comparaciones del actual mientras su respuesta estaba en vuelo.
     setIdentidades({});
+    identidadPedida.current = {
+      appid: currentAppid,
+      ids: '',
+      identidades: {},
+      consulta: 'pendiente',
+    };
     if (benchmarks.length === 0) {
       // Sin grabaciones no hay nada que consultar: la consulta está resuelta (vacía).
       setConsultaIdentidad('resuelta');
+      identidadPedida.current = {
+        appid: currentAppid,
+        ids: '',
+        identidades: {},
+        consulta: 'resuelta',
+      };
       return;
     }
     setConsultaIdentidad('pendiente');
+    const ids = benchmarks.map((b) => b.id).join('\u0000');
     api
       .identidadesDelHistorial(benchmarks)
       .then((r) => {
         if (!vigente) return;
-        setIdentidades(r ?? {});
+        const mapa = r ?? {};
+        setIdentidades(mapa);
         setConsultaIdentidad('resuelta');
+        // El mapa queda atado a **esta** colección: si mañana llega otra, no vale.
+        identidadPedida.current = {
+          appid: currentAppid,
+          ids,
+          identidades: mapa,
+          consulta: 'resuelta',
+        };
       })
       .catch(() => {
         if (!vigente) return;
         setIdentidades({});
         setConsultaIdentidad('fallida');
+        identidadPedida.current = {
+          appid: currentAppid,
+          ids,
+          identidades: {},
+          consulta: 'fallida',
+        };
       });
     // Al cambiar de juego o de historial esta limpieza descarta la respuesta anterior: una
     // identidad del juego anterior no puede autorizar nada del actual.
     return () => {
       vigente = false;
     };
-  }, [benchmarks]);
+  }, [benchmarks, currentAppid]);
 
   /**
    * [C.1.D.2] Selección **explícita** de las dos grabaciones de la comparación individual.
@@ -1043,6 +1094,110 @@ export function BenchmarksView({
       onConfirm: () => deleteBenchmark(id),
     });
 
+  /**
+   * Detalle individual abierto (C.1.D.3).
+   *
+   * Guarda el `Benchmark` y la identidad que esta vista tenía en el momento de abrirlo: es una
+   * **copia de lectura**. El `id` no basta, porque el historial se recarga sola (por la
+   * recogida global) y se recorta por retención: una grabación puede desaparecer de `shown`
+   * mientras se está leyendo, y buscarla por id en la colección viva borraría lo que el
+   * usuario tiene delante o lo sustituiría por otro dato.
+   *
+   * El coordinador de comparaciones (`comparacionUnificada`) sigue montado y con su estado: el
+   * panel sustituye solo el cuerpo de la vista, no a sus propietarios de estado.
+   */
+  const [detalle, setDetalle] = useState<{
+    bench: Benchmark;
+    identidad: IdentidadParaFicha | null;
+    estadoIdentidad: 'pendiente' | 'resuelta' | 'fallida';
+  } | null>(null);
+
+  /**
+   * [C.1.D.3 · F2] Desplazamiento y foco del acceso de origen.
+   *
+   * El contenedor que desplaza esta vista no es suyo: es el `div.flex-1.overflow-y-auto` de
+   * `App.tsx`, compartido con otras vistas. Al cambiar el cuerpo por la ficha el contenido se
+   * acorta, pero ese contenedor conserva su `scrollTop`; se guarda aquí y se restaura al
+   * volver.
+   */
+  const desplazamientoPrevio = useRef<number | null>(null);
+  const testidDeOrigen = useRef<string | null>(null);
+
+  const abrirDetalleInterno = useCallback(
+    (b: Benchmark) => {
+      // [C.1.D.3 · F4] Solo se acepta la identidad si procede de **esta** colección. Si el
+      // historial cambió y el mapa aún es el anterior, la ficha no se acredita con datos de
+      // otra colección: se presenta como pendiente y sin identidad.
+      const pedida = identidadPedida.current;
+      const idsVigentes = benchmarks.map((x) => x.id).join('\u0000');
+      const corresponde = pedida.appid === currentAppid && pedida.ids === idsVigentes;
+      setDetalle({
+        bench: b,
+        identidad: corresponde ? pedida.identidades[b.id] ?? null : null,
+        estadoIdentidad: corresponde ? pedida.consulta : 'pendiente',
+      });
+    },
+    [benchmarks, currentAppid]
+  );
+
+  /**
+   * Abre la ficha recordando **antes de cambiar el estado** desde dónde se abrió.
+   *
+   * [C.1.D.3 · F2] La captura no puede hacerse en un efecto posterior: cuando ese efecto
+   * corre, el contenido anterior ya se ha sustituido y el navegador puede haber recortado el
+   * desplazamiento al encogerse el contenido. Aquí se mide **sincrónicamente en el manejador**,
+   * con el DOM todavía en su estado previo.
+   */
+  const abrirDetalle = useCallback(
+    (b: Benchmark) => {
+      testidDeOrigen.current = `abrir-detalle-${b.id}`;
+      desplazamientoPrevio.current = desplazamientoDe(
+        document.querySelector<HTMLElement>('main .overflow-y-auto')
+      );
+      abrirDetalleInterno(b);
+    },
+    [abrirDetalleInterno]
+  );
+
+  // [C.1.D.3 · F4] Un cambio explícito de contexto (otro juego) no puede seguir enseñando la
+  // grabación anterior bajo el contexto nuevo. Se cierra la ficha, no la selección ni el
+  // resultado del coordinador. Una actualización ordinaria del historial del **mismo** juego
+  // (una grabación nueva, un borrado, la retención) no cambia `currentAppid` y por tanto no
+  // cierra nada: el detalle abierto sigue con sus datos capturados.
+  useEffect(() => {
+    setDetalle(null);
+  }, [currentAppid]);
+
+  // Al presentar la ficha se sube a una posición de lectura coherente; al volver se devuelve
+  // el desplazamiento capturado y el foco al acceso de origen.
+  useEffect(() => {
+    const scroller = document.querySelector<HTMLElement>('main .overflow-y-auto');
+    if (detalle) {
+      // Solo se desplaza: la posición ya se capturó en el manejador, antes del cambio de
+      // estado. Aquí el contenido nuevo ya está montado.
+      desplazar(scroller, 0);
+      return;
+    }
+    // Al volver, el contenido anterior se monta en este mismo commit; se restaura después
+    // de que exista para que el desplazamiento no se aplique a un contenedor vacío.
+    const previo = desplazamientoPrevio.current;
+    if (previo === null) return;
+    desplazamientoPrevio.current = null;
+    desplazar(scroller, previo);
+    // El foco, al final: `focus()` puede arrastrar el contenedor hacia el elemento, así que
+    // se hace con la posición ya restaurada y `preventScroll` donde el navegador lo soporte.
+    const testid = testidDeOrigen.current;
+    testidDeOrigen.current = null;
+    const origen = testid
+      ? document.querySelector<HTMLElement>(`[data-testid="${testid}"]`)
+      : null;
+    // Alternativa coherente si la fila ya no está (por ejemplo, se borró la grabación): la
+    // primera grabación de la lista, o el contenedor, que sigue siendo el mismo sitio.
+    const destino = origen ?? document.querySelector<HTMLElement>('[data-testid^="abrir-detalle-"]');
+    if (destino) destino.focus({ preventScroll: true });
+    else scroller?.focus({ preventScroll: true });
+  }, [detalle]);
+
   const durationIsPreset = DURATION_OPTIONS.some((o) => o.seconds === logDuration);
   const durationHint =
     logDuration === null
@@ -1052,6 +1207,30 @@ export function BenchmarksView({
       : durationIsPreset
       ? `Dentro del juego pulsa Shift + F2 para empezar. La grabación se detiene sola a los ${fmtDuration(logDuration)}.`
       : `Ahora cada grabación dura ${fmtDuration(logDuration)}. Elige una opción para cambiarlo.`;
+
+  /**
+   * Escape cierra el detalle, y **solo** el detalle (C.1.D.3 · §9).
+   *
+   * La prioridad la lleva el contenedor, no la ficha: `useConfirm` y `PruebasJuego` ya
+   * registran listeners en `window`, y `stopPropagation` no impide que otro listener del
+   * mismo `window` se ejecute. Por eso aquí se decide el orden de forma explícita:
+   *
+   *  1. Si hay una confirmación abierta, **no** se toca el detalle: el cuadro de
+   *     confirmación se cierra con el suyo, que ya está registrado más arriba.
+   *  2. Si no la hay y el detalle está abierto, se cierra el detalle.
+   *
+   * La lista y el selector siguen debajo sin desmontarse, así que `useSeleccionDeGrupos`
+   * conserva selección y resultado. Cerrar el detalle no invalida nada: consultar no es
+   * elegir.
+   */
+  useEffect(() => {
+    if (!detalle || confirmState) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDetalle(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [detalle, confirmState]);
 
   return (
     <div className="space-y-6">
@@ -1065,6 +1244,22 @@ export function BenchmarksView({
         </div>
       )}
 
+      {/* [C.1.D.3] Detalle individual. Sustituye el **cuerpo** de la vista, no a sus
+          propietarios de estado: `useBenchmarksConContexto`, `useComparacionUnificada` y
+          `useSeleccionDeGrupos` siguen montados, así que abrir y cerrar la ficha no pierde
+          la selección ni el resultado vigente. La lista no se pinta mientras tanto para no
+          dejar dos lecturas de la misma grabación en pantalla. */}
+      {detalle ? (
+        <DetalleGrabacion
+          bench={detalle.bench}
+          procedencia="historial"
+          identidad={detalle.identidad}
+          estadoIdentidad={detalle.estadoIdentidad}
+          onCopy={copiarComando}
+          onVolver={() => setDetalle(null)}
+        />
+      ) : (
+      <>
       {/* Aviso: sin MangoHud no hay nada que grabar */}
       {mangohudInstalled === false && (
         <article className="p-5 rounded-xl bg-[var(--caution-bg)] border-2 border-[var(--caution)]">
@@ -1583,14 +1778,27 @@ export function BenchmarksView({
                       </div>
                     </div>
 
-                    <button
-                      onClick={() => askDeleteBenchmark(bench.id)}
-                      className="p-2 rounded-lg text-[var(--error)] hover:bg-error/10 hover:scale-110 transition-all duration-200"
-                      title="Eliminar benchmark"
-                      aria-label="Eliminar benchmark"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    <div className="flex shrink-0 flex-col gap-1">
+                      {/* Consultar no es elegir: este botón solo abre la ficha de **esta**
+                          grabación y no toca la selección de comparación. */}
+                      <button
+                        onClick={() => abrirDetalle(bench)}
+                        className="p-2 rounded-lg text-[var(--text-muted)] hover:bg-action/10 hover:text-[var(--action)] transition-all duration-200"
+                        title={`Ver el detalle de ${etiquetaPrueba(bench)}`}
+                        aria-label={`Ver el detalle de ${etiquetaPrueba(bench)}`}
+                        data-testid={`abrir-detalle-${bench.id}`}
+                      >
+                        <Eye className="w-4 h-4" />
+                      </button>
+                      <button
+                        onClick={() => askDeleteBenchmark(bench.id)}
+                        className="p-2 rounded-lg text-[var(--error)] hover:bg-error/10 hover:scale-110 transition-all duration-200"
+                        title="Eliminar benchmark"
+                        aria-label="Eliminar benchmark"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
                 </div>
               );
@@ -1852,6 +2060,9 @@ export function BenchmarksView({
           </div>
         </div>
       </article>
+
+      </>
+      )}
 
       {/* Cuadro de confirmación (estilo de la app, no el nativo) */}
       {confirmState && <ConfirmDialog state={confirmState} onClose={close} />}

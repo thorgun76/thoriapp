@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import {
   ArrowLeft, Trash2, Copy, Terminal, ChevronDown, Info,
   AlertCircle, TrendingUp, TrendingDown, Minus, HelpCircle,
-  ThumbsUp, ThumbsDown, Scale, Check, Crown, Swords, ArrowDownRight,
+  ThumbsUp, ThumbsDown, Scale, Check, Crown, Swords, ArrowDownRight, Eye,
 } from 'lucide-react';
 import type { Benchmark, BenchmarkComparison } from '../lib/types';
 import { nombreLegible, etiquetasDe, type Etiquetas } from '../lib/etiquetas';
@@ -25,6 +25,7 @@ import { estabilidadDe, estabilidadLabel } from '../lib/estabilidad';
 import { textoDeDuracion, duraMenosDe } from '../lib/duracion';
 import { GraficoTemporal } from './GraficoTemporal';
 import { PruebaN } from './PruebaN';
+import { etiquetaPrueba } from '../lib/pruebaLabel';
 import { InstantaneaCard } from './InstantaneaCard';
 
 /* ─────────────────────────────── Estilos ─────────────────────────────── */
@@ -527,6 +528,7 @@ function Participante({
   ganadora,
   peor,
   onCopy,
+  onOpenDetalle,
 }: {
   fps: number | null;
   bench: Benchmark;
@@ -534,6 +536,8 @@ function Participante({
   ganadora: boolean;
   peor: boolean;
   onCopy: (t: string) => void;
+  /** Abre el detalle individual de este participante. Sin esto no se pinta el botón. */
+  onOpenDetalle?: (b: Benchmark) => void;
 }) {
   // Se reutilizan los colores de serie ya establecidos en toda la aplicación
   // (cian #38bdf8 / ámbar de `--caution`) en vez de introducir un cian y un naranja
@@ -560,6 +564,22 @@ function Participante({
         </span>
         {/* El nombre conserva su tooltip con el comando completo. */}
         <PruebaN bench={bench} onCopy={onCopy} className={`text-sm font-bold ${colorTexto}`} />
+
+        {/* [C.1.D.3] Consultar este participante por separado. Es lectura: no cambia la
+            comparación ni recalcula nada. Se pinta sobre la evidencia **embebida** en la
+            comparación guardada, sin ir al historial vivo. */}
+        {onOpenDetalle && (
+          <button
+            type="button"
+            onClick={() => onOpenDetalle(bench)}
+            className="shrink-0 rounded p-1 text-[var(--text-dim)] transition-colors hover:bg-[var(--bg)] hover:text-[var(--action)] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--action)]"
+            aria-label={`Ver el detalle de ${etiquetaPrueba(bench)}`}
+            title={`Ver el detalle de ${etiquetaPrueba(bench)}`}
+            data-testid={`abrir-detalle-participante-${bench.id}`}
+          >
+            <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        )}
 
         {/* Corona: solo para el mejor resultado observado, nunca para una victoria
             confirmada. Va en la misma línea que el nombre, no encima: así no empuja
@@ -835,6 +855,7 @@ function PanelVS({
   etiquetas,
   onCopy,
   interpretable,
+  onOpenDetalle,
 }: {
   comparison: BenchmarkComparison;
   /** Modelo de presentación compartido: veredicto, preferencia y límites ya decididos. */
@@ -843,6 +864,7 @@ function PanelVS({
   onCopy: (t: string) => void;
   /** J: si hay evaluación interpretable, la narrativa es relato, no veredicto vigente. */
   interpretable: boolean;
+  onOpenDetalle?: (b: Benchmark) => void;
 }) {
   // Presentación de lo guardado. No se recalcula ningún veredicto: `estado` es el que se
   // registró al guardar, y si no se registró se dice eso en vez de deducirlo ahora.
@@ -880,6 +902,7 @@ function PanelVS({
             ganadora={mejor?.lado === 'antes'}
             peor={false}
             onCopy={onCopy}
+            onOpenDetalle={onOpenDetalle}
           />
 
           <div className="flex items-center justify-center shrink-0 sm:px-1" aria-hidden="true">
@@ -895,6 +918,7 @@ function PanelVS({
             ganadora={mejor?.lado === 'despues'}
             peor={peor}
             onCopy={onCopy}
+            onOpenDetalle={onOpenDetalle}
           />
         </div>
 
@@ -1462,6 +1486,7 @@ export function SavedComparisonDetail({
   onBack,
   onDelete,
   onCopy,
+  onOpenDetalle,
 }: {
   comparison: BenchmarkComparison;
   evaluacion?: EvaluacionPersistida | null;
@@ -1476,6 +1501,14 @@ export function SavedComparisonDetail({
   onBack: () => void;
   onDelete: () => void;
   onCopy: (t: string) => void;
+  /**
+   * Abre el detalle individual de un participante (C.1.D.3).
+   *
+   * Se entrega el `Benchmark` **embebido en la comparación guardada**. No se consulta el
+   * historial vivo ni se reclasifican los participantes: lo que se enseña es la evidencia
+   * que se guardó con la comparación.
+   */
+  onOpenDetalle?: (b: Benchmark) => void;
 }) {
   const [showDetails, setShowDetails] = useState(false);
   // Plegado por defecto, igual que los detalles técnicos.
@@ -1591,6 +1624,7 @@ export function SavedComparisonDetail({
         etiquetas={etiquetas}
         onCopy={onCopy}
         interpretable={interpretable}
+        onOpenDetalle={onOpenDetalle}
       />
 
       {/* 3. Comparación de rendimiento — dos tarjetas destacadas y UNA tabla con el resto.
