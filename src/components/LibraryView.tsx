@@ -111,7 +111,7 @@ export function LibraryView({
     {
       key: 'all',
       label: `Todos (${counts.steam + counts.lutris + counts.heroic + counts.heronite})`,
-      activeClass: 'bg-[var(--action)] text-white shadow-lg shadow-action/20',
+      activeClass: 'bg-[var(--action)] text-[var(--action-fg)]',
     },
     {
       key: 'steam',

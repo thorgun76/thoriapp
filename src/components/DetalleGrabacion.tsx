@@ -311,7 +311,7 @@ function Metrica({
           </>
         )}
       </div>
-      {nota ? <div className="mt-0.5 text-[10px] text-[var(--text-dim)]">{nota}</div> : null}
+      {nota ? <div className="mt-0.5 text-xs text-[var(--text-dim)]">{nota}</div> : null}
     </div>
   );
 }
@@ -347,7 +347,7 @@ function MuestrasYMetodologia({
           <span data-testid="detalle-muestras-valor">
             {muestras.valor.toLocaleString('es-ES')}
             {muestras.origen === 'total_frames' ? (
-              <span className="ml-1 text-[10px] text-[var(--text-dim)]">
+              <span className="ml-1 text-xs text-[var(--text-dim)]">
                 (campo histórico `total_frames`; son muestras, no fotogramas)
               </span>
             ) : null}

@@ -487,7 +487,7 @@ export function PruebasJuego({
           <button
             type="button"
             onClick={onMedir}
-            className="shrink-0 flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold bg-[var(--action)] text-white hover:bg-[var(--action-hover)] transition-colors"
+            className="shrink-0 flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold bg-[var(--action)] text-[var(--action-fg)] hover:bg-[var(--action-hover)] transition-colors"
           >
             {vacio ? 'Medir la primera' : 'Medir una prueba nueva'}
             <ArrowRight className="w-4 h-4" />

@@ -83,7 +83,7 @@ export function ConfirmDialog({
               }}
               className={
                 accion.tone === 'primary'
-                  ? 'px-4 py-2 rounded-lg text-sm font-semibold text-white bg-[var(--action)] hover:bg-[var(--action-hover)] transition-colors'
+                  ? 'px-4 py-2 rounded-lg text-sm font-semibold text-[var(--action-fg)] bg-[var(--action)] hover:bg-[var(--action-hover)] transition-colors'
                   : accion.tone === 'danger'
                     ? 'px-4 py-2 rounded-lg text-sm font-semibold text-white bg-[var(--error)] hover:opacity-90 transition-colors'
                     : 'px-4 py-2 rounded-lg text-sm font-semibold bg-[var(--bg)] text-[var(--text)] border border-[var(--border)] hover:border-action/50 transition-colors'

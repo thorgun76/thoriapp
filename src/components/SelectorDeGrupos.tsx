@@ -121,7 +121,7 @@ function MotivoNoSeleccionable({ identidad }: { identidad: IdentidadParaFicha | 
 
 /** Estilo del botón Ref./Cand.: marcado, disponible o bloqueado por identidad. */
 function claseDelBoton(activo: boolean, seleccionable: boolean): string {
-  if (activo) return 'bg-[var(--action)] text-white border-[var(--action)]';
+  if (activo) return 'bg-[var(--action)] text-[var(--action-fg)] border-[var(--action)]';
   if (!seleccionable) {
     return 'bg-[var(--surface)] text-[var(--text-dim)] border-[var(--border)] opacity-50 cursor-not-allowed';
   }
@@ -332,7 +332,7 @@ export function SelectorDeGrupos({
           onClick={onComparar ?? ejecutar}
           disabled={!sePuedeCompararAhora}
           data-testid="comparar-pruebas"
-          className="px-3 py-1.5 rounded-lg text-[11px] font-bold bg-[var(--action)] text-white hover:bg-[var(--action-hover)] disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+          className="px-3 py-1.5 rounded-lg text-[11px] font-bold bg-[var(--action)] text-[var(--action-fg)] hover:bg-[var(--action-hover)] disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
         >
           {comparando ? 'Comparando…' : 'Comparar'}
         </button>

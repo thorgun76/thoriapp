@@ -63,7 +63,7 @@ export function Sidebar({
       {/* Navigation */}
       <div className="flex-1 p-3 space-y-6">
         <div>
-          <p className="text-[10px] font-semibold text-[var(--text-dim)] uppercase tracking-wider px-3 mb-2">
+          <p className="text-xs font-semibold text-[var(--text-dim)] uppercase tracking-wider px-3 mb-2">
             Espacio de trabajo
           </p>
           <nav className="space-y-1">

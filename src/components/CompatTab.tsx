@@ -220,7 +220,7 @@ export function CompatTab({
                             </div>
                             <button
                               onClick={() => openExternal(`https://www.protondb.com/app/${current.appid}`)}
-                              className="mt-4 w-full flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold bg-[var(--action)] text-white hover:bg-[var(--action-hover)] transition-colors"
+                              className="mt-4 w-full flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold bg-[var(--action)] text-[var(--action-fg)] hover:bg-[var(--action-hover)] transition-colors"
                             >
                               <ExternalLink className="w-4 h-4" /> Ver en ProtonDB
                             </button>

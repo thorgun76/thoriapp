@@ -335,7 +335,7 @@ export function GraficoTemporal({
         })}
       </div>
 
-      <div className="flex justify-between text-[10px] text-[var(--text-dim)] mt-1 font-mono">
+      <div className="flex justify-between text-xs text-[var(--text-dim)] mt-1 font-mono">
         <span>0 {ejeX}</span>
         <span>
           {maxX.toFixed(ejeX === 's' ? 1 : 0)} {ejeX}
@@ -343,7 +343,7 @@ export function GraficoTemporal({
       </div>
 
       {umbral !== Infinity && (
-        <p className="mt-2 text-[10px] text-[var(--text-dim)] leading-relaxed">
+        <p className="mt-2 text-xs text-[var(--text-dim)] leading-relaxed">
           Los puntos naranjas son muestras con más del doble de frametime que la mediana
           (la línea de puntos). Se marcan como picos; el log no dice por qué ocurren.
         </p>

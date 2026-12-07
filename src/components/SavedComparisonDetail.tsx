@@ -575,7 +575,7 @@ function Participante({
           <button
             type="button"
             onClick={() => onOpenDetalle(bench)}
-            className="shrink-0 inline-flex items-center gap-1 rounded px-1 py-0.5 text-[10px] font-semibold text-[var(--text-muted)] transition-colors hover:bg-[var(--bg)] hover:text-[var(--action)] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--action)]"
+            className="shrink-0 inline-flex items-center gap-1 rounded px-1 py-0.5 text-xs font-semibold text-[var(--text-muted)] transition-colors hover:bg-[var(--bg)] hover:text-[var(--action)] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--action)]"
             aria-label={`Ver el detalle de ${etiquetaPrueba(bench)}`}
             title={`Ver el detalle de ${etiquetaPrueba(bench)}`}
             data-testid={`abrir-detalle-participante-${bench.id}`}
@@ -1317,7 +1317,7 @@ function ConfiguracionComparada({
         {comando ? (
           <BotonCopiar texto={comando} />
         ) : (
-          <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-border/40 text-[var(--text-dim)]">
+          <span className="text-xs font-semibold px-2 py-0.5 rounded-md bg-border/40 text-[var(--text-dim)]">
             sin datos
           </span>
         )}

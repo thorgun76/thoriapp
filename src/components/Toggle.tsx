@@ -50,9 +50,14 @@ export function Toggle({
       aria-label={label}
     >
       <span
-        className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform duration-200 ease-in-out ${
-          checked ? 'translate-x-6' : 'translate-x-1'
-        }`}
+        className={`inline-block h-4 w-4 transform rounded-full transition-transform duration-200 ease-in-out ${
+          // Indicador por estado: oscuro sobre el violeta activo (7,09:1) y claro sobre
+          // el neutro apagado (10,51:1). Un solo color no sirve: el claro daba 2,27:1
+          // sobre el violeta y el oscuro 1,53:1 sobre el neutro.
+          indeterminate || checked
+            ? 'bg-[var(--action-fg)]'
+            : 'bg-[var(--toggle-knob)]'
+        } ${checked ? 'translate-x-6' : 'translate-x-1'}`}
       />
     </button>
   );

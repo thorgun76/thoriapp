@@ -319,7 +319,7 @@ export function GroupComparisonCard({
       {rows.length > 1 && (
         <table className="w-full text-xs">
           <thead>
-            <tr className="text-left text-[var(--text-dim)] uppercase tracking-wider text-[10px]">
+            <tr className="text-left text-[var(--text-dim)] uppercase tracking-wider text-xs">
               <th className="pb-2 font-semibold">Métrica</th>
               <th className="pb-2 font-semibold text-right">{et.antes}</th>
               <th className="pb-2 font-semibold text-right">{et.despues}</th>
@@ -358,7 +358,7 @@ export function GroupComparisonCard({
                     {textoDescartes(r).map((frase) => (
                       <div
                         key={frase}
-                        className="mt-0.5 text-[10px] font-normal text-[var(--text-muted)]"
+                        className="mt-0.5 text-xs font-normal text-[var(--text-muted)]"
                       >
                         {frase}
                       </div>
@@ -378,7 +378,7 @@ export function GroupComparisonCard({
                         configuración, lo que cambia entre grabaciones y lo que la propia
                         estimación no puede precisar. Fundirlos en una cifra daría a
                         entender que el intervalo ya incluye el ruido del juego. */}
-                    <dl className="mt-1 space-y-0.5 text-[10px] leading-tight">
+                    <dl className="mt-1 space-y-0.5 text-xs leading-tight">
                       <div className="flex gap-1">
                         <dt className="text-[var(--text-dim)]">Margen exigido:</dt>
                         <dd>

@@ -48,7 +48,7 @@ export function AvisoSteamDesincronizado({
       </p>
 
       <div className="mt-2 p-2 rounded bg-[var(--bg)] border border-[var(--border)]">
-        <p className="text-[10px] uppercase tracking-wider text-[var(--text-dim)] mb-1">
+        <p className="text-xs uppercase tracking-wider text-[var(--text-dim)] mb-1">
           En Steam
         </p>
         <code className="block text-[11px] font-mono text-[var(--text)] break-all select-text">
@@ -61,7 +61,7 @@ export function AvisoSteamDesincronizado({
           <button
             type="button"
             onClick={onImportar}
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-[var(--action)] text-white hover:bg-[var(--action-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--action)]"
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-[var(--action)] text-[var(--action-fg)] hover:bg-[var(--action-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--action)]"
           >
             <ArrowDownToLine className="w-3 h-3" aria-hidden="true" />
             Traer a Thoriapp
@@ -77,7 +77,7 @@ export function AvisoSteamDesincronizado({
             Copiar el de Thoriapp para pegar en Steam
           </button>
         )}
-        <span className="text-[10px] text-[var(--text-dim)]">
+        <span className="text-xs text-[var(--text-dim)]">
           {comandoActual === '%command%'
             ? 'Thoriapp no añade ningún ajuste ahora mismo.'
             : 'Thoriapp no modifica Steam por su cuenta.'}

@@ -114,7 +114,7 @@ export function ShaderStutterCard({ benchmark, cache, loadingCache }: ShaderStut
             )}
           </div>
 
-          <p className="text-[10px] text-[var(--text-dim)] mt-2">
+          <p className="text-xs text-[var(--text-dim)] mt-2">
             Se compara el peor 1 % de los primeros segundos con el del resto, porque compilar shaders no baja el
             FPS medio: provoca tirones sueltos. El aviso salta a partir del {SIGNIFICANT_PENALTY} %.
           </p>

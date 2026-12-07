@@ -392,7 +392,7 @@ export function OptimizeTab({
 
         {/* Filtro por impacto: solo los niveles que existen en este juego. */}
         <div className="flex flex-wrap items-center gap-1.5 mt-2">
-          <span className="text-[10px] uppercase tracking-wider text-[var(--text-dim)] mr-1">
+          <span className="text-xs uppercase tracking-wider text-[var(--text-dim)] mr-1">
             Impacto
           </span>
           {impactOptions.map((level) => (
@@ -412,7 +412,7 @@ export function OptimizeTab({
           {filtering && (
             <button
               onClick={() => { setQuery(''); setImpact(null); }}
-              className="ml-auto text-[10px] text-[var(--action)] hover:underline font-semibold"
+              className="ml-auto text-xs text-[var(--action)] hover:underline font-semibold"
             >
               Quitar filtros
             </button>

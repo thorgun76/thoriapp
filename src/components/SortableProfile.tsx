@@ -134,7 +134,7 @@ export function SortableProfile({
                   </div>
                   <button
                     onClick={onCopy}
-                    className="px-3 py-2 rounded-lg text-xs font-semibold bg-[var(--action)] text-white hover:bg-[var(--action-hover)] transition-colors flex items-center gap-1 shrink-0"
+                    className="px-3 py-2 rounded-lg text-xs font-semibold bg-[var(--action)] text-[var(--action-fg)] hover:bg-[var(--action-hover)] transition-colors flex items-center gap-1 shrink-0"
                   >
                     <Copy className="w-3 h-3" />
                     Copiar
@@ -148,7 +148,7 @@ export function SortableProfile({
                 {onLoadInGame && (
                   <button
                     onClick={onLoadInGame}
-                    className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--action)] text-white hover:bg-[var(--action-hover)] transition-colors flex items-center gap-1"
+                    className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--action)] text-[var(--action-fg)] hover:bg-[var(--action-hover)] transition-colors flex items-center gap-1"
                   >
                     <Play className="w-3 h-3" />
                     Cargar en el juego

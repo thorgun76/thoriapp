@@ -96,7 +96,7 @@ export function SaveProfileModal({
                 {perfilCargado && onUpdate && (
                   <button
                     onClick={onUpdate}
-                    className="flex-1 px-4 py-2 rounded-lg text-sm font-semibold bg-[var(--action)] text-white hover:bg-[var(--action-hover)] transition-colors"
+                    className="flex-1 px-4 py-2 rounded-lg text-sm font-semibold bg-[var(--action)] text-[var(--action-fg)] hover:bg-[var(--action-hover)] transition-colors"
                   >
                     Actualizar «{perfilCargado}»
                   </button>
@@ -107,7 +107,7 @@ export function SaveProfileModal({
                   className={`flex-1 px-4 py-2 rounded-lg text-sm font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
                     perfilCargado
                       ? 'bg-[var(--bg)] text-[var(--text)] border border-[var(--border)] hover:bg-[var(--card-hover)]'
-                      : 'bg-[var(--action)] text-white hover:bg-[var(--action-hover)]'
+                      : 'bg-[var(--action)] text-[var(--action-fg)] hover:bg-[var(--action-hover)]'
                   }`}
                 >
                   {perfilCargado ? 'Guardar como nuevo' : 'Guardar'}

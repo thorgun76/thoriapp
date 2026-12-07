@@ -92,7 +92,7 @@ function Fila({
     <div className="flex items-start justify-between gap-3 py-1.5 min-h-[30px]">
       <span className="shrink-0 text-[var(--text-dim)]">
         {etiqueta}
-        {nota && <span className="block text-[10px] opacity-70">{nota}</span>}
+        {nota && <span className="block text-xs opacity-80">{nota}</span>}
       </span>
       <span className="flex items-center gap-2 min-w-0 justify-end">
         {valor ? (

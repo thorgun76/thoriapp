@@ -190,7 +190,7 @@ export function RankingCard({
               <div className="text-right shrink-0">
                 <p className="text-sm font-bold text-[var(--text)] font-mono">
                   {r.low1.toFixed(0)} FPS{' '}
-                  <span className="text-[10px] font-normal text-[var(--text-dim)]">
+                  <span className="text-xs font-normal text-[var(--text-dim)]">
                     1 % low
                   </span>
                 </p>

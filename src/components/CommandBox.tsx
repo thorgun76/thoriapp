@@ -344,7 +344,7 @@ export function CommandBox({
       >
         {ajustesActivos.length > 0 && (
           <>
-            <span className="text-[10px] uppercase tracking-wider text-[var(--text-dim)] mr-1">
+            <span className="text-xs uppercase tracking-wider text-[var(--text-dim)] mr-1">
               Ajustes
             </span>
           {ajustesActivos.map((a) => (
@@ -373,7 +373,7 @@ export function CommandBox({
       <div className="flex flex-wrap items-center gap-1.5 mb-4 min-h-[30px]">
         {activeParts.length > 0 && (
           <>
-            <span className="text-[10px] uppercase tracking-wider text-[var(--text-dim)] mr-1">
+            <span className="text-xs uppercase tracking-wider text-[var(--text-dim)] mr-1">
               Incluye
             </span>
             {activeParts.map((part) => (

@@ -10,10 +10,20 @@
   --border: #2A3347;
   --border-hover: #3A4560;
   --text: #E8EAF2;
-  --text-muted: #8B90A8;
-  --text-dim: #5A5F75;
+  --text-muted: #A0A9BA;
+  --text-dim: #9298AE;
   --action: #A78BFA;
   --action-hover: #B89FFF;
+  /* Texto e iconos sobre una acción violeta **sólida** (`bg-[var(--action)]`).
+     Antes cada componente escribía `text-white`, que sobre `--action` no cumplía el
+     mínimo de contraste. El mismo tono del fondo (--bg) sí lo cumple, así que se
+     centraliza aquí en vez de repetir el hexadecimal en cada botón. */
+  --action-fg: #0B0E15;
+  /* Indicador del interruptor **desactivado**: sobre el fondo neutro (`--border`).
+     El color efectivo del indicador lo elige `Toggle.tsx` según el estado: oscuro
+     (`--action-fg`) cuando está activado o parcial, y este claro cuando está
+     desactivado. Un solo color no servía para los dos fondos. */
+  --toggle-knob: #E8EAF2;
   --compatible: #41D6B0;
   --compatible-bg: rgba(65, 214, 176, 0.1);
   --caution: #F5B964;
@@ -37,11 +47,13 @@
      `rgb(167 139 250 / 0.1)`. Si se cambia un color de arriba hay que cambiarlo
      también aquí. */
   --action-rgb: 167 139 250;
+  --action-fg-rgb: 11 14 21;
+  --toggle-knob-rgb: 232 234 242;
   --compatible-rgb: 65 214 176;
   --caution-rgb: 245 185 100;
   --error-rgb: 248 113 113;
   --border-rgb: 42 51 71;
-  --text-muted-rgb: 139 144 168;
+  --text-muted-rgb: 160 169 186;
   --platinum-rgb: 237 240 247;
   --silver-rgb: 169 177 198;
   --bronze-rgb: 203 144 104;
@@ -87,15 +99,31 @@ html, body, #root {
    de repetir `focus-visible:ring-2` en cada botón de la app.
 
    `:focus-visible` y no `:focus`: el anillo debe salir al moverse con teclado,
-   no al hacer clic con el ratón, donde ya hay feedback de hover/active. */
-:where(button, a, [role='switch'], [role='checkbox'], [role='button'], summary):focus-visible {
-  outline: 2px solid var(--action);
+   no al hacer clic con el ratón, donde ya hay feedback de hover/active.
+
+   La lista va en `:where()` (especificidad 0) y el selector se refuerza con
+   `:is(#root, body)` delante: sin eso lo ganaba cualquier utilidad de Tailwind.
+   `focus-visible:outline-none` compila a `outline: 2px solid transparent` con
+   especificidad `(0,2,0)` (clase + pseudo-clase) y anulaba el anillo, dejando
+   controles sin foco visible al navegar con Tab (entre ellos el botón principal de
+   `ConfirmDialog` y los interruptores de `Sidebar`). Reforzar solo con elementos
+   (`html`) no basta: la especificidad compara columna a columna y `(0,1,1)` sigue
+   perdiendo. `:is(#root, ...)` aporta una clase y deja el selector en `(0,2,1)`,
+   que gana. Así el anillo se recompone aunque el componente pida `outline-none`:
+   el foco por teclado no es decorativo. */
+:is(#root, body) :where(button, a, [role='switch'], [role='checkbox'], [role='button'], summary):focus-visible {
+  outline: 2px solid var(--action-fg);
   outline-offset: 2px;
   border-radius: 6px;
+  /* Doble anillo: el interior oscuro separa el violeta del fondo violeta claro
+     de un botón activo, donde `outline: var(--action)` se confundía con el
+     propio botón. Sobre fondos neutros se ve el violeta; sobre violeta, el
+     contorno oscuro. */
+  box-shadow: 0 0 0 2px var(--action);
 }
 
 /* En un contenedor con overflow oculto el anillo se recortaría: offset 0. */
-:where(.overflow-hidden) :where(button, a, [role='switch']):focus-visible {
+:is(#root, body) :where(.overflow-hidden) :where(button, a, [role='switch'], [role='checkbox'], [role='button'], summary):focus-visible {
   outline-offset: -2px;
 }
 

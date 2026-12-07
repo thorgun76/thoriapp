@@ -1542,7 +1542,7 @@ export function BenchmarksView({
           <button
             onClick={analyzeLog}
             disabled={analyzing}
-            className="w-full px-4 py-2.5 rounded-lg text-sm font-semibold bg-[var(--action)] text-white hover:bg-[var(--action-hover)] transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 shadow-lg shadow-action/20 hover:shadow-xl hover:shadow-action/30"
+            className="w-full px-4 py-2.5 rounded-lg text-sm font-semibold bg-[var(--action)] text-[var(--action-fg)] hover:bg-[var(--action-hover)] transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
           >
             {analyzing ? (
               <>
@@ -2034,7 +2034,7 @@ export function BenchmarksView({
             className={`w-full mt-4 px-4 py-3 rounded-lg text-sm font-semibold transition-all duration-200 flex items-center justify-center gap-2 ${
               isCurrentSaved
                 ? 'bg-compatible/10 text-[var(--compatible)] border border-compatible/40 cursor-default'
-                : 'bg-[var(--action)] text-white hover:bg-[var(--action-hover)] shadow-lg shadow-action/20 disabled:opacity-50 disabled:cursor-not-allowed'
+                : 'bg-[var(--action)] text-[var(--action-fg)] hover:bg-[var(--action-hover)] disabled:opacity-50 disabled:cursor-not-allowed'
             }`}
           >
             {isCurrentSaved ? (

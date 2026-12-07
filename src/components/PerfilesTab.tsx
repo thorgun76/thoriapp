@@ -98,7 +98,7 @@ export function PerfilesTab({
         <div className="flex gap-2">
           <button
             onClick={onImportar}
-            className="px-4 py-2 rounded-lg text-sm font-semibold bg-[var(--action)] text-white hover:bg-[var(--action-hover)] transition-colors flex items-center gap-2"
+            className="px-4 py-2 rounded-lg text-sm font-semibold bg-[var(--action)] text-[var(--action-fg)] hover:bg-[var(--action-hover)] transition-colors flex items-center gap-2"
           >
             <Star className="w-4 h-4" />
             Importar perfil
