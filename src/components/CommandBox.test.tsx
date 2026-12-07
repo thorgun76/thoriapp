@@ -167,13 +167,17 @@ describe('CommandBox: anti-cheat denegado', () => {
 });
 
 describe('CommandBox: resumen de lo que incluye el comando', () => {
-  const withParts = (activeParts: { value: string; kind: 'env' | 'wrapper' | 'arg' }[]) =>
-    render(
+  // La fila «Incluye» y la prop `activeParts` se retiraron: no tenían ningún consumidor de
+  // producción (`App.tsx` nunca las pasaba), así que solo reservaban altura vacía y podían
+  // duplicar el chip de un ajuste ya listado arriba. Las garantías que protegían siguen
+  // vigentes en «estabilidad de altura» y en los chips de ajustes reconocidos, que se pintan
+  // con el valor literal del motor.
+  it('retirada: ya no se pinta la fila «Incluye»', () => {
+    const { container } = render(
       <CommandBox
         gameName="Juego"
         launchCommand="gamemoderun DXVK_HUD=1 %command% -novid"
-        activeCount={activeParts.length}
-        activeParts={activeParts}
+        activeCount={0}
         copied={false}
         manualEditing={false}
         manualCommand=""
@@ -182,49 +186,41 @@ describe('CommandBox: resumen de lo que incluye el comando', () => {
         onCopy={vi.fn()}
         onSaveProfile={vi.fn()}
         onReset={vi.fn()}
-
-      onConfirmarEdicion={vi.fn()}
+        onConfirmarEdicion={vi.fn()}
       />
     );
-
-  it('lista cada pieza del comando con su valor literal', () => {
-    withParts([
-      { value: 'gamemoderun', kind: 'wrapper' },
-      { value: 'DXVK_HUD=1', kind: 'env' },
-      { value: '-novid', kind: 'arg' },
-    ]);
-
-    expect(screen.getByText('Incluye')).toBeTruthy();
-    for (const v of ['gamemoderun', 'DXVK_HUD=1', '-novid']) {
-      expect(screen.getByText(v)).toBeTruthy();
-    }
+    expect(screen.queryByText('Incluye')).toBeNull();
+    // La fila de ajustes reconocidos sigue montada y conserva su reserva de altura.
+    expect(container.querySelector('[aria-label="Ajustes reconocidos activos"]')).not.toBeNull();
   });
 
   it('enseña el valor del ajuste, nunca un índice interno', () => {
     // Regresión del chip «9»: indexar `rules.params[indice]` fallaba para las
     // recomendaciones (no están en `params`), y el chip acababa mostrando el índice.
-    withParts([
-      { value: 'mangohud', kind: 'arg' },
-      { value: 'RADV_PERFTEST=sam', kind: 'env' },
-    ]);
+    // El chip se pinta desde `ajustesActivos`, que lleva el valor literal del motor.
+    render(
+      <CommandBox
+        gameName="Juego"
+        launchCommand="mangohud RADV_PERFTEST=sam %command%"
+        activeCount={2}
+        ajustesActivos={[
+          { valor: 'mangohud', estado: 'activo' },
+          { valor: 'RADV_PERFTEST=sam', estado: 'activo' },
+        ]}
+        copied={false}
+        manualEditing={false}
+        manualCommand=""
+        info={info}
+        env={null}
+        onCopy={vi.fn()}
+        onSaveProfile={vi.fn()}
+        onReset={vi.fn()}
+        onConfirmarEdicion={vi.fn()}
+      />
+    );
     expect(screen.getByText('mangohud')).toBeTruthy();
     expect(screen.getByText('RADV_PERFTEST=sam')).toBeTruthy();
     expect(screen.queryByText('9')).toBeNull();
-  });
-
-  it('sin piezas no aparece el resumen', () => {
-    // Un comando base no tiene nada que resumir, y un «Incluye» vacío sería ruido.
-    withParts([]);
-    expect(screen.queryByText('Incluye')).toBeNull();
-  });
-
-  it('explica qué es cada tipo de pieza al pasar el ratón', () => {
-    withParts([
-      { value: 'gamemoderun', kind: 'wrapper' },
-      { value: 'DXVK_HUD=1', kind: 'env' },
-    ]);
-    expect(screen.getByTitle(/Programa que envuelve el lanzamiento/)).toBeTruthy();
-    expect(screen.getByTitle(/Variable de entorno/)).toBeTruthy();
   });
 });
 
@@ -235,7 +231,6 @@ describe('CommandBox: modo de ejecución', () => {
         gameName="Juego"
         launchCommand="%command%"
         activeCount={0}
-        activeParts={[]}
         copied={false}
         manualEditing={false}
         manualCommand=""
@@ -270,15 +265,20 @@ describe('CommandBox: estabilidad de altura', () => {
   /**
    * Regresión del salto de ~92 px medido en la app real: la fila de chips se montaba solo
    * cuando había ajustes, así que activar el primero empujaba hacia abajo todo lo de
-   * debajo y desactivar el último lo devolvía. Ahora las dos filas existen siempre.
+   * debajo y desactivar el último lo devolvía. Ahora la fila existe siempre.
+   *
+   * Ya solo hay una fila (la de «Incluye» se retiró por no tener consumidores), así que la
+   * reserva que se comprueba es la de ajustes reconocidos.
    */
-  const montar = (activeParts: { value: string; kind: 'env' | 'wrapper' | 'arg' }[]) =>
+  type Ajuste = { valor: string; estado: 'activo' | 'parcial' };
+
+  const montar = (ajustesActivos: Ajuste[]) =>
     render(
       <CommandBox
         gameName="Juego"
         launchCommand="mangohud %command%"
-        activeCount={activeParts.length}
-        activeParts={activeParts}
+        activeCount={ajustesActivos.length}
+        ajustesActivos={ajustesActivos}
         copied={false}
         manualEditing={false}
         manualCommand=""
@@ -303,7 +303,7 @@ describe('CommandBox: estabilidad de altura', () => {
     expect(fila.className).toContain('min-h-[30px]');
   });
 
-  it('añadir una pieza no monta ni desmonta filas', () => {
+  it('añadir un ajuste no monta ni desmonta filas', () => {
     const { container, rerender } = montar([]);
     const filasAntes = container.querySelectorAll('.min-h-\\[30px\\]').length;
 
@@ -312,7 +312,7 @@ describe('CommandBox: estabilidad de altura', () => {
         gameName="Juego"
         launchCommand="mangohud %command%"
         activeCount={1}
-        activeParts={[{ value: 'mangohud', kind: 'wrapper' }]}
+        ajustesActivos={[{ valor: 'mangohud', estado: 'activo' }]}
         copied={false}
         manualEditing={false}
         manualCommand=""
@@ -327,6 +327,17 @@ describe('CommandBox: estabilidad de altura', () => {
     );
 
     expect(container.querySelectorAll('.min-h-\\[30px\\]').length).toBe(filasAntes);
+  });
+
+  it('distingue el ajuste activo del parcial', () => {
+    // El estado se comunica con color y con `title`, no solo por la forma del chip.
+    montar([
+      { valor: 'mangohud', estado: 'activo' },
+      { valor: 'DXVK_HUD=1', estado: 'parcial' },
+    ]);
+    expect(screen.getByText('mangohud').getAttribute('title')).toMatch(/activo/i);
+    // El parcial no dice «parcial»: dice que queda una aparición fuera de control.
+    expect(screen.getByText('DXVK_HUD=1').getAttribute('title')).toMatch(/fuera del control/i);
   });
 });
 

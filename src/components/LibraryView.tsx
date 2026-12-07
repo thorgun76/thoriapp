@@ -61,6 +61,16 @@ interface LibraryViewProps {
   externalCount: number;
   /** Copias de juegos que ya están en Steam y por eso no se listan. */
   hiddenDuplicates?: number;
+  /** Hay texto escrito en el buscador global (sin contar espacios). */
+  queryActive?: boolean;
+  /**
+   * Juegos detectados en total, **sin** aplicar búsqueda, plataforma ni la visibilidad de
+   * launchers externos. Sirve para no decir «no hay juegos instalados» cuando sí los hay:
+   * es lo único que distingue un vacío real de uno producido por la vista.
+   *
+   * `LibraryView` no lo recalcula: el filtrado es de `App`.
+   */
+  detectedTotal?: number;
   /** Juegos de Heronite desinstalados: siguen en su library.json y se ocultan. */
   heroniteUninstalled?: number;
   showExternalGames: boolean;
@@ -92,12 +102,44 @@ export function LibraryView({
   onOpenGame,
   quickCommands = {},
   onCopyCommand,
+  queryActive = false,
+  detectedTotal = 0,
 }: LibraryViewProps) {
   // Diagnóstico de carátulas: muestra en un modal qué archivos hay realmente en
   // cada launcher, para depurar sin adivinar nombres.
   const [diagnostic, setDiagnostic] = useState<string | null>(null);
   const [sortOrder, setSortOrder] = useState<SortOrder>('az');
   const shown = sortGames(games, sortOrder);
+
+  // Por qué la rejilla está vacía. `games` llega ya filtrada, así que la longitud sola no
+  // distingue los casos: hay que decir la causa con el contexto que pasa `App`. El orden
+  // importa — el vacío real manda sobre cualquier filtro, porque no depende de ellos.
+  const motivoVacio =
+    detectedTotal === 0
+      ? ({
+          titulo: 'No se encontraron juegos',
+          detalle:
+            'Thoriapp no ha detectado ningún juego instalado. Re-escanea si has instalado alguno con la app abierta.',
+        } as const)
+      : queryActive && launcherFilter !== 'all'
+        ? ({
+            titulo: 'Ningún juego coincide',
+            detalle:
+              'Quita la búsqueda o cambia el filtro de plataforma para ver los juegos detectados.',
+          } as const)
+        : queryActive
+          ? ({ titulo: 'Ningún juego coincide', detalle: 'Prueba con otro texto en el buscador.' } as const)
+          : launcherFilter !== 'all'
+            ? ({
+                titulo: 'Ningún juego coincide',
+                detalle:
+                  'El filtro de plataforma no deja ningún juego a la vista. Cámbialo para ver los demás.',
+              } as const)
+            : ({
+                titulo: 'Ningún juego coincide',
+                detalle:
+                  'Los juegos detectados son de launchers externos y ahora están ocultos. Muéstralos para verlos.',
+              } as const);
 
   const runDiagnostic = async () => {
     try {
@@ -137,8 +179,8 @@ export function LibraryView({
 
   return (
     <div className="max-w-6xl mx-auto">
-      <div className="flex items-center justify-between mb-6">
-        <div>
+      <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
+        <div className="min-w-0">
           <p className="text-xs text-[var(--text-muted)] mb-2">Biblioteca</p>
           <h2 className="text-2xl font-bold">Juegos instalados</h2>
           {hiddenDuplicates > 0 && (
@@ -151,7 +193,7 @@ export function LibraryView({
             </p>
           )}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {externalCount > 0 && (
             <button
               onClick={onToggleExternal}
@@ -185,71 +227,71 @@ export function LibraryView({
           <button
             onClick={runDiagnostic}
             title="Ver qué carpetas de carátulas se están leyendo"
+            aria-label="Ver qué carpetas de carátulas se están leyendo"
             className="px-3 py-2 rounded-lg text-sm bg-[var(--surface)] text-[var(--text-muted)] border border-[var(--border)] hover:bg-[var(--card-hover)] transition-colors flex items-center gap-2"
           >
-            <Stethoscope className="w-4 h-4" />
+            <Stethoscope className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
       </div>
 
-      {/* FILTROS POR LAUNCHER */}
-      <div className="mb-6 p-4 rounded-xl bg-[var(--surface)] border border-[var(--border)]">
-        <div className="flex items-center gap-2 mb-3">
-          <Filter className="w-4 h-4 text-[var(--action)]" />
-          <span className="text-sm font-semibold text-[var(--text)]">Filtrar por plataforma</span>
-        </div>
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2">
+      {/* FILTROS POR LAUNCHER + ORDEN: una sola zona de controles.
+          Antes el panel de filtros ocupaba una franja entera con su propio borde, título y
+          rejilla de cinco botones, y el orden flotaba en otra fila más abajo. Juntos ocupan
+          una línea y dejan el contenido más arriba. En ventanas estrechas hacen wrap. */}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mb-4">
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+          <Filter className="w-4 h-4 text-[var(--action)] shrink-0" aria-hidden="true" />
+          <span className="text-xs font-semibold text-[var(--text-muted)] mr-1">Plataforma</span>
           {filters.map((f) => (
             <button
               key={f.key}
               onClick={() => onFilterChange(f.key)}
-              className={`px-4 py-2.5 rounded-lg text-sm font-semibold transition-all ${
+              aria-pressed={launcherFilter === f.key}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
                 launcherFilter === f.key
                   ? f.activeClass
-                  : 'bg-[var(--bg)] text-[var(--text-muted)] border border-[var(--border)] hover:border-action/50'
+                  : 'bg-[var(--surface)] text-[var(--text-muted)] border border-[var(--border)] hover:border-action/50'
               }`}
             >
               {f.label}
             </button>
           ))}
         </div>
-      </div>
 
-      {/* ORDEN DE LA REJILLA */}
-      {games.length > 1 && (
-        <div className="flex items-center justify-end gap-2 mb-4 -mt-2">
-          <span className="text-xs text-[var(--text-muted)]">Ordenar</span>
-          <div className="flex rounded-lg border border-[var(--border)] overflow-hidden">
-            {([
-              { key: 'az' as const, label: 'A-Z', Icon: ArrowDownAZ, title: 'Nombre, de la A a la Z' },
-              { key: 'za' as const, label: 'Z-A', Icon: ArrowUpAZ, title: 'Nombre, de la Z a la A' },
-            ]).map(({ key, label, Icon, title }) => (
-              <button
-                key={key}
-                onClick={() => setSortOrder(key)}
-                title={title}
-                aria-pressed={sortOrder === key}
-                className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold transition-colors ${
-                  sortOrder === key
-                    ? 'bg-action/15 text-[var(--action)]'
-                    : 'bg-[var(--surface)] text-[var(--text-muted)] hover:bg-[var(--card-hover)]'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" />
-                {label}
-              </button>
-            ))}
+        {games.length > 1 && (
+          <div className="flex items-center gap-2 sm:ml-auto">
+            <span className="text-xs text-[var(--text-muted)]">Ordenar</span>
+            <div className="flex rounded-lg border border-[var(--border)] overflow-hidden">
+              {([
+                { key: 'az' as const, label: 'A-Z', Icon: ArrowDownAZ, title: 'Nombre, de la A a la Z' },
+                { key: 'za' as const, label: 'Z-A', Icon: ArrowUpAZ, title: 'Nombre, de la Z a la A' },
+              ]).map(({ key, label, Icon, title }) => (
+                <button
+                  key={key}
+                  onClick={() => setSortOrder(key)}
+                  title={title}
+                  aria-pressed={sortOrder === key}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold transition-colors ${
+                    sortOrder === key
+                      ? 'bg-action/15 text-[var(--action)]'
+                      : 'bg-[var(--surface)] text-[var(--text-muted)] hover:bg-[var(--card-hover)]'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" aria-hidden="true" />
+                  {label}
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </div>
 
       {games.length === 0 ? (
         <div className="text-center py-16">
           <Home className="w-12 h-12 text-[var(--text-dim)] mx-auto mb-4" />
-          <p className="text-[var(--text-muted)]">No se encontraron juegos</p>
-          <p className="text-xs text-[var(--text-dim)] mt-2">
-            Usa el buscador para encontrar juegos en Steam
-          </p>
+          <p className="text-[var(--text-muted)]">{motivoVacio.titulo}</p>
+          <p className="text-xs text-[var(--text-dim)] mt-2">{motivoVacio.detalle}</p>
         </div>
       ) : (
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">

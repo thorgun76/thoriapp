@@ -93,3 +93,79 @@ describe('LibraryView: orden de la rejilla', () => {
     expect(screen.queryByText('Ordenar')).toBeNull();
   });
 });
+
+describe('LibraryView: estado vacío con contexto', () => {
+  // `games` llega ya filtrada por búsqueda y plataforma desde `App`, así que su longitud
+  // sola no dice por qué está vacía. Antes el mensaje afirmaba «no hay juegos instalados»
+  // aunque hubiera juegos y fuera la búsqueda la que no coincidía. El contexto entra por
+  // `detectedTotal` (juegos detectados según `showExternalGames`) y `queryActive`.
+  const detectados = { steam: 3, lutris: 1, heroic: 0, heronite: 0 };
+
+  it('1. biblioteca realmente vacía: no hay ningún juego detectado', () => {
+    renderLibrary({ detectedTotal: 0 });
+
+    expect(screen.getByText('No se encontraron juegos')).toBeTruthy();
+    expect(screen.getByText(/no ha detectado ningún juego instalado/i)).toBeTruthy();
+  });
+
+  it('1b. vacío real tiene prioridad sobre cualquier filtro activo', () => {
+    // Sin juegos detectados, no importa el filtro: la causa no es el filtro.
+    renderLibrary({ detectedTotal: 0, launcherFilter: 'lutris', queryActive: true });
+
+    expect(screen.getByText(/no ha detectado ningún juego instalado/i)).toBeTruthy();
+    expect(screen.queryByText(/filtro de plataforma/i)).toBeNull();
+  });
+
+  it('2. búsqueda sin coincidencias sobre juegos existentes', () => {
+    renderLibrary({ detectedTotal: 4, counts: detectados, queryActive: true });
+
+    expect(screen.getByText('Ningún juego coincide')).toBeTruthy();
+    expect(screen.getByText(/otro texto en el buscador/i)).toBeTruthy();
+    // Lo importante: no afirma que no haya juegos instalados.
+    expect(screen.queryByText(/no ha detectado ningún juego/i)).toBeNull();
+    expect(screen.queryByText(/no hay juegos instalados/i)).toBeNull();
+  });
+
+  it('3. filtro de plataforma sin resultados', () => {
+    renderLibrary({ detectedTotal: 4, counts: detectados, launcherFilter: 'heroic' });
+
+    expect(screen.getByText('Ningún juego coincide')).toBeTruthy();
+    expect(screen.getByText(/el filtro de plataforma no deja ningún juego/i)).toBeTruthy();
+  });
+
+  it('4. búsqueda y filtro combinados', () => {
+    renderLibrary({
+      detectedTotal: 4,
+      counts: detectados,
+      launcherFilter: 'heroic',
+      queryActive: true,
+    });
+
+    expect(screen.getByText(/quita la búsqueda o cambia el filtro de plataforma/i)).toBeTruthy();
+  });
+
+  it('5. juegos existentes pero ocultos por la opción de ocultar launchers externos', () => {
+    // Solo hay juegos de Lutris y los externos están ocultos: la rejilla queda vacía, pero
+    // `detectedTotal` sigue contándolos porque mide lo **detectado**, no lo visible.
+    // Por eso no se puede decir «no hay juegos instalados».
+    renderLibrary({
+      detectedTotal: 4,
+      counts: { steam: 0, lutris: 4, heroic: 0, heronite: 0 },
+      showExternalGames: false,
+    });
+
+    expect(screen.getByText('Ningún juego coincide')).toBeTruthy();
+    expect(screen.getByText(/launchers externos y ahora están ocultos/i)).toBeTruthy();
+    expect(screen.queryByText(/no ha detectado ningún juego/i)).toBeNull();
+  });
+
+  it('no sugiere el buscador cuando la búsqueda solo tiene espacios', () => {
+    // `matchesSearch` ignora una consulta en blanco, así que `queryActive` no se activa:
+    // el mensaje no puede pedir «otro texto» cuando no hay texto.
+    renderLibrary({ detectedTotal: 4, counts: detectados, queryActive: false, launcherFilter: 'all' });
+
+    // Con juegos visibles y sin filtro, el vacío solo se explica por launchers ocultos.
+    expect(screen.queryByText(/otro texto en el buscador/i)).toBeNull();
+    expect(screen.queryByText(/quita la búsqueda/i)).toBeNull();
+  });
+});

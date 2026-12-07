@@ -85,7 +85,7 @@ export function GameCard({
     <button
       onClick={() => onOpen(game)}
       title={game.name}
-      className="group relative aspect-[3/4] rounded-xl bg-[var(--card)] border border-[var(--border)] hover:border-action/50 hover:scale-[1.02] transition-all overflow-hidden text-left"
+      className="group relative aspect-[3/4] rounded-xl bg-[var(--card)] border border-[var(--border)] hover:border-action/50 hover:scale-[1.02] transition-all motion-reduce:transform-none motion-reduce:transition-none overflow-hidden text-left"
     >
       {/* Carátula: hueco neutro mientras llega la del launcher */}
       {waitingLocal ? (

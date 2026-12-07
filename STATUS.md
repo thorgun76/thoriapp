@@ -37,7 +37,7 @@ separado, sin dar por hecha la siguiente:
 | **5.2 — Instantáneas de configuración** | **Cerrada** (incluye metadatos de MangoHud) |
 | **5.3 — Captura temprana y evidencias de ejecución** | **Cerrada con limitación conocida.** El observador es **experimental y opcional, apagado por defecto**. Compatibilidad **individual validada en el equipo** en Steam, Heroic, Heronite y Lutris (Wine); simultaneidad validada en **Steam + Steam** (Palworld + Deskrawl) y **Lutris + Steam** (Starsector + Deskrawl). **Heroic + Heronite no garantizada** (ver «Limitación conocida»). |
 | 5.4 — Calidad de comparación | **Funcional y técnicamente completada; pendiente de aceptación final y CI del commit de consolidación (C.1.D.5).** 5.4.0 (auditoría estadística) **cerrada**. 5.4.1 dividida en A/B/C; **bloque A cerrado**, **bloque B cerrado** (persistencia de evaluaciones); **C.1 cerrado** (motor puro desconectado de producción); **C.2 cerrado** (integración y persistencia atómica); **C.3 cerrada** (presentación y activación) dentro del alcance acordado, validada en el equipo con datos sintéticos. **5.4.2 (fiabilidad de la comparación de grupos) cerrada en A–E**, con validación visual en cuatro rondas sobre fixtures sintéticos. **5.4.3**: A (auditoría estadística), B.1 (infraestructura experimental), **B.2 (experimentación masiva)**, **B.3 (experimentación definitiva)** y **B.4 (consolidación)** cerradas; **C.1.A (identidad y atribución)**, **C.1.B (configuración registrada y trazabilidad)** y **C.1.C (gate de hardware)** cerradas con validación real; **C.1.D.1.A–C, C.1.D.2, C.1.D.3 y C.1.D.4 cerradas** con commit y CI verde. **La validación empírica de la metodología estadística (C–F) está aplazada por decisión expresa**: no bloquea este cierre, **no se declara ejecutada ni validada** y debe resolverse antes de la distribución pública (fase 10) o antes si afecta a contratos funcionales o interpretativos de otras fases. La metodología **no está validada con juegos reales**. |
-| 6 — Rediseño visual | **En curso.** 6.1 y 6.2 cerradas. **6.3 (layout y navegación): implementación y validación aceptadas, pendiente de commit, publicación y CI verde** — no se declara cerrada todavía. Ver §6.3. |
+| 6 — Rediseño visual | **En curso.** 6.1 y 6.2 cerradas. **6.3 (layout y navegación)** y **6.4.A (Biblioteca y ficha de juego)**: implementación y validación aceptadas, **pendientes de commit, publicación y CI verde** — no se declaran cerradas todavía. Ver §6.3 y §6.4.A. |
 | 7 — (reservada) | Pendiente |
 | **8 — Internacionalización (i18n)** | **Pendiente, no empezada.** Registrada en `docs/planificacion-fases.md`. |
 | **9 — Seguridad y hardening** | **Pendiente, no empezada.** Auditoría avanzada; **no** autoriza a posponer vulnerabilidades conocidas. |
@@ -138,6 +138,136 @@ ese equipo. Ningún resultado automático demuestra por sí solo el aspecto visu
 Rust, IPC, persistencia, metodología estadística, dependencias, `tailwind.config.js`,
 `tauri.conf.json`, tests existentes y el resto de componentes de pantalla. No se introdujeron
 router, contexto de React, wrappers adicionales, listeners de `resize` ni sidebar plegable.
+
+## 6.4.A — Biblioteca y ficha de juego (**implementación y validación aceptadas; pendiente de commit, publicación y CI verde**)
+
+**Estado:** no cerrada. El código está implementado y auditado por diff
+(`05c0fbe1…cf089` sobre `c808cca`), y la validación visual real en CachyOS está confirmada
+por el usuario mediante capturas y vídeo. Falta el commit, su publicación y el CI verde.
+
+**Alcance:** el **interior** de Biblioteca y de la ficha de juego —jerarquía, densidad y
+halos—, que 6.3 dejó expresamente reservado a 6.4.A–D. **No** rediseña la navegación ni el
+marco global, y **no** toca Rust, IPC ni persistencia.
+
+### Cambios aplicados
+
+- **Biblioteca — zona de control única.** Los filtros de plataforma y el selector A-Z/Z-A
+eran dos bloques apilados; ahora comparten **una sola franja** con `flex-wrap`, plasmas a la
+izquierda y orden a la derecha (`sm:ml-auto`). Al estrecharse la ventana, el orden pasa a una
+segunda línea en vez de comprimirse. No se añadieron filtros, búsquedas ni órdenes nuevos.
+- **Biblioteca — anchura y rejilla conservadas.** Se mantienen `max-w-6xl` con distribución
+centrada, los breakpoints de la rejilla (2/3/4/5/6 columnas) y el tope de 6 columnas. La
+cuadrícula sigue siendo adaptable: no se pasó a ancho completo ni se añadieron variantes.
+- **Biblioteca — cabecera y accesibilidad.** La cabecera pasa a `flex-wrap` con `min-w-0`
+para que el título ceda antes que los contadores en ventanas estrechas. Los filtros exponen
+`aria-pressed`, el botón de diagnóstico de carátulas tiene nombre accesible explícito y su
+icono queda `aria-hidden`.
+- **Ficha — jerarquía y densidad.** Se redujeron halos y dimensiones excesivas: halo del
+`CommandBox` de `56px` a `20px` de desenfoque, títulos de `3xl` a `2xl`, relleno `p-6`→`p-5`
+y `p-5`→`p-4` en las cuatro secciones de Optimización, los paneles laterales y los cuatro
+contenedores de Compatibilidad. El botón «Copiar comando» deja de ocupar todo el ancho
+(`flex-1`→ancho de contenido) y la fila de acciones pasa a `flex-wrap`.
+- **Ficha — pestañas sin halo.** `GameTabs` pierde el resplandor y el degradado; el estado
+activo se marca con `bg-action/10` + `border-action`. Los contenedores de icono pasan de
+`w-16` a `w-10`, el glifo de `w-8` a `w-5` y el título de `text-xl` a `text-base`. Se
+conservan `role`, `aria-selected`, los callbacks, el orden y el foco.
+- **Ficha — redundancia visual de parámetros (AMD).** En las recomendaciones de hardware el
+título y el valor coincidían (`OptimizeTab.tsx` llamaba a `paramSintetico` con el mismo
+texto en ambos campos) y `TarjetaAjuste` los pintaba dos veces, en `h5` y en `code`. Ahora el
+valor se pinta **una sola vez** cuando `titulo === param.value`. **Solo cambia la
+presentación:** no se tocaron `CommunityRecommendation`, `Param`, `games.json` ni `engine.rs`,
+ni los datos ni el IPC. Los parámetros de `games.json`, que tienen título propio, siguen
+mostrando ambos.
+- **Retirada de `activeParts`.** Era una prop de `CommandBox` que resumía las piezas del
+comando en una fila «Incluye». Se comprobó que **ningún consumidor de producción la pasaba**
+(`App.tsx` nunca la enviaba) y se retiró con su fila, sus estilos y sus títulos. Las garantías
+que cubrían sus pruebas (valor literal en vez de índice interno, estabilidad de altura) se
+migraron a `ajustesActivos`, que es el dato vivo del motor.
+
+### Correcciones posteriores a la validación visual (F01–F04)
+
+- **F01 — estados vacíos diferenciados.** `LibraryView` recibía `games` **ya filtrada** y no
+sabía si el vacío venía de la búsqueda, del filtro o de que no hubiera nada instalado; el
+mensaje afirmaba «No hay juegos instalados» aunque hubiera juegos. Ahora recibe dos props
+explícitas —`queryActive` y `detectedTotal`— y distingue cinco casos: biblioteca vacía,
+búsqueda sin coincidencias, filtro sin resultados, búsqueda y filtro combinados, y juegos
+existentes ocultos por la opción de ocultar launchers externos. **El vacío real tiene
+prioridad** y no depende de ningún filtro. El filtrado sigue siendo de `App`/Rust: la vista
+no lo duplica.
+- **F02 — comentario obsoleto eliminado.** Quedó un bloque JSDoc sin declaración asociada
+que describía la prop `activeParts` ya retirada. Eliminado. El comentario vigente que
+documenta la reserva de altura de los ajustes activos se conserva.
+- **F03 — superposición de notificaciones.** Los distintivos de plataforma de las tarjetas
+(`z-10`) quedaban por encima del aviso flotante, que era el único de su clase **sin**
+`z-index`. Se añadió `z-50`, que ya era el valor del toast compartido de
+`ConfirmDialog.tsx`. No se tocaron las tarjetas; los modales (`z-50` con orden posterior y
+`z-[60]`) conservan su prioridad. Ver la limitación visual pendiente más abajo.
+- **F04 — microsaltos al alternar MangoHud: aceptado sin cambios.** La aparición y
+desaparición del aviso de discrepancias con Steam está acreditada por código:
+`CommandBox.tsx` compara `steam.opciones.trim() !== launchCommand.trim()` y monta o desmonta
+`AvisoSteamDesincronizado` (~100–130 px) dentro de la caja del comando, por encima de la zona
+de interacción. Con `mangohud %command%` ya en Steam, activar MangoHud iguala ambos comandos
+(aviso fuera) y desactivarlo los vuelve a separar (aviso dentro). ChatGPT confirma que la barra
+cambia de tamaño y posición mientras pestañas y paneles laterales se mantienen estables, y
+que el sidebar izquierdo no se ve afectado. **No se introduce** `overflow-anchor`,
+compensación manual de scroll, reservas adicionales de altura ni cambios de navegación.
+
+### Contratos preservados y autoridad de Rust
+
+- **Rust sigue siendo la fuente de verdad.** No se modificó `src-tauri/` (`git status
+--short -- src-tauri/` vacío): ni comandos, ni perfiles, ni integridad, ni benchmarks, ni el
+observador de sesiones. Los cambios son de presentación y de contrato de props de React.
+- **Propietario del scroll principal** sin cambios: `App.tsx` sigue siendo `<main>` →
+`div.flex-1.overflow-y-auto`, y `'main .overflow-y-auto'` resuelve a **un único** elemento,
+como en 6.3. `PruebasJuego` conserva su `cuerpoRef`.
+- **Contratos de ficha y Biblioteca:** ninguna firma de comando Tauri, `Procedencia`,
+`OrigenAppId`, `LaunchOptions` ni formato en disco cambiados. `localconfig.vdf` se sigue
+leyendo y **nunca** escribiendo.
+- **No modificado:** `App.tsx` en lo relativo a navegación y estado (solo recibe las dos props
+de F01 y la clase de F03), `index.css`, `BenchmarksView`, `DashboardView`, Perfiles, Mis
+pruebas, dependencias y configuración.
+
+### Validación
+
+**Automatizada** (sobre la implementación final):
+
+| Comprobación | Resultado |
+|---|---|
+| `npx tsc --noEmit` | **sin errores**, exit 0 |
+| `npx vitest run` | **1736/1736 pruebas**, **91/91 archivos**, exit 0 |
+| `npm run build` | ✓ construido, exit 0 |
+| `git diff --check` | sin salida, exit 0 |
+
+Las **7 pruebas nuevas** de `LibraryView.test.tsx` cubren los cinco escenarios de F01 más la
+prioridad del vacío real y el caso de consulta en blanco. `regresionPantallaNegra.test.tsx`
+(7 pruebas) se ejecutó **dentro** de los 91 archivos. No se debilitó ninguna prueba ni se
+redujo cobertura. No se repitieron las suites Rust: el alcance no toca Rust.
+
+**Real (CachyOS, equipo del usuario):** capturas y vídeo revisados; valoración estética
+favorable. Confirma la compactación de la Biblioteca, la jerarquía de la ficha y la
+desaparición de la redundancia AMD.
+
+**Qué acredita cada plano:** las pruebas automáticas acreditan lógica y contratos en jsdom,
+que **no hace maquetación**; la validación real acredita cómo se ve en ese equipo. Ningún
+resultado automático demuestra por sí solo el aspecto visual.
+
+### Limitaciones declaradas (no garantías)
+
+- **F04 no tiene causa única demostrada.** No se ha demostrado la ausencia absoluta de
+microsaltos; se acepta el comportamiento observado sin corrección adicional.
+- **La instrumentación preparada para F04 no produjo registros recuperables**, así que la
+magnitud exacta del desplazamiento y el reparto entre «cambio legítimo de altura» y
+«desplazamiento de la posición de interacción» **no están medidos**; lo que hay es evidencia
+visual y el mecanismo acreditado por código.
+- **La aceptación visual de F03 está pendiente.** El `z-50` es coherente con la escala existente
+y con el orden de capas comprobado, pero no se ha verificado en pantalla con un aviso activo.
+- **`query.trim() !== ''` no tiene prueba unitaria propia**: vive en `App.tsx`, que no tiene
+arnés de pruebas. Su equivalencia con `matchesSearch` sí está fijada en `format.test.ts`.
+- **Deuda de linter preexistente**, no introducida por 6.4.A y no corregida por estar fuera
+de alcance: en `CommandBox.tsx`, ternarios anidados, `aria-label` sobre un `div` y seis
+`<button>` sin `type` (verificados también presentes en `HEAD`); en `GameCard.tsx:93/139`,
+ternario anidado y `role="button"`; en `DashboardView.tsx:451`, el `role="button"` de 6.4.D.
+Complejidad ciclomática de `LibraryView` de 16 a 22 por la cascada de estados vacíos.
 
 ## 5.4.3 — Validez estadística (**en curso: A, B.1–B.4 y C.1.A–C.1.D cerradas; C–F pendientes**)
 

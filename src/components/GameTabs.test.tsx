@@ -29,10 +29,12 @@ describe('GameTabs', () => {
     render(<GameTabs view="recommendations" onSelect={() => {}} />);
 
     const [compat, optim] = screen.getAllByRole('tab');
-    // La activa: borde de 2 px a color, degradado morado suave y cursor de dedo.
+    // La activa: borde de 2 px a color, fondo teñido y cursor de dedo. El halo y el
+    // degradado se quitaron para aligerar la navegación; el tinte sigue marcando cuál está
+    // seleccionada, junto con el borde, que no comparte la inactiva.
     expect(optim.className).toMatch(/border-2/);
     expect(optim.className).toMatch(/border-action/);
-    expect(optim.className).toMatch(/from-action\/15/);
+    expect(optim.className).toMatch(/bg-action\/10/);
     expect(optim.className).toMatch(/cursor-pointer/);
     // La inactiva: borde discreto, y el morado solo al pasar el ratón.
     expect(compat.className).toMatch(/border-\[var\(--border\)\]/);

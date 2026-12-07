@@ -35,14 +35,14 @@ export function GameSidebar({
   onShowGameTests,
 }: GameSidebarProps) {
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       {/* Perfiles del juego */}
       <PerfilesDelJuego {...perfiles} />
 
       {/* Hardware Profile */}
       {hardware && (
-        <aside className="p-5 rounded-xl bg-[var(--surface)] border border-[var(--border)]">
-          <h3 className="text-lg font-bold mb-4 text-[var(--text)]">Tu hardware</h3>
+        <aside className="p-4 rounded-xl bg-[var(--surface)] border border-[var(--border)]">
+          <h3 className="text-base font-bold mb-3 text-[var(--text)]">Tu hardware</h3>
           <div className="space-y-2">
             <div className="flex items-start gap-3 text-sm">
               <span className="text-[var(--text-muted)] min-w-[70px]">Sistema</span>
@@ -77,7 +77,7 @@ export function GameSidebar({
       )}
 
       {/* Quick Actions */}
-      <aside className="p-5 rounded-xl bg-[var(--surface)] border border-[var(--border)]">
+      <aside className="p-4 rounded-xl bg-[var(--surface)] border border-[var(--border)]">
         <h3 className="text-sm font-bold mb-3 text-[var(--text)]">Acciones rápidas</h3>
         <div className="space-y-2">
           {/* Solo queda una acción: «Medir y comparar» se quitó porque la ventana

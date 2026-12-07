@@ -37,7 +37,7 @@ export function OptimizationSummary({
   return (
     <section
       aria-label="Perfil de optimización"
-      className="mb-6 p-5 rounded-2xl bg-[var(--surface)] border border-[var(--border)]"
+      className="mb-4 p-4 rounded-2xl bg-[var(--surface)] border border-[var(--border)]"
     >
       <div className="flex items-start gap-4">
         <span className="hidden sm:flex items-center justify-center w-12 h-12 rounded-xl bg-action/15 text-[var(--action)] shrink-0">

@@ -429,7 +429,7 @@ export function OptimizeTab({
 
                         {/* Fase 3: Toggle Proton estilo Discord */}
                         {showProton && (
-                          <article id="sec-proton" className="scroll-mt-4 p-5 rounded-xl bg-[var(--surface)] border border-[var(--border)]">
+                          <article id="sec-proton" className="scroll-mt-4 p-4 rounded-xl bg-[var(--surface)] border border-[var(--border)]">
                             <div className="flex items-center justify-between">
                               <div className="flex-1">
                                 <h3 className="text-base font-bold text-[var(--text)]">Probar con Proton</h3>
@@ -470,7 +470,7 @@ export function OptimizeTab({
 
                         {/* Ajustes específicos de Proton */}
                         {filasProtonVisibles.length > 0 && (
-                        <article id="sec-proton-ajustes" className="scroll-mt-4 p-5 rounded-xl bg-[var(--surface)] border border-[var(--border)]">
+                        <article id="sec-proton-ajustes" className="scroll-mt-4 p-4 rounded-xl bg-[var(--surface)] border border-[var(--border)]">
                           <div className="mb-3">
                             <h3 className="text-base font-bold text-[var(--text)]">Ajustes específicos de Proton</h3>
                             <p className="text-sm text-[var(--text-muted)] mt-1">
@@ -489,7 +489,7 @@ export function OptimizeTab({
                             </p>
                           )}
 
-                          <div className="grid grid-cols-1 gap-2">
+                          <div className="grid grid-cols-1 gap-1.5">
                             {filasProtonVisibles.map((fila) => {
                               if (fila.tipo === 'param') {
                                 const p = fila.p;
@@ -570,8 +570,8 @@ export function OptimizeTab({
 
                         {/* Herramientas de diagnóstico */}
                         {showMangoHud && (
-                        <article id="sec-diagnostico" className="scroll-mt-4 p-5 rounded-xl bg-[var(--surface)] border border-[var(--border)]">
-                          <div className="flex items-start justify-between mb-4">
+                        <article id="sec-diagnostico" className="scroll-mt-4 p-4 rounded-xl bg-[var(--surface)] border border-[var(--border)]">
+                          <div className="flex items-start justify-between mb-3">
                             <div>
                               <h3 className="text-base font-bold text-[var(--text)]">Herramientas de diagnóstico</h3>
                               <p className="text-sm text-[var(--text-muted)] mt-1">
@@ -580,7 +580,7 @@ export function OptimizeTab({
                             </div>
                           </div>
 
-                          <div className="grid grid-cols-1 gap-2">
+                          <div className="grid grid-cols-1 gap-1.5">
                             {/* MangoHud: misma tarjeta que el resto, para que el estado y
                                 el toggle salgan del motor y no de `enabled[idx]`. */}
                             {mangoHudParam && (() => {
@@ -604,8 +604,8 @@ export function OptimizeTab({
                         )}
 
                         {/* Ajustes para probar */}
-                        <article id="sec-ajustes" className="scroll-mt-4 p-5 rounded-xl bg-[var(--surface)] border border-[var(--border)]">
-                          <div className="flex items-start justify-between mb-4">
+                        <article id="sec-ajustes" className="scroll-mt-4 p-4 rounded-xl bg-[var(--surface)] border border-[var(--border)]">
+                          <div className="flex items-start justify-between mb-3">
                             <div>
                               <h3 className="text-base font-bold text-[var(--text)]">Ajustes para probar</h3>
                               <p className="text-sm text-[var(--text-muted)] mt-1">
@@ -720,7 +720,7 @@ export function OptimizeTab({
                                 {/* Una sola columna: con dos, los argumentos técnicos largos
                                     se partían en varias líneas y la comparación entre
                                     tarjetas dejaba de ser de un vistazo. */}
-                                <div className="grid grid-cols-1 gap-2">
+                                <div className="grid grid-cols-1 gap-1.5">
                                   {recHwNormales.map(({ rec, i }) => {
                                     // Aquí ya no llegan las de Proton: están en su sección.
                                     const puesta = recomendacionesPuestas(rec.parameter);
@@ -758,7 +758,7 @@ export function OptimizeTab({
                                   Parámetros específicos del juego
                                 </h4>
                               </div>
-                              <div className="space-y-2">
+                              <div className="space-y-1.5">
                                 {/* Con filtro activo y ningún resultado se dice, en vez
                                     de dejar un hueco que parece un fallo. */}
                                 {paramsJuegoNormales

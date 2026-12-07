@@ -64,7 +64,6 @@ const SEGMENTOS: SegmentoComando[] = [
 const PROPS_COMMAND_BOX = {
   gameName: '7 Days to Die',
   launchCommand: COMANDO_STEAM,
-  activeParts: [],
   activeCount: 2,
   blocked: false,
   blockedReason: '',

@@ -72,6 +72,12 @@ export function TarjetaAjuste({
   // nada al dejar de haber un modo experto que lo mostrara.
   const descripcion = param.simple_why || param.why;
   const clase = claseDeAjuste(param);
+  // Las recomendaciones de hardware llegan como `Param` sintético cuyo título **es** el
+  // propio valor (`paramSintetico(rec.parameter, rec.parameter, …)`), así que la tarjeta
+  // pintaba `AMD_VULKAN_ICD=RADV` dos veces: en el `h5` y otra vez en el `code` de abajo.
+  // El valor sigue visible una vez, en el título; solo se omite la segunda copia.
+  const titulo = param.title || param.value;
+  const valorRepetido = titulo === param.value;
 
   // El botón que hace de tarjeta solo cuando no hay controles dentro. Con un botón
   // anidado (el «por qué») el HTML sería inválido y el lector de pantalla leería dos
@@ -100,16 +106,20 @@ export function TarjetaAjuste({
             tiene ancho reservado, así que el cambio de estado no mueve nada. */}
         <div className="flex items-center gap-2">
           <h5 className="text-sm font-semibold text-[var(--text)] leading-tight truncate">
-            {param.title || param.value}
+            {titulo}
           </h5>
           {/* El estado va con texto, no solo con color: quien no distingue el morado del
               gris tiene que poder leer qué pasa. */}
           <EstadoEtiqueta tipo={tipo} encendido={encendido} />
         </div>
         <div className="mt-1 flex items-center gap-1.5 min-w-0">
-          <code className="text-[11px] font-mono text-[var(--text-dim)] truncate">
-            {param.value}
-          </code>
+          {/* El valor técnico se pinta una sola vez: si el título ya es el valor, aquí no
+              se repite. La clasificación de la pieza y las etiquetas se mantienen. */}
+          {!valorRepetido && (
+            <code className="text-[11px] font-mono text-[var(--text-dim)] truncate">
+              {param.value}
+            </code>
+          )}
           {/* Qué clase de pieza es: no es lo mismo una variable que un envoltorio. */}
           <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg)] text-[var(--text-dim)] border border-[var(--border)]">
             {TIPO_PIEZA[param.kind] ?? 'ajuste'}

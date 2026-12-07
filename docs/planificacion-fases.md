@@ -98,7 +98,15 @@ Recogido en la sección siguiente.
   y Mis pruebas, eliminación del padding duplicado de `DashboardView`, icono `Activity` para
   Benchmarks y aclaración del subtítulo del observador. Detalle y evidencias en `STATUS.md`
   §6.3. **No rediseñó ninguna pantalla individual.**
-- **6.4.A–D — pendientes, no empezadas.** Lo que sigue abajo se reparte entre ellas.
+- **6.4.A — implementación y validación aceptadas; pendiente de commit, publicación y CI
+  verde.** No se declara cerrada. Resolvió el **interior** de Biblioteca y de la ficha:
+  zona de control única en los filtros, anchura contenida y rejilla adaptable conservadas,
+  jerarquía y densidad de la ficha, reducción de halos y de dimensiones de controles,
+  eliminación de la redundancia visual de parámetros AMD (solo presentación) y retirada de la
+  prop muerta `activeParts`. Añadió F01 (estados vacíos diferenciados), F02 (comentario
+  obsoleto), F03 (`z-50` en el aviso flotante) y aceptó F04 sin cambios adicionales. Detalle y
+  evidencias en `STATUS.md` §6.4.A. **No rediseñó la navegación ni tocó Rust.**
+- **6.4.B–D — pendientes, no empezadas.** Lo que sigue abajo se reparte entre ellas.
 
 ---
 
@@ -220,12 +228,21 @@ cae cada deuda ya existente.
 
 ### 6.4.A — Biblioteca y ficha de juego: jerarquía, densidad y halos
 
+> **Implementado y visualmente validado; pendiente de commit, publicación y CI verde.** Ver
+> `STATUS.md` §6.4.A. Lo que queda aquí son los restos que no entraron en el alcance.
+
 - **Jerarquía y densidad de la ficha de juego.** La columna principal acumula bloque sobre
-  bloque sin una jerarquía resuelta.
+  bloque sin una jerarquía resuelta. *(Abordado: halos, rellenos y escala tipográfica
+  reducidos; no reestructurado.)*
 - **Halos y decoración** de las tarjetas de la ficha: evaluar si el resplandor aporta o
-  distrae.
+  distrae. *(Resuelto: el halo del comando baja de 56 px a 20 px de desenfoque y las pestañas
+  pierden resplandor y degradado.)*
 - **Jerarquía y densidad de la Biblioteca**: agrupación de tarjetas, filtros por lanzador y
-  peso visual de la parrilla.
+  peso visual de la parrilla. *(Resuelto: filtros y orden en una sola franja con `flex-wrap`;
+  cuadrícula de 2 a 6 columnas y `max-w-6xl` conservados.)*
+- **Pendiente de verificar en 6.4.A:** complejidad ciclomática de `LibraryView` (16 → 22) por
+  la cascada de estados vacíos de F01. Se acepta en esta fase; conviene revisarla si la
+  pantalla crece.
 
 ### 6.4.B — Perfiles: distribución
 
@@ -233,8 +250,15 @@ cae cada deuda ya existente.
   espacio y cómo repartir la rejilla de tarjetas de perfil sin estirarlas de forma
   desproporcionada.
 - **Reordenación y densidad** de la lista de perfiles.
+- **Retirada de los botones «Cargar en el juego» y «Abrir juego»** — preferencia expresa del
+  usuario. **No ejecutada.** Antes de retirarlos hay que auditar sus callbacks y comprobar que
+  **no se pierde funcionalidad necesaria**: la **carga de perfiles desde la ficha del juego**
+  debe seguir siendo posible, y no debe introducirse **escritura automática** de la
+  configuración de Steam (sigue siendo de solo lectura; el usuario copia a mano).
 
 ### 6.4.C — Benchmarks: navegación interna y comparación
+
+> Observaciones **conservadas** tras 6.4.A; ninguna ejecutada. 6.4.A no toca Benchmarks.
 
 - **Navegación interna Grabar / Historial / Comparar**: separar resumen, historial,
   comparación y grabación en zonas distintas.
@@ -262,6 +286,9 @@ cae cada deuda ya existente.
   procede— filtros, búsqueda y ordenación sobre el historial existente.
 
 ### 6.4.D — Mis pruebas: datos y terminología
+
+> Observaciones **conservadas** tras 6.4.A; ninguna ejecutada. 6.4.A no toca Mis pruebas ni
+> `DashboardView`.
 
 - **Distribución interna de los datos** de las comparaciones guardadas.
 - **Separación excesiva entre etiquetas y valores** en las tarjetas.

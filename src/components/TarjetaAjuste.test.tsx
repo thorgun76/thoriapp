@@ -22,7 +22,7 @@ function estado(estado: string): EstadoAjuste {
 
 function pintar(props: Partial<Parameters<typeof TarjetaAjuste>[0]> = {}) {
   const onCambiar = vi.fn();
-  render(
+  const { container } = render(
     <TarjetaAjuste
       param={PARAM}
       indice={0}
@@ -34,7 +34,7 @@ function pintar(props: Partial<Parameters<typeof TarjetaAjuste>[0]> = {}) {
       {...props}
     />,
   );
-  return { onCambiar };
+  return { onCambiar, container };
 }
 
 describe('TarjetaAjuste', () => {
@@ -176,5 +176,66 @@ describe('TarjetaAjuste: sin pestañeo', () => {
     const claseEncendido = encendido.querySelector('[role="switch"]')!.parentElement!.className;
 
     expect(claseEncendido).toBe(claseApagado);
+  });
+});
+
+describe('TarjetaAjuste: título y valor técnico', () => {
+  // Las recomendaciones de hardware llegan como `Param` sintético con
+  // `title === value` (`paramSintetico(rec.parameter, rec.parameter, …)`), así que la
+  // tarjeta repetía el mismo texto en el `h5` y en el `code`. Se pinta una vez.
+  const conTitulo = (title: string) =>
+    ({ ...PARAM, title, value: 'AMD_VULKAN_ICD=RADV', kind: 'env' }) as unknown as Param;
+
+  it('con el título idéntico al valor, no lo repite en el elemento técnico', () => {
+    const { container } = pintar({ param: conTitulo('AMD_VULKAN_ICD=RADV') });
+
+    expect(screen.getByText('AMD_VULKAN_ICD=RADV')).toBeTruthy();
+    // Una sola aparición del valor: no queda un `code` con la misma cadena.
+    const codes = Array.from(container.querySelectorAll('code')).map((c) => c.textContent);
+    expect(codes).not.toContain('AMD_VULKAN_ICD=RADV');
+  });
+
+  it('con el título distinto del valor, enseña los dos', () => {
+    const { container } = pintar({ param: conTitulo('Fuerza el driver RADV') });
+
+    expect(screen.getByText('Fuerza el driver RADV')).toBeTruthy();
+    const codes = Array.from(container.querySelectorAll('code')).map((c) => c.textContent);
+    expect(codes).toContain('AMD_VULKAN_ICD=RADV');
+  });
+
+  it('con el título vacío, cae al valor y tampoco lo repite', () => {
+    const { container } = pintar({ param: conTitulo('') });
+
+    expect(screen.getByText('AMD_VULKAN_ICD=RADV')).toBeTruthy();
+    const codes = Array.from(container.querySelectorAll('code')).map((c) => c.textContent);
+    expect(codes).not.toContain('AMD_VULKAN_ICD=RADV');
+  });
+
+  it('conserva la clasificación de la pieza aunque no repita el valor', () => {
+    pintar({ param: conTitulo('AMD_VULKAN_ICD=RADV') });
+    expect(screen.getByText('variable')).toBeTruthy();
+  });
+
+  it('conserva estado y descripción', () => {
+    pintar({
+      param: { ...conTitulo('AMD_VULKAN_ICD=RADV'), why: 'Fuerza RADV en lugar de AMDVLK.' } as Param,
+      estado: estado('activo'),
+      encendido: true,
+    });
+
+    expect(screen.getByText(/activo/i)).toBeTruthy();
+    expect(screen.getByText('Fuerza RADV en lugar de AMDVLK.')).toBeTruthy();
+  });
+
+  it('conserva advertencias y el control', () => {
+    pintar({
+      param: {
+        ...conTitulo('AMD_VULKAN_ICD=RADV'),
+        warn: 'Cuidado: puede romper este juego.',
+      } as Param,
+    });
+
+    expect(screen.getByText('Cuidado: puede romper este juego.')).toBeTruthy();
+    expect(screen.getByRole('switch')).toBeTruthy();
   });
 });

@@ -148,7 +148,7 @@ export function CompatTab({
                           </section>
                         )}
 
-                        <article id="sec-info" className="scroll-mt-4 p-5 rounded-xl bg-[var(--surface)] border border-[var(--border)]">
+                        <article id="sec-info" className="scroll-mt-4 p-4 rounded-xl bg-[var(--surface)] border border-[var(--border)]">
                           <h3 className="text-base font-bold mb-3 text-[var(--text)]">Información del juego</h3>
                           <div className="space-y-3">
                             <div className="flex justify-between text-sm">
@@ -175,7 +175,7 @@ export function CompatTab({
                         </article>
 
                         {info.tier && (
-                          <article className="p-5 rounded-xl bg-[var(--surface)] border border-[var(--border)]">
+                          <article className="p-4 rounded-xl bg-[var(--surface)] border border-[var(--border)]">
                             <h3 className="text-base font-bold mb-3 text-[var(--text)]">Compatibilidad ProtonDB</h3>
                             <div className="space-y-3">
                               <div className="flex justify-between text-sm">
@@ -227,7 +227,7 @@ export function CompatTab({
                           </article>
                         )}
 
-                        <article className="p-5 rounded-xl bg-[var(--surface)] border border-[var(--border)]">
+                        <article className="p-4 rounded-xl bg-[var(--surface)] border border-[var(--border)]">
                           <h3 className="text-base font-bold mb-3 text-[var(--text)]">Cuello de botella</h3>
                           <p className="text-sm text-[var(--text-muted)] mb-3">{rules.bottleneck}</p>
                           <p className="text-sm text-[var(--text)]">{rules.summary}</p>

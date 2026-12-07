@@ -1415,6 +1415,13 @@ function App() {
                   externalCount={externalGames.length}
                   hiddenDuplicates={hiddenDuplicates}
                   heroniteUninstalled={heroniteUninstalled}
+                  // La vista recibe `games` ya filtrada, así que necesita saber si el vacío
+                  // viene de la búsqueda, de la plataforma o de que no hay nada instalado.
+                  // `detectedTotal` es lo detectado **sin** aplicar visibilidad de launchers:
+                  // con los externos ocultos, `libraryTotal` sería 0 y se diría «no hay
+                  // juegos instalados» aunque sí los hubiera.
+                  queryActive={query.trim() !== ''}
+                  detectedTotal={library.length + externalGames.length}
                   showExternalGames={showExternalGames}
                   scanningLaunchers={scanningLaunchers}
                   onFilterChange={setLauncherFilter}
@@ -1816,7 +1823,7 @@ function App() {
             initial={{ opacity: 0, y: 50 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 50 }}
-            className="fixed bottom-6 right-6 px-5 py-3 rounded-xl bg-[var(--surface)] border-2 border-[var(--action)] shadow-xl shadow-action/20 text-sm font-semibold text-white"
+            className="fixed bottom-6 right-6 z-50 px-5 py-3 rounded-xl bg-[var(--surface)] border-2 border-[var(--action)] shadow-xl shadow-action/20 text-sm font-semibold text-white"
           >
             {toast}
           </motion.div>

@@ -36,12 +36,7 @@ interface CommandBoxProps {
   gameName: string;
   launchCommand: string;
   activeCount: number;
-  /**
-   * Qué lleva el comando ahora mismo, para resumirlo en chips debajo del código.
-   * `{ value, kind }` con `kind` en `env` (variable), `wrapper` (envoltorio como
-   * gamemoderun/mangohud) y `arg` (bandera del juego).
-   */
-  activeParts?: { value: string; kind: 'env' | 'wrapper' | 'arg' }[];
+
   copied: boolean;
   manualEditing: boolean;
   /** Comando confirmado por el motor. Es el punto de partida del editor. */
@@ -132,7 +127,7 @@ export function CommandBox({
   gameName,
   launchCommand,
   activeCount,
-  activeParts = [],
+
   copied,
   manualEditing,
   manualCommand,
@@ -239,17 +234,17 @@ export function CommandBox({
   }
 
   return (
-    <section className="mb-8 p-6 rounded-2xl bg-[var(--surface)] border border-action/40 shadow-[0_0_56px_-26px_var(--action)]">
+    <section className="mb-6 p-5 rounded-2xl bg-[var(--surface)] border border-action/40 shadow-[0_0_20px_-16px_var(--action)]">
       {/* Encabezado: qué juego y en qué estado. El título manda (era el mismo
           tamaño que el de una tarjeta de la biblioteca) y los avisos de
           compatibilidad se agrupan a la derecha, fuera del flujo del texto. */}
-      <div className="flex items-start justify-between gap-4 mb-5">
+      <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
         <div className="min-w-0">
           <p className="flex items-center gap-2 text-[11px] text-[var(--action)] font-bold uppercase tracking-[0.14em] mb-2">
             <Terminal className="w-4 h-4" />
             Comando de lanzamiento
           </p>
-          <h2 className="text-3xl font-bold tracking-tight mb-2">{gameName}</h2>
+          <h2 className="text-2xl font-bold tracking-tight mb-2">{gameName}</h2>
           <p className="text-sm text-[var(--text-muted)] leading-relaxed max-w-2xl">
             {/* Vacío = aún no se sabe el comando (reglas sin cargar). No se dice «sin
                 modificaciones»: eso afirmaría algo que no está comprobado. */}
@@ -309,7 +304,7 @@ export function CommandBox({
       )}
 
       {/* Codebox grande y prominente */}
-      <div className="p-4 rounded-xl bg-[var(--bg)] border border-[var(--border-hover)] mb-4">
+      <div className="p-3.5 rounded-xl bg-[var(--bg)] border border-[var(--border-hover)] mb-3.5">
         <code className="text-[15px] text-[var(--compatible)] font-mono break-all leading-relaxed">
           {launchCommand || (
             <span className="text-[var(--text-dim)] italic">Sin comando cargado todavía</span>
@@ -339,7 +334,7 @@ export function CommandBox({
           mismo renglón. No se oculta nada: si no hay ajustes, la fila está vacía pero
           presente. */}
       <div
-        className="flex flex-wrap items-center gap-1.5 mb-4 min-h-[30px]"
+        className="flex flex-wrap items-center gap-1.5 mb-3.5 min-h-[30px]"
         aria-label="Ajustes reconocidos activos"
       >
         {ajustesActivos.length > 0 && (
@@ -363,27 +358,6 @@ export function CommandBox({
             >
               {a.valor}
             </span>
-            ))}
-          </>
-        )}
-      </div>
-
-      {/* Resumen del resto de piezas (wrappers y argumentos propios). Igual que la fila de
-          arriba: siempre presente para que añadir una pieza no cambie el alto de la caja. */}
-      <div className="flex flex-wrap items-center gap-1.5 mb-4 min-h-[30px]">
-        {activeParts.length > 0 && (
-          <>
-            <span className="text-xs uppercase tracking-wider text-[var(--text-dim)] mr-1">
-              Incluye
-            </span>
-            {activeParts.map((part) => (
-              <span
-                key={`${part.kind}-${part.value}`}
-                className={`text-[11px] px-2 py-1 rounded-md font-mono border ${PART_STYLES[part.kind]}`}
-                title={PART_TITLES[part.kind]}
-              >
-                {part.value}
-              </span>
             ))}
           </>
         )}
@@ -446,12 +420,12 @@ export function CommandBox({
         </p>
       )}
 
-      <div className="flex flex-col sm:flex-row gap-3">
+      <div className="flex flex-wrap items-center gap-2.5">
         <button
           onClick={onCopy}
           disabled={!!manualCommandError}
           title={manualCommandError || undefined}
-          className={`flex-1 flex items-center justify-center gap-2.5 px-6 py-4 rounded-xl font-bold text-base transition-all ${
+          className={`inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl font-bold text-sm transition-all shrink-0 ${
             manualCommandError
               ? 'bg-[var(--bg)] text-[var(--text-muted)] border border-[var(--border)] cursor-not-allowed'
               : copied
@@ -475,7 +449,7 @@ export function CommandBox({
         </button>
         <button
           onClick={onSaveProfile}
-          className="px-5 py-4 rounded-xl text-sm font-semibold bg-action/10 text-[var(--action)] border border-action/30 hover:bg-action/20 transition-colors flex items-center justify-center gap-2"
+          className="px-4 py-3 rounded-xl text-sm font-semibold bg-action/10 text-[var(--action)] border border-action/30 hover:bg-action/20 transition-colors flex items-center justify-center gap-2"
         >
           <Star className="w-4 h-4" />
           Guardar perfil
@@ -684,19 +658,6 @@ function SincronizacionEtiqueta({ tipo }: { tipo: string }) {
     </span>
   );
 }
-
-/** Color de los chips del resumen, por tipo de pieza del comando. */
-const PART_STYLES: Record<'env' | 'wrapper' | 'arg', string> = {
-  env: 'bg-action/10 text-[var(--action)] border-action/25',
-  wrapper: 'bg-[var(--caution-bg)] text-[var(--caution)] border-caution/25',
-  arg: 'bg-[var(--compatible-bg)] text-[var(--compatible)] border-compatible/25',
-};
-
-const PART_TITLES: Record<'env' | 'wrapper' | 'arg', string> = {
-  env: 'Variable de entorno: se aplica a todos los procesos del juego',
-  wrapper: 'Programa que envuelve el lanzamiento (overlay, gestor de energía…)',
-  arg: 'Argumento propio del juego',
-};
 
 /** Colores e icono de cada nivel de aviso. */
 const SEVERITY_STYLES = {  error: {
