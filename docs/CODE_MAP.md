@@ -830,13 +830,14 @@ Afecta a todas las vistas; no pertenece a una funcionalidad.
 
 ## 3. Comandos IPC
 
-**74 comandos registrados, 70 expuestos en `api.ts`.** Índice completo con la correspondencia
-comando → método, el módulo dueño y las 4 excepciones verificadas: **`docs/IPC_MAP.md`**.
+**79 comandos declarados y registrados; 75 invocados desde `api.ts`; 4 registrados sin
+invocación TypeScript; 7 wrappers sin consumidor de aplicación.** Índice completo con la
+correspondencia comando → método, el módulo dueño, las excepciones verificadas y el significado
+de cada cifra: **`docs/IPC_MAP.md`**.
 
 Aquí solo lo que hace falta para orientarse: registrar un comando nuevo exige **tres** sitios
-(`#[tauri::command]`, `generate_handler!` en `main.rs`, método en `src/lib/api.ts`); el módulo
-dueño de cada comando se indica en su ficha de §2; y 7 métodos de `api.ts` no tienen consumidor
-(listados en `IPC_MAP.md`).
+(`#[tauri::command]`, `generate_handler!` en `main.rs`, método en `src/lib/api.ts`); y el módulo
+dueño de cada comando se indica en su ficha de §2.
 
 ---
 

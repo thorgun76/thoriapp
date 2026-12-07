@@ -21,7 +21,7 @@ Para *dónde* está cada cosa se consulta `docs/CODE_MAP.md`. Para el estado de 
                             │  ← única frontera de datos
 ┌───────────────────────────▼─────────────────────────────────┐
 │ Rust (src-tauri/src/)                                       │
-│   main.rs  → 74 comandos #[tauri::command] registrados      │
+│   main.rs  → 79 comandos #[tauri::command] registrados      │
 │   Dominio  → engine, rules, benchmarks, evaluacion, profiles│
 │   Infra    → hw, proceso_linux, steam*, net, covers, log*   │
 └───────────────────────────┬─────────────────────────────────┘

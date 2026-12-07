@@ -1,9 +1,28 @@
 # Estado del proyecto
 
-Última actualización: **5.4.3.C.1.D.1.B documentada** (guardado transaccional de benchmarks,
-integración frontend, sesiones y concurrencia), con **validación real en CachyOS 12/12**.
-El bloque **no está cerrado oficialmente**: falta commit, push y CI verde. La limitación de 5.3
-(simultaneidad Heroic + Heronite) continúa abierta.
+Última actualización: **C.1.D.5 — consolidación documental y cierre funcional de la fase 5**
+(partiendo de `5071755`). Los bloques **C.1.A, C.1.B, C.1.C, C.1.D.1.A–C, C.1.D.2, C.1.D.3 y
+C.1.D.4 están cerrados**: implementación, auditoría/validación acreditada y commit con CI
+verde.
+
+**La fase 5 queda funcional y técnicamente completada**, pendiente únicamente de la
+**aceptación final** y del **CI del commit de consolidación**.
+
+La validación empírica de la metodología estadística designada como **C–F** queda **aplazada
+por decisión expresa** del usuario y ChatGPT: **deja de bloquear** este cierre, pero **no se
+declara ejecutada ni validada** y deberá resolverse **antes de la distribución pública (fase
+10)** o antes si afecta a contratos funcionales o interpretativos de otras fases (véase «5.4.3
+— validación empírica C–F»). **El aplazamiento no acredita la validez empírica de la
+metodología.** La limitación de 5.3 (simultaneidad Heroic + Heronite) continúa abierta.
+
+**Convención de estado de este documento.** Son tres cosas distintas y se nombran por
+separado, sin dar por hecha la siguiente:
+
+| Nivel | Significa |
+|---|---|
+| **Implementado** | El código existe y está commiteado. |
+| **Validación acreditada** | Hay pruebas y/o validación real documentadas para ese bloque. |
+| **Cerrado oficialmente** | Lo anterior **más** commit y CI verde acreditados. |
 
 ## Fases
 
@@ -17,14 +36,14 @@ El bloque **no está cerrado oficialmente**: falta commit, push y CI verde. La l
 | **5.1 — Almacenamiento e integridad** | **Cerrada** |
 | **5.2 — Instantáneas de configuración** | **Cerrada** (incluye metadatos de MangoHud) |
 | **5.3 — Captura temprana y evidencias de ejecución** | **Cerrada con limitación conocida.** El observador es **experimental y opcional, apagado por defecto**. Compatibilidad **individual validada en el equipo** en Steam, Heroic, Heronite y Lutris (Wine); simultaneidad validada en **Steam + Steam** (Palworld + Deskrawl) y **Lutris + Steam** (Starsector + Deskrawl). **Heroic + Heronite no garantizada** (ver «Limitación conocida»). |
-| 5.4 — Calidad de comparación | **En curso.** 5.4.0 (auditoría estadística) **cerrada**. 5.4.1 dividida en A/B/C; **bloque A cerrado**, **bloque B cerrado** (persistencia de evaluaciones); **C.1 cerrado** (motor puro desconectado de producción); **C.2 cerrado** (integración y persistencia atómica); **C.3 cerrada** (presentación y activación) dentro del alcance acordado, validada en el equipo con datos sintéticos. **5.4.2 (fiabilidad de la comparación de grupos) cerrada en A–E**, con validación visual en cuatro rondas sobre fixtures sintéticos. **5.4.3 en curso**: A (auditoría estadística), B.1 (infraestructura experimental) y **B.2 (experimentación masiva) cerradas**; **C.1.A (identidad y atribución) cerrada** y **C.1.B (configuración registrada y trazabilidad) cerrada con validación real**; **B.3 (experimentación definitiva) y B.4 (consolidación) ejecutadas y documentadas** en `docs/evidencia-estadistica-b3-b4.md`; **C.1.D.1.B (guardado transaccional, sesiones y concurrencia) implementada y validada en el equipo, pendiente solo de cierre oficial**; **la metodología estadística aún no está validada con juegos reales** (C–F pendientes). |
+| 5.4 — Calidad de comparación | **Funcional y técnicamente completada; pendiente de aceptación final y CI del commit de consolidación (C.1.D.5).** 5.4.0 (auditoría estadística) **cerrada**. 5.4.1 dividida en A/B/C; **bloque A cerrado**, **bloque B cerrado** (persistencia de evaluaciones); **C.1 cerrado** (motor puro desconectado de producción); **C.2 cerrado** (integración y persistencia atómica); **C.3 cerrada** (presentación y activación) dentro del alcance acordado, validada en el equipo con datos sintéticos. **5.4.2 (fiabilidad de la comparación de grupos) cerrada en A–E**, con validación visual en cuatro rondas sobre fixtures sintéticos. **5.4.3**: A (auditoría estadística), B.1 (infraestructura experimental), **B.2 (experimentación masiva)**, **B.3 (experimentación definitiva)** y **B.4 (consolidación)** cerradas; **C.1.A (identidad y atribución)**, **C.1.B (configuración registrada y trazabilidad)** y **C.1.C (gate de hardware)** cerradas con validación real; **C.1.D.1.A–C, C.1.D.2, C.1.D.3 y C.1.D.4 cerradas** con commit y CI verde. **La validación empírica de la metodología estadística (C–F) está aplazada por decisión expresa**: no bloquea este cierre, **no se declara ejecutada ni validada** y debe resolverse antes de la distribución pública (fase 10) o antes si afecta a contratos funcionales o interpretativos de otras fases. La metodología **no está validada con juegos reales**. |
 | 6 — Rediseño visual | Pendiente |
 | 7 — (reservada) | Pendiente |
 | **8 — Internacionalización (i18n)** | **Pendiente, no empezada.** Registrada en `docs/planificacion-fases.md`. |
 | **9 — Seguridad y hardening** | **Pendiente, no empezada.** Auditoría avanzada; **no** autoriza a posponer vulnerabilidades conocidas. |
 | **10 — Distribución pública** | **Pendiente, no empezada.** |
 
-## 5.4.3 — Validez estadística (**en curso: A, B.1, C.1.A y C.1.B cerradas**)
+## 5.4.3 — Validez estadística (**en curso: A, B.1–B.4 y C.1.A–C.1.D cerradas; C–F pendientes**)
 
 Objetivo: comprobar si las decisiones estadísticas de comparación de grupos y de benchmarks
 están justificadas, o si el motor decide con márgenes y umbrales que nadie ha validado.
@@ -39,7 +58,8 @@ como hallazgos, **no** como defectos corregidos.
 |---|---|---|
 | H1 | El intervalo de confianza **es** el veredicto, y `MIN_RUNS = 3` no tiene validación | Alta |
 | H2 | El 1 % low se declara elegible sin criterio de estabilidad | Alta |
-| H3 | No se comprueba el hardware en el veredicto individual | Alta |
+| H3 | No se comprueba el hardware en el veredicto individual | Alta — **cerrado en C.1.C**
+(`da5c598`); véase «5.4.3.C.1.C» |
 | H13 | `pct_change` es **asimétrica** (+100 % vs −50 %) mientras los márgenes son simétricos | Alta |
 | H4 | El margen individual usa ruido **intragrabación** como si fuera entregrabaciones | Media |
 | H5 | La frontera de 9500 muestras para el **0,1 % low** no está justificada | Media |
@@ -398,15 +418,19 @@ validación real— en **`docs/evidencia-estadistica-b3-b4.md`**.
   cambio (+3,91 %) y su desviación estándar (4,21 %) son cantidades distintas.
 
 **Ninguna decisión de producto se ha tomado aquí.** `MIN_RUNS`, márgenes, elegibilidad y
-veredictos quedan **como están**; los cambios son candidatos no aprobados. **H3 (identidad de
-hardware) sigue abierto y requiere intervención independiente antes del cierre de la fase 5.**
+veredictos quedan **como están**; los cambios son candidatos no aprobados.
 
-## 5.4.3.C.1.D.1.B — Guardado transaccional, sesiones y concurrencia (**implementada y validada localmente; cierre oficial pendiente**)
+> **Estado de H3 (actualizado en la consolidación).** Cuando se ejecutó B.3–B.4, H3 seguía
+> abierto y se declaró bloqueante: este bloque experimental **no** podía resolverlo. Se
+> resolvió después, de forma independiente, en **C.1.C** (`da5c598`, CI verde); el gate de
+> comparabilidad de hardware está documentado en «5.4.3.C.1.C». La declaración anterior se
+> conserva como registro histórico del estado en que se cerró B.3–B.4, no como estado vigente.
+
+## 5.4.3.C.1.D.1.B — Guardado transaccional, sesiones y concurrencia (**cerrada**, `e9363b0`, CI verde)
 
 Bloque de fiabilidad de la **persistencia de benchmarks** y del **observador de sesiones**.
-Implementación, auditoría técnica y validación real han terminado; **falta commit, push y CI
-verde**, así que el bloque **no se declara cerrado**. No se ha modificado la versión (v1.2.0)
-ni ningún formato persistido.
+Implementación, auditoría técnica y validación real terminadas; commit `e9363b0` con **CI verde**
+acreditado por el usuario. No se ha modificado la versión (v1.2.0) ni ningún formato persistido.
 
 ### Guardado transaccional de benchmarks
 
@@ -463,12 +487,13 @@ ni ningún formato persistido.
 - **No se afirma que C.1.D.1.C esté completa ni que toda la persistencia del watcher esté
   reparada.** El alcance es el guardado, no la persistencia completa del watcher.
 
-## 5.4.3.C.1.D.1.C — Recogida automática global, segura y persistente (**implementada; auditoría y validación pendientes**)
+## 5.4.3.C.1.D.1.C — Recogida automática global, segura y persistente (**cerrada**, `320d364`, CI verde)
 
-Bloque de fiabilidad de la **recogida automática de grabaciones**. La implementación está
-hecha y las pruebas focalizadas pasan; **la auditoría independiente y la batería completa de
-validación están pendientes**, así que el bloque **no se declara cerrado**. No se ha
-modificado la versión (v1.2.0) ni se ha hecho commit, staging ni push.
+Bloque de fiabilidad de la **recogida automática de grabaciones**. Implementación y batería de
+validación terminadas; commit `320d364` con **CI verde** acreditado por el usuario. No se ha
+modificado la versión (v1.2.0) ni ningún formato persistido. Las cuatro notas de «Estado» que
+siguen en esta sección son **históricas** y describen rondas intermedias de la misma
+tanda; no son el estado vigente del bloque.
 
 ### Qué cambió
 
@@ -602,7 +627,7 @@ suspendida con `activo:false` publica el motivo; inicialización y configuració
 las claves del JSON son las del struct). Acreditado que 2 de ellas fallan con el código
 anterior y pasan con el corregido. Se conservan las regresiones de presentación.
 
-**Estado**: C.1.D.1.C sigue **pendiente de cierre**. El contenedor no puede acreditar el
+**Estado (ronda histórica)**: en esta ronda C.1.D.1.C seguía pendiente de cierre. El contenedor no puede acreditar el
 comportamiento real; queda confirmar en V2 que el sondeo arranca y la grabación entra en el
 historial.
 
@@ -628,7 +653,7 @@ y 2 del coordinador (referencia vigente publica la carpeta; **sin** referencia v
 publica). Se acreditó que esta última falla al revertir la condición y pasa al restaurarla.
 Se conservan las pruebas de suspensión con `activo:false` y de suspensión por escritura.
 
-**Estado**: C.1.D.1.C sigue **pendiente de cierre**. Rust sin cambios; validación real final
+**Estado (ronda histórica)**: en esta ronda C.1.D.1.C seguía pendiente de cierre. Rust sin cambios; validación real final
 pendiente en CachyOS.
 
 ### Corrección residual de presentación (R12, auditoría de `ui-final`)
@@ -663,7 +688,7 @@ confirmada; carpeta en transición; suspensión por escritura). Se comprobó que
 antes** de corregir el código y pasan después. Se adaptaron dos pruebas previas que afirmaban
 vigilancia sin carpeta confirmada, porque ese era justo el comportamiento incorrecto.
 
-**Estado**: C.1.D.1.C sigue **pendiente de cierre**. Rust sin cambios; validación real final
+**Estado (ronda histórica)**: en esta ronda C.1.D.1.C seguía pendiente de cierre. Rust sin cambios; validación real final
 pendiente en CachyOS.
 
 ### Corrección final de interfaz (R12): ruta explicada y recogida suspendida
@@ -694,7 +719,7 @@ confirmada no se finge vigilancia; suspensión con motivo real sin pintar «desa
 desactivada voluntaria sin aviso de suspensión). Se comprobó que la primera **falla** con el
 código anterior y pasa con la corrección.
 
-**Estado**: C.1.D.1.C sigue **pendiente de cierre**. Validado en contenedor; la validación
+**Estado (ronda histórica)**: en esta ronda C.1.D.1.C seguía pendiente de cierre. Validado en contenedor; la validación
 real de R03 y de estas dos correcciones queda para la sesión en CachyOS.
 
 ### R03 — el contrato `OrigenComando` estaba roto entre Rust y TypeScript
@@ -922,20 +947,23 @@ necesitaran el refresco bajo demanda. **No se verificaron visualmente todas las 
 limpieza de notas**: la Prueba 16 conserva las notas del intento fallido, y existe cobertura
 automatizada de las transiciones.
 
-### Deuda registrada, no implementada
+### Deuda registrada
 
-**C.1.D.1.C:** auditar persistencia y recuperación del watcher; evaluar la preferencia de activar
-por defecto el guardado automático sin importaciones iniciales inesperadas; discrepancia entre la
-duración mostrada y una configuración de MangoHud modificada externamente; indicador de
-grabación ausente en el diseño horizontal de MangoHud (observado en 0.8.4-1+; **no imponer un
-diseño al usuario**).
+> Estado tras la consolidación C.1.D.5: los apartados de esta lista que eran **trabajo
+> pendiente de los bloques C.1.D** están **cumplidos** en los commits `e9363b0`, `320d364`,
+> `1424900`, `23a5026` y `5071755`. Lo que sigue abierto son los **puntos concretos que cada
+> bloque dejó explícitamente fuera de su alcance**, no el bloque entero.
 
-**C.1.D.2:** eliminar comparaciones automáticas y avisos de identidad derivados de comparaciones
-no solicitadas.
-
-**C.1.D.3 y D.4:** claridad de identidad pendiente y numeración histórica; revisión de avisos de
-guardado y errores demasiado técnicos; puntuación redundante en el aviso de guardado con
-expulsión y comando no registrado.
+- **C.1.D.1.C — cumplida como bloque.** Quedan fuera de su alcance, registrados y **no
+  corregidos**: la discrepancia entre la duración mostrada por Thoriapp y una configuración de
+  MangoHud modificada externamente; y el indicador de grabación ausente en el diseño
+  horizontal de MangoHud (observado en 0.8.4-1+; **no imponer un diseño al usuario**).
+- **C.1.D.2 — cumplida como bloque.** Eliminadas las comparaciones automáticas y los avisos de
+  identidad derivados de comparaciones no solicitadas.
+- **C.1.D.3 y D.4 — cumplidas como bloques.** Quedan para la **fase 6**, por decisión de
+  alcance: el criterio visual común de controles, el contraste general de textos secundarios,
+  la legibilidad de los códigos técnicos de evaluación, la jerarquía y densidad de las
+  comparaciones y la navegación interna de «Mis pruebas».
 
 **Fase 6:** selector de juego con fondo blanco y texto casi ilegible en tema oscuro (confirmado
 por captura real). La revisión UX global sigue en su fase.
@@ -945,10 +973,10 @@ convierten en tareas autorizadas por este bloque.
 
 ### Estado del cierre
 
-**Implementación y validación local completadas.** El bloque queda **pendiente de cierre
-oficial** mediante commit, push y CI verde. **No se marca como cerrado.**
+**C.1.A cerrada.** Implementación y validación completadas; commit `390734a` con **CI verde**
+acreditado por el usuario.
 
-## 5.4.3.C.1.A — Identidad y atribución segura (**implementada y corregida dos veces; sin cerrar**)
+## 5.4.3.C.1.A — Identidad y atribución segura (**cerrada**, `390734a`, CI verde)
 
 Resuelve la causa raíz de las incidencias reales I1–I3 de C.0/C.1: la aplicación usaba **dos
 políticas de identidad divergentes** y la atribución de una grabación a una sesión se decidía
@@ -1089,7 +1117,12 @@ Limitaciones aceptadas de C.1.A:
   no se provocó seleccionando a mano: la interfaz impide la selección inválida.
 - Deuda visual reservada para Fase 6.
 
-Siguen abiertas C.1.B, C.1.C, C.1.D y H3.
+En esa ronda seguían abiertas C.1.B, C.1.C, C.1.D y H3; **las cuatro están cerradas**
+(C.1.C/H3 en `da5c598`, C.1.B en `a72a517`, C.1.D en `e9363b0`–`5071755`).
+
+> Nota de consolidación: la incidencia descrita a continuación se corrigió en
+> **C.1.D.2** (comparaciones solo bajo demanda) y su texto se conserva como registro
+> histórico de la auditoría de C.1.D.
 
 #### Incidencia registrada para C.1.D (no corregida)
 
@@ -1197,12 +1230,12 @@ corrupta ni inválida estadísticamente. No se ha implementado el flujo de confi
   una grabación nueva, no repara historiales ya inconsistentes. Las colisiones históricas
   irresolubles se conservan y no se renumeran.
 - **C1.B (configuración registrada y trazabilidad) queda cerrada** (ver «5.4.3.C.1.B»).
-  **C1.C (hardware) y C1.D (recogida automática) siguen abiertas.** **H3 (identidad de
-  hardware) sigue abierto** y requiere intervención independiente antes del cierre de la
-  fase 5.
+  En esa ronda, **C1.C (hardware) y C1.D (recogida automática) seguían abiertas** y **H3
+  (identidad de hardware)** pendiente de intervención independiente. **Después se cerró:**
+  C.1.C/H3 en «5.4.3.C.1.C» (`da5c598`) y C.1.D en «5.4.3.C.1.D» (`e9363b0`–`5071755`).
 - No se ha tocado `MIN_RUNS`, márgenes, umbrales ni la metodología estadística.
 
-## 5.4.3.C.1.B — Configuración registrada y trazabilidad (**cerrada**)
+## 5.4.3.C.1.B — Configuración registrada y trazabilidad (**cerrada**, `a72a517`, CI verde)
 
 Qué configuración consta en cada prueba, de dónde salió y con qué fecha. Cierra la pregunta
 que dejó abierta C.1.A: una grabación podía mostrar un comando que **no** era el suyo, y no
@@ -1338,7 +1371,137 @@ evidencia conservan su SHA-256: `be24d270…`, `5fb2835b…`, `98d86400…`, `81
 - No demuestra la detección de juegos en el anfitrión: eso es validación real, y aquí solo se
   usa como evidencia la que el usuario aportó.
 - No demuestra que la configuración estuviera activa durante la grabación.
-- No cierra C.1.C (hardware), C.1.D (recogida automática) ni H3.
+- **No cierra por sí mismo C.1.C (hardware), C.1.D (recogida automática) ni H3.** C.1.C y su
+  gate se cerraron después en `da5c598`, y C.1.D en `e9363b0`–`5071755`.
+
+## 5.4.3.C.1.C — Gate de comparabilidad de hardware (H3) (**cerrada**, `da5c598`, CI verde)
+
+Cierra el hallazgo **H3** de la auditoría A: el veredicto no comprobaba el hardware, así que
+dos grabaciones de equipos distintos podían producir una conclusión interpretativa. **No
+cambia ninguna fórmula, ningún margen, ningún umbral ni ningún formato persistido.**
+
+### Contrato
+
+- **Rust es la autoridad de la comparabilidad.** El frontend no clasifica ni reimplementa la
+  regla: recibe el estado y los motivos ya decididos (`src-tauri/src/stats.rs`,
+  `src-tauri/src/evaluacion.rs`).
+- **El hardware procede de la grabación, no del sistema actual.** Fuente única:
+  `snapshot.hardware_grabacion`, leída por `evaluacion::hardware_declarado`. Lo que se detecta
+  al abrir la aplicación **no dice qué equipo grabó**, y no se usa para rellenar el hueco.
+- **Tres estados** (`stats::EstadoDeComparabilidad`): `Compatible`, `Incompatible` y
+  `Desconocido`. `Desconocido` no es un tercer valor intermedio de conveniencia: es «no consta».
+- **Normalización conservadora.** `benchmarks::estado_de_hardware` compara **cada** grabación
+  contra todas las demás (no solo las consecutivas) y decide con este orden:
+  1. alguna pareja difiere de forma inequívoca → `Incompatible`;
+  2. en otro caso, alguna ausente o indeterminada → `Desconocido`;
+  3. solo con CPU **y** GPU conocidas y coincidentes en todas las parejas → `Compatible`.
+
+  Dos campos ausentes **nunca** producen `Compatible`: antes se comparaban como cadenas vacías
+  y dos huecos coincidían, que era afirmar lo que no se había medido.
+  `evaluacion::conservador` combina la condición recibida con la recomputada quedándose con la
+  **más severa** (`Incompatible` > `Desconocido` > `Compatible`): una condición de fuera no
+  puede elevar a `Compatible` lo que las grabaciones no acreditan, ni relajar una más
+  restrictiva.
+- **Incompatible o Desconocido impiden conclusiones interpretativas**, favorables y
+  desfavorables, **conservando las magnitudes descriptivas**. En la evaluación individual, sin
+  `permiso_interpretativo` (que exige compatibilidad metodológica establecida **y** hardware
+  compatible) no se publica ninguna preferencia, tampoco dentro de cada métrica; la magnitud,
+  la dirección observada y los descartes se conservan, porque describir no es decidir. En
+  grupos, `stats::veredicto_publicable` degrada `Mejora`/`Empeora` a `NoConcluyente` y
+  `evaluar_conjunto` no cuenta esas métricas a favor ni en contra.
+- **Individual y grupos son coherentes.** `veredicto_publicable` es la **única** vía del
+  veredicto publicable por métrica en ambas superficies; una misma métrica no sale concluyente
+  en una pantalla y no concluyente en otra.
+- **`VersionDeInterpretacion` V2 y preservación de históricos V1.** Las evaluaciones nuevas se
+  escriben con `evaluacion::METODOLOGIA_INTERPRETACION` (= `VersionDeInterpretacion::V2`). Las
+  evaluaciones persistidas con V1 **se conservan como están**: no se reinterpretan ni se
+  reescriben con las reglas nuevas.
+- **`Desconocido` conserva su otro sentido.** Una grabación histórica sin instantánea no se
+  reinterpreta como incompatible ni como compatible por omisión.
+
+### Motivos expuestos
+
+`evaluacion::codigos::HARDWARE_INCOMPATIBLE` (`hardware_incompatible`) y
+`evaluacion::codigos::HARDWARE_NO_ACREDITADO` (`hardware_no_acreditado`). Los motivos los
+produce Rust; TypeScript solo los traduce (véase C.1.D.4).
+
+### Verificación acreditada
+
+Commit `da5c598`, **CI verde** acreditado por el usuario. La batería `c1c_h3_*` de
+`src-tauri/src/evaluacion/pruebas.rs` cubre hardware compatible (conserva el veredicto),
+incompatible (bloquea mejora y empeoramiento) e histórico/ausente, en las **dos** superficies
+públicas.
+
+### Lo que este gate **no** garantiza
+
+- **No valida la metodología estadística**: dice *si* puede publicarse una conclusión, no si
+  la conclusión es correcta. Eso sigue dependiendo de C–F.
+- **No corrige los nombres de GPU** que la propia planificación de 5.4 describe como falsa
+  diferencia de hardware (`AMD Radeon RX 6600` frente a `RADV NAVI23`). La normalización
+  actual detecta coincidencia o discrepancia de modelos identificados; dos denominaciones del
+  mismo equipo pueden seguir dando `Incompatible`. Es deuda de la fase 5.4, no de este gate.
+- **No recupera el hardware de grabaciones antiguas** que no lo registraron: quedan
+  `Desconocido` y, por tanto, sin conclusión interpretativa. No hay migración ni reescritura.
+- **`Incompatible` en un solo par basta** para inhabilitar la interpretación, aunque el resto
+  coincida. Es la lectura conservadora deliberada, no un equilibrio de evidencias.
+
+### 5.4.3 — validación empírica C–F (**aplazada por decisión expresa; no ejecutada**)
+
+**Decisión de producto.** El usuario y ChatGPT han decidido, de forma explícita, **aplazar** la
+validación empírica específica de la metodología estadística designada como **C–F**. No se ha
+decidido por omisión ni por falta de tiempo: es una decisión registrada, con condiciones y
+consecuencias.
+
+**Qué significa exactamente el aplazamiento:**
+
+- La fase 5 queda **funcional y técnicamente completada**. C–F **deja de bloquear** ese cierre.
+- **No acredita la validez empírica de la metodología con juegos reales.** La metodología sigue
+  sin estar validada empíricamente; lo aplazado es la comprobación, no la obligación.
+- **No se declara ejecutado ni validado.** C–F sigue siendo trabajo **pendiente**.
+- Su **definición, criterios de aceptación y ejecución** deben resolverse **antes de la
+  distribución pública de Thoriapp en la fase 10**, o **antes** si llega a afectar a contratos
+  funcionales o interpretativos necesarios para otras fases.
+- **La experimentación sintética de B.1–B.4 conserva su valor y sus limitaciones** tal como
+  están documentadas. Un aplazamiento no la degrada ni la convierte en validación real.
+- **Las validaciones funcionales con juegos reales no la sustituyen.** Acreditan otra cosa.
+- **Todas las deudas estadísticas y limitaciones conocidas permanecen registradas** (§5.4.3,
+  matriz de hallazgos y §8 de `docs/evidencia-estadistica-b3-b4.md`).
+- **No se modifica la metodología**: fórmulas, umbrales, `MIN_RUNS`, márgenes y criterios
+  interpretativos quedan intactos.
+
+> **Distinción que este documento mantiene.** Los **resultados experimentales** de B.1–B.4 son
+> evidencia de su momento y no se reescriben. La **decisión de aplazar C–F** es una decisión de
+> producto **posterior** y de otra naturaleza: no aporta ni retira evidencia empírica.
+
+**Lo que consta con precisión:** la sigla `C–F` aparece únicamente en `STATUS.md` (fila de la
+fase 5.4: «la metodología estadística aún no está validada con juegos reales») y en
+`docs/evidencia-estadistica-b3-b4.md` §6.7. **No existe en el repositorio una definición
+desglosada de qué contiene cada letra.** No se inventa aquí: enumerarla sería fabricar
+requisitos.
+
+**Lo que sí se puede afirmar, porque está documentado:**
+
+- La fase 5.4.3 tiene **A** (auditoría estadística), **B.1–B.4** experimentación y
+  consolidación, y **C.1.A–C.1.D** (fiabilidad de datos de la comparación). Todas cerradas.
+- **La metodología estadística no está validada con juegos reales.** Toda la evidencia de
+  B.1–B.4 es **sintética** (`docs/evidencia-estadistica-b3-b4.md` §6.1). Que 5.4.3 no esté
+  cerrada es un hecho, no una impresión.
+- `docs/evidencia-estadistica-b3-b4.md` §8 contiene una **propuesta escalonada de validación
+  real** (dos rondas, 6 y 10 grabaciones) que **no se ha ejecutado** y que el propio documento
+  declara competencia del usuario en su equipo.
+- **Las validaciones reales con 7 Days to Die, Palworld, Deskrawl y Starsector** pertenecen a
+  **5.3** y a bloques de identidad, recogida y persistencia. Acreditan detección de juegos,
+  topología, identidad y persistencia; **no acreditan** los objetivos estadísticos de 5.4.3
+  —tamaños de muestra, dispersión, márgenes, elegibilidad de percentiles ni validez de
+  `MIN_RUNS`—.
+
+**Candidatos metodológicos no aprobados.** `MIN_RUNS`, márgenes, umbrales, elegibilidad,
+fórmulas y semillas **no se han tocado**. Los candidatos de
+`docs/evidencia-estadistica-b3-b4.md` §7 siguen sin implementar.
+
+**Estado de C–F:** **aplazada por decisión expresa** (arriba), **no cerrada**. Su ejecución se
+exige antes de la distribución pública (fase 10), o antes si afecta a contratos funcionales o
+interpretativos de otras fases. La fase 5 **no queda bloqueada** por C–F.
 
 ## 5.4.2 — Fiabilidad de la comparación de grupos (**cerrada A–E**)
 
@@ -3878,6 +4041,30 @@ Observado en la validación real: `sessions.json` conservó SHA256, tamaño y pe
 Prioridad media: no afecta a los datos; sí al desgaste del disco, a los backups
 incrementales y a cualquier comprobación de integridad basada en `mtime`.
 
+### Avisos de `cargo audit` (sin cambios; revisión en la fase de seguridad)
+
+Registro **consolidado** de los avisos visibles que el cierre de C.1.D.4 recogió. Se conservan
+con su clasificación acreditada y **sin exclusiones**: no hay `audit.toml` ni `deny.toml` que
+los silencie.
+
+| Dependencia | Aviso | Clasificación acreditada |
+|---|---|---|
+| `chrono` 0.4.45 | RUSTSEC-2026-0543 | `unmaintained` |
+| `proc-macro-error` 1.0.4 | RUSTSEC-2024-0370 | `unmaintained` |
+| `glib` 0.18.5 | RUSTSEC-2024-0429 | `unsound` |
+| `pin-project-lite` 0.2.17 | — | **yanked** |
+
+- Las tres primeras son de **categoría informativa** (mantenimiento y solidez), no de
+  vulnerabilidad explotable: eso es lo que la documentación previa declara de ellas y lo que
+  sostiene el `exit 0`. **El cuarto aviso es un *yank*, no una vulnerabilidad**: la versión fue
+  retirada del índice de crates y sigue resolviendo porque ya está en `Cargo.lock`.
+- **No se ha ejecutado una auditoría nueva para esta consolidación** y **no se ha tocado el
+  lockfile**. La tabla anterior recoge lo ya registrado al cerrar C.1.D.4; no se reafirma su
+  vigencia sobre `HEAD` sin comprobación.
+- **No se afirma que ninguno de los cuatro sea inofensivo en perpetuo**: procede revisarlos
+  junto con la actualización de dependencias, y esa es tarea de la **fase 9** (seguridad), no de
+  esta consolidación.
+
 ### Otras
 
 - `revision_motor` de la instantánea es `null`: el motor no publica una revisión estable.
@@ -4693,7 +4880,7 @@ Con eso se puede comprobar por fin si los grupos separados comparten ancestro �
 fragmentación del árbol— y en qué paso se pierde el `exec` de Heroic. **No se corrige A–G
 hasta tener esa captura.**
 
-## 5.4.3.C.1.D.2 — Selector unificado de comparaciones (**implementado y validado funcionalmente; cierre definitivo pendiente de commit, push y CI verde**)
+## 5.4.3.C.1.D.2 — Selector unificado de comparaciones (**cerrada**, `1424900`, CI verde)
 
 Hasta aquí, «Benchmarks» y «Mis pruebas» tenían **dos** selecciones independientes —una
 pareja elegida con desplegables y un marcado por lados— y **dos** botones «Comparar». Cada
@@ -4825,13 +5012,13 @@ La detección **simultánea** de Eslabong (Heronite) y Tattoo Tycoon (Heroic) si
 en ambos órdenes. La causa no está demostrada y la incidencia está aplazada: no bloquea la
 fase siguiente y no se reabre sin una captura nueva del diagnóstico.
 
-**C.1.D.2 no se declara cerrada.** La implementación y la validación funcional real están
-terminadas —F1 y F3 validados visualmente en CachyOS—, así que el cierre es cuestión de
-**commit, push y CI verde**, no de trabajo pendiente en el código.
+**C.1.D.2 cerrada.** La implementación y la validación funcional real están terminadas —F1 y F3
+validados visualmente en CachyOS— y el bloque consta en el commit `1424900` con **CI verde**
+acreditado por el usuario.
 
 ---
 
-## 5.4.3.C.1.D.3 — Detalle individual de una grabación (**implementado; pendiente de auditoría, validación real y CI**)
+## 5.4.3.C.1.D.3 — Detalle individual de una grabación (**cerrada**, `23a5026`, CI verde)
 
 Consulta de **una** grabación guardada, desde tres sitios: cada grabación del historial de
 Benchmarks, cada una de las «Pruebas del juego» y **ambos** participantes de una comparación
@@ -4966,9 +5153,10 @@ Las cuatro pruebas serde aceptadas **no se modificaron**.
   comandos y listaba 21; el número real de `#[tauri::command]` es 22. Se corrigió el
   encabezado a 22 y se añadió la fila que faltaba (`identidades_del_historial`).
 
-**C.1.D.3 no se declara cerrada.** Queda auditoría, validación real en CachyOS y CI verde.
+**C.1.D.3 cerrada.** El bloque consta en el commit `23a5026`, con auditoría, validación real en
+CachyOS y **CI verde** acreditados por el usuario.
 
-## 5.4.3.C.1.D.4 — Textos y coherencia funcional (**implementada, auditada y validada en el equipo; cierre pendiente de CI verde**)
+## 5.4.3.C.1.D.4 — Textos y coherencia funcional (**cerrada**, `5071755`, CI verde)
 
 Ronda de **presentación y coherencia**, no de cálculo. La validación real de las rondas
 anteriores no encontró defectos en persistencia, identidad, estadística ni recuperación de
@@ -5091,5 +5279,57 @@ confirmación corresponde al usuario tras el commit y el push.
 - **W01–W05 no cubren todo el sistema visual**: el resto de la deuda visual queda diferida a
   la fase 6 (véase `docs/planificacion-fases.md`).
 
-**C.1.D.4 no se declara cerrada.** Implementación, auditoría y validación real han terminado;
-el cierre oficial queda pendiente de **CI verde**, que confirma el usuario.
+**C.1.D.4 cerrada.** Implementación, auditoría y validación real terminadas; commit `5071755`
+con **CI verde** acreditado por el usuario.
+
+## 5.4.3.C.1.D.5 — Consolidación de la fase 5 (**consolidación documental realizada; pendiente de aceptación y CI**)
+
+Último bloque previsto de la fase 5. **No introduce código**: su alcance fue decidir si la fase
+podía cerrarse y, en su caso, alinear la documentación con el estado real. No se han repetido
+suites, experimentos B.3/B.4, validaciones reales ni auditorías de dependencias.
+
+### Qué se hizo
+
+- **Estados de cierre consolidados.** Los bloques con commit y CI verde acreditados constan como
+  **cerrados**, con su commit: C.1.A `390734a`, C.1.B `a72a517`, C.1.C `da5c598`, C.1.D.1.A
+  `07beab8`, C.1.D.1.B `e9363b0`, C.1.D.1.C `320d364`, C.1.D.2 `1424900`, C.1.D.3 `23a5026` y
+  C.1.D.4 `5071755`.
+- **C.1.C y H3 documentados** en «5.4.3.C.1.C»: contrato, símbolos, estados, normalización
+  conservadora, efecto sobre la interpretación, versionado V2 con preservación de V1 y límites
+  del gate. H3 pasa a **cerrado** en la tabla de hallazgos.
+- **Recuentos IPC corregidos** en `docs/IPC_MAP.md`, `docs/ARCHITECTURE.md` y
+  `docs/CODE_MAP.md`: **79 comandos declarados, 79 registrados, 75 invocados desde TypeScript,
+  4 registrados sin invocación y 7 wrappers sin consumidor de aplicación**.
+- **Roadmap de la fase 5 alineado** en `docs/planificacion-fases.md`, incluida su cabecera, que
+  declaraba «5.4.3 sin empezar».
+- **Avisos de `cargo audit` consolidados** con su clasificación acreditada, sin reauditar.
+- **Estados históricos conservados**: las notas de ronda de C.1.D.1.C y la declaración de H3
+  como bloqueante en B.3–B.4 se mantienen marcadas como registro de su momento.
+
+### Qué **no** se hizo, deliberadamente
+
+- **No se ejecutó `npx tsc`, `vitest`, `npm run build`, `cargo test` ni `clippy`**: la
+  intervención es solo documental y no altera entradas usadas por las pruebas. La validación
+  final es el CI del commit de consolidación.
+- **No se revisó dependencia alguna** ni se modificó `Cargo.lock`.
+- **No se tocó código de producción, pruebas, configuraciones ni la versión** (1.2.0).
+- **No se reabrió ningún bloque cerrado** por iniciativa propia.
+
+### Estado de la fase 5
+
+**La fase 5 queda funcional y técnicamente completada.** C.1.D.5 completa la **consolidación
+documental** y cierra el recorrido funcional y técnico de la fase.
+
+La validación empírica de la metodología estadística (**C–F**) queda **aplazada por decisión
+expresa** del usuario y ChatGPT («5.4.3 — validación empírica C–F»). Ese aplazamiento:
+
+- **deja de bloquear** el cierre funcional y técnico de la fase 5;
+- **no acredita** la validez empírica de la metodología con juegos reales;
+- **no declara** C–F ejecutada ni validada;
+- exige resolver su definición, criterios de aceptación y ejecución **antes de la distribución
+  pública (fase 10)**, o antes si afecta a contratos funcionales o interpretativos necesarios
+  para otras fases.
+
+**C.1.D.5:** consolidación documental **realizada**. Queda pendiente **solo** la
+**aceptación final** del usuario y el **CI del commit de consolidación**. No se declara CI
+verde para cambios que aún no están commiteados.

@@ -305,7 +305,7 @@ Definiciones tomadas de la auditoría A de 5.4.3; no se renumeran ni se añaden.
 |---|---|---|---|---|
 | **H1** | Con n=3 la FC es 6,18 % (M3) y la cobertura 90,0 %; con n≥5 baja a 1,62 % | Que 3 deba subir a 5, que 5 sea óptimo, y cómo se comporta con juegos reales | 3 es un mínimo defendible, no un tamaño recomendable | Abierto |
 | **H2** | Los picos no bloquean la elegibilidad del 0,1 % low; el 1 % low decide sin criterio propio | Estabilidad real del 1 % low en hardware | Falta criterio de elegibilidad para el 1 % low | Abierto |
-| **H3** | Evidencia **de auditoría A**: el veredicto individual no comprueba el hardware | Nada por vía experimental; no fue objeto de B.1–B.4 | Riesgo de comparar equipos distintos | **Abierto; requiere intervención independiente antes del cierre de la fase 5** |
+| **H3** | Evidencia **de auditoría A**: el veredicto individual no comprueba el hardware | Nada por vía experimental; no fue objeto de B.1–B.4 | Riesgo de comparar equipos distintos | **Abierto en el momento de B.3–B.4**; resuelto después en C.1.C (`da5c598`). Véase §5.1 |
 | **H4** | σ de sesión 0,1 produce 8,02 % de error, frente a <0,5 % intragrabación | Que el ruido real se parezca a uno u otro | La confusión entre los dos ruidos sigue sin resolverse | Abierto |
 | **H5** | La frontera 9499/9500 es operativa y determinista | Que 9500 garantice precisión: con τ=10 el error sube a 0,758 FPS | Umbral operativo, no estadístico | Abierto |
 | **H6** | — | Impacto medido de que `ApoyoDePercentil` no alimente la elegibilidad | Es deuda de código, no resultado estadístico | Abierto |
@@ -327,9 +327,65 @@ abierto.
 4. **La causa de la asimetría de detección por signo no está aislada.**
 5. **Los márgenes de medias y percentiles no son conmensurables** con solo mirar sus valores
    nominales.
-6. **H3 es bloqueante** y no se puede resolver desde este bloque experimental.
-7. **La fase 5.4.3 no está cerrada**: este documento cubre B.3 y la consolidación B.4;
-   C–F siguen pendientes.
+6. **H3 era bloqueante** y no se podía resolver desde este bloque experimental. Se resolvió
+   después, de forma independiente, en **C.1.C** (`da5c598`, CI verde); véase §5.1. **La
+   limitación de este documento se conserva como registro de su momento**: nada de lo que aquí
+   se afirma experimentó sobre esa corrección.
+7. **La fase 5.4.3 cubierta aquí termina en B.4**: este documento cubre B.3 y la consolidación
+   B.4. **C–F siguen pendientes.** **La definición desglosada de C–F no consta en el
+   repositorio** y no se inventa aquí. Su **validación empírica fue aplazada por decisión
+   expresa** del usuario y ChatGPT (§6.8): aplazarla no la ejecuta, no la valida y no la
+   convierte en limitación aceptada por omisión.
+
+### 6.8 Decisión posterior sobre C–F (añadida en C.1.D.5; no altera los resultados)
+
+**Esto es una decisión de producto, no un resultado experimental.** Se registra aquí para que
+quien lea este documento no confunda dos cosas distintas:
+
+- **Lo que este documento demuestra:** comportamiento del motor estadístico sobre datos
+  **sintéticos**, con las limitaciones de §6 y la matriz de hallazgos de §5.
+- **Lo que este documento NO demuestra:** que la metodología funcione con **juegos reales**.
+  No hay una sola grabación real en B.1–B.4.
+
+**Decisión registrada.** El usuario y ChatGPT han decidido **aplazar** la validación empírica
+específica designada como **C–F**. Consecuencias, tal como se acordaron:
+
+- La fase 5 queda **funcional y técnicamente completada**; C–F **deja de bloquear** ese cierre.
+- **El aplazamiento no acredita la validez empírica de la metodología con juegos reales.**
+- **No se declara C–F ejecutado ni validado**: sigue siendo trabajo pendiente.
+- Su **definición, criterios de aceptación y ejecución** se resolverán **antes de la
+  distribución pública (fase 10)**, o antes si afecta a contratos funcionales o interpretativos
+  necesarios para otras fases.
+- **La experimentación sintética de B.1–B.4 conserva su valor y sus limitaciones** exactamente
+  como están documentadas aquí. Un aplazamiento no la degrada ni la eleva.
+- **Las validaciones funcionales con juegos reales no sustituyen** esta validación estadística:
+  acreditan detección, topología, identidad, recogida y persistencia, no los objetivos
+  estadísticos de §5 y §6.
+- **No se ha modificado la metodología**: fórmulas, umbrales, `MIN_RUNS`, márgenes, semillas y
+  criterios interpretativos quedan intactos.
+- **Todas las deudas y limitaciones de §5, §6 y §7 permanecen registradas.**
+
+**La propuesta escalonada de §8 sigue sin ejecutar** y sigue siendo la referencia natural para
+cuando C–F se aborde.
+
+### 5.1 Resolución posterior de H3 (añadida en C.1.D.5; no altera los resultados)
+
+Esta sección **no modifica** ningún resultado experimental de arriba. Registra que H3 dejó de
+estar abierto **después** de ejecutarse B.3–B.4, por una vía independiente de este experimento:
+
+- El veredicto y la comparabilidad de hardware viven en Rust: `evaluacion::hardware_declarado`
+  lee `snapshot.hardware_grabacion`, y `benchmarks::estado_de_hardware` normaliza de forma
+  conservadora sobre `EstadoDeComparabilidad` (`Compatible` / `Incompatible` / `Desconocido`).
+- Sin hardware acreditado no se publica conclusión interpretativa: en la evaluación individual
+  falta `permiso_interpretativo`; en grupos, `stats::veredicto_publicable` degrada a
+  `NoConcluyente`. Las magnitudes descriptivas se conservan.
+- Las evaluaciones nuevas se escriben con `VersionDeInterpretacion::V2`; las persistidas con V1
+  se conservan sin reinterpretar.
+- No cambió ninguna fórmula, margen, umbral ni formato persistido.
+
+**Lo que sigue sin cubrir este documento:** el gate de H3 decide **si** puede publicarse una
+conclusión, no si la metodología estadística acierta. Eso es exactamente lo que C–F seguirían
+teniendo que decidir.
 
 ## 7. Candidatos metodológicos (no aprobados)
 

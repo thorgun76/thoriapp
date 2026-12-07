@@ -4,9 +4,20 @@ Este documento existe para que una sesión nueva recupere los requisitos sin dep
 historial de conversación. **Nada de lo de aquí está implementado salvo donde se diga
 explícitamente.** Registrar una propuesta no es autorización para hacerla.
 
-Estado a fecha de este documento: subfases 1–5.1, 5.2 y 5.3 cerradas. **5.4 en curso**
-(5.4.0, 5.4.1 y **5.4.2 cerrada en A–E**; **5.4.3 sin empezar**). **Las fases 6 a 10 no
-están empezadas.**
+Estado a fecha de este documento: subfases 1–5.1, 5.2 y 5.3 cerradas. **5.4 queda funcional y
+técnicamente completada**: 5.4.0, **5.4.1** y **5.4.2 cerrada en A–E**; **5.4.3**: A, B.1–B.4 y
+**C.1.A–C.1.D cerradas** (C.1.D.5 consolidó la documentación). Queda pendiente **solo** la
+aceptación final y el CI del commit de consolidación.
+
+**La validación empírica de la metodología estadística designada como C–F está aplazada por
+decisión expresa** del usuario y ChatGPT. Ese aplazamiento **deja de bloquear** el cierre
+funcional y técnico de la fase 5, pero **no acredita la validez empírica de la metodología con
+juegos reales** ni declara C–F ejecutada o validada. Su definición, criterios de aceptación y
+ejecución deberán resolverse **antes de la distribución pública de Thoriapp en la fase 10**, o
+antes si afecta a contratos funcionales o interpretativos necesarios para otras fases. **La
+definición desglosada de cada letra no consta en el repositorio** y aquí no se inventa.
+
+**Las fases 6 a 10 no están empezadas.**
 
 > **5.3 se cierra con una limitación conocida.** El observador es experimental y opcional,
 > apagado por defecto. Validado individualmente en Steam, Heroic, Heronite y Lutris, y en
@@ -23,7 +34,12 @@ presentación, porque lo primero no puede plegarse a lo segundo.
 
 ### Reservado para 5.4 — fiabilidad de los datos
 
-**Sub-bloques abiertos tras C.1.D.1.B** (registrados, **no autorizados** por este documento):
+> **Estado tras C.1.D.5.** Los cuatro sub-bloques que siguen constan **cerrados** con commit y
+> CI verde acreditados: C.1.D.1.C `320d364`, C.1.D.2 `1424900`, C.1.D.3 `23a5026` y C.1.D.4
+> `5071755`. Los textos se conservan como registro de lo que se **pidió** en cada uno; los
+> puntos que cada bloque dejó fuera de su alcance siguen registrados en `STATUS.md`.
+
+**Sub-bloques de C.1.D — cerrados** (registro de los requisitos que los originaron):
 
 - **C.1.D.1.C** — auditar persistencia y recuperación del watcher; evaluar la preferencia de
   activar por defecto el guardado automático sin provocar importaciones iniciales inesperadas;
@@ -35,11 +51,10 @@ presentación, porque lo primero no puede plegarse a lo segundo.
   y PruebasJuego, evaluación solo bajo demanda, despacho 1+1 / grupos, guardado de la
   confirmación exacta presentada, correcciones F1 y F3). **Implementada y validada
   funcionalmente**: F1 y F3 validados visualmente en CachyOS (F3 el 05/12/2026, con selección
-  1+2, botón habilitado y el mensaje correcto sin evaluación automática). **No cerrada**: el
-  cierre definitivo queda pendiente de **commit, push y CI verde**, no de trabajo de código.
-  Ver `STATUS.md`.
-- **C.1.D.3 — detalle individual de una grabación.** **Implementada**, pendiente de auditoría,
-  validación real y CI; ver `STATUS.md` §5.4.3.C.1.D.3. Ficha de **una** grabación, accesible
+  1+2, botón habilitado y el mensaje correcto sin evaluación automática). **Cerrada** en
+  `1424900` con CI verde. Ver `STATUS.md`.
+- **C.1.D.3 — detalle individual de una grabación.** **Cerrada** en `23a5026` con auditoría,
+  validación real y CI verde; ver `STATUS.md` §5.4.3.C.1.D.3. Ficha de **una** grabación, accesible
   desde el historial de Benchmarks, las «Pruebas del juego» y **ambos** participantes de una
   comparación guardada. La frontera con D.4 es deliberada: **D.3 enseña lo que consta de una
   grabación** (identidad, métricas guardadas, muestras y metodología, configuración y hardware
@@ -175,7 +190,8 @@ queda **explícitamente para la fase 6**, sin corregir ahora:
   presentación de métricas no distingue con suficiente claridad lo declarado, lo inferido y lo
   observado.
 
-**C.1.D.5 será la consolidación de la fase 5, no el inicio del rediseño visual.** Estos puntos
+**C.1.D.5 fue la consolidación de la fase 5, no el inicio del rediseño visual.** Se completó
+como **consolidación documental**; no abrió la fase 6. Estos puntos
 pertenecen a la fase 6 y no bloquean ese cierre.
 
 ### Principios de UX
