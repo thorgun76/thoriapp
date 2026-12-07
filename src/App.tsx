@@ -1407,7 +1407,7 @@ function App() {
           <AnimatePresence mode="wait">
             {/* LIBRARY VIEW */}
             {sidebarView === 'library' && !current && (
-              <motion.div key="library" initial={false} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="p-8">
+              <motion.div key="library" initial={false} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="p-4 lg:p-6 xl:p-8">
                 <LibraryView
                   games={combinedLibrary}
                   counts={launcherCounts}
@@ -1433,7 +1433,7 @@ function App() {
                 key="game-loading"
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
-                className="p-8 flex items-center justify-center h-64"
+                className="p-4 lg:p-6 xl:p-8 flex items-center justify-center h-64"
               >
                 <div className="text-center">
                   <div className="w-12 h-12 border-4 border-action/30 border-t-[var(--action)] rounded-full animate-spin mx-auto mb-4"></div>
@@ -1448,7 +1448,7 @@ function App() {
                 key="game-error"
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
-                className="p-8"
+                className="p-4 lg:p-6 xl:p-8"
               >
                 <div className="max-w-lg mx-auto p-6 rounded-xl bg-error/10 border-2 border-error/40">
                   <h3 className="text-base font-bold text-[var(--error)] mb-2">
@@ -1470,7 +1470,7 @@ function App() {
               // Un fallo al pintar la ficha no puede dejar la ventana en negro: la
               // barrera enseña el error y el resto de la app sigue usable.
               <BarreraDeErrores zona={`la ficha de ${current.name}`} onReintentar={() => current && void abrir(current)}>
-              <motion.div key="game" initial={false} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="p-8">
+              <motion.div key="game" initial={false} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="p-4 lg:p-6 xl:p-8">
                 <div className="max-w-6xl mx-auto">
                   {/* Breadcrumb navegable: antes era texto plano que parecía un
                       enlace. Volver a la biblioteca es la salida natural de la vista. */}
@@ -1689,7 +1689,7 @@ function App() {
 
             {/* PROFILES VIEW */}
             {sidebarView === 'profiles' && (
-              <motion.div key="profiles" initial={false} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="p-8">
+              <motion.div key="profiles" initial={false} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="p-4 lg:p-6 xl:p-8">
                 <PerfilesTab
                   // La colección única: la biblioteca global no tiene lista propia.
                   profiles={profiles}
@@ -1746,8 +1746,8 @@ function App() {
 
             {/* BENCHMARKS VIEW */}
             {sidebarView === 'benchmarks' && (
-              <motion.div key="benchmarks" initial={false} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="p-8">
-                <div className="max-w-4xl mx-auto">
+              <motion.div key="benchmarks" initial={false} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="p-4 lg:p-6 xl:p-8">
+                <div>
                   <Suspense fallback={<ViewLoading label="Cargando benchmarks…" />}>
                     <BenchmarksView
                       currentAppid={current?.appid}
@@ -1799,7 +1799,7 @@ function App() {
 
             {/* DASHBOARD VIEW - MIS PRUEBAS */}
             {sidebarView === 'tests' && (
-              <motion.div key="dashboard" initial={false} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="p-8">
+              <motion.div key="dashboard" initial={false} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="p-4 lg:p-6 xl:p-8">
                 <Suspense fallback={<ViewLoading label="Cargando tus pruebas…" />}>
                   <DashboardView />
                 </Suspense>

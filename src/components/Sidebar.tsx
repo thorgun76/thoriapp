@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Home, Star, TrendingUp, MonitorDot } from 'lucide-react';
+import { Home, Star, TrendingUp, Activity, MonitorDot } from 'lucide-react';
 import type { SidebarView, EstadoObservador } from '../lib/types';
 import logo from '../assets/thoriapp-logo.png';
 
@@ -39,7 +39,7 @@ export function Sidebar({
     { view: 'library', label: 'Mi biblioteca', icon: Home },
     { view: 'tests', label: 'Mis pruebas', icon: TrendingUp, badge: savedTestsCount },
     { view: 'profiles', label: 'Perfiles', icon: Star, badge: profilesCount },
-    { view: 'benchmarks', label: 'Benchmarks', icon: TrendingUp },
+    { view: 'benchmarks', label: 'Benchmarks', icon: Activity },
   ];
 
   return (
@@ -191,6 +191,8 @@ function ObservadorDeProcesos({
           <MonitorDot className="w-3.5 h-3.5" />
           Observar procesos
         </span>
+        {/* Qué hace el interruptor, en una línea: el estado de abajo es dinámico y
+            dice si hay juego; esta dice para qué sirve. Sin tooltip: no es descubrible. */}
         {/* Mismo patrón que el resto de interruptores de la app (`OptimizeTab`): carril
             `h-6 w-11` y círculo `h-4 w-4` centrado con flex, desplazado con
             `translate-x-1` / `translate-x-6`. La versión anterior usaba un carril más
@@ -212,7 +214,8 @@ function ObservadorDeProcesos({
           />
         </button>
       </div>
-      <p className="mt-1 text-[11px] text-[var(--text-dim)] leading-snug">
+      <p className="mt-0.5 text-xs text-[var(--text-dim)]">Detecta juegos en ejecución.</p>
+      <p className="mt-1 text-xs text-[var(--text-dim)] leading-snug">
         {observador ? textoEstado(observador) : 'Sin datos'}
       </p>
     </div>

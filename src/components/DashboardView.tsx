@@ -283,7 +283,7 @@ export function DashboardView() {
    */
   if (detalleParticipante) {
     return (
-      <div className="max-w-4xl mx-auto">
+      <div>
         <DetalleGrabacion
           bench={detalleParticipante.bench}
           procedencia={detalleParticipante.procedencia}
@@ -342,7 +342,7 @@ export function DashboardView() {
   // que probablemente existen.
   if (error) {
     return (
-      <div className="max-w-4xl mx-auto p-8">
+      <div className="max-w-4xl mx-auto">
         <div
           role="alert"
           className="p-5 rounded-xl bg-[var(--caution-bg)] border border-caution/50"
@@ -367,7 +367,7 @@ export function DashboardView() {
   /* ───────────────────────── Sin pruebas guardadas ───────────────────────── */
   if (items.length === 0) {
     return (
-      <div className="max-w-4xl mx-auto p-8">
+      <div className="max-w-4xl mx-auto">
         <div className="text-center py-16">
           <BarChart3 className="w-16 h-16 text-[var(--text-dim)] mx-auto mb-4" />
           <h2 className="text-2xl font-bold text-[var(--text)] mb-2">
@@ -408,7 +408,7 @@ export function DashboardView() {
     .join(' · ');
 
   return (
-    <div className="max-w-4xl mx-auto p-4 sm:p-8 space-y-5">
+    <div className="space-y-5">
       {/* Header: título, resumen en una línea y la única acción destructiva. */}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">

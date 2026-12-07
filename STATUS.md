@@ -37,11 +37,107 @@ separado, sin dar por hecha la siguiente:
 | **5.2 — Instantáneas de configuración** | **Cerrada** (incluye metadatos de MangoHud) |
 | **5.3 — Captura temprana y evidencias de ejecución** | **Cerrada con limitación conocida.** El observador es **experimental y opcional, apagado por defecto**. Compatibilidad **individual validada en el equipo** en Steam, Heroic, Heronite y Lutris (Wine); simultaneidad validada en **Steam + Steam** (Palworld + Deskrawl) y **Lutris + Steam** (Starsector + Deskrawl). **Heroic + Heronite no garantizada** (ver «Limitación conocida»). |
 | 5.4 — Calidad de comparación | **Funcional y técnicamente completada; pendiente de aceptación final y CI del commit de consolidación (C.1.D.5).** 5.4.0 (auditoría estadística) **cerrada**. 5.4.1 dividida en A/B/C; **bloque A cerrado**, **bloque B cerrado** (persistencia de evaluaciones); **C.1 cerrado** (motor puro desconectado de producción); **C.2 cerrado** (integración y persistencia atómica); **C.3 cerrada** (presentación y activación) dentro del alcance acordado, validada en el equipo con datos sintéticos. **5.4.2 (fiabilidad de la comparación de grupos) cerrada en A–E**, con validación visual en cuatro rondas sobre fixtures sintéticos. **5.4.3**: A (auditoría estadística), B.1 (infraestructura experimental), **B.2 (experimentación masiva)**, **B.3 (experimentación definitiva)** y **B.4 (consolidación)** cerradas; **C.1.A (identidad y atribución)**, **C.1.B (configuración registrada y trazabilidad)** y **C.1.C (gate de hardware)** cerradas con validación real; **C.1.D.1.A–C, C.1.D.2, C.1.D.3 y C.1.D.4 cerradas** con commit y CI verde. **La validación empírica de la metodología estadística (C–F) está aplazada por decisión expresa**: no bloquea este cierre, **no se declara ejecutada ni validada** y debe resolverse antes de la distribución pública (fase 10) o antes si afecta a contratos funcionales o interpretativos de otras fases. La metodología **no está validada con juegos reales**. |
-| 6 — Rediseño visual | Pendiente |
+| 6 — Rediseño visual | **En curso.** 6.1 y 6.2 cerradas. **6.3 (layout y navegación): implementación y validación aceptadas, pendiente de commit, publicación y CI verde** — no se declara cerrada todavía. Ver §6.3. |
 | 7 — (reservada) | Pendiente |
 | **8 — Internacionalización (i18n)** | **Pendiente, no empezada.** Registrada en `docs/planificacion-fases.md`. |
 | **9 — Seguridad y hardening** | **Pendiente, no empezada.** Auditoría avanzada; **no** autoriza a posponer vulnerabilidades conocidas. |
 | **10 — Distribución pública** | **Pendiente, no empezada.** |
+
+## 6.3 — Layout y navegación (**implementación y validación aceptadas; pendiente de commit, publicación y CI verde**)
+
+**Estado:** no cerrada. El código está implementado y auditado, y la validación real en
+CachyOS está confirmada por el usuario; falta el commit, su publicación y el CI verde. Este
+bloque no declara cierre definitivo.
+
+**Alcance:** evolución mínima del layout global y de la navegación lateral. **No** es un
+rediseño de pantallas: la jerarquía, densidad y distribución internas de cada pantalla se
+reservan a 6.4.A–D.
+
+### Cambios aplicados
+
+- **Padding adaptable** — `p-8` → `p-4 lg:p-6 xl:p-8` en los **siete** contenedores de
+  `App.tsx`: `library`, `game-loading`, `game-error`, `game`, `profiles`, `benchmarks` y
+  `tests`. Valores por ventana: **16 px** por debajo de 1024, **24 px** entre 1024 y 1279,
+  **32 px** desde 1280. El breakpoint es el de Tailwind sobre la **ventana**, no sobre el
+  contenedor; la sidebar sigue consumiendo 256 px fijos. Se evitó `sm:p-6` a propósito (empieza
+  en 640 px y no cumple la distribución aprobada).
+- **Ancho fluido** — se retiró el techo `max-w-4xl` de **Benchmarks** (`App.tsx`) y de
+  **DashboardView** (detalle de participante y vista de lista). El contenido de ambas es
+  rejilla y lista fluidas, no prosa larga, de modo que el ancho disponible se aprovecha en vez
+  de quedar como margen muerto. **La validación real acredita ausencia de regresiones
+  bloqueantes, no que la distribución interna esté resuelta:** con más ancho quedan a la vista
+  oportunidades de mejora —extensión horizontal del formulario de grabación, separación entre
+  etiquetas y valores, y densidad de las tarjetas—, reservadas a 6.4.C y 6.4.D.
+- **Padding redundante eliminado** — `DashboardView` añadía su propio `p-4 sm:p-8` a la vista
+  de lista y `p-8` a los estados de error y vacío. Sumado al de `App`, daba **48–64 px** por
+  lado. Ahora el padding exterior procede solo de `App.tsx`.
+- **Límites conservados** — se mantienen `max-w-6xl` en **Biblioteca** y en la **ficha de
+  juego** (esta última contiene una rejilla `lg:grid-cols-3`), `max-w-4xl` en **Perfiles** y
+  en los estados vacío/error de Mis pruebas, y `max-w-5xl` en **`SavedComparisonDetail`**. No
+  se eliminaron los techos de anchura en bloque: se discriminó por tipo de contenido, porque
+  el techo de legibilidad es correcto para prosa y contraproducente para tablas y rejillas.
+- **Icono `Activity`** para **Benchmarks**; `TrendingUp` se conserva en **Mis pruebas**. Antes
+  ambas entradas compartían `TrendingUp`, así que dos destinos distintos tenían el mismo
+  glifo. No se reutilizó `BarChart3` porque ya se usa dentro de ambas pantallas y habría
+  vuelto a duplicar glifos entre destinos.
+- **Subtítulo del observador** — bajo «Observar procesos» se añadió la línea
+  «Detecta juegos en ejecución.», que dice **para qué sirve** el interruptor; el estado
+  dinámico, que dice **si hay juego**, se conserva íntegro y ocupa su propia línea. De paso, el
+  estado pasó de `text-[11px]` a `text-xs` (12 px), en línea con la escala tipográfica de 6.2.
+- **Comentario CSS de especificidad** — corregido en `index.css`. El comentario afirmaba que
+  `:is(#root, body)` aportaba una clase y dejaba el selector en `(0,2,1)`; el valor real es
+  **`(1,1,0)`**: `#root` aporta un ID (1,0,0), `:where()` aporta 0 y `:focus-visible` aporta
+  (0,1,0). **Solo se corrigió el comentario**: el selector y sus propiedades no cambiaron,
+  porque no hay defecto demostrado en el foco.
+
+### Contratos preservados
+
+- **Propietario del scroll principal**: `App.tsx` sigue siendo `<main>` → `div.flex-1.overflow-y-auto`.
+  Misma posición en el árbol, misma clase. No se introdujo contexto de scroll ni wrapper.
+- **Consumidores del selector `'main .overflow-y-auto'`**: son **dos componentes directos**,
+  `BenchmarksView` (captura en el manejador y restauración en efecto) y `DashboardView`
+  (ídem). **`PruebasJuego` no lo consume**: tiene su propio `cuerpoRef` y su scroll
+  independiente dentro del overlay.
+- **Navegación, montaje y propietarios de estado** sin cambios: `sidebarView` sigue en `App`,
+  cada sección conserva sus condiciones de render y sus `key`, y por tanto su montaje y
+  desmontaje. `useRecogidaAutomatica` sigue en `App`, global e independiente de la sección
+  visible; las comparaciones siguen siendo bajo demanda.
+- **Recogida automática vs. observador de procesos**: son mecanismos **independientes**. El
+  interruptor del pie de la sidebar controla el observador de sesiones (`/proc`); la recogida
+  automática de grabaciones se configura dentro de **Benchmarks**. El subtítulo añadido no
+  cambia esa relación ni sugiere ninguna dependencia.
+
+### Validación
+
+**Automatizada** (ejecutada una vez cada una sobre la implementación final):
+
+| Comprobación | Resultado |
+|---|---|
+| `npx tsc --noEmit` | sin errores, exit 0 |
+| `npx vitest run` | **1724/1724 pruebas**, **91/91 archivos**, exit 0 |
+| `npm run build` | 1924 módulos, exit 0 |
+| `git diff --check` | exit 0 |
+
+No se añadieron, modificaron ni desactivaron pruebas. No se repitieron las suites Rust
+locales: el alcance de 6.3 es exclusivamente de presentación y no toca Rust, IPC, persistencia
+ni metodología. La CI completa sigue siendo obligatoria para el cierre.
+
+**Real (CachyOS, equipo del usuario):** siete capturas revisadas por ChatGPT y **diez
+comprobaciones funcionales y visuales** confirmadas por el usuario, todas satisfactorias:
+Benchmarks maximizado; Mis pruebas maximizado; Biblioteca y ficha en ventana reducida; nuevo
+icono de Benchmarks; subtítulo y estado del observador visibles; ventana estrecha de
+aproximadamente 900 × 700; activación y desactivación del observador; restauración de scroll y
+foco en Benchmarks; restauración de scroll y foco en Mis pruebas; navegación mediante Tab.
+
+**Qué acredita cada plano:** las pruebas automáticas acreditan lógica y contratos en jsdom,
+que **no hace maquetación**; la validación real acredita cómo se ve y se comporta la app en
+ese equipo. Ningún resultado automático demuestra por sí solo el aspecto visual.
+
+### No modificado
+
+Rust, IPC, persistencia, metodología estadística, dependencias, `tailwind.config.js`,
+`tauri.conf.json`, tests existentes y el resto de componentes de pantalla. No se introdujeron
+router, contexto de React, wrappers adicionales, listeners de `resize` ni sidebar plegable.
 
 ## 5.4.3 — Validez estadística (**en curso: A, B.1–B.4 y C.1.A–C.1.D cerradas; C–F pendientes**)
 

@@ -89,9 +89,24 @@ autorice expresamente, y entonces se versiona la metodología para no romper el 
 
 Recogido en la sección siguiente.
 
+### Estado de la fase 6
+
+- **6.1 y 6.2 — cerradas** (estructura y sistema de diseño / contraste y escala tipográfica).
+- **6.3 — layout y navegación: implementación y validación aceptadas, pendiente de commit,
+  publicación y CI verde.** No se declara cerrada. Resolvió el **marco** de la fase, no su
+  contenido: padding adaptable en `App.tsx` (`p-4 lg:p-6 xl:p-8`), ancho fluido en Benchmarks
+  y Mis pruebas, eliminación del padding duplicado de `DashboardView`, icono `Activity` para
+  Benchmarks y aclaración del subtítulo del observador. Detalle y evidencias en `STATUS.md`
+  §6.3. **No rediseñó ninguna pantalla individual.**
+- **6.4.A–D — pendientes, no empezadas.** Lo que sigue abajo se reparte entre ellas.
+
 ---
 
 ## Requisitos registrados para la fase 6 (NO implementados)
+
+> **Nota de vigencia tras 6.3.** Los requisitos de esta sección siguen **sin implementar en su
+> mayor parte**: 6.3 solo abordó el layout global y la navegación lateral. Lo que 6.3 sí
+> resolvió se anota en el reparto de 6.4.A–D que figura al final de la sección.
 
 ### Historial de benchmarks
 
@@ -193,6 +208,81 @@ queda **explícitamente para la fase 6**, sin corregir ahora:
 **C.1.D.5 fue la consolidación de la fase 5, no el inicio del rediseño visual.** Se completó
 como **consolidación documental**; no abrió la fase 6. Estos puntos
 pertenecen a la fase 6 y no bloquean ese cierre.
+
+---
+
+## Reparto de la fase 6.4 (A–D) — registrado, NO implementado
+
+6.3 dejó resuelto el marco (padding, anchura de las superficies mayores, navegación lateral).
+Lo que sigue es **el interior de las pantallas** y se reserva a 6.4. Ninguno de estos puntos
+está implementado; se registran para que no se pierdan y para que una sesión nueva sepa dónde
+cae cada deuda ya existente.
+
+### 6.4.A — Biblioteca y ficha de juego: jerarquía, densidad y halos
+
+- **Jerarquía y densidad de la ficha de juego.** La columna principal acumula bloque sobre
+  bloque sin una jerarquía resuelta.
+- **Halos y decoración** de las tarjetas de la ficha: evaluar si el resplandor aporta o
+  distrae.
+- **Jerarquía y densidad de la Biblioteca**: agrupación de tarjetas, filtros por lanzador y
+  peso visual de la parrilla.
+
+### 6.4.B — Perfiles: distribución
+
+- **Distribución de la pantalla de Perfiles.** Hoy conserva `max-w-4xl`; comprobar si sobra
+  espacio y cómo repartir la rejilla de tarjetas de perfil sin estirarlas de forma
+  desproporcionada.
+- **Reordenación y densidad** de la lista de perfiles.
+
+### 6.4.C — Benchmarks: navegación interna y comparación
+
+- **Navegación interna Grabar / Historial / Comparar**: separar resumen, historial,
+  comparación y grabación en zonas distintas.
+- **Extensión horizontal del formulario** de grabación: hoy ocupa una franja vertical estrecha
+  y el botón «Analizar y guardar» queda lejos del campo que lo alimenta. Reservar ancho del
+  contenedor por encima de 1280 px para extenderlo y reducir esa distancia.
+- **Selector de juego de Benchmarks — revisión de contraste y legibilidad.** Hubo un defecto
+  histórico de fondo claro con texto oscuro que rompía el tema; **la última captura muestra
+  fondo gris oscuro**, así que el estado actual del color es coherente. Queda revisar
+  contraste, legibilidad y coherencia visual con el resto de desplegables, sin dar por hecho
+  el estado observado por captura única.
+- **Scroll interno del historial de grabaciones** (`max-h-[500px]`): **preferencia expresa del
+  usuario de eliminarlo.** Debe usarse el **scroll principal de la aplicación**, retirando el
+  límite artificial de altura: hoy conviven dos barras verticales en la misma pantalla. La
+  retirada del límite **no autoriza a tocar la restauración de posición y foco**, que debe
+  seguir funcionando igual al abrir y cerrar una ficha.
+- **Tabla de comparación con rejilla fija** (`min-w-[520px]`): el desbordamiento horizontal
+  está contenido, no resuelto.
+- **Densidad** de la lista de grabaciones y de las tarjetas de resultado.
+- **Presentación y usabilidad de la selección manual y de las comparaciones.** Conviene
+  dejarlo explícito para no confundir alcance: la **selección manual de benchmarks**, las
+  **comparaciones individuales** y las **comparaciones de grupos** **ya están implementadas**
+  y funcionando. Lo pendiente en 6.4.C **no es reimplementarlas**, sino mejorar cómo se
+  presentan y cómo se usan: terminología **Prueba N**, referencia y candidata explícitas, y —si
+  procede— filtros, búsqueda y ordenación sobre el historial existente.
+
+### 6.4.D — Mis pruebas: datos y terminología
+
+- **Distribución interna de los datos** de las comparaciones guardadas.
+- **Separación excesiva entre etiquetas y valores** en las tarjetas.
+- **Estética excesivamente competitiva** (medallas, halos, jerarquías de podio) frente al tono
+  descriptivo que el resto de la app mantiene.
+- **Códigos técnicos de evaluación poco legibles**: un motivo desconocido se muestra por su
+  código.
+- **Posible renombrado de «Mis pruebas» a «Comparaciones».** Es semánticamente más preciso
+  —la pantalla guarda comparaciones, no grabaciones—, pero se aplazó en 6.3 a propósito: el
+  cambio arrastra seis textos de `BenchmarksView` («Guardar en Mis pruebas», avisos de borrado
+  y de guardado) y el título de la propia pantalla, que son superficie de 6.4. Debe hacerse
+  junto con la jerarquía de los cuatro conceptos (grabación, prueba, comparación, informe).
+- **Navegación interna de «Mis pruebas»**: hoy no hay atajos ni filtros; se recorre la lista.
+- **Redundancias visuales y precisión de métricas**: datos repetidos entre bloques y escasa
+  distinción entre lo declarado, lo inferido y lo observado.
+- **Accesibilidad de `DashboardView.tsx:451`**: un `<div role="button" tabIndex={0}>` que actúa
+  como elemento pulsable. **Es una observación preexistente pendiente de diagnóstico, no un
+  defecto confirmado ni un bloqueante de 6.3**: no se ha verificado qué pierde respecto a un
+  `<button>` real —foco, activación con teclado, semántica, comportamiento con lector de
+  pantalla—, y el analizador solo sugiere el cambio. Antes de tocarlo hay que diagnosticarlo y
+  comprobar los tests de interacción que dependan de ese nodo.
 
 ### Principios de UX
 

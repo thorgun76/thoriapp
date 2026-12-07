@@ -466,6 +466,19 @@ efectos sobre sesiones: es la misma operación funcional, pero no una transacci�
    viajan ya clasificados; el frontend no distingue «no hay» de «no se pudo leer» adivinando.
 5. **La persistencia no se reconstruye desde el estado actual.** Un snapshot histórico es
    inmutable; volver a pulsar «guardar» no lo refresca.
+6. **El layout no es fuente de verdad de nada.** Desde 6.3 el marco (`App.tsx`) solo resuelve
+   padding adaptable y anchuras; la navegación sigue siendo `sidebarView` en `App` y cada
+   pantalla conserva su montaje. **El scroll principal tiene un único propietario**
+   (`main > div.flex-1.overflow-y-auto`), del que dependen **dos** componentes —`BenchmarksView`
+   y `DashboardView`— para conservar posición y foco al abrir y cerrar una ficha;
+   `PruebasJuego` **no** lo usa: tiene su propio cuerpo con `cuerpoRef` dentro del overlay.
+   El selector `'main .overflow-y-auto'` busca **descendientes**, no la ruta exacta: un wrapper
+   intermedio por sí solo no lo invalida. El riesgo aparece si (a) el scroller deja de ser
+   descendiente de `main`, (b) se introduce **otro** `.overflow-y-auto` que se resuelve antes
+   o compite por la misma consulta, o (c) cambia el **propietario efectivo** del desplazamiento
+   —quién captura y restaura la posición—. En esos casos la restauración falla **sin error
+   visible**, porque el selector devuelve `null` o el nodo equivocado en silencio. Detalle en
+   `docs/CODE_MAP.md` (ficha de detalle de grabación).
 
 ---
 

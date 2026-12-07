@@ -108,8 +108,11 @@ html, body, #root {
    controles sin foco visible al navegar con Tab (entre ellos el botón principal de
    `ConfirmDialog` y los interruptores de `Sidebar`). Reforzar solo con elementos
    (`html`) no basta: la especificidad compara columna a columna y `(0,1,1)` sigue
-   perdiendo. `:is(#root, ...)` aporta una clase y deja el selector en `(0,2,1)`,
-   que gana. Así el anillo se recompone aunque el componente pida `outline-none`:
+   perdiendo. `:is(#root, ...)` aporta un ID y deja el selector en `(1,1,0)`
+   —ID (1,0,0) + `:focus-visible` (0,1,0); el `:where()` aporta 0—, que gana a
+   `(0,2,0)`: la primera columna ya es mayor. No es una clase la que refuerza, sino
+   el ID de `#root`; `body` aporta 0 en esa columna y solo sirve de reserva.
+   Así el anillo se recompone aunque el componente pida `outline-none`:
    el foco por teclado no es decorativo. */
 :is(#root, body) :where(button, a, [role='switch'], [role='checkbox'], [role='button'], summary):focus-visible {
   outline: 2px solid var(--action-fg);
