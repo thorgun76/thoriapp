@@ -246,6 +246,15 @@ cae cada deuda ya existente.
 
 ### 6.4.B — Perfiles: distribución
 
+> **Estado: implementado y con validación real parcial; sin commit.** No cerrada: falta
+> validar **F31-A** en el equipo, el commit y el CI en verde. Lo implementado se detalla en
+> `STATUS.md` (§6.4.B): identidad acreditada por Rust, colección de perfiles versionada (v1 se
+> sigue leyendo), compatibilidad histórica y respaldo, agrupación por juego, «Perfiles sin
+> asociación», borrado colectivo transaccional, contratos IPC reales (`save_profile` /
+> `update_profile` → `Profile` plano; lectura → `PerfilParaUi`), Steam de solo lectura,
+> correcciones F25–F33/O01 e IPC-01–03, y la deuda aceptada (`reorder_profiles` sin uso, O02
+> preexistente, `esPerfilDevuelto` con validación parcial, `App` sin montaje en pruebas).
+
 - **Distribución de la pantalla de Perfiles.** Hoy conserva `max-w-4xl`; comprobar si sobra
   espacio y cómo repartir la rejilla de tarjetas de perfil sin estirarlas de forma
   desproporcionada.

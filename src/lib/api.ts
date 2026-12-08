@@ -27,6 +27,9 @@ import type {
   ResultadoDeGrupos,
   Hardware,
   ImportPreview,
+  IdentidadDeJuego,
+  PerfilParaUi,
+  PerfilesBorrados,
   Profile,
   ProtonPulseSummary,
   RequirementsReport,
@@ -48,6 +51,19 @@ export interface RawExternalGame {
   appid?: number | null;
   /** Clave con la que el launcher limpia/guarda su carátula en disco. */
   cover_key?: string | null;
+  /**
+   * Clave de identidad del juego, **calculada por Rust**.
+   *
+   * `null`/ausente = el juego no tiene identidad acreditada. El frontend no la recompone.
+   */
+  juego_id?: string | null;
+  /**
+   * Identidad acreditada del juego, construida por Rust.
+   *
+   * Se usa tal cual para devolvérsela al backend (guardar, cargar o borrar los perfiles del
+   * juego). React no la recompone desde el AppID.
+   */
+  identidad?: IdentidadDeJuego;
 }
 
 /** Hardware tal cual lo entrega Rust (`HwInfo` con flatten de `Hardware`). */
@@ -57,6 +73,14 @@ export type HardwareResponse = Hardware;
 export interface SaveProfilePayload {
   name: string;
   appid: number;
+  /**
+   * Identidad acreditada del juego destino, **construida por Rust**.
+   *
+   * Es obligatoria: sin ella Rust rechaza el guardado, para que no se pueda crear un perfil
+   * que después no se sabría a qué juego pertenece. Un juego sin identidad acreditada no
+   * admite perfiles.
+   */
+  juego: IdentidadDeJuego;
   gameName: string;
   enabledParams: boolean[];
   selectedCommunityRecs: number[];
@@ -468,7 +492,14 @@ export const api = {
     invoke<CommunityRecommendation[]>('get_community_recommendations', { hwTags }),
 
   // ---------- Perfiles ----------
-  loadProfiles: () => invoke<Profile[]>('load_profiles'),
+  /**
+   * Todos los perfiles, con su identidad derivada por Rust.
+   *
+   * Devuelve `PerfilParaUi` y no `Profile[]` porque el frontend necesita `juego_id` (la
+   * clave canónica que calcula Rust) y `id_ambiguo` para no operar sobre un id repetido.
+   * Los dos son derivados: no se guardan en disco.
+   */
+  loadProfiles: () => invoke<PerfilParaUi[]>('load_profiles'),
   /**
    * Rust recibe los campos como argumentos planos. Pasar el objeto anidado bajo
    * una sola clave hace que Tauri no encuentre `name` ni el resto y devuelva
@@ -476,6 +507,7 @@ export const api = {
    */
   saveProfile: (p: SaveProfilePayload) =>
     invoke<Profile>('save_profile', {
+      juego: p.juego,
       name: p.name,
       appid: p.appid,
       gameName: p.gameName,
@@ -493,6 +525,7 @@ export const api = {
   updateProfile: (profileId: string, p: UpdateProfilePayload) =>
     invoke<Profile>('update_profile', {
       profileId,
+      juego: p.juego,
       name: p.name,
       enabledParams: p.enabledParams,
       selectedCommunityRecs: p.selectedCommunityRecs,
@@ -505,6 +538,29 @@ export const api = {
       notes: p.notes,
       command: p.command,
     }),
+  /**
+   * Comprueba en Rust que un perfil se puede cargar en este juego y devuelve el perfil
+   * validado. Es la puerta de la carga: el frontend no decide por su cuenta si el perfil es
+   * de este juego, si es ambiguo o si tiene identidad.
+   */
+  /**
+   * Borra **todos** los perfiles de un juego, en una sola transacción de Rust.
+   *
+   * Se envía la identidad **estructurada** (no una clave ni un appid) y cuántos perfiles se
+   * le mostraron al usuario al confirmar: Rust comprueba dentro de la misma transacción que
+   * el conjunto sigue coincidiendo y aborta si cambió. Devuelve lo que borró de verdad.
+   */
+  /**
+   * Borra todos los perfiles de un juego.
+   *
+   * `idsConfirmados` es el conjunto **exacto** que el usuario vio al confirmar, no un
+   * recuento: Rust aborta si el conjunto actual difiere, aunque tenga el mismo tamaño.
+   */
+  borrarPerfilesDelJuego: (juego: IdentidadDeJuego, idsConfirmados: string[]) =>
+    invoke<PerfilesBorrados>('borrar_perfiles_del_juego', { juego, idsConfirmados }),
+
+  validarCargaDePerfil: (profileId: string, juego: IdentidadDeJuego) =>
+    invoke<PerfilParaUi>('validar_carga_de_perfil', { profileId, juego }),
   deleteProfile: (profileId: string) => invoke<void>('delete_profile', { profileId }),
   reorderProfiles: (profileIds: string[]) => invoke<void>('reorder_profiles', { profileIds }),
   exportProfile: (profileId: string, path: string) =>

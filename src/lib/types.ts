@@ -31,6 +31,23 @@ export interface Game {
   runner?: string;
   /** Clave con la que el launcher guarda la carátula en disco. */
   cover_key?: string;
+  /**
+   * Clave canónica del juego, **calculada por Rust**.
+   *
+   * Es la misma clave que usa un perfil (`juego_id`), así que un juego y sus perfiles no
+   * pueden discrepar sobre qué juego son. Ausente en los juegos de Steam, cuyo AppID ya es
+   * la identidad, y en los juegos sin identidad acreditada.
+   *
+   * El frontend **no** la construye ni la concatena: la recibe hecha.
+   */
+  juego_id?: string;
+  /**
+   * Identidad acreditada del juego, construida por Rust.
+   *
+   * Ausente (`undefined`) en Steam, donde la identidad es el propio `appid`, y en los
+   * juegos sin identidad. Nunca se usa `appid: 0` como sustituto de «sin identidad».
+   */
+  identidad?: IdentidadDeJuego;
 }
 
 /** Ejecutable encontrado en el sistema (lo devuelve `get_runtime_env`). */
@@ -145,6 +162,18 @@ export interface CommunityRecommendation {
   proton_only?: boolean;
 }
 
+/**
+ * Identidad **acreditada** de un juego. Espejo exacto de `IdentidadDeJuego` en Rust.
+ *
+ * La construye Rust y el frontend solo la transporta: no se concatena ni se reinterpreta
+ * aquí. `sin_identidad` existe para poder decir «este juego no se puede asociar» de forma
+ * explícita, en vez de usar `null`/`0` y confundirlo con otro juego sin identidad.
+ */
+export type IdentidadDeJuego =
+  | { tipo: 'steam'; appid: number }
+  | { tipo: 'externo'; lanzador: string; espacio?: string; id: string }
+  | { tipo: 'sin_identidad' };
+
 export interface Profile {
   id: string;
   name: string;
@@ -173,6 +202,50 @@ export interface Profile {
    * backend rechaza la importación en vez de interpretarla a medias.
    */
   version?: number;
+  /**
+   * Identidad acreditada del juego al que pertenece el perfil. Ausente en los perfiles
+   * históricos (v1), que **no** se acreditan automáticamente.
+   */
+  identidad?: IdentidadDeJuego;
+  /**
+   * Versión **efectiva** del perfil, ya resuelta por Rust (`version ?? 1`). No se persiste:
+   * la usa el frontend para distinguir un perfil histórico v1 de uno v2.
+   */
+  version_efectiva?: number;
+}
+
+/**
+ * Un perfil tal como lo devuelve `load_profiles`: lo persistido más lo **derivado**.
+ *
+ * `juego_id` y `id_ambiguo` no se guardan en disco: los calcula Rust. Mantenerlos fuera de
+ * `Profile` impide que un valor derivado se persista y quede desincronizado.
+ */
+/**
+ * Resultado de borrar todos los perfiles de un juego.
+ *
+ * Lo que devuelve Rust, contado dentro de la misma transacción: la interfaz actualiza la
+ * colección con esto y no con lo que creía que iba a pasar.
+ */
+export interface PerfilesBorrados {
+  /** Perfiles que se eliminaron de verdad. */
+  eliminados: number;
+  /** Perfiles que quedan en la colección. */
+  restantes: number;
+  /** Clave canónica del juego cuyos perfiles se borraron. */
+  juego_id: string;
+  /**
+   * Identificadores **efectivamente eliminados**, tal como los devuelve Rust. Permite retirar
+   * las referencias exactas (por ejemplo, la del perfil cargado) sin adivinar por cantidad.
+   */
+  ids_eliminados: string[];
+}
+
+export interface PerfilParaUi {
+  perfil: Profile;
+  /** Clave canónica del juego, ya calculada por Rust. `null` = sin identidad acreditada. */
+  juego_id: string | null;
+  /** `true` si el id del perfil se repite: no se puede operar sobre él por separado. */
+  id_ambiguo: boolean;
 }
 
 export type View = 'recommendations' | 'tests' | 'compatibility' | 'benchmarks';

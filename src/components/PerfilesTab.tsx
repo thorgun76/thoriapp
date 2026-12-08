@@ -1,53 +1,92 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  DndContext,
-  DragOverlay,
-  KeyboardSensor,
-  PointerSensor,
-  closestCenter,
-  useSensor,
-  useSensors,
-  type DragEndEvent,
-  type DragStartEvent,
-} from '@dnd-kit/core';
-import {
-  SortableContext,
-  arrayMove,
-  sortableKeyboardCoordinates,
-  verticalListSortingStrategy,
-} from '@dnd-kit/sortable';
-import { Copy, Star } from 'lucide-react';
+  ChevronDown,
+  Copy,
+  FileText,
+  ImageOff,
+  MoreVertical,
+  Star,
+  Trash2,
+} from 'lucide-react';
 import type { Profile } from '../lib/types';
-import { SortableProfile } from './SortableProfile';
+import {
+  agruparPerfilesPorJuego,
+  recuentoDePerfiles,
+  resumenDeGrupo,
+  textosDeBorradoDeGrupo,
+} from '../lib/gameView';
 
 export interface PerfilesTabProps {
   /** Todos los perfiles guardados, de todos los juegos. Es la colección única. */
   profiles: Profile[];
   /** Comando ya resuelto de cada perfil, por id. */
-  profileCommands: Record<string, string>;
-  /** Abre un juego por appid, desde la biblioteca de perfiles. */
-  onAbrirJuego: (appid: number) => void;
   /**
-   * Abre el juego del perfil **y** carga ese perfil.
-   *
-   * Es una acción distinta de «Abrir juego»: una solo navega, la otra además cambia la
-   * configuración. Se ofrecen por separado para que nadie cargue un perfil sin querer.
+   * Comando guardado de cada perfil, **por posición** en `profiles` (`null` = no
+   * reconstruible). No es un índice por id: dos perfiles históricos pueden compartirlo y
+   * entonces una fila mostraba el comando de la otra.
    */
-  onCargarEnJuego: (profile: Profile) => void;
+  profileCommands: Array<string | null>;
   onCopy: (profile: Profile) => void;
   onExport: (profile: Profile) => void;
   onDelete: (profile: Profile) => void;
-  onReorder: (ordered: Profile[]) => void;
   onImportar: () => void;
   onExportarTodos: () => void;
+  /**
+   * Clave canónica (`juego_id`) de cada perfil, **por posición** en `profiles`.
+   *
+   * La calcula Rust. Se recibe así, y no indexada por id, porque dos perfiles históricos
+   * pueden compartir id: un índice por id mezclaba la identidad de uno con la del gemelo.
+   */
+  claves: Array<string | null>;
+  /** Identidad estructurada de cada perfil, por posición. `null` = sin asociación. */
+  identidades: Array<import('../lib/types').IdentidadDeJuego | null>;
+  /**
+   * Borra todos los perfiles de un grupo acreditado.
+   *
+   * Recibe la identidad del juego y el **conjunto exacto** de ids que el usuario confirmó,
+   * no un recuento: si entretanto se sustituyó un perfil por otro, Rust aborta aunque el
+   * número coincida.
+   */
+  onBorrarGrupo?: (
+    juego: import('../lib/types').IdentidadDeJuego,
+    idsConfirmados: string[]
+  ) => Promise<unknown>;
+  /**
+   * Estado de la lectura de la colección.
+   *
+   * Un fallo al leer **no** es una colección vacía: si se pintara el estado vacío, el
+   * usuario creería que no tiene perfiles y podría guardar encima del fichero ilegible.
+   */
+  estadoDeLectura?: 'cargando' | 'disponible' | 'error';
+  /**
+   * Si el id de cada perfil está repetido en la colección, **por posición**.
+   *
+   * Lo calcula Rust. Un id ambiguo impide operar sobre ese registro por separado: exportar o
+   * eliminar «por id» elegiría uno de los dos al azar, y elegir mal es tocar el perfil
+   * equivocado. Se bloquea la acción y se explica por qué, en vez de ofrecer un botón que
+   * Rust va a rechazar.
+   */
+  idsAmbiguos?: boolean[];
+  /**
+   * Carátula de cada grupo, **por clave de juego**, ya resuelta por quien llama.
+   *
+   * Se recibe hecha a propósito: aquí no se construye ninguna URL ni se consulta nada. Solo
+   * se pasa la que la biblioteca ya conoce para ese `juego_id`; si no hay (`null`), se pinta
+   * una alternativa neutra en vez de inventar una imagen.
+   */
+  caratulas?: Record<string, string | null>;
+  /** Mensaje del error de lectura, si lo hay. */
+  errorDeLectura?: string | null;
+  /** Vuelve a leer la colección sin modificar el fichero. */
+  onReintentarLectura?: () => void;
 }
 
 /**
  * Biblioteca global de perfiles: la pestaña «Mis perfiles».
  *
  * Aquí solo se **gestionan** perfiles; no se decide qué configuración está cargada en un
- * juego. Eso vive en la vista del juego (`PerfilesDelJuego`), y por eso las acciones de
- * aquí que afectan a un juego abierto se limitan a abrirlo o a pedir su carga.
+ * juego. Cargar un perfil o abrir el juego se hace desde la ficha del juego: desde la
+ * biblioteca no se sabe si hay cambios sin guardar en la configuración actual.
  *
  * La lista sale siempre de la colección única que llega por props: no hay estado local de
  * perfiles, solo el de la interfaz (cuál está desplegado, cuál se arrastra).
@@ -55,38 +94,104 @@ export interface PerfilesTabProps {
 export function PerfilesTab({
   profiles,
   profileCommands,
-  onAbrirJuego,
-  onCargarEnJuego,
+  idsAmbiguos = [],
+  caratulas = {},
   onCopy,
   onExport,
   onDelete,
-  onReorder,
   onImportar,
   onExportarTodos,
+  estadoDeLectura = 'disponible',
+  errorDeLectura = null,
+  onReintentarLectura,
+  claves,
+  identidades,
+  onBorrarGrupo,
 }: PerfilesTabProps) {
-  const [expandedProfile, setExpandedProfile] = useState<string | null>(null);
-  const [activeId, setActiveId] = useState<string | null>(null);
+  // Qué grupo está desplegado, por su clave de juego (o 'sin-asociacion').
+  const [grupoAbierto, setGrupoAbierto] = useState<string | null>(null);
+  // Qué perfil tiene su configuración desplegada, por **posición** (los ids pueden repetirse).
+  const [perfilDesplegado, setPerfilDesplegado] = useState<number | null>(null);
+  /** Confirmación de borrado colectivo pendiente, por clave de juego. */
+  /**
+   * Confirmación de borrado colectivo en curso.
+   *
+   * Guarda la **instantánea** del conjunto que se anunció al abrir el diálogo: su clave, su
+   * identidad y los ids exactos de esos perfiles. No se recalcula al pulsar «Eliminar»; si la
+   * colección cambia, se envía la instantánea vieja y Rust aborta pidiendo nueva confirmación.
+   */
+  const [confirmandoBorrado, setConfirmandoBorrado] = useState<{
+    clave: string;
+    identidad: import('../lib/types').IdentidadDeJuego;
+    ids: string[];
+  } | null>(null);
 
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
+  // Agrupación por la identidad que calcula Rust: nunca por nombre ni appid. El lanzador
+  // sale de esa misma identidad (F33), no del nombre del juego ni de su carátula.
+  const grupos = useMemo(
+    () => agruparPerfilesPorJuego(profiles, claves, identidades),
+    [profiles, claves, identidades]
   );
 
-  const handleDragStart = (event: DragStartEvent) => setActiveId(event.active.id as string);
+  /**
+   * Menú contextual abierto, por clave de juego, o `null` si no hay ninguno.
+   *
+   * Es estado **controlado** y exclusivo: un `<details>` nativo mantiene su propio estado
+   * abierto/cerrado fuera de React, así que al abrir la confirmación el menú seguía pintado
+   * encima, cerrarlo desde el código exigía tocar el DOM y dos grupos podían estar abiertos
+   * a la vez. Con la clave aquí, abrir uno cierra el otro por construcción.
+   */
+  const [menuAbierto, setMenuAbierto] = useState<string | null>(null);
+  // A qué elemento devolver el foco al cerrar (accesibilidad: «Escape» y clic fuera
+  // cerraban el menú y dejaban el foco en `body`, perdido).
+  const disparadorDelMenu = useRef<HTMLButtonElement | null>(null);
 
-  const handleDragEnd = (event: DragEndEvent) => {
-    setActiveId(null);
-    const { active, over } = event;
-    if (!over || active.id === over.id) return;
-    const oldIndex = profiles.findIndex((p) => p.id === active.id);
-    const newIndex = profiles.findIndex((p) => p.id === over.id);
-    // Reordenar un índice inexistente (lista que cambió durante el arrastre) no debe
-    // mover nada: `arrayMove` con -1 deja la lista en un orden arbitrario.
-    if (oldIndex < 0 || newIndex < 0) return;
-    onReorder(arrayMove(profiles, oldIndex, newIndex));
-  };
+  /**
+   * Escape cierra el menú (y devuelve el foco a su disparador).
+   *
+   * El clic exterior se escucha en el **documento**, no en el contenedor de esta pestaña:
+   * con el `onClick` del contenedor, pulsar en la barra lateral, la cabecera o cualquier
+   * zona fuera de `PerfilesTab` no pasaba por aquí y el menú se quedaba abierto (F31-A).
+   *
+   * Se registra en fase de captura para enterarse del clic aunque otro control lo corte, y
+   * se retira en la limpieza del efecto: como el efecto depende de `menuAbierto`, solo
+   * existe mientras hay un menú abierto, así que no se acumulan listeners.
+   *
+   * Se escucha `click` y no `mousedown`: cerrar al bajar el botón se adelantaría al gesto
+   * que el usuario está empezando en otro control (arrastrar un deslizador, seleccionar
+   * texto), y un menú debe cerrarse cuando el clic **ocurre**, no cuando se insinúa.
+   */
+  useEffect(() => {
+    if (menuAbierto === null) return;
+    const alPulsar = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      setMenuAbierto(null);
+      disparadorDelMenu.current?.focus();
+    };
+    const alPulsarFuera = (e: MouseEvent) => {
+      const objetivo = e.target;
+      if (!(objetivo instanceof Element)) return;
+      // Dentro del menú abierto (o de su disparador): lo resuelve su propio `onClick`.
+      // El disparador se marca con `data-menu-de-grupo` como su contenedor, así que abrir
+      // o cerrar desde él sigue funcionando con un solo gesto.
+      if (objetivo.closest('[data-menu-de-grupo]')) return;
+      setMenuAbierto(null);
+    };
+    document.addEventListener('keydown', alPulsar);
+    document.addEventListener('click', alPulsarFuera, true);
+    return () => {
+      document.removeEventListener('keydown', alPulsar);
+      document.removeEventListener('click', alPulsarFuera, true);
+    };
+  }, [menuAbierto]);
 
-  const activeProfile = activeId ? profiles.find((p) => p.id === activeId) : null;
+  // Un menú abierto de un grupo que deja de existir (porque sus perfiles se borraron) no
+  // debe sobrevivir: quedaría un flotante sin dueño.
+  const claveDelMenuVigente =
+    menuAbierto !== null && grupos.some((g) => (g.juego_id ?? 'sin-asociacion') === menuAbierto)
+      ? menuAbierto
+      : null;
 
   return (
     <div className="max-w-4xl mx-auto">
@@ -113,7 +218,32 @@ export function PerfilesTab({
         </div>
       </div>
 
-      {profiles.length === 0 ? (
+      {estadoDeLectura === 'cargando' ? (
+        <div className="text-center py-16" role="status" aria-live="polite">
+          <p className="text-[var(--text-muted)]">Cargando perfiles…</p>
+        </div>
+      ) : estadoDeLectura === 'error' ? (
+        // Un fichero ilegible **no** se presenta como vacío, y no se ofrece guardar encima.
+        <div className="text-center py-16" role="alert">
+          <p className="text-[var(--error)] mb-2">No se pudieron leer tus perfiles</p>
+          <p className="text-xs text-[var(--text-dim)] mb-4 break-words">
+            {errorDeLectura ?? 'Error de lectura'}
+          </p>
+          <p className="text-xs text-[var(--text-dim)] mb-4">
+            El fichero no se ha modificado. Vuelve a intentarlo; si sigue fallando, revísalo
+            antes de guardar nada nuevo.
+          </p>
+          {onReintentarLectura && (
+            <button
+              type="button"
+              onClick={onReintentarLectura}
+              className="px-4 py-2 rounded-lg text-sm font-semibold bg-[var(--action)] text-[var(--action-fg)] hover:bg-[var(--action-hover)] transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--action)]"
+            >
+              Reintentar
+            </button>
+          )}
+        </div>
+      ) : profiles.length === 0 ? (
         <div className="text-center py-16">
           <Star className="w-12 h-12 text-[var(--text-dim)] mx-auto mb-4" />
           <p className="text-[var(--text-muted)] mb-2">No tienes perfiles guardados</p>
@@ -122,50 +252,314 @@ export function PerfilesTab({
           </p>
         </div>
       ) : (
-        <DndContext
-          sensors={sensors}
-          collisionDetection={closestCenter}
-          onDragStart={handleDragStart}
-          onDragEnd={handleDragEnd}
-          onDragCancel={() => setActiveId(null)}
-        >
-          <SortableContext items={profiles.map((p) => p.id)} strategy={verticalListSortingStrategy}>
-            <div className="space-y-2">
-              {profiles.map((profile) => (
-                <SortableProfile
-                  key={profile.id}
-                  profile={profile}
-                  isExpanded={expandedProfile === profile.id}
-                  onToggle={() =>
-                    setExpandedProfile(expandedProfile === profile.id ? null : profile.id)
-                  }
-                  onCopy={() => onCopy(profile)}
-                  onExport={() => onExport(profile)}
-                  onDelete={() => onDelete(profile)}
-                  onOpenGame={() => onAbrirJuego(profile.appid)}
-                  onLoadInGame={() => onCargarEnJuego(profile)}
-                  command={profileCommands[profile.id]}
-                />
-              ))}
-            </div>
-          </SortableContext>
-          <DragOverlay>
-            {activeProfile ? (
-              <div className="rounded-xl bg-[var(--surface)] border-2 border-[var(--action)] shadow-2xl shadow-action/20 p-4 cursor-grabbing">
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-base font-bold text-[var(--text)] truncate">
-                      {activeProfile.name}
-                    </h3>
-                  </div>
-                  <p className="text-sm text-[var(--text-muted)] truncate text-right">
-                    {activeProfile.game_name}
-                  </p>
+        // Grupos desplegables por **identidad acreditada** (la clave de Rust). Se ha
+        // retirado el arrastre: el orden histórico dentro del grupo es el de la colección
+        // y no se escribe nada en `order` al leer.
+        <div className="space-y-3">
+          {grupos.map((grupo) => {
+            const claveDeGrupo = grupo.juego_id ?? 'sin-asociacion';
+            const abierto = grupoAbierto === claveDeGrupo;
+            const n = grupo.indices.length;
+            // Número de la instantánea confirmada: es el que se anunció y el que se envía.
+            const nConfirmados =
+              confirmandoBorrado?.clave === claveDeGrupo ? confirmandoBorrado.ids.length : n;
+            const textosBorrado = textosDeBorradoDeGrupo(nConfirmados, grupo.nombre);
+            // Un solo menú abierto: se pinta el de la clave vigente, no el que quedó en el
+            // estado de un grupo que ya no existe.
+            const menuDeEsteGrupo = claveDelMenuVigente === claveDeGrupo;
+            return (
+              <div
+                key={claveDeGrupo}
+                className="rounded-xl bg-[var(--surface)] border border-[var(--border)]"
+              >
+                <div className="flex items-center gap-2 p-3">
+                  <button
+                    type="button"
+                    onClick={() => setGrupoAbierto(abierto ? null : claveDeGrupo)}
+                    aria-expanded={abierto}
+                    className="flex-1 min-w-0 flex items-center gap-3 text-left rounded-lg px-1 py-1 hover:bg-[var(--card-hover)] transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--action)]"
+                  >
+                    <ChevronDown
+                      className={`w-4 h-4 shrink-0 text-[var(--text-dim)] transition-transform ${abierto ? '' : '-rotate-90'}`}
+                    />
+                    {/* Carátula solo si la asociación con un juego de la biblioteca es
+                        inequívoca. Sin carátula (O01) se pinta una alternativa neutra del
+                        mismo tamaño, con un icono discreto: un rectángulo vacío parecía una
+                        imagen rota. No se consulta ninguna imagen nueva. */}
+                    {caratulas[claveDeGrupo] ? (
+                      <img
+                        src={caratulas[claveDeGrupo] ?? undefined}
+                        alt=""
+                        aria-hidden="true"
+                        loading="lazy"
+                        className="w-8 h-11 shrink-0 rounded object-cover border border-[var(--border)]"
+                      />
+                    ) : (
+                      <span
+                        aria-hidden="true"
+                        data-caratula="alternativa"
+                        className="w-8 h-11 shrink-0 rounded bg-[var(--surface)] border border-[var(--border)] flex items-center justify-center"
+                      >
+                        {grupo.sinAsociacion ? (
+                          <FileText className="w-4 h-4 text-[var(--text-dim)]" />
+                        ) : (
+                          <ImageOff className="w-4 h-4 text-[var(--text-dim)]" />
+                        )}
+                      </span>
+                    )}
+                    <span className="min-w-0">
+                      <span className="block text-sm font-bold text-[var(--text)] truncate">
+                        {grupo.nombre}
+                      </span>
+                      <span
+                        data-resumen-de-grupo
+                        className="block text-xs text-[var(--text-dim)] truncate"
+                      >
+                        {grupo.sinAsociacion
+                          ? `Sin juego acreditado · ${recuentoDePerfiles(n)} que se conservan tal cual`
+                          : // F33: lanzador acreditado y recuento, «Steam · 2 perfiles».
+                            resumenDeGrupo(grupo.lanzador, n)}
+                      </span>
+                    </span>
+                  </button>
+
+                  {/* Menú del grupo: solo para grupos acreditados. «Perfiles sin
+                      asociación» no ofrece borrado colectivo.
+
+                      F31: estado controlado, un único menú, cierre al elegir, al cancelar,
+                      al pulsar fuera y con Escape. No se usa `<details>`: mantiene estado
+                      propio fuera de React y por eso quedaba abierto encima de la
+                      confirmación. */}
+                  {!grupo.sinAsociacion && onBorrarGrupo && (
+                    <div className="relative" data-menu-de-grupo>
+                      <button
+                        type="button"
+                        ref={menuDeEsteGrupo ? disparadorDelMenu : undefined}
+                        aria-label={`Acciones de ${grupo.nombre}`}
+                        aria-haspopup="menu"
+                        aria-expanded={menuDeEsteGrupo}
+                        onClick={() =>
+                          setMenuAbierto(menuDeEsteGrupo ? null : claveDeGrupo)
+                        }
+                        className="p-2 rounded-lg text-[var(--text-dim)] hover:bg-[var(--card-hover)] hover:text-[var(--text)] transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--action)]"
+                      >
+                        <MoreVertical className="w-4 h-4" />
+                      </button>
+                      {menuDeEsteGrupo && (
+                        <div
+                          role="menu"
+                          className="absolute right-0 mt-1 z-20 w-64 rounded-lg bg-[var(--surface)] border border-[var(--border)] shadow-xl p-2"
+                        >
+                          <button
+                            type="button"
+                            role="menuitem"
+                            ref={(el) => el?.focus()}
+                            onClick={() => {
+                              const identidad = identidades[grupo.indices[0]] ?? null;
+                              if (!identidad) return;
+                              // Elegir cierra el menú **antes** de abrir la confirmación:
+                              // los dos a la vez dejaban el menú flotando encima.
+                              setMenuAbierto(null);
+                              setConfirmandoBorrado({
+                                clave: claveDeGrupo,
+                                identidad,
+                                ids: grupo.indices.map((i) => profiles[i].id),
+                              });
+                            }}
+                            className="w-full text-left px-3 py-2 rounded-lg text-xs font-semibold text-[var(--error)] hover:bg-error/10 transition-colors flex items-center gap-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--error)]"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            Eliminar todos los perfiles del juego
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
+
+                {/* Confirmación de borrado colectivo: dice el nombre del juego, el número
+                    exacto, que es irreversible y que no toca Steam ni borra el juego. */}
+                {confirmandoBorrado?.clave === claveDeGrupo && (
+                  <div
+                    className="mx-3 mb-3 rounded-lg border border-error/40 bg-error/5 p-3"
+                    role="alertdialog"
+                    aria-label={`Eliminar los perfiles de ${grupo.nombre}`}
+                  >
+                    {/* Todos los textos usan el número de la **instantánea** confirmada
+                        (`textosBorrado`), no `n` del grupo actual: si la colección cambia
+                        con el diálogo abierto, lo que se anuncia sigue siendo lo que se
+                        confirmó. F32: concordancia en singular y plural. */}
+                    <p className="text-sm font-semibold text-[var(--text)] mb-1">
+                      {textosBorrado.pregunta}
+                    </p>
+                    <p className="text-xs text-[var(--text-dim)] mb-1">
+                      {textosBorrado.detalle}
+                    </p>
+                    <p className="text-xs text-[var(--text-dim)] mb-3">
+                      No se modifica Steam ni se borra el juego: solo se eliminan sus perfiles
+                      guardados en Thoriapp.
+                    </p>
+                    <div className="flex gap-2 justify-end">
+                      <button
+                        type="button"
+                        ref={(el) => el?.focus()}
+                        onClick={() => {
+                          // Cancelar no deja nada abierto: ni confirmación ni menú, y el
+                          // foco vuelve al disparador del grupo.
+                          setConfirmandoBorrado(null);
+                          disparadorDelMenu.current?.focus();
+                        }}
+                        className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--surface)] text-[var(--text)] border border-[var(--border)] hover:bg-[var(--card-hover)] transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--action)]"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          // Se envía la **instantánea** capturada al abrir, no `n` ni el
+                          // estado actual: si la colección cambió, Rust debe verlo.
+                          const confirmado = confirmandoBorrado;
+                          if (!confirmado) return;
+                          setConfirmandoBorrado(null);
+                          await onBorrarGrupo?.(confirmado.identidad, confirmado.ids);
+                        }}
+                        className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-error/10 text-[var(--error)] border border-error/30 hover:bg-error/20 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--error)]"
+                      >
+                        {textosBorrado.boton}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {abierto && (
+                  <div className="border-t border-[var(--border)] p-2 space-y-1">
+                    {grupo.indices.map((idx) => {
+                      const profile = profiles[idx];
+                      const abiertoEste = perfilDesplegado === idx;
+                      // Lectura por **posición**: el comando pertenece a esta fila por
+                      // construcción, aunque dos registros compartan id.
+                      const command = profileCommands[idx] ?? null;
+                      const ambiguo = idsAmbiguos[idx] === true;
+                      return (
+                        <div key={idx} className="rounded-lg border border-[var(--border)]">
+                          <div className="flex items-center gap-2 p-2">
+                            <button
+                              type="button"
+                              onClick={() => setPerfilDesplegado(abiertoEste ? null : idx)}
+                              aria-expanded={abiertoEste}
+                              className="flex-1 min-w-0 flex items-center gap-2 text-left rounded-lg px-1 py-1 hover:bg-[var(--card-hover)] transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--action)]"
+                            >
+                              <ChevronDown
+                                className={`w-3 h-3 shrink-0 text-[var(--text-dim)] transition-transform ${abiertoEste ? '' : '-rotate-90'}`}
+                              />
+                              <span className="text-sm text-[var(--text)] truncate">
+                                {profile.name}
+                              </span>
+                              {!command && (
+                                <span className="text-[10px] text-[var(--text-dim)] shrink-0">
+                                  sin comando
+                                </span>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onCopy(profile)}
+                              className="px-2 py-1 rounded-lg text-xs font-semibold bg-[var(--action)] text-[var(--action-fg)] hover:bg-[var(--action-hover)] transition-colors flex items-center gap-1 shrink-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--action)]"
+                            >
+                              <Copy className="w-3 h-3" />
+                              Copiar
+                            </button>
+                            {/* Con id repetido, exportar o borrar «por id» actuaría sobre
+                                el gemelo que Rust elija. Se deshabilitan y se explica. */}
+                            <button
+                              type="button"
+                              disabled={ambiguo}
+                              onClick={() => onExport(profile)}
+                              title={
+                                ambiguo
+                                  ? 'Este perfil comparte identificador con otro: no se puede exportar por separado sin arriesgar el equivocado'
+                                  : undefined
+                              }
+                              className="px-2 py-1 rounded-lg text-xs font-semibold bg-[var(--surface)] text-[var(--text)] border border-[var(--border)] hover:bg-[var(--card-hover)] transition-colors shrink-0 disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--action)]"
+                            >
+                              Exportar
+                            </button>
+                            <button
+                              type="button"
+                              disabled={ambiguo}
+                              onClick={() => onDelete(profile)}
+                              title={
+                                ambiguo
+                                  ? 'Este perfil comparte identificador con otro: no se puede eliminar por separado sin arriesgar el equivocado'
+                                  : undefined
+                              }
+                              className="px-2 py-1 rounded-lg text-xs font-semibold bg-error/10 text-[var(--error)] border border-error/30 hover:bg-error/20 transition-colors shrink-0 disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--error)]"
+                            >
+                              Eliminar
+                            </button>
+                          </div>
+                          {abiertoEste && (
+                            <div className="px-3 pb-3 pt-1 space-y-2">
+                              {/* F28: metadatos que **existen** en el perfil, tal cual. No
+                                  se inventan fechas ni parámetros; lo que falta no se pinta. */}
+                              {profile.notes && (
+                                <div>
+                                  <p className="text-xs text-[var(--text-dim)] mb-1">Notas</p>
+                                  <p className="text-xs text-[var(--text)] whitespace-pre-wrap break-words">
+                                    {profile.notes}
+                                  </p>
+                                </div>
+                              )}
+                              <div className="flex flex-wrap gap-x-4 gap-y-1 text-[10px] text-[var(--text-dim)]">
+                                {profile.created_at && (
+                                  <span>Creado: {profile.created_at}</span>
+                                )}
+                                {profile.updated_at &&
+                                  profile.updated_at !== profile.created_at && (
+                                    <span>Actualizado: {profile.updated_at}</span>
+                                  )}
+                                {profile.version_efectiva !== undefined && (
+                                  <span>Formato: v{profile.version_efectiva}</span>
+                                )}
+                              </div>
+
+                              {/* Comando **literal** guardado, diferenciado del reconstruido. */}
+                              <div>
+                                <p className="text-xs text-[var(--text-dim)] mb-1">
+                                  {profile.command
+                                    ? 'Comando guardado (literal)'
+                                    : 'Comando reconstruido desde sus ajustes'}
+                                </p>
+                                <code className="block text-xs text-[var(--compatible)] font-mono break-all rounded-lg bg-[var(--bg)] border border-[var(--border)] p-2">
+                                  {profile.command ||
+                                    command ||
+                                    'Este perfil no tiene comando guardado'}
+                                </code>
+                              </div>
+
+                              {/* F26: el motivo del bloqueo, a la vista y no solo en un título. */}
+                              {ambiguo && (
+                                <p
+                                  role="note"
+                                  className="text-[10px] text-[var(--warn)] border border-[var(--warn)]/40 rounded-lg p-2"
+                                >
+                                  Este perfil comparte identificador con otro registro. Se puede
+                                  consultar y copiar su comando, pero exportarlo o eliminarlo por
+                                  separado se ha desactivado para no tocar el registro equivocado.
+                                  «Exportar todos los perfiles» sigue disponible.
+                                </p>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
-            ) : null}
-          </DragOverlay>
-        </DndContext>
+            );
+          })}
+        </div>
       )}
     </div>
   );

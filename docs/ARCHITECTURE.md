@@ -91,6 +91,19 @@ El **motor de comandos es no destructivo por contrato**: `launch_command.rs` dis
 segmentos conocidos, desconocidos y wrappers, y `ArgumentosConservados` los muestra. La
 interfaz no reconstruye el comando.
 
+**Formas de respuesta de los comandos de perfil** (aquí se originó IPC-01/03): hay **dos**
+formas distintas y no son intercambiables.
+
+| Comando | Devuelve | Por qué |
+|---|---|---|
+| `save_profile`, `update_profile` | **`Profile` plano** (`Result<Profile, String>`) | Es el perfil persistido tal cual; Rust no añade metadatos derivados al guardar. |
+| `load_profiles`, `validar_carga_de_perfil` | `PerfilParaUi` (`{ perfil, juego_id, id_ambiguo }`) | Quien lee necesita la clave canónica y la marca de ambigüedad, que **solo** Rust calcula. |
+
+Asumir `PerfilParaUi` en el guardado compilaba y reventaba en ejecución (`guardado.perfil.id`
+sobre un perfil plano) *después* de que Rust hubiera escrito: el perfil quedaba guardado, el
+diálogo abierto y sin aviso. El frontend **no** fabrica la envoltura ni busca el perfil por
+nombre/appid: usa el `id` y el `name` exactos que devuelve Rust.
+
 ### 2.3 Medir y comparar (el flujo más largo)
 
 ```
@@ -144,6 +157,8 @@ puede re-derivar el dato.
 | Comando de lanzamiento | `launch_command.rs` | memoria | Sí |
 | Catálogo de ajustes y su efecto | `catalogo_lanzadores.rs`, `engine.rs`, `rules.rs` | memoria | Sí |
 | Perfiles guardados | `profiles.rs` + `profiles.json` | disco | Sí |
+| Identidad de un perfil y del juego | `profiles.rs` (`IdentidadDeJuego`, `identidad_de_juego_de_biblioteca`) | disco | Sí |
+| Clave canónica del juego (`juego_id`) e id ambiguo | `profiles.rs` (`para_ui`, `PerfilParaUi`) | derivado | Sí |
 | Métricas de una grabación | `benchmarks.rs` (`analyze_mangohud_log`) | `benchmarks.json` | Sí |
 | Identidad de juego | `coinciden_por_identidad` (`benchmarks.rs`) | — | Sí |
 | Evaluación de una comparación | `evaluacion.rs` | `saved_comparisons.json` | Sí |

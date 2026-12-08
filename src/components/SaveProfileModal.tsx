@@ -19,6 +19,20 @@ interface SaveProfileModalProps {
   perfilCargado?: string | null;
   /** Actualiza el perfil cargado. Solo se ofrece si hay uno. */
   onUpdate?: () => void;
+  /**
+   * Hay un guardado en curso. Bloquea los botones para que un segundo gesto no cree otro
+   * perfil: el diálogo no se cierra hasta que Rust confirma, y ese hueco es justo donde se
+   * pulsaba «Guardar» otra vez.
+   */
+  guardando?: boolean;
+  /**
+   * Error del último intento de guardado. Se pinta **dentro** del diálogo, que es donde el
+   * usuario está mirando: antes solo se avisaba con una notificación que salía por debajo
+   * del fondo desenfocado, de modo que un fallo parecía no haber hecho nada.
+   *
+   * `null` = no hay error que mostrar.
+   */
+  errorDelGuardado?: string | null;
 }
 
 /** Modal para nombrar y guardar la configuración actual como perfil. */
@@ -32,6 +46,8 @@ export function SaveProfileModal({
   onSave,
   perfilCargado = null,
   onUpdate,
+  guardando = false,
+  errorDelGuardado = null,
 }: SaveProfileModalProps) {
   return (
     <AnimatePresence>
@@ -41,7 +57,11 @@ export function SaveProfileModal({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4"
-          onClick={onCancel}
+          // Solo cierra si el clic es en el fondo (antes, arrastrar desde dentro soltaba
+          // fuera y cerraba el diálogo a media escritura) y no hay un guardado en curso.
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !guardando) onCancel();
+          }}
         >
           <motion.div
             initial={{ scale: 0.9, opacity: 0 }}
@@ -58,6 +78,15 @@ export function SaveProfileModal({
               </p>
             )}
             <div className="space-y-4">
+              {errorDelGuardado && (
+                <p
+                  role="alert"
+                  data-error-de-guardado
+                  className="text-xs text-[var(--error)] bg-[var(--error-bg)] border border-[var(--error)]/30 rounded-lg px-3 py-2 leading-snug"
+                >
+                  {errorDelGuardado}
+                </p>
+              )}
               <div>
                 <label className="text-sm font-semibold text-[var(--text)] mb-2 block">
                   Nombre del perfil
@@ -86,7 +115,8 @@ export function SaveProfileModal({
               <div className="flex gap-3">
                 <button
                   onClick={onCancel}
-                  className="flex-1 px-4 py-2 rounded-lg text-sm font-semibold bg-[var(--bg)] text-[var(--text-muted)] border border-[var(--border)] hover:bg-[var(--card-hover)] transition-colors"
+                  disabled={guardando}
+                  className="flex-1 px-4 py-2 rounded-lg text-sm font-semibold bg-[var(--bg)] text-[var(--text-muted)] border border-[var(--border)] hover:bg-[var(--card-hover)] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   Cancelar
                 </button>
@@ -96,21 +126,27 @@ export function SaveProfileModal({
                 {perfilCargado && onUpdate && (
                   <button
                     onClick={onUpdate}
-                    className="flex-1 px-4 py-2 rounded-lg text-sm font-semibold bg-[var(--action)] text-[var(--action-fg)] hover:bg-[var(--action-hover)] transition-colors"
+                    disabled={guardando}
+                    className="flex-1 px-4 py-2 rounded-lg text-sm font-semibold bg-[var(--action)] text-[var(--action-fg)] hover:bg-[var(--action-hover)] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     Actualizar «{perfilCargado}»
                   </button>
                 )}
                 <button
                   onClick={onSave}
-                  disabled={!name.trim()}
+                  disabled={!name.trim() || guardando}
+                  aria-busy={guardando}
                   className={`flex-1 px-4 py-2 rounded-lg text-sm font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
                     perfilCargado
                       ? 'bg-[var(--bg)] text-[var(--text)] border border-[var(--border)] hover:bg-[var(--card-hover)]'
                       : 'bg-[var(--action)] text-[var(--action-fg)] hover:bg-[var(--action-hover)]'
                   }`}
                 >
-                  {perfilCargado ? 'Guardar como nuevo' : 'Guardar'}
+                  {guardando
+                    ? 'Guardando…'
+                    : perfilCargado
+                      ? 'Guardar como nuevo'
+                      : 'Guardar'}
                 </button>
               </div>
             </div>

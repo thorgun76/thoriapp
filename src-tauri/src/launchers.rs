@@ -5,6 +5,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use crate::profiles::IdentidadDeJuego;
+
 #[derive(Serialize, Clone, Debug)]
 pub struct ExternalGame {
     pub name: String,
@@ -16,6 +18,37 @@ pub struct ExternalGame {
     /// carpeta. **No es un AppID**: no identifica nada en Steam y nunca debe presentarse como
     /// tal. Se guarda aparte justamente para no confundirlos.
     pub id_de_lanzador: Option<String>,
+    /// Espacio de origen **dentro** del lanzador, cuando el lanzador agrupa varias tiendas.
+    ///
+    /// Heroic reúne Epic, GOG, Amazon y los juegos añadidos a mano (sideload), y sus
+    /// identificadores **no comparten espacio**: un sideload puede llamarse `epic-123` y
+    /// colisionar con el `epic-123` de la Epic Store, porque el sideload usa el `app_name`
+    /// del usuario tal cual. Sin distinguir el origen no hay forma de saber si dos entradas
+    /// con el mismo `id_de_lanzador` son el mismo juego o dos juegos distintos.
+    ///
+    /// `None` en los lanzadores que no agrupan tiendas (Lutris, Heronite): allí el
+    /// identificador del lanzador ya es único en su propio espacio.
+    pub origen_tienda: Option<String>,
+    /// Clave canónica de identidad del juego, ya calculada por Rust.
+    ///
+    /// Se construye con **el mismo contrato** que usa `profiles.rs` para identificar un
+    /// perfil (`IdentidadDeJuego::clave`), de modo que un juego y su perfil no puedan
+    /// discrepar sobre qué juego son. El frontend no la concatena ni la reinterpreta: la
+    /// recibe hecha y la usa tal cual como clave.
+    ///
+    /// `None` = el juego **no tiene identidad acreditada** (por ejemplo un juego externo
+    /// sin `id_de_lanzador`). Un juego sin identidad no comparte clave con ningún otro:
+    /// `None` nunca se considera igual a `None`.
+    pub juego_id: Option<String>,
+    /// Identidad **estructurada** del juego, construida por Rust.
+    ///
+    /// `juego_id` es su forma canónica serializada, cómoda como clave de mapa o de React.
+    /// Esto es lo que hace falta para **devolverla** al backend (guardar, cargar o borrar
+    /// los perfiles del juego) sin recomponerla en React a partir del AppID.
+    ///
+    /// Se calcula con la misma llamada que `juego_id`, así que las dos no pueden discrepar.
+    /// `SinIdentidad` = el juego no tiene identidad acreditada.
+    pub identidad: IdentidadDeJuego,
     pub launcher: String,
     pub install_path: Option<String>,
     pub runner: Option<String>,
@@ -447,6 +480,16 @@ pub fn scan_lutris_games() -> Vec<ExternalGame> {
             name, appid, cover_key
         );
 
+        // La identidad se calcula una sola vez: de ella salen la clave canónica y la
+        // forma estructurada, así que no pueden discrepar.
+        let identidad = super::profiles::identidad_de_juego_de_biblioteca(
+            "lutris",
+            None,
+            db_id.map(|i| i.to_string()).as_deref(),
+            None,
+        );
+        // La clave se calcula **antes** de mover la identidad al campo:
+        let clave_de_identidad = identidad.clave();
         games.push(ExternalGame {
             name,
             appid,
@@ -454,6 +497,10 @@ pub fn scan_lutris_games() -> Vec<ExternalGame> {
             // el juego ni al mover su carpeta. Es lo que permite distinguir dos juegos que
             // compartan instalación sin inventarles un AppID de Steam.
             id_de_lanzador: db_id.map(|i| i.to_string()),
+            identidad,
+            juego_id: clave_de_identidad,
+            // Lutris no agrupa tiendas: su `id` ya es único en su propio espacio.
+            origen_tienda: None,
             launcher: "lutris".to_string(),
             install_path,
             runner,
@@ -635,6 +682,16 @@ fn scan_heroic_epic_games(dir: &Path) -> Vec<ExternalGame> {
             exec
         ));
 
+        // La identidad se calcula una sola vez: de ella salen la clave canónica y la
+        // forma estructurada, así que no pueden discrepar.
+        let identidad = super::profiles::identidad_de_juego_de_biblioteca(
+            "heroic",
+            None,
+            Some(&format!("epic-{}", id)),
+            Some("epic"),
+        );
+        // La clave se calcula **antes** de mover la identidad al campo:
+        let clave_de_identidad = identidad.clave();
         games.push(ExternalGame {
             name: title,
             appid: None,
@@ -642,6 +699,9 @@ fn scan_heroic_epic_games(dir: &Path) -> Vec<ExternalGame> {
             // juego no está en Steam. Se prefija con la tienda para no confundirlo con el de
             // otro lanzador que use un id parecido.
             id_de_lanzador: Some(format!("epic-{}", id)),
+            identidad,
+            juego_id: clave_de_identidad,
+            origen_tienda: Some("epic".to_string()),
             launcher: "heroic".to_string(),
             install_path,
             // `legendary` es con qué lo **gestiona** Heroic; el runtime de ejecución es el de
@@ -757,10 +817,23 @@ fn scan_heroic_gog_games(dir: &Path) -> Vec<ExternalGame> {
 
             println!("[Heroic] ✓ GOG: {} (app: {})", title, app_name);
 
+            // La identidad se calcula una sola vez: de ella salen la clave canónica y la
+            // forma estructurada, así que no pueden discrepar.
+            let identidad = super::profiles::identidad_de_juego_de_biblioteca(
+                "heroic",
+                None,
+                Some(&format!("gog-{}", app_name)),
+                Some("gog"),
+            );
+            // La clave se calcula **antes** de mover la identidad al campo:
+            let clave_de_identidad = identidad.clave();
             games.push(ExternalGame {
                 name: title,
                 appid: None,
                 id_de_lanzador: Some(format!("gog-{}", app_name)),
+                identidad,
+                juego_id: clave_de_identidad,
+                origen_tienda: Some("gog".to_string()),
                 launcher: "heroic".to_string(),
                 install_path,
                 runner: Some(format!("gog-{}", app_name)),
@@ -793,10 +866,23 @@ fn amazon_entry(id: &str, game_data: &serde_json::Value) -> Option<ExternalGame>
 
     println!("[Heroic] ✓ Amazon: {} (id: {})", title, id);
 
+    // La identidad se calcula una sola vez: de ella salen la clave canónica y la
+    // forma estructurada, así que no pueden discrepar.
+    let identidad = super::profiles::identidad_de_juego_de_biblioteca(
+        "heroic",
+        None,
+        Some(&format!("amazon-{}", id)),
+        Some("amazon"),
+    );
+    // La clave se calcula **antes** de mover la identidad al campo:
+    let clave_de_identidad = identidad.clave();
     Some(ExternalGame {
         name: title,
         appid: None,
         id_de_lanzador: Some(format!("amazon-{}", id)),
+        identidad,
+        juego_id: clave_de_identidad,
+        origen_tienda: Some("amazon".to_string()),
         launcher: "heroic".to_string(),
         install_path,
         runner: Some(format!("amazon-{}", id)),
@@ -902,10 +988,26 @@ fn scan_heroic_sideload_games(dir: &Path) -> Vec<ExternalGame> {
 
         println!("[Heroic] ✓ Sideloaded: {} (id: {})", title, id);
 
+        // La identidad se calcula una sola vez: de ella salen la clave canónica y la
+        // forma estructurada, así que no pueden discrepar.
+        let identidad = super::profiles::identidad_de_juego_de_biblioteca(
+            "heroic",
+            None,
+            Some(&id),
+            Some("sideload"),
+        );
+        // La clave se calcula **antes** de mover la identidad al campo:
+        let clave_de_identidad = identidad.clave();
         games.push(ExternalGame {
             name: title,
             appid: None,
             id_de_lanzador: Some(id.clone()),
+            identidad,
+            juego_id: clave_de_identidad,
+            // Sideload: lo añadió el usuario, no lo compró en ninguna tienda. Su id es el
+            // `app_name` que él eligió, así que puede llamarse `epic-123` y colisionar con
+            // el de la Epic Store. Este espacio lo separa.
+            origen_tienda: Some("sideload".to_string()),
             launcher: "heroic".to_string(),
             install_path,
             runner: Some("sideloaded".to_string()),
@@ -1537,12 +1639,26 @@ fn heronite_game_con_config(
         game.title, appid, prefijo, ejecutable
     );
 
+    // La identidad se calcula una sola vez: de ella salen la clave canónica y la
+    // forma estructurada, así que no pueden discrepar.
+    let identidad = super::profiles::identidad_de_juego_de_biblioteca(
+        "heronite",
+        None,
+        Some(key),
+        None,
+    );
+    // La clave se calcula **antes** de mover la identidad al campo:
+    let clave_de_identidad = identidad.clave();
     Some(ExternalGame {
         name: game.title.clone(),
         appid,
         // La clave del `library.json` es lo único estable de Heronite. Su `appName` puede
         // cambiar; la clave no.
         id_de_lanzador: Some(key.to_string()),
+        identidad,
+        juego_id: clave_de_identidad,
+        // Heronite no agrupa tiendas: la clave de su `library.json` es única.
+        origen_tienda: None,
         launcher: "heronite".to_string(),
         // La carpeta de instalación, no los argumentos de lanzamiento: `launcher_args` es la
         // línea con la que Heronite arranca el juego y no dice dónde está instalado.
@@ -1778,6 +1894,75 @@ pub fn scan_all_launchers() -> Vec<ExternalGame> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **F19/F20**: la identidad estructurada que transporta el juego de biblioteca coincide
+    /// con su clave, y sale del mismo contrato que usan los perfiles.
+    ///
+    /// Se comprueba sobre una entrada **real** de Heronite (la función que construye el
+    /// `ExternalGame`), no sobre una fixture inventada a mano: si el campo `identidad` o la
+    /// clave se rellenaran con otra regla, este test lo detecta.
+    #[test]
+    fn un_juego_de_heronite_lleva_su_identidad_y_su_clave() {
+        let raw = serde_json::json!({
+            "title": "Eslabong",
+            "app_name": "eslabong",
+            "runner": "sideload",
+            "install": { "install_path": "/tmp/no-existe-a-proposito" },
+            "is_installed": true
+        });
+        let juego = heronite_game_from_entry("clave-estable", raw)
+            .expect("la entrada tiene clave, así que debe producir un juego");
+
+        // La identidad estructurada es la del contrato existente, no una copia local.
+        assert_eq!(
+            juego.identidad,
+            super::super::profiles::identidad_de_juego_de_biblioteca(
+                "heronite",
+                None,
+                Some("clave-estable"),
+                None,
+            )
+        );
+        // Y la clave es exactamente la que deriva esa identidad.
+        assert_eq!(juego.juego_id, juego.identidad.clave());
+        assert_eq!(juego.juego_id.as_deref(), Some("heronite:clave-estable"));
+    }
+
+    /// Un juego externo **sin** identificador de lanzador no acredita identidad: no puede
+    /// heredar la de otro ni inventarse un AppID. Es la garantía que impedía confundir dos
+    /// juegos bajo el AppID 0.
+    #[test]
+    fn un_juego_externo_sin_identificador_no_acredita_identidad() {
+        let identidad = super::super::profiles::identidad_de_juego_de_biblioteca(
+            "heroic",
+            None,
+            None,
+            Some("sideload"),
+        );
+        assert_eq!(identidad, IdentidadDeJuego::SinIdentidad);
+        assert_eq!(identidad.clave(), None);
+    }
+
+    /// Dos entradas de Heroic con el **mismo** id pero distinto espacio de tienda no son el
+    /// mismo juego: la clave las separa. Sin el espacio, un sideload llamado `epic-123`
+    /// colisionaría con el juego `epic-123` de la Epic Store.
+    #[test]
+    fn el_mismo_id_en_dos_tiendas_de_heroic_da_claves_distintas() {
+        let epic = super::super::profiles::identidad_de_juego_de_biblioteca(
+            "heroic",
+            None,
+            Some("epic-123"),
+            Some("epic"),
+        );
+        let sideload = super::super::profiles::identidad_de_juego_de_biblioteca(
+            "heroic",
+            None,
+            Some("epic-123"),
+            Some("sideload"),
+        );
+        assert_ne!(epic, sideload);
+        assert_ne!(epic.clave(), sideload.clave());
+    }
 
     #[test]
     fn slugify_imita_a_lutris() {

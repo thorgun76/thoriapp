@@ -80,7 +80,11 @@ interface LibraryViewProps {
   onRescan: () => void;
   onOpenGame: (game: Game) => void;
   /** Comando del perfil guardado de cada juego (por appid); los demás no lo tienen. */
-  quickCommands?: Record<number, string>;
+  /**
+   * Comando rápido por **clave de identidad del juego** (`juego_id`, la que calcula Rust),
+   * no por AppID: todos los juegos externos comparten el AppID 0 y compartirían comando.
+   */
+  quickCommands?: Record<string, string>;
   onCopyCommand?: (command: string) => void;
 }
 
@@ -300,7 +304,7 @@ export function LibraryView({
               key={`${g.launcher || 'steam'}-${g.appid || g.name}`}
               game={g}
               onOpen={onOpenGame}
-              quickCommand={quickCommands[g.appid] ?? null}
+              quickCommand={g.juego_id ? (quickCommands[g.juego_id] ?? null) : null}
               onCopyCommand={onCopyCommand}
             />
           ))}

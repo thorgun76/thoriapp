@@ -152,20 +152,64 @@ Unifica Steam, Lutris, Heroic y Heronite en un solo formato de juego.
 ## Perfiles de configuración
 
 - **Rust**: `src-tauri/src/profiles.rs` (`PROFILE_SCHEMA_VERSION`, `get_profiles_file`).
-- **IPC**: `save_profile`, `load_profiles`, `load_profiles_for_game`, `update_profile`,
-  `delete_profile`, `reorder_profiles`, `export_profile`, `export_all_profiles`,
-  `import_profile_from_text`, `preview_import_profile`. En `profiles.rs`.
-- **Contrato TS**: `src/lib/types.ts::Profile`, `ImportPreview`, `ImportedProfilePreview`.
+- **IPC**: `save_profile`, `load_profiles`, `validar_carga_de_perfil`, `update_profile`,
+  `delete_profile`, `borrar_perfiles_del_juego`, `reorder_profiles`, `export_profile`,
+  `export_all_profiles`, `import_profile_from_text`, `preview_import_profile`. En
+  `profiles.rs`.
+- **Identidad**: `IdentidadDeJuego` (enumeración) y `PerfilParaUi` (DTO). `juego_id` e
+  `id_ambiguo` los calcula Rust y **no** se persisten.
+- **Contrato de retorno de cada comando**: `load_profiles` y `validar_carga_de_perfil`
+  devuelven `PerfilParaUi` (`{ perfil, juego_id, id_ambiguo }`); `save_profile` y
+  `update_profile` devuelven **`Profile` plano** (`Result<Profile, String>`), sin envoltura.
+  `api.saveProfile`/`api.updateProfile` están tipados como `Profile` por eso. Asumir
+  `PerfilParaUi` en el guardado compilaba y reventaba en ejecución con
+  `guardado.perfil.id` (`undefined is not an object`) *después* de que Rust hubiera escrito:
+  el perfil quedaba guardado, el diálogo abierto y sin aviso. `identidad_de_juego_de_biblioteca`
+  construye la identidad de un juego de la biblioteca; `ExternalGame` y `steam::LibGame`
+  llevan `juego_id` **y** `identidad` (la forma estructurada), de modo que el frontend no
+  recompone ninguna clave.
+- **Borrado colectivo**: `borrar_perfiles_del_juego` recibe la identidad estructurada y el
+  **conjunto exacto** de ids confirmados; dentro de `transaccion_perfiles` exige igualdad de
+  conjuntos (no de tamaño), rechaza ids repetidos en la solicitud y conjuntos vacíos, limita
+  la comprobación de ambigüedad a los perfiles de ese juego y no toca los sin asociación.
+  Devuelve `PerfilesBorrados` con `ids_eliminados`.
+- **Comandos por posición**: `useProfiles.profileCommands` es `Array<string | null>` indexado
+  por posición en `profiles`, no un `Record` por id: dos perfiles históricos pueden compartir
+  id y el índice por id mostraba en una fila el comando de su gemelo. `quickCommandFor`,
+  `PerfilesTab` y `App.posicionDePerfil` leen por posición.
+- **Contrato TS**: `src/lib/types.ts::Profile`, `PerfilParaUi`, `IdentidadDeJuego`,
+  `PerfilesBorrados`, `ImportPreview`, `ImportedProfilePreview`.
 - **Cliente**: `api.loadProfiles`, `saveProfile`, `updateProfile`, `deleteProfile`,
-  `reorderProfiles`, `exportProfile`, `exportAllProfiles`, `importProfileFromText`,
-  `previewImportProfile`.
-- **Hook/UI**: `src/hooks/useProfiles.ts` → `src/components/PerfilesTab.tsx`,
+  `borrarPerfilesDelJuego`, `validarCargaDePerfil`, `reorderProfiles`, `exportProfile`,
+  `exportAllProfiles`, `importProfileFromText`, `previewImportProfile`.
+- **Agrupación**: `src/lib/gameView.ts::agruparPerfilesPorJuego` (grupos por identidad
+  derivada por Rust; los perfiles sin identidad van a «Perfiles sin asociación»). El
+  lanzador del grupo sale de esa identidad (`lanzadorDeIdentidad`, con `lanzadorDePerfil`
+  solo como dato declarado para los históricos): `Steam · 2 perfiles`.
+- **Presentación de un grupo**: `gameView.ts::resumenDeGrupo`, `recuentoDePerfiles`,
+  `lanzadorDeIdentidad`, `lanzadorDePerfil` y `textosDeBorradoDeGrupo` (concordancia
+  singular/plural sobre el recuento de la instantánea confirmada).
+- **Guardado (F29/F30)**: `useProfiles.save` devuelve `ResultadoDeGuardado`
+  (`guardado: Profile | null` / `recargaFallida` / `error`), no un perfil o `null`: un fallo
+  posterior de recarga no se presenta como fallo de guardado. El orden es guardar → cerrar
+  el diálogo → avisar; `App.saveProfile` emite el aviso, no el hook.
+  `esPerfilDevuelto` valida la respuesta del IPC en ejecución (`unknown`) antes de leer nada:
+  una respuesta sin `id` devuelve `error` en vez de lanzar, y el mensaje pide comprobar la
+  lista **antes** de repetir, porque lo más probable es que el guardado sí se confirmara.
+  `App` pinta el error dentro del diálogo (`SaveProfileModal.errorDelGuardado`), no solo en la
+  notificación, que sale por debajo del fondo desenfocado.
+- **Hook/UI**: `src/hooks/useProfiles.ts` → `src/components/PerfilesTab.tsx` (grupos
+  desplegables; sin arrastre; menú contextual con estado controlado, un solo abierto y
+  **clic exterior escuchado en `document`** — fase de captura, registrado solo mientras hay un
+  menú abierto y retirado en la limpieza del efecto; el disparador y su menú van marcados con
+  `data-menu-de-grupo` para que su propio gesto no se procese dos veces. Escuchar el clic en el
+  contenedor de la pestaña dejaba el menú abierto al pulsar fuera de él, F31-A),
   `PerfilesDelJuego.tsx`, `SaveProfileModal.tsx`, `ImportPreviewDialog.tsx`,
-  `MenuRestablecer.tsx`, `SortableProfile.tsx`.
+  `MenuRestablecer.tsx`.
 - **Tests**: `profiles.rs::tests` · `components/PerfilesTab.test.tsx`,
   `PerfilesDelJuego.test.tsx`, `SaveProfileModal.test.tsx`, `ImportPreviewDialog.test.tsx`,
   `MenuRestablecer.test.tsx` · `hooks/useProfiles.test.ts` ·
-  `lib/regresionPerfiles.test.ts`.
+  `lib/regresionPerfiles.test.ts`, `lib/identidadDePerfiles.test.ts`.
 
 ---
 

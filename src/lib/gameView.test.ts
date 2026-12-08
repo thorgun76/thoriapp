@@ -8,6 +8,10 @@ import {
   rememberTab,
   snapshotOf,
   summarizeImpacts,
+  agruparPerfilesPorJuego,
+  lanzadorDeIdentidad,
+  resumenDeGrupo,
+  textosDeBorradoDeGrupo,
 } from './gameView';
 import type { Param } from './types';
 
@@ -227,23 +231,30 @@ describe('isDirty', () => {
 });
 
 describe('quickCommandFor', () => {
+  // La clave la calcula Rust (`PerfilParaUi.juego_id`). Aquí se simula el índice que
+  // llega del backend, no se recompone a mano.
   const profiles = [
     { id: 'a', appid: 440 },
     { id: 'b', appid: 730 },
   ];
+  // Por **posición** (F21): un índice por id se pisaba entre gemelos históricos.
+  const claves = ['steam:440', 'steam:730'];
 
   it('sin perfiles guardados no ofrece copiar', () => {
-    expect(quickCommandFor(1623730, profiles, {})).toBeNull();
+    expect(quickCommandFor('steam:1623730', profiles, [], claves)).toBeNull();
   });
 
   it('devuelve el comando del perfil guardado de ese juego', () => {
-    const commands = { a: 'DXVK_HUD=1 %command%', b: 'MANGOHUD=1 %command%' };
+    // Por posición: `a` es 0, `b` es 1.
+    const commands = ['DXVK_HUD=1 %command%', 'MANGOHUD=1 %command%'];
 
-    expect(quickCommandFor(440, profiles, commands)).toBe('DXVK_HUD=1 %command%');
+    expect(quickCommandFor('steam:440', profiles, commands, claves)).toBe(
+      'DXVK_HUD=1 %command%'
+    );
   });
 
   it('no copia un %command% pelado: no aporta nada', () => {
-    expect(quickCommandFor(440, profiles, { a: '%command%' })).toBeNull();
+    expect(quickCommandFor('steam:440', profiles, ['%command%', null], claves)).toBeNull();
   });
 
   it('salta los perfiles sin comando y usa el siguiente', () => {
@@ -251,7 +262,134 @@ describe('quickCommandFor', () => {
       { id: 'x', appid: 440 },
       { id: 'y', appid: 440 },
     ];
+    const clavesDos = ['steam:440', 'steam:440'];
 
-    expect(quickCommandFor(440, two, { y: 'gamemoderun %command%' })).toBe('gamemoderun %command%');
+    // `x` no tiene comando (posición 0, `null`); `y` sí (posición 1).
+    expect(
+      quickCommandFor('steam:440', two, [null, 'gamemoderun %command%'], clavesDos)
+    ).toBe(
+      'gamemoderun %command%'
+    );
+  });
+
+  // Regresión §7: con AppID, dos juegos externos compartían el 0 y uno copiaba el comando
+  // del perfil del otro.
+  it('dos juegos externos sin identidad no comparten comando', () => {
+    const externos = [
+      { id: 'e1', appid: 0 },
+      { id: 'e2', appid: 0 },
+    ];
+    // Cada perfil tiene su propia clave de lanzador, aunque ambos tengan appid 0.
+    const clavesExternos = ['lutris:uno', 'lutris:dos'];
+    const comandos = ['DXVK_HUD=1 %command%', 'MANGOHUD=1 %command%'];
+
+    expect(quickCommandFor('lutris:uno', externos, comandos, clavesExternos)).toBe(
+      'DXVK_HUD=1 %command%'
+    );
+    expect(quickCommandFor('lutris:dos', externos, comandos, clavesExternos)).toBe(
+      'MANGOHUD=1 %command%'
+    );
+  });
+
+  // Dos juegos sin identidad **no** son iguales: no hay comando rápido que ofrecer.
+  it('un juego sin identidad no recibe el comando de otro sin identidad', () => {
+    const externos = [
+      { id: 'e1', appid: 0 },
+      { id: 'e2', appid: 0 },
+    ];
+    const clavesNulas = [null, null];
+    const comandos = ['DXVK_HUD=1 %command%', 'MANGOHUD=1 %command%'];
+
+    expect(quickCommandFor(null, externos, comandos, clavesNulas)).toBeNull();
+  });
+});
+
+// ==================== F32/F33: presentación de un grupo ====================
+
+describe('presentación de un grupo de perfiles', () => {
+  it('F32: un solo perfil se anuncia en singular', () => {
+    expect(textosDeBorradoDeGrupo(1, 'Dune Awakening')).toEqual({
+      pregunta: '¿Eliminar el perfil de «Dune Awakening»?',
+      detalle: 'Se eliminará exactamente 1 perfil de este juego. No se puede deshacer.',
+      boton: 'Eliminar 1 perfil',
+    });
+  });
+
+  it('F32: varios perfiles se anuncian en plural', () => {
+    expect(textosDeBorradoDeGrupo(2, '7 Days to Die')).toEqual({
+      pregunta: '¿Eliminar los 2 perfiles de «7 Days to Die»?',
+      detalle: 'Se eliminarán exactamente 2 perfiles de este juego. No se puede deshacer.',
+      boton: 'Eliminar 2 perfiles',
+    });
+  });
+
+  it('F32: el texto nunca dice «los 1 perfil»', () => {
+    const textos = textosDeBorradoDeGrupo(1, 'Juego');
+    expect(textos.pregunta).not.toContain('los 1');
+    expect(textos.pregunta).not.toContain('1 perfil de «Juego»?'.replace('1', 'los 1'));
+  });
+
+  it('F33: Steam sale de la identidad acreditada, no del appid del perfil', () => {
+    expect(lanzadorDeIdentidad({ tipo: 'steam', appid: 251570 })).toBe('Steam');
+  });
+
+  it('F33: Heronite y Lutris se presentan por su nombre', () => {
+    expect(
+      lanzadorDeIdentidad({ tipo: 'externo', lanzador: 'heronite', id: 'abc' })
+    ).toBe('Heronite');
+    expect(lanzadorDeIdentidad({ tipo: 'externo', lanzador: 'lutris', id: 'abc' })).toBe(
+      'Lutris'
+    );
+  });
+
+  // Heroic agrupa varias tiendas con espacios de ids propios: el espacio distingue grupos y
+  // se conserva. Sin él, el `epic-123` de la Epic Store y un sideload homónimo se leerían
+  // como el mismo lanzador.
+  it('F33: Heroic conserva su espacio de tienda', () => {
+    expect(
+      lanzadorDeIdentidad({ tipo: 'externo', lanzador: 'heroic', espacio: 'epic', id: 'x' })
+    ).toBe('Heroic · epic');
+    expect(lanzadorDeIdentidad({ tipo: 'externo', lanzador: 'heroic', id: 'x' })).toBe(
+      'Heroic'
+    );
+  });
+
+  it('F33: sin identidad acreditada no se inventa un lanzador', () => {
+    expect(lanzadorDeIdentidad({ tipo: 'sin_identidad' })).toBeNull();
+    expect(lanzadorDeIdentidad(null)).toBeNull();
+    expect(lanzadorDeIdentidad(undefined)).toBeNull();
+  });
+
+  it('F33: un lanzador desconocido no se traduce ni se aproxima', () => {
+    expect(lanzadorDeIdentidad({ tipo: 'externo', lanzador: 'otro', id: 'x' })).toBe('otro');
+  });
+
+  it('F33: la línea del grupo es «Steam · 2 perfiles»', () => {
+    expect(resumenDeGrupo('Steam', 2)).toBe('Steam · 2 perfiles');
+    expect(resumenDeGrupo('Heronite', 1)).toBe('Heronite · 1 perfil');
+  });
+
+  it('F33: sin lanzador la línea no deja un separador suelto', () => {
+    expect(resumenDeGrupo(null, 2)).toBe('2 perfiles');
+  });
+
+  it('F33: el lanzador del grupo sale de la identidad, no del nombre ni del appid', () => {
+    // Juego externo que trae el AppID de su versión de Steam: sigue siendo de Heronite.
+    const grupos = agruparPerfilesPorJuego(
+      [{ id: 'p1', game_name: '7 Days to Die', launcher: 'steam' }],
+      ['heronite:abc'],
+      [{ tipo: 'externo', lanzador: 'heronite', id: 'abc' }]
+    );
+    expect(grupos[0].lanzador).toBe('Heronite');
+  });
+
+  it('F33: un perfil histórico sin identidad usa su lanzador declarado', () => {
+    const grupos = agruparPerfilesPorJuego(
+      [{ id: 'p1', game_name: 'Viejo', launcher: 'lutris' }],
+      [null],
+      [{ tipo: 'sin_identidad' }]
+    );
+    expect(grupos[0].lanzador).toBe('Lutris');
+    expect(grupos[0].sinAsociacion).toBe(true);
   });
 });

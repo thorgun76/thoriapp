@@ -234,18 +234,43 @@ const BASE_COMMAND = '%command%';
  * usuario ya guardó para ese juego. Si no hay perfil guardado se devuelve `null`
  * y la tarjeta no ofrece copiar: un botón que copia `%command%` solo engaña.
  */
+/**
+ * Comando rápido de un juego, para copiarlo desde su tarjeta.
+ *
+ * Se empareja por la clave de identidad que calcula **Rust** (`juegoId`), no por AppID: con
+ * AppID todos los juegos externos valen 0, así que la tarjeta de uno mostraba el comando
+ * del perfil de otro. Sin identidad (`juegoId === null`) no hay comando rápido: no se puede
+ * afirmar que un perfil sea de este juego.
+ */
 export function quickCommandFor(
-  appid: number,
+  juegoId: string | null,
   profiles: { id: string; appid: number }[],
-  profileCommands: Record<string, string>
+  /**
+   * Comando de cada perfil, **por posición** en `profiles` (`null` = no reconstruible).
+   *
+   * No es un índice por id: dos perfiles históricos pueden compartirlo y entonces el comando
+   * que se mostraba era el del gemelo.
+   */
+  profileCommands: Array<string | null>,
+  /**
+   * Clave de identidad de cada perfil, **por posición** en `profiles`.
+   *
+   * No se indexa por `id`: dos perfiles históricos pueden compartir id, y entonces el
+   * índice por id devolvía la clave del gemelo, con lo que un juego acababa mostrando el
+   * comando del perfil de otro. La posición es única por construcción.
+   */
+  clavesPorPerfil: Array<string | null> = []
 ): string | null {
-  const own = profiles.filter((p) => p.appid === appid);
+  if (juegoId === null) return null;
+  const own = profiles.filter((_, i) => clavesPorPerfil[i] === juegoId);
   if (own.length === 0) return null;
 
   // El primer perfil con comando real (los perfiles pueden viajar sin él).
-  for (const profile of own) {
-    const command = profileCommands[profile.id];
+  for (const [i, profile] of profiles.entries()) {
+    if (clavesPorPerfil[i] !== juegoId) continue;
+    const command = profileCommands[i];
     if (command && command.trim() && command.trim() !== BASE_COMMAND) return command.trim();
+    void profile;
   }
   return null;
 }
@@ -289,3 +314,169 @@ export const ETIQUETA_CLASE: Record<Exclude<ClaseAjuste, null>, string> = {
   riesgo: 'Riesgo',
   experimental: 'Experimental',
 };
+
+// ==================== AGRUPACIÓN DE PERFILES POR JUEGO ====================
+
+/**
+ * Nombre visible de cada lanzador admitido por el contrato de identidad de Rust.
+ *
+ * Las claves son exactamente las de `ESPACIOS_DE_IDENTIDAD` en `profiles.rs`: solo se
+ * presentan, nunca se inventan. Un lanzador ausente de esta tabla **no** se traduce ni se
+ * aproxima; se enseña su valor tal cual, porque decir «Steam» de un juego de un lanzador
+ * desconocido sería una identidad falsa.
+ */
+const NOMBRE_DE_LANZADOR: Record<string, string> = {
+  steam: 'Steam',
+  heroic: 'Heroic',
+  lutris: 'Lutris',
+  heronite: 'Heronite',
+};
+
+/**
+ * Etiqueta de lanzador a partir de la identidad **que acredita Rust**.
+ *
+ * Steam sale de `identidad.appid` (el discriminator del contrato), no de `appid === 0`: un
+ * juego de Lutris puede traer el AppID de su versión de Steam y sigue siendo de Lutris.
+ *
+ * Heroic agrupa varias tiendas con espacios de ids propios, así que su espacio forma parte
+ * de lo que distingue dos grupos y se conserva: `Heroic · Epic`.
+ *
+ * `sin_identidad` devuelve `null`: no se le atribuye ningún lanzador. Los perfiles
+ * históricos suelen declarar `launcher` de todas formas, y para eso está `lanzadorDePerfil`.
+ */
+export function lanzadorDeIdentidad(
+  identidad: import('./types').IdentidadDeJuego | null | undefined
+): string | null {
+  if (!identidad) return null;
+  if (identidad.tipo === 'steam') return NOMBRE_DE_LANZADOR.steam;
+  if (identidad.tipo === 'sin_identidad') return null;
+  const nombre = NOMBRE_DE_LANZADOR[identidad.lanzador] ?? identidad.lanzador;
+  return identidad.espacio ? `${nombre} · ${identidad.espacio}` : nombre;
+}
+
+/**
+ * Lanzador declarado por el propio perfil persistido.
+ *
+ * Es un dato **declarado**, no inferido: se lee del campo `launcher` que el perfil guarda y
+ * no se deduce del nombre del juego, del AppID, de la ruta ni de la carátula. Los perfiles
+ * históricos sin identidad acreditada no tienen otra fuente, y sin él la fila se quedaría
+ * sin lanzador en vez de atribuirse uno que no consta.
+ */
+export function lanzadorDePerfil(launcher: string | null | undefined): string | null {
+  const clave = launcher?.trim().toLowerCase();
+  if (!clave) return null;
+  // Los nombres visibles son los mismos que los de la identidad: una sola tabla.
+  return NOMBRE_DE_LANZADOR[clave] ?? (launcher as string).trim();
+}
+
+/** Escueto y en singular/plural correcto: «1 perfil», «2 perfiles». */
+export function recuentoDePerfiles(n: number): string {
+  return `${n} ${n === 1 ? 'perfil' : 'perfiles'}`;
+}
+
+/**
+ * Línea secundaria de un grupo: `Steam · 2 perfiles`.
+ *
+ * Se omite el lanzador cuando no consta, en lugar de rellenarlo con un hueco o con una
+ * suposición; el recuento va siempre.
+ */
+export function resumenDeGrupo(lanzador: string | null, n: number): string {
+  return [lanzador, recuentoDePerfiles(n)].filter((t): t is string => Boolean(t)).join(' · ');
+}
+
+/**
+ * Textos de la confirmación de borrado colectivo, con concordancia correcta.
+ *
+ * `n` es siempre el número de la **instantánea** confirmada: nunca el recuento actual del
+ * grupo, que puede haber cambiado con la confirmación abierta. Lo que se anuncia tiene que
+ * ser exactamente lo que se envía a Rust.
+ */
+export function textosDeBorradoDeGrupo(n: number, nombre: string) {
+  const unico = n === 1;
+  return {
+    pregunta: unico
+      ? `¿Eliminar el perfil de «${nombre}»?`
+      : `¿Eliminar los ${n} perfiles de «${nombre}»?`,
+    detalle: unico
+      ? 'Se eliminará exactamente 1 perfil de este juego. No se puede deshacer.'
+      : `Se eliminarán exactamente ${n} perfiles de este juego. No se puede deshacer.`,
+    boton: unico ? 'Eliminar 1 perfil' : `Eliminar ${n} perfiles`,
+  };
+}
+
+/** Un grupo de perfiles: todos los del **mismo juego acreditado**. */
+export interface GrupoDePerfiles {
+  /** Clave canónica del juego (la calcula Rust). `null` = sin asociación. */
+  juego_id: string | null;
+  /** Nombre del juego, tomado de los perfiles (Rust no inventa uno). */
+  nombre: string;
+  /** Lanzador, cuando los perfiles lo declaran. */
+  lanzador: string | null;
+  /** Posiciones (en la colección recibida) de los perfiles de este grupo. */
+  indices: number[];
+  /** ¿Es el grupo de perfiles históricos sin asociación? */
+  sinAsociacion: boolean;
+}
+
+/**
+ * Agrupa los perfiles por la identidad **que calcula Rust**.
+ *
+ * - Los perfiles con `juego_id` se agrupan por esa clave; nunca por nombre ni por appid, de
+ *   modo que dos juegos homónimos de lanzadores distintos no se mezclan y dos externos con
+ *   AppID 0 tampoco.
+ * - Los que no tienen identidad acreditada van a un grupo aparte, **sin asociación**. No se
+ *   les inventa un juego: se conservan, se pueden consultar y exportar, pero no se presentan
+ *   como si supiéramos a qué juego pertenecen.
+ * - El orden dentro de cada grupo es el de la colección (el histórico), sin reordenar ni
+ *   escribir `order`.
+ */
+export function agruparPerfilesPorJuego(
+  perfiles: ReadonlyArray<{ id: string; game_name: string; launcher?: string | null }>,
+  claves: ReadonlyArray<string | null>,
+  /**
+   * Identidad estructurada de cada perfil, **por posición**. Si se pasa, el lanzador del
+   * grupo sale de ella (la acredita Rust) y solo se recurre a `launcher` del perfil cuando
+   * la identidad no lo dice — un perfil histórico sin asociación.
+   */
+  identidades: ReadonlyArray<import('./types').IdentidadDeJuego | null | undefined> = []
+): GrupoDePerfiles[] {
+  const porClave = new Map<string, GrupoDePerfiles>();
+  const sinAsociacion: GrupoDePerfiles = {
+    juego_id: null,
+    nombre: 'Perfiles sin asociación',
+    lanzador: null,
+    indices: [],
+    sinAsociacion: true,
+  };
+
+  perfiles.forEach((p, i) => {
+    const clave = claves[i] ?? null;
+    if (clave === null) {
+      // Sin asociación no hay identidad que acredite el lanzador, así que se usa el que el
+      // perfil **declara** (`launcher`, si consta). No se deduce del nombre ni se rellena.
+      sinAsociacion.indices.push(i);
+      sinAsociacion.lanzador ??= lanzadorDePerfil(p.launcher);
+      return;
+    }
+    const existente = porClave.get(clave);
+    if (existente) {
+      existente.indices.push(i);
+      return;
+    }
+    porClave.set(clave, {
+      juego_id: clave,
+      nombre: p.game_name,
+      lanzador: lanzadorDeIdentidad(identidades[i]) ?? lanzadorDePerfil(p.launcher),
+      indices: [i],
+      sinAsociacion: false,
+    });
+  });
+
+  // Alfabético por nombre de juego; el grupo de sin-asociación va siempre al final para que
+  // no se confunda con un juego más.
+  const grupos = [...porClave.values()].sort((a, b) =>
+    a.nombre.localeCompare(b.nombre, 'es', { sensitivity: 'base' })
+  );
+  if (sinAsociacion.indices.length > 0) grupos.push(sinAsociacion);
+  return grupos;
+}

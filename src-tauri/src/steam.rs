@@ -12,6 +12,17 @@ pub struct LibGame {
     /// manifiesto no los trae y suponerlos inventaría identidad.
     #[serde(default)]
     pub install_dir: Option<String>,
+    /// Identidad **estructurada** del juego, construida por Rust.
+    ///
+    /// Para un juego de Steam es su AppID real. Se envía hecha para que el frontend no tenga
+    /// que decidir en React qué es identidad de Steam y qué no: si el AppID fuera 0, aquí
+    /// llegaría `SinIdentidad`, nunca un juego de Steam inventado.
+    pub identidad: crate::profiles::IdentidadDeJuego,
+    /// Clave canónica derivada de la identidad (`steam:<appid>`), calculada por Rust.
+    ///
+    /// Es la misma que la de sus perfiles, así que juego y perfil no pueden discrepar.
+    /// `None` = sin identidad acreditada.
+    pub juego_id: Option<String>,
 }
 
 fn steam_roots() -> Vec<PathBuf> {
@@ -98,10 +109,19 @@ pub fn scan_library() -> Vec<LibGame> {
                     || name.starts_with("Steam Linux Runtime")
                     || name.starts_with("Steamworks Common");
                 if !skip && !out.iter().any(|g| g.appid == appid) {
+                    let identidad = crate::profiles::identidad_de_juego_de_biblioteca(
+                        "steam",
+                        Some(appid),
+                        None,
+                        None,
+                    );
+                    let juego_id = identidad.clave();
                     out.push(LibGame {
                         appid,
                         name,
                         install_dir,
+                        identidad,
+                        juego_id,
                     });
                 }
             }
@@ -124,7 +144,25 @@ pub fn search_store(term: &str) -> Result<Vec<LibGame>, String> {
         .map(|a| {
             a.iter()
                 .filter(|i| i["type"] == "app")
-                .filter_map(|i| Some(LibGame { appid: i["id"].as_u64()? as u32, name: i["name"].as_str()?.to_string(), install_dir: None }))
+                .filter_map(|i| {
+                    let appid = i["id"].as_u64()? as u32;
+                    let name = i["name"].as_str()?.to_string();
+                    // Igual que en el escaneo local: la identidad la calcula Rust.
+                    let identidad = crate::profiles::identidad_de_juego_de_biblioteca(
+                        "steam",
+                        Some(appid),
+                        None,
+                        None,
+                    );
+                    let juego_id = identidad.clave();
+                    Some(LibGame {
+                        appid,
+                        name,
+                        install_dir: None,
+                        identidad,
+                        juego_id,
+                    })
+                })
                 .collect()
         })
         .unwrap_or_default())

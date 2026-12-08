@@ -14,6 +14,8 @@ describe('payload de save_profile', () => {
     name: 'Perfil',
     appid: 440,
     gameName: 'Team Fortress 2',
+    // La identidad la construye Rust; aquí se usa la de Steam, que es el propio AppID.
+    juego: { tipo: 'steam', appid: 440 },
     enabledParams,
     selectedCommunityRecs: [],
     selectedEngineRecs: [],

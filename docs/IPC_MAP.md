@@ -110,14 +110,30 @@ reevaluación. Contratos cubiertos por `benchmarks.rs::pruebas_contrato_selector
 | `delete_comparison` | `deleteComparison` |
 | `delete_all_comparisons` | `deleteAllComparisons` |
 
-### profiles.rs (10)
+### profiles.rs (11)
 
 `save_profile` → `saveProfile` · `load_profiles` → `loadProfiles` ·
-`load_profiles_for_game` → **—** (excepción 4) · `update_profile` → `updateProfile` ·
-`delete_profile` → `deleteProfile` · `reorder_profiles` → `reorderProfiles` ·
+`validar_carga_de_perfil` → `validarCargaDePerfil` · `update_profile` → `updateProfile` ·
+`delete_profile` → `deleteProfile` · `borrar_perfiles_del_juego` →
+`borrarPerfilesDelJuego` · `reorder_profiles` → `reorderProfiles` ·
 `export_profile` → `exportProfile` · `export_all_profiles` → `exportAllProfiles` ·
 `import_profile_from_text` → `importProfileFromText` · `preview_import_profile` →
 `previewImportProfile`.
+
+**Forma de la respuesta** (donde estaba el defecto IPC-01/03): `load_profiles` y
+`validar_carga_de_perfil` devuelven `PerfilParaUi` = `{ perfil, juego_id, id_ambiguo }`, mientras
+que `save_profile` y `update_profile` devuelven un **`Profile` plano**
+(`Result<Profile, String>` en Rust), **sin** envoltura. Tipar el guardado como `PerfilParaUi`
+compila y revienta en ejecución al leer `guardado.perfil.id`. En TS: `api.saveProfile` y
+`api.updateProfile` son `invoke<Profile>`.
+
+`borrar_perfiles_del_juego` borra todos los perfiles de un juego en **una** transacción:
+recibe la identidad estructurada y el **conjunto exacto** de ids confirmados (`idsConfirmados`
+en TS, `ids_confirmados` en Rust) y aborta si el conjunto actual difiere —aunque tenga el
+mismo tamaño—, si la solicitud trae ids repetidos o si llega vacía. La ambigüedad de ids se
+evalúa solo sobre los perfiles de ese juego. Devuelve `PerfilesBorrados` con
+`ids_eliminados`. `reorder_profiles` sigue existiendo en Rust pero la interfaz **ya no lo llama**: se
+retiró el arrastre, y el orden de los perfiles dentro de un grupo es el de la colección.
 
 ### Otros módulos (11)
 
@@ -218,9 +234,8 @@ que el recuento global de arriba **no se toca**.
 | `analyze_log` | Registrado, **sin método**. Su lógica la cubre `analyze_mangohud_log_command`; se menciona en un comentario de `hooks/useBenchmarks.ts`. Vía heredada. | `rg 'analyze_log'` en `src/` solo da comentarios |
 | `get_engine_recommendations` | Registrado, **sin método**. El frontend usa la variante `_for_gpu`. | `api.ts` solo invoca `get_engine_recommendations_for_gpu` |
 | `escape_launch_value` | Registrado, **sin método ni consumidor**. Wrapper de `launch_command`. | `rg 'escape_launch_value'` en `src/` → 0 |
-| `load_profiles_for_game` | Registrado, **sin método**. El filtrado por juego se hace en el frontend sobre `load_profiles`. | `rg` en `src/` solo da un comentario en `hooks/useProfiles.ts` |
 
-**Sólo hay cuatro excepciones.** `identidades_del_historial` **no** es una de ellas: tiene
+**Sólo hay tres excepciones.** `identidades_del_historial` **no** es una de ellas: tiene
 wrapper (`identidadesDelHistorial`, `api.ts:565-566`), invoca el comando con ese mismo nombre y
 consta en la tabla de `benchmarks.rs` de arriba.
 

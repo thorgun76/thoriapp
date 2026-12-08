@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback, lazy, Suspense } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef, lazy, Suspense } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 // Vistas pesadas que solo se montan al cambiar de sección: se cargan bajo
 // demanda para que el arranque no pague por ellas (BenchmarksView sola pesa
@@ -15,6 +15,8 @@ const PruebasJuego = lazy(() =>
 );
 import { Sidebar } from './components/Sidebar';
 import { LibraryView } from './components/LibraryView';
+// Mismo resolutor de carátula que usa la Biblioteca: no se construye una URL nueva aquí.
+import { coverUrl } from './components/GameCard';
 import { SaveProfileModal } from './components/SaveProfileModal';
 import { ImportPreviewDialog } from './components/ImportPreviewDialog';
 import { CommandBox } from './components/CommandBox';
@@ -37,7 +39,9 @@ const CARPETA_VIGILADA_KEY = 'mangohud_carpeta_vigilada';
 import type {
   EstadoObservador,
   Game,
+  IdentidadDeJuego,
   LauncherFilter,
+  PerfilParaUi,
   Param,
   Profile,
   SidebarView,
@@ -227,7 +231,6 @@ function App() {
     copyCommand: copyProfileCommand,
     save: saveProfileInStore,
     remove: removeProfile,
-    reorder: reorderProfiles,
     importFromText: importProfilesFromText,
     confirmImport,
     cancelImport,
@@ -236,6 +239,11 @@ function App() {
     exportOne: exportProfile,
     update: updateProfileInStore,
     profilesForGame,
+    derivado: derivadoDePerfiles,
+    identidades: identidadesDePerfiles,
+    removeAllOfGame,
+    estadoDeLectura,
+    reintentarLectura,
   } = useProfiles({
     getHwTags: () => hw?.tags || [],
     getGpuName: () => hw?.gpu || null,
@@ -292,7 +300,7 @@ function App() {
    * puede adelantar. Se guarda aquí y un efecto lo aplica cuando `current` ya es el juego
    * del perfil; si la apertura falla, el pendiente se descarta y no se carga nada.
    */
-  const [perfilPendiente, setPerfilPendiente] = useState<Profile | null>(null);
+
   /**
    * La instantánea la fija quien carga o guarda, no este efecto: aquí solo se limpia.
    * Se declara antes para poder usarlo al cambiar de juego.
@@ -387,7 +395,11 @@ function App() {
    * igual que cargar un perfil, así que se trata igual.
    */
   const pedirAbrirJuego = (g: Game) => {
-    const mismoJuego = current && (current.appid ?? 0) === (g.appid ?? 0);
+    // Se comparan identidades, no AppIDs: con appid todos los juegos externos son 0 y
+    // cambiar de uno a otro no se detectaba como cambio. Sin identidad, nunca son iguales.
+    const claveActual = current ? claveDeJuego(current) : null;
+    const claveNueva = claveDeJuego(g);
+    const mismoJuego = claveActual !== null && claveActual === claveNueva;
     if (!mismoJuego && current && hasUnsavedChanges) {
       ask({
         title: 'Cambiar de juego',
@@ -806,9 +818,34 @@ function App() {
    * Perfiles del juego abierto, derivados de la colección única de `useProfiles`.
    *
    * No es una segunda fuente: si se mantuviera una lista aparte, borrar en la biblioteca
-   * global dejaría el perfil en el sidebar (o al revés). Se filtra por appid exacto.
+   * global dejaría el perfil en el sidebar (o al revés).
+   *
+   * Se filtra por la clave de identidad que calcula Rust, no por AppID: con AppID todos
+   * los juegos externos valen 0 y la ficha de uno listaba los perfiles de otro.
    */
-  const perfilesDelJuego = profilesForGame(current?.appid);
+  /**
+   * Clave canónica del juego, **la que calcula Rust**. Aquí no se compone ninguna.
+   *
+   * Steam y los lanzadores externos llegan igual: el backend envía `juego_id` ya derivado
+   * de la identidad estructurada, de modo que un juego y sus perfiles no puedan discrepar
+   * sobre qué juego son. Si el juego no tiene identidad acreditada, `juego_id` no viene.
+   *
+   * Devuelve `null` en ese caso. `null` nunca se considera igual a `null`: dos juegos sin
+   * identidad son dos incógnitas distintas, que es justo lo que antes los confundía a todos
+   * bajo el AppID 0.
+   */
+  const claveDeJuego = (juego: Game): string | null => juego.juego_id ?? null;
+
+  /**
+   * Identidad acreditada del juego, **construida por Rust** y recibida hecha.
+   *
+   * React no la recompone: si no viene, el juego no tiene identidad acreditada y se dice
+   * `sin_identidad` explícito, nunca «appid 0», para que no pueda confundirse con otro.
+   */
+  const identidadDelJuego = (juego: Game): IdentidadDeJuego =>
+    juego.identidad ?? { tipo: 'sin_identidad' };
+
+  const perfilesDelJuego = profilesForGame(current ? claveDeJuego(current) : null);
 
   const accionesRestablecer = useMemo<AccionRestablecer[]>(() => {
     const hayImportado = motor.originalImportado !== null;
@@ -987,10 +1024,26 @@ function App() {
    * perfil diga lo mismo que la caja del comando. Reconstruirlo desde `enabled` perdería
    * los argumentos que Thoriapp no conoce y podría reordenar el resto.
    */
+  /**
+   * Identidad acreditada del juego abierto, **construida por Rust**.
+   *
+   * El frontend no la compone: si el juego trae `juego_id`/`identidad` de Rust se usan tal
+   * cual, y si es de Steam la identidad es su AppID real. Un juego sin identidad
+   * (`sin_identidad`) no puede guardar perfiles: se avisa, no se inventa una.
+   */
+  /**
+   * Clave de identidad de un juego de la biblioteca, tal como la calcula Rust.
+   *
+   * Es la misma que la de sus perfiles (`juego_id`), así que sirve para emparejar juego y
+   * perfil sin comparar AppIDs. Devuelve `null` cuando el juego **no tiene identidad
+   * acreditada**; `null` **nunca** se considera igual a `null`, que es justo lo que antes
+   * hacía `(g.appid ?? 0) === (otro.appid ?? 0)` con todos los juegos externos.
+   */
   const payloadPerfil = (nombre: string, notas: string | null) => ({
     name: nombre,
     appid: current!.appid,
     gameName: current!.name,
+    juego: identidadDelJuego(current!),
     // Array plano y completo del tamaño de params: cualquier hueco se serializaría como
     // `null` y Rust rechazaría el perfil.
     enabledParams: rules ? rules.params.map((_, i) => enabled[i] === true) : [],
@@ -1028,9 +1081,13 @@ function App() {
       setToast('El perfil cargado ya no existe; guárdalo como uno nuevo');
       return false;
     }
-    const ok = await updateProfileInStore(
+    // La identidad va en el payload: Rust comprueba con ella que el perfil pertenece al
+    // juego abierto antes de tocarlo, así que actualizar sobre el perfil de otro juego se
+    // rechaza en el origen y no por un filtro de la interfaz.
+    const actualizado = await updateProfileInStore(
       original.id,
       {
+        juego: identidadDelJuego(current!),
         name: original.name,
         enabledParams: rules ? rules.params.map((_, i) => enabled[i] === true) : [],
         selectedCommunityRecs: Array.from(selectedCommunityRecs),
@@ -1043,7 +1100,7 @@ function App() {
       },
       original.name
     );
-    if (ok) {
+    if (actualizado) {
       fijarComoGuardado();
       return true;
     }
@@ -1051,50 +1108,167 @@ function App() {
   };
 
   /**
+   * Evita que un mismo gesto produzca dos guardados.
+   *
+   * Es una referencia y no estado a propósito: entre que se pulsa y que React vuelve a
+   * pintar hay una ventana en la que dos clics seguidos (o un doble clic) entrarían los dos.
+   * Con la referencia, el segundo se descarta en el acto. No es un temporizador: se libera
+   * al terminar la solicitud, tanto si fue bien como si falló.
+   */
+  const guardadoEnCurso = useRef(false);
+  /** Hay un guardado de verdad en marcha: el diálogo bloquea sus botones. */
+  const [guardando, setGuardando] = useState(false);
+  /**
+   * Error del último intento, para pintarlo **dentro** del diálogo.
+   *
+   * El fallo se avisaba solo con `setToast`, que sale por debajo del fondo desenfocado del
+   * diálogo: el usuario veía que no pasaba nada y podía repetir el guardado. El diálogo se
+   * queda abierto con los campos intactos y aquí queda dicho por qué.
+   */
+  const [errorDelGuardado, setErrorDelGuardado] = useState<string | null>(null);
+
+  /**
    * Guarda desde el modal de «Guardar perfil».
    *
    * Con un perfil cargado y su mismo nombre se **actualiza**; en cualquier otro caso se crea
    * uno nuevo. Nunca sobrescribe un perfil distinto sin que el usuario lo haya pedido: el
    * único que se actualiza es el que está cargado.
+   *
+   * Orden deliberado: primero se confirma el guardado, **después** se cierra el diálogo, se
+   * recarga la colección y solo entonces se anuncia el éxito. Cerrar depende de que Rust
+   * confirme; si falla el guardado, el diálogo se queda abierto con los campos intactos para
+   * poder reintentar. Un fallo posterior de recarga **no** es un fallo de guardado: lo
+   * guardado se conserva y se dice, sin incitar a repetirlo.
    */
   const saveProfile = async () => {
+    if (guardadoEnCurso.current) return;
     if (!current || !newProfileName.trim()) return;
     const motivo = motivoNoGuardable();
     if (motivo) {
       setToast(motivo);
       return;
     }
-    const payload = payloadPerfil(newProfileName, newProfileNotes || null);
-    const ok = await saveProfileInStore(payload, newProfileName);
-    if (!ok) return;
+    if (identidadDelJuego(current).tipo === 'sin_identidad') {
+      setToast(
+        'Este juego no tiene una identidad acreditada, así que no se puede guardar un ' +
+          'perfil suyo: no habría forma de saber a qué juego pertenece.'
+      );
+      return;
+    }
 
-    // Guardar como nuevo con otro nombre deja de ser el perfil cargado: el que está en el
-    // editor ahora es el nuevo. Así «Restaurar perfil cargado» apunta a lo que se ve.
-    const recienGuardados = await api.loadProfiles().catch(() => null);
-    const guardado = recienGuardados?.find(
-      (p) => p.appid === current.appid && p.name === newProfileName
-    );
-    if (guardado) setPerfilCargado({ id: guardado.id, nombre: guardado.name });
+    const nombreGuardado = newProfileName;
+    const payload = payloadPerfil(nombreGuardado, newProfileNotes || null);
+
+    guardadoEnCurso.current = true;
+    setGuardando(true);
+    setErrorDelGuardado(null);
+    let resultado;
+    try {
+      resultado = await saveProfileInStore(payload, nombreGuardado);
+    } finally {
+      guardadoEnCurso.current = false;
+      setGuardando(false);
+    }
+
+    // Fallo real de guardado: el diálogo **no** se cierra y no se limpia ningún campo.
+    //
+    // El error se pinta dentro del diálogo, no solo en una notificación que sale por debajo
+    // del fondo desenfocado. La notificación se mantiene, porque el aviso general también
+    // sirve cuando el diálogo se cierre por otro motivo.
+    if (!resultado.guardado) {
+      const detalle = resultado.error ?? 'error desconocido';
+      setErrorDelGuardado(detalle);
+      setToast(`Error al guardar perfil: ${detalle}`);
+      return;
+    }
+
+    // Se usa el perfil **exacto** que devolvió Rust, con su id definitivo. Antes se
+    // recargaba la lista y se buscaba «mismo appid y mismo nombre», lo que confundía dos
+    // perfiles homónimos y no distinguía dos juegos externos (ambos con appid 0).
+    //
+    // Guardar con otro nombre deja de ser el perfil cargado: el que está en el editor ahora
+    // es el nuevo. Así «Restaurar perfil cargado» apunta a lo que se ve.
+    setPerfilCargado({ id: resultado.guardado.id, nombre: resultado.guardado.name });
 
     fijarComoGuardado();
+    // Cerrar primero y limpiar los campos en el mismo gesto: el diálogo desaparece antes de
+    // que se pinte ningún aviso, y al reabrirlo no arrastra lo que ya se guardó.
     setShowSaveProfileModal(false);
     setNewProfileName('');
     setNewProfileNotes('');
+    setErrorDelGuardado(null);
+
+    // El éxito se anuncia **después** de cerrar. Antes se emitía desde el hook, antes de
+    // recargar: la notificación salía por debajo del fondo desenfocado del diálogo.
+    setToast(
+      resultado.recargaFallida
+        ? `Perfil "${nombreGuardado}" guardado, pero la lista no se pudo actualizar. ` +
+            'Vuelve a abrir la pestaña de perfiles para verlo; no hace falta guardarlo otra vez.'
+        : `Perfil "${nombreGuardado}" guardado`
+    );
   };
 
   /**
    * Comando copiable de cada juego de la biblioteca, tomado de sus perfiles
    * guardados: permite copiar desde la tarjeta sin abrir la vista.
    */
+  /**
+   * Comando rápido por juego, indexado por su clave de identidad (la de Rust).
+   *
+   * Antes se indexaba por AppID, así que todos los juegos externos compartían la entrada 0
+   * y la tarjeta de uno copiaba el comando del perfil de otro.
+   */
   const quickCommands = useMemo(() => {
-    const map: Record<number, string> = {};
-    for (const profile of profiles) {
-      if (map[profile.appid]) continue;
-      const command = quickCommandFor(profile.appid, profiles, profileCommands);
-      if (command) map[profile.appid] = command;
+    // Las claves van **por posición**, igual que `derivado`: con ids repetidos un índice
+    // por id mezclaba el comando de un perfil con el del gemelo.
+    const clavesPorPerfil = derivadoDePerfiles.map((d) => d.juego_id);
+
+    const map: Record<string, string> = {};
+    for (const clave of clavesPorPerfil) {
+      if (!clave || map[clave]) continue;
+      const command = quickCommandFor(clave, profiles, profileCommands, clavesPorPerfil);
+      if (command) map[clave] = command;
     }
     return map;
-  }, [profiles, profileCommands]);
+  }, [profiles, profileCommands, derivadoDePerfiles]);
+
+  /**
+   * Posición del perfil en la colección, **por identidad del registro**.
+   *
+   * No se busca por `id`: dos perfiles históricos pueden compartirlo y entonces se leería el
+   * comando del gemelo. Se compara por referencia al objeto recibido y, si no está (Rust
+   * devolvió una copia), por coincidencia exacta de los campos que identifican el registro.
+   */
+  /**
+   * Carátula por clave de juego, tomada **solo** de la biblioteca ya cargada.
+   *
+   * No hay consulta nueva ni se inventa una URL: si la biblioteca no tiene ese juego, la
+   * clave no aparece y la ficha del perfil pinta un hueco neutro. Se empareja por la clave
+   * que calcula Rust (`juego_id`), que es la misma que llevan los perfiles; en Steam, por el
+   * AppID, que es su identidad.
+   */
+  const caratulasDePerfiles = useMemo(() => {
+    const mapa: Record<string, string | null> = {};
+    for (const g of [...library, ...externalGames]) {
+      const clave = g.juego_id ?? (g.appid ? `steam:${g.appid}` : null);
+      if (!clave) continue;
+      const url = coverUrl(g.appid);
+      if (url) mapa[clave] = url;
+    }
+    return mapa;
+  }, [library, externalGames]);
+
+  const posicionDePerfil = (perfil: Profile): number => {
+    const directa = profiles.indexOf(perfil);
+    if (directa >= 0) return directa;
+    return profiles.findIndex(
+      (p) =>
+        p.id === perfil.id &&
+        p.name === perfil.name &&
+        p.created_at === perfil.created_at &&
+        p.updated_at === perfil.updated_at
+    );
+  };
 
   const copyQuickCommand = async (command: string) => {
     try {
@@ -1142,14 +1316,33 @@ function App() {
    */
   const cargarPerfilEnJuego = async (perfil: Profile) => {
     if (!current) return false;
-    if (perfil.appid !== current.appid) {
-      setToast('Ese perfil es de otro juego y no se puede cargar aquí');
+
+    // Rust es quien decide si este perfil se puede cargar en este juego: comprueba el id
+    // (incluido que no esté repetido), la identidad del perfil, la del juego destino y que
+    // ambas coincidan. Antes se comparaba `perfil.appid === current.appid`, que dejaba pasar
+    // cualquier perfil de otro juego externo porque todos compartían el appid 0.
+    let validado: PerfilParaUi;
+    try {
+      validado = await api.validarCargaDePerfil(perfil.id, identidadDelJuego(current));
+    } catch (e) {
+      // Un rechazo **no** toca el perfil cargado ni la configuración de ajustes: se avisa y
+      // se deja todo como estaba.
+      const detalle = typeof e === 'string' ? e : e instanceof Error ? e.message : String(e);
+      setToast(detalle);
       return false;
     }
+    // A partir de aquí se usa el perfil que Rust confirmó, no el que se pasó.
+    const perfilValidado = validado.perfil;
+
     // El comando del perfil: el literal si lo guardó, o el reconstruido por
     // `useProfiles` para los perfiles antiguos. No se reconstruye aquí: habría una segunda
     // forma de generar el mismo comando y ambas podrían discrepar.
-    const comando = (perfil.command ?? profileCommands[perfil.id] ?? '').trim();
+    //
+    // El comando reconstruido se busca por **posición**, no por id: con ids repetidos el
+    // índice por id devolvía el comando del gemelo y se aplicaba el perfil equivocado.
+    const posicion = posicionDePerfil(perfilValidado);
+    const reconstruido = posicion >= 0 ? profileCommands[posicion] : undefined;
+    const comando = (perfilValidado.command ?? reconstruido ?? '').trim();
     if (!comando) {
       setToast('Este perfil no tiene un comando que se pueda aplicar');
       return false;
@@ -1157,8 +1350,10 @@ function App() {
 
     // Un perfil sin comando guardado se reconstruye desde sus ajustes: se dice, porque el
     // texto resultante no es necesariamente el que se guardó (el orden puede cambiar).
-    if (!perfil.command) {
-      setToast(`Perfil antiguo: el comando de «${perfil.name}» se reconstruye desde sus ajustes`);
+    if (!perfilValidado.command) {
+      setToast(
+        `Perfil antiguo: el comando de «${perfilValidado.name}» se reconstruye desde sus ajustes`
+      );
     }
 
     const confirmado = await motor.cargarPerfil(comando);
@@ -1169,90 +1364,13 @@ function App() {
     }
 
     // El modo Proton se restaura como cualquier otro campo del perfil.
-    setForceProton(perfil.force_proton);
-    setPerfilCargado({ id: perfil.id, nombre: perfil.name });
+    setForceProton(perfilValidado.force_proton);
+    setPerfilCargado({ id: perfilValidado.id, nombre: perfilValidado.name });
     // La instantánea de referencia pasa a ser la del perfil: cargarlo no es un cambio sin
     // guardar, es volver a lo guardado.
-    setSavedSnapshot(instantaneaDePerfil(perfil));
-    setToast(`Perfil «${perfil.name}» cargado. Steam no se ha modificado.`);
+    setSavedSnapshot(instantaneaDePerfil(perfilValidado));
+    setToast(`Perfil «${perfilValidado.name}» cargado. Steam no se ha modificado.`);
     return true;
-  };
-
-  /**
-   * Aplica el perfil pendiente en cuanto su juego está abierto y el motor está listo.
-   *
-   * Se espera a que el motor tenga análisis del comando (`revision.analisis`): cargar antes
-   * pediría al motor analizar con un juego a medio abrir.
-   */
-  useEffect(() => {
-    if (!perfilPendiente || !current) return;
-    if (perfilPendiente.appid !== current.appid) return;
-    if (!motor.revision.analisis) return;
-    const pendiente = perfilPendiente;
-    setPerfilPendiente(null);
-    void cargarPerfilEnJuego(pendiente);
-    // `cargarPerfilEnJuego` se redefine en cada render; lo que importa es que el pendiente,
-    // el juego abierto y el análisis estén listos una sola vez.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [perfilPendiente, current, motor.revision.analisis]);
-
-  /**
-   * Abre el juego del perfil **y** carga el perfil en él.
-   *
-   * El perfil se carga una vez abierto el juego, no antes: `cargarPerfilEnJuego` comprueba
-   * que el appid coincide con el juego abierto, y mientras no esté abierto esa comparación
-   * no dice nada. Si el juego no se puede abrir, no se carga nada.
-   */
-  const abrirJuegoYCargarPerfil = async (perfil: Profile) => {
-    // Se busca en la biblioteca completa (Steam + launchers externos), no solo en Steam:
-    // un perfil puede ser de un juego añadido a mano.
-    const juego = combinedLibrary.find((g) => (g.appid ?? 0) === perfil.appid);
-    if (!juego) {
-      setToast('Ese juego ya no está en la biblioteca de Steam');
-      return;
-    }
-    // Si ya hay otro juego abierto con cambios, se pregunta antes de perderlos: cambiar de
-    // juego descarta la configuración actual igual que cargar un perfil.
-    if (current && current.appid !== juego.appid && hasUnsavedChanges) {
-      ask({
-        title: 'Cambiar de juego',
-        message:
-          'Tienes cambios sin guardar en el juego actual. Cambiar de juego los descarta. ' +
-          'Guárdalos antes desde «Guardar perfil».',
-        confirmLabel: 'Cambiar y cargar',
-        onConfirm: () => {
-          setPerfilPendiente(perfil);
-          void abrir(juego);
-        },
-      });
-      return;
-    }
-    setPerfilPendiente(perfil);
-    await abrir(juego);
-  };
-
-  /**
-   * Abre el juego de un perfil sin cargarlo.
-   *
-   * Navegar no cambia ninguna configuración; aun así se pregunta si se van a perder
-   * cambios, porque abrir otro juego también descarta el estado actual.
-   */
-  const abrirJuegoDesdePerfil = (appid: number) => {
-    const juego = combinedLibrary.find((g) => (g.appid ?? 0) === appid);
-    if (!juego) {
-      setToast('Ese juego ya no está en la biblioteca de Steam');
-      return;
-    }
-    if (current && current.appid !== appid && hasUnsavedChanges) {
-      ask({
-        title: 'Cambiar de juego',
-        message: 'Tienes cambios sin guardar en el juego actual y se descartarán.',
-        confirmLabel: 'Cambiar de juego',
-        onConfirm: () => void abrir(juego),
-      });
-      return;
-    }
-    void abrir(juego);
   };
 
   /**
@@ -1312,7 +1430,41 @@ function App() {
 
   const loadProfile = (profile: Profile) => copyProfileCommand(profile);
 
-  const deleteProfile = (profileId: string) => removeProfile(profileId);
+  /**
+   * Retira la referencia al perfil cargado **solo si** el que se borró es ese.
+   *
+   * Se suelta la identidad (`perfilCargado`) y su instantánea de comparación, porque ya no
+   * existe nada guardado con lo que comparar. **No** se tocan los ajustes del editor: el
+   * usuario sigue viendo lo que tenía, no se restauran valores por defecto y no se descarta
+   * nada sin que él lo decida. Cargar o borrar un perfil nunca modifica Steam.
+   */
+  const soltarReferenciaAlPerfil = (idsBorrados: string[]) => {
+    if (!perfilCargado) return;
+    if (!idsBorrados.includes(perfilCargado.id)) return;
+    setPerfilCargado(null);
+    setSavedSnapshot(null);
+  };
+
+  const deleteProfile = async (profileId: string) => {
+    const ok = await removeProfile(profileId);
+    // Solo si Rust aceptó el borrado: ante rechazo no se toca ninguna referencia.
+    if (ok !== null) soltarReferenciaAlPerfil([profileId]);
+  };
+
+  /**
+   * Borrado colectivo: usa el **conjunto de ids que devuelve Rust**, no el que se pidió.
+   *
+   * Si se borró el perfil cargado, se retira su referencia conservando los ajustes del
+   * editor; si el grupo borrado es otro, la referencia queda intacta.
+   */
+  const borrarGrupoDePerfiles = async (
+    juego: import('./lib/types').IdentidadDeJuego,
+    idsConfirmados: string[]
+  ) => {
+    const resultado = await removeAllOfGame(juego, idsConfirmados);
+    if (resultado) soltarReferenciaAlPerfil(resultado.ids_eliminados);
+    return resultado;
+  };
 
   // ==================== RENDER ====================
   /**
@@ -1552,7 +1704,12 @@ function App() {
                     accionesRestablecer={accionesRestablecer}
                     onRestablecer={ejecutarRestablecer}
                     onCopy={copyCmd}
-                    onSaveProfile={() => setShowSaveProfileModal(true)}
+                    onSaveProfile={() => {
+                      // Un error de un intento anterior no debe recibir al usuario al
+                      // reabrir el diálogo.
+                      setErrorDelGuardado(null);
+                      setShowSaveProfileModal(true);
+                    }}
                     // Confirmar es el único camino: el texto pasa por el motor, que valida
                     // y actualiza la revisión confirmada; los ajustes se re-sincronizan
                     // solos porque el motor es la única fuente. Cancelar no llega aquí.
@@ -1701,8 +1858,17 @@ function App() {
                   // La colección única: la biblioteca global no tiene lista propia.
                   profiles={profiles}
                   profileCommands={profileCommands}
-                  onAbrirJuego={(appid) => abrirJuegoDesdePerfil(appid)}
-                  onCargarEnJuego={(profile) => abrirJuegoYCargarPerfil(profile)}
+                  // F22: la lectura tiene estado propio; un fallo no se pinta como vacío.
+                  // Identidad por **posición**: los ids pueden repetirse en colecciones
+                  // históricas, así que no se indexa por id.
+                  claves={derivadoDePerfiles.map((d) => d.juego_id)}
+                  identidades={identidadesDePerfiles}
+                  idsAmbiguos={derivadoDePerfiles.map((d) => d.id_ambiguo)}
+                  caratulas={caratulasDePerfiles}
+                  onBorrarGrupo={(juego, idsConfirmados) => borrarGrupoDePerfiles(juego, idsConfirmados)}
+                  estadoDeLectura={estadoDeLectura.tipo}
+                  errorDeLectura={estadoDeLectura.tipo === 'error' ? estadoDeLectura.mensaje : null}
+                  onReintentarLectura={() => void reintentarLectura()}
                   onCopy={loadProfile}
                   onExport={(profile) =>
                     ask({
@@ -1725,7 +1891,6 @@ function App() {
                       onConfirm: () => deleteProfile(profile.id),
                     })
                   }
-                  onReorder={(ordered) => void reorderProfiles(ordered)}
                   onImportar={() =>
                     pickProfileFile((content, fileName) => {
                       setImportFileName(fileName);
@@ -1866,17 +2031,35 @@ function App() {
         notes={newProfileNotes}
         onNameChange={setNewProfileName}
         onNotesChange={setNewProfileNotes}
-        onCancel={() => setShowSaveProfileModal(false)}
+        onCancel={() => {
+          setShowSaveProfileModal(false);
+          // Cancelar descarta el intento: el error mostrado ya no describe nada de lo que
+          // hay en pantalla.
+          setErrorDelGuardado(null);
+        }}
         onSave={saveProfile}
+        guardando={guardando}
+        errorDelGuardado={errorDelGuardado}
         perfilCargado={perfilCargado?.nombre ?? null}
         onUpdate={() => {
           // Actualiza el perfil cargado sin salir del diálogo hasta saber si fue bien.
           void (async () => {
-            const ok = await guardarEnPerfilCargado();
+            if (guardadoEnCurso.current) return;
+            guardadoEnCurso.current = true;
+            setGuardando(true);
+            setErrorDelGuardado(null);
+            let ok = false;
+            try {
+              ok = await guardarEnPerfilCargado();
+            } finally {
+              guardadoEnCurso.current = false;
+              setGuardando(false);
+            }
             if (ok) {
               setShowSaveProfileModal(false);
               setNewProfileName('');
               setNewProfileNotes('');
+              setErrorDelGuardado(null);
             }
           })();
         }}

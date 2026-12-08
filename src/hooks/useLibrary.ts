@@ -17,6 +17,11 @@ export function toGame(g: RawExternalGame): Game {
     install_path: g.install_path,
     runner: g.runner,
     cover_key: g.cover_key ?? undefined,
+    // La clave de identidad la calcula **Rust** y viaja hecha. El frontend no la compone:
+    // si la compusiera aquí habría dos implementaciones del mismo contrato y podrían
+    // discrepar (por ejemplo al cambiar el formato de `espacio`).
+    juego_id: g.juego_id ?? undefined,
+    identidad: g.identidad,
   };
 }
 

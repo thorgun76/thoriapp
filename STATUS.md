@@ -269,6 +269,158 @@ de alcance: en `CommandBox.tsx`, ternarios anidados, `aria-label` sobre un `div`
 ternario anidado y `role="button"`; en `DashboardView.tsx:451`, el `role="button"` de 6.4.D.
 Complejidad ciclomática de `LibraryView` de 16 a 22 por la cascada de estados vacíos.
 
+## 6.4.B — Identidad de perfiles e integridad (**implementado; validación real parcial; sin commit**)
+
+**6.4.B.1.B (integración funcional), la simplificación visual y las correcciones F25–F33/O01 e
+IPC-01–03** están implementadas sobre `487a8b5`. **No se declara cerrada la fase**: falta
+validar F31-A en el equipo, el commit y el CI en verde.
+
+- **F19/F20 — identidad estructurada.** `ExternalGame` (6 puntos de construcción) y
+  `steam::LibGame` (2) llevan `identidad: IdentidadDeJuego` **además** de `juego_id`, las dos
+  calculadas con `identidad_de_juego_de_biblioteca`, el mismo contrato que los perfiles. React
+  ya no compone claves ni identidades: `claveDeJuego`/`identidadDelJuego` solo leen lo que
+  envía Rust. Se retiró el respaldo `steam:${appid}` de `LibraryView`.
+- **F21 — duplicados históricos.** `derivado` e `identidades` se indexan **por posición** y no
+  por `id`: con ids repetidos, un índice por id sobrescribía un perfil con su gemelo. Igual en
+  `quickCommandFor` (`clavesPorPerfil` pasa a ser un array posicional).
+- **F22 — lectura.** `useProfiles` expone `estadoDeLectura` (`cargando`/`disponible`/`error`).
+  Un fallo de lectura ya no se pinta como «no tienes perfiles» ni permite guardar encima; hay
+  reintento sin escribir.
+- **F23 — acciones retiradas.** Fuera «Cargar en el juego» y «Abrir juego», con
+  `abrirJuegoDesdePerfil`, `abrirJuegoYCargarPerfil` y `perfilPendiente`. Cargar un perfil se
+  hace desde la ficha del juego.
+- **Simplificación visual.** `PerfilesTab` pinta grupos desplegables por identidad acreditada
+  (nombre del juego, lanzador, nº de perfiles, menú de tres puntos) y un grupo final
+  «Perfiles sin asociación». Se retiró el arrastre (`dnd-kit`) y `SortableProfile.tsx`.
+- **Borrado colectivo.** `borrar_perfiles_del_juego(juego, confirmados)` en `profiles.rs`:
+  una transacción, comparación por identidad estructurada, rechazo de ids ambiguos, aborta si
+  el conjunto cambió, no toca los históricos sin asociación. Devuelve `PerfilesBorrados`.
+
+### Ajuste F25–F28 (auditoría del paquete anterior)
+
+- **F25 — conjunto exacto.** `borrar_perfiles_del_juego(juego, ids_confirmados)` sustituye el
+  recuento por el conjunto de ids. Dentro de `transaccion_perfiles` se exige **igualdad de
+  conjuntos**, no de tamaños: sustituir un perfil por otro manteniendo la cantidad aborta.
+  Se rechazan ids repetidos en la solicitud y conjuntos vacíos. La ambigüedad se evalúa
+  **solo sobre los perfiles de ese juego**, así que duplicados ajenos no bloquean un grupo
+  inequívoco. La interfaz captura la instantánea al abrir el diálogo y no la recalcula.
+  `PerfilesBorrados` devuelve además `ids_eliminados`.
+- **F26 — comandos por posición.** `profileCommands` deja de ser `Record<id, string>` y pasa a
+  ser `Array<string | null>` por posición: con `Object.fromEntries` dos perfiles del mismo id
+  se pisaban y una fila mostraba el comando del gemelo. Los perfiles con id ambiguo ven
+  desactivadas «Exportar» y «Eliminar» con el motivo a la vista; la exportación completa
+  sigue disponible.
+- **F27 — referencia al perfil cargado.** `remove` devuelve el id borrado o `null`; antes no
+  devolvía nada y un rechazo era indistinguible de un éxito. `borrarGrupoDePerfiles` suelta
+  la referencia con los `ids_eliminados` que devuelve Rust, conservando ajustes, instantánea
+  de cambios sin guardar y sin tocar Steam. Ante rechazo no se modifica nada.
+- **F28 — presentación.** Carátula solo cuando la asociación es inequívoca (tomada de la
+  biblioteca por `juego_id`, sin consultas nuevas) y hueco neutro si no. Notas, fechas y
+  versión efectiva cuando existen. Comando **literal** diferenciado del reconstruido.
+  Recuento en el grupo sin asociación y bloqueo visible de operaciones ambiguas.
+
+**Validación (ocho comandos, todos con código 0):** `cargo test --bins` **1804/0/33** en
+`--test-threads=2`, `=4` y por defecto; `clippy -D warnings`; `tsc`; `vitest` **1756** pruebas
+en 92 ficheros; `npm run build`; `git diff --check`.
+
+**Validación:** `cargo test --bins` 1797/0/33 ignoradas en `--test-threads=2`, `=4` y por
+defecto; `clippy -D warnings`, `tsc --noEmit`, `vitest run` (1747 pruebas, 92 ficheros),
+`npm run build` y `git diff --check`: todos con código de salida 0.
+
+### Correcciones de la validación real (F29–F33, O01, IPC-01–03)
+
+Todo lo siguiente está **implementado sobre el frontend**; Rust no cambió en esta tanda
+(hashes byte-idénticos al paquete auditado).
+
+- **F29 — el diálogo de guardado no se cerraba.** Causa acreditada: `save()` mezclaba
+  persistir y releer, de modo que un fallo de **recarga** era indistinguible de un rechazo de
+  Rust; y `loadAll` se tragaba sus errores, así que el fallo de recarga no era observable.
+  `useProfiles.save` devuelve ahora `ResultadoDeGuardado` (`guardado` / `recargaFallida` /
+  `error`), `loadAll` devuelve `boolean`, y el orden es guardar → confirmar → cerrar →
+  recargar → avisar. Un fallo posterior de recarga no se presenta como fallo de guardado.
+- **F30 — la notificación no se veía.** El aviso lo emitía el hook **antes** de recargar, y se
+  pintaba bajo el fondo desenfocado del diálogo (ambos `z-50`). Ahora lo emite `App` después de
+  cerrar. Sin escalar z-index globales.
+- **IPC-01/IPC-03 — `save_profile` no devuelve `PerfilParaUi`.** El contrato real de Rust es
+  `Result<Profile, String>`: un perfil **plano**. `api.saveProfile` estaba tipado como
+  `PerfilParaUi` (`{ perfil, juego_id, id_ambiguo }`) y `App` hacía `resultado.guardado.perfil.id`,
+  así que tras guardar bien lanzaba `TypeError: undefined is not an object`: el perfil aparecía
+  en Perfiles, el diálogo seguía abierto y no había aviso. Corregido el tipo a `Profile` en
+  `save_profile` **y** `update_profile` (este último tenía el mismo defecto, latente porque solo
+  se evaluaba su verdad/falsedad). El contrato de Rust **no se tocó**: no se fabrica ninguna
+  envoltura ni se busca el perfil por nombre/appid.
+- **IPC-02 — `update_profile`.** Misma corrección de contrato; el perfil cargado se fija con el
+  `id`/`name` exactos que devuelve Rust.
+- **`esPerfilDevuelto`.** El IPC no está tipado en ejecución: una respuesta sin `id` de tipo
+  cadena devuelve `error` en vez de lanzar, y el mensaje pide comprobar la lista **antes** de
+  repetir, porque lo probable es que el guardado sí se confirmara.
+- **F31 — menú contextual.** Era un `<details>`/`<summary>` nativo, con estado fuera de React:
+  la confirmación no lo cerraba, cancelar tampoco y podían estar varios abiertos. Pasó a estado
+  controlado y exclusivo (`menuAbierto`), con cierre al elegir, al cancelar, con Escape y por
+  clic exterior, y foco gestionado.
+  - **F31-A (último defecto, pendiente de validación real).** El clic exterior se escuchaba en
+    el `onClick` del contenedor de la pestaña, así que pulsar en la barra lateral, la cabecera
+    o cualquier otra zona **no** lo cerraba. Ahora se escucha `click` en el **documento** en fase
+    de captura, registrado solo mientras hay un menú abierto y retirado en la limpieza del
+    efecto (sin listeners acumulados, sin interferir con otros controles). El disparador queda
+    marcado con `data-menu-de-grupo` para que su propio gesto no se procese dos veces.
+  - **F31-B / F31-C** (Escape y cancelación): validados en el equipo.
+- **F32 — concordancia.** `textosDeBorradoDeGrupo`: «¿Eliminar el perfil de «X»?» / «¿Eliminar
+  los N perfiles de «X»?», «Eliminar 1 perfil» / «Eliminar N perfiles», siempre sobre el
+  recuento de la instantánea confirmada. Validado en el equipo.
+- **F33 — lanzador del grupo.** `Steam · 2 perfiles`. El lanzador sale de la **identidad
+  acreditada por Rust** (`lanzadorDeIdentidad`), con el `launcher` declarado solo como respaldo
+  para los históricos sin identidad; Heroic conserva su espacio (`Heroic · epic`). Validado.
+- **O01 — carátula alternativa.** Sin carátula se pinta una alternativa neutra con icono
+  (`ImageOff`; `FileText` para sin asociación) en las mismas dimensiones, sin consultas nuevas.
+  Validado en el equipo.
+
+**Validación real comunicada por el usuario (CachyOS):** F29, F30, IPC-01, IPC-02, IPC-03,
+F31-B, F31-C, F32, F33 y O01. **Pendiente: F31-A.**
+
+### Contratos preservados
+
+- **Identidad acreditada por Rust**: `IdentidadDeJuego` (`Steam`/`Externo`/`SinIdentidad`). Una
+  inferencia no es un hecho verificado: el frontend no compone claves ni identidades.
+- **Colección de perfiles versionada**: colección v2 (`perfiles`) frente a v1 (`profiles`); la
+  clave se renombra a propósito para que una build anterior falle en la deserialización en vez
+  de leer los perfiles que entiende y perder la identidad en silencio. La colección v1 se sigue
+  leyendo y solo se convierte al escribir.
+- **Compatibilidad histórica y respaldo**: los perfiles v1 se conservan, se exportan y se
+  re-guardan sin migrarse; no se acreditan automáticamente.
+- **Contratos IPC reales**: `save_profile` e `update_profile` → `Profile` **plano**
+  (`Result<Profile, String>`). Lectura (`load_profiles`, `validar_carga_de_perfil`) →
+  `PerfilParaUi`.
+- **Agrupación por juego** con la identidad derivada por Rust; **perfiles sin asociación** en un
+  grupo final propio, que no ofrece borrado colectivo.
+- **Borrado colectivo transaccional**: `borrar_perfiles_del_juego` con el conjunto exacto de
+  ids dentro de una transacción; igualdad de conjuntos (no de tamaño), rechazo de ids ambiguos
+  y de conjuntos vacíos. Devolución con `ids_eliminados`. Sin cambios.
+- **Steam de solo lectura**: `localconfig.vdf` se lee, nunca se escribe.
+
+**Limitaciones y deuda registrada:**
+- `reorder_profiles` sigue existiendo en Rust pero **la interfaz ya no lo llama**. Retirar el
+  contrato no está autorizado; queda como deuda explícita.
+- El borrado colectivo se **bloquea** si hay ids ambiguos: no se renumera ni se repara nada.
+- Los perfiles históricos sin identidad se conservan y se exportan, pero no se reasocian.
+- Deuda de linter preexistente en `CommandBox.tsx`, `GameCard.tsx` y `DashboardView.tsx`
+  (byte-idénticos a `487a8b5`): fuera de alcance de este bloque.
+- **F31-A pendiente de validación real** en el equipo. Hasta entonces no se declara cerrada la
+  fase.
+- **O02 — comportamiento preexistente.** Cargar un perfil, cambiar de pestaña y volver pierde
+  los ajustes del editor. Es anterior a 6.4.B (`openGame` resetea `rules`/`engine` y `abrir()`
+  limpia `selectedCommunityRecs`, `selectedEngineRecs`, `forceProton` y `savedSnapshot`). El
+  borrado **sí** conserva los ajustes: retirar la referencia no los toca (comprobado con
+  pruebas). Queda **pendiente de diagnóstico futuro**; no se ha corregido.
+- **Validación parcial de `esPerfilDevuelto`.** Cubre una respuesta sin `id` utilizable, no una
+  respuesta con `id` y el resto de campos corruptos; eso lo detecta la recarga posterior.
+  Además, restaurar el tipo antiguo no hace fallar las pruebas (el guard lo impide en
+  ejecución), así que la cobertura de esa regresión concreta es indirecta.
+- **`App` no se monta en las pruebas.** Requiere Tauri (X/Wry). El flujo de guardado se prueba
+  en `useProfiles` y en un consumidor que reproduce el gesto de `App` con el mismo orden; el
+  riesgo residual es que `App` cambie de orden sin cambiar el hook.
+- **`api.test.ts`** solo comprueba que las funciones existen, no el contrato de retorno.
+
 ## 5.4.3 — Validez estadística (**en curso: A, B.1–B.4 y C.1.A–C.1.D cerradas; C–F pendientes**)
 
 Objetivo: comprobar si las decisiones estadísticas de comparación de grupos y de benchmarks
