@@ -194,4 +194,38 @@ describe('Sidebar · interruptor del observador (5.3)', () => {
     render(<Sidebar {...base} observador={null} onCambiarObservador={vi.fn()} />);
     expect(document.body.textContent).toContain('Sin datos');
   });
+
+  // ==================== UX-05: el observador conserva su verde ====================
+  //
+  // Comprobaciones estructurales: jsdom no aplica CSS, así que el color real se
+  // acredita en la validación visual. Aquí se verifica la declaración acordada.
+
+    it('usa el interruptor compartido con el carril verde propio', () => {
+      render(<Sidebar {...base} observador={estado(true)} onCambiarObservador={vi.fn()} />);
+      const carril = document.querySelector('[role="switch"]') as HTMLElement;
+      // Identidad del observador: verde, no el violeta de los ajustes.
+      expect(carril.className).toContain('bg-[var(--toggle-on-observer)]');
+      expect(carril.className).not.toContain('bg-[var(--toggle-on)]');
+      // Y el indicador es el claro común, no el `bg-white` escrito a mano de antes.
+      const indicador = carril.querySelector('span') as HTMLElement;
+      expect(indicador.className).toContain('bg-[var(--toggle-knob)]');
+    });
+
+    it('no quedan colores de interruptor en hexadecimal', () => {
+      const { container } = render(
+        <Sidebar {...base} observador={estado(true)} onCambiarObservador={vi.fn()} />,
+      );
+      const carril = container.querySelector('[role="switch"]') as HTMLElement;
+      expect(carril.className).not.toContain('#38C9A3');
+      expect(carril.className).not.toContain('#353D4D');
+    });
+
+    it('conserva el nombre accesible y el callback tras reutilizar Toggle', () => {
+      const onCambiar = vi.fn();
+      render(<Sidebar {...base} observador={estado(false)} onCambiarObservador={onCambiar} />);
+      const carril = screen.getByRole('switch', { name: 'Observar procesos de juegos' });
+      fireEvent.click(carril);
+      expect(onCambiar).toHaveBeenCalled();
+    });
+
 });

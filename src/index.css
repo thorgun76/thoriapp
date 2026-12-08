@@ -19,11 +19,33 @@
      mínimo de contraste. El mismo tono del fondo (--bg) sí lo cumple, así que se
      centraliza aquí en vez de repetir el hexadecimal en cada botón. */
   --action-fg: #0B0E15;
-  /* Indicador del interruptor **desactivado**: sobre el fondo neutro (`--border`).
-     El color efectivo del indicador lo elige `Toggle.tsx` según el estado: oscuro
-     (`--action-fg`) cuando está activado o parcial, y este claro cuando está
-     desactivado. Un solo color no servía para los dos fondos. */
+  /* Indicador de **todos** los interruptores, en cualquier estado. Es el mismo claro
+     en activo, parcial y apagado: el estado lo distingue el carril, no el círculo.
+     Sobre los carriles de abajo da 3,32:1 (violeta), 4,31:1 (parcial), 3,88:1
+     (observador) y 10,51:1 (apagado, `--border` = #2A3347), por encima del 3:1 que se
+     pide a un objeto gráfico (WCAG 1.4.11).
+     El carril violeta anterior (`--action`, #A78BFA) daba solo 2,27:1 con este mismo
+     indicador, y por eso no se usa para interruptores: `--action` sigue siendo el
+     violeta de botones y demás controles sólidos, que no se toca.
+     Los ratios son cálculo sobre estos valores, no medición en pantalla. */
   --toggle-knob: #E8EAF2;
+  /* Valor técnico de las tarjetas de ajustes (el comando literal: `mangohud`,
+     `PROTON_ENABLE_WAYLAND=1`…). Un verde suave, semántico y **solo** para ese uso: no
+     se aplica a todos los `<code>` de la app. Contrastes sobre los fondos reales de las
+     tarjetas: 9,23:1 sobre `--surface` (#171D2A) y 8,60:1 sobre `--card` (#1C2333). */
+  --text-code: #8BCDB5;
+  /* Carril del interruptor. Existe aparte de `--action` porque el carril lleva un
+     indicador claro encima y necesita más profundidad que un fondo con texto oscuro. */
+  --toggle-on: #8B6BDF;
+  /* Carril del parcial: el mismo violeta al 80 % de alfa, para que se lea «puesto»
+     sin parecer completo. En alfa y no con `opacity` en el botón, porque la opacidad
+     atenúa también el indicador y el anillo de foco. Compuesto sobre los fondos
+     reales queda en #755DBD (tarjeta) / #745BBB (superficie): el indicador claro da
+     4,31:1 y 4,42:1, y el carril 3,03:1 y 3,18:1 frente a su fondo. Al 60 % el carril
+     caía a 2,27:1 y se desdibujaba. */
+  --toggle-on-parcial: rgba(139, 107, 223, 0.8);
+  /* Carril del observador de procesos: conserva su identidad verde. */
+  --toggle-on-observer: #16836D;
   --compatible: #41D6B0;
   --compatible-bg: rgba(65, 214, 176, 0.1);
   --caution: #F5B964;
@@ -49,6 +71,8 @@
   --action-rgb: 167 139 250;
   --action-fg-rgb: 11 14 21;
   --toggle-knob-rgb: 232 234 242;
+  --toggle-on-rgb: 139 107 223;
+  --toggle-on-observer-rgb: 22 131 109;
   --compatible-rgb: 65 214 176;
   --caution-rgb: 245 185 100;
   --error-rgb: 248 113 113;

@@ -1,10 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { Copy } from 'lucide-react';
+import { Copy, Terminal } from 'lucide-react';
 import type { Benchmark } from '../lib/types';
 import { etiquetaPrueba, textoComando } from '../lib/pruebaLabel';
 
 /**
- * Etiqueta «Prueba N» con su comando consultable.
+ * «Prueba N» y su botón «Comando» con el comando registrado.
  *
  * ## Por qué existe
  *
@@ -15,15 +15,30 @@ import { etiquetaPrueba, textoComando } from '../lib/pruebaLabel';
  * ## Por qué el comando no está siempre a la vista
  *
  * Un comando como `mesa_glthread=true game-performance mangohud %command%` ocupa dos líneas
- * y ensucia la lista. Detrás de la etiqueta se consulta cuando hace falta, que es lo que el
- * usuario pidió; `Configuración comparada` sigue enseñando los dos completos al comparar.
+ * y ensucia la lista. Detrás de «Comando» se consulta cuando hace falta; `Configuración
+ * comparada` sigue enseñando los dos completos al comparar.
+ *
+ * ## Interacción (UX-01/UX-02)
+ *
+ * El número es texto informativo y no interactivo. El panel se abre **sólo** con el botón
+ * «Comando»: ni al pasar el ratón ni al recibir foco, para que exista una única forma de
+ * abrirlo y el panel no aparezca por accidente al recorrer la pantalla.
+ *
+ * El panel contiene una acción interactiva («Copiar»), así que no se anuncia como
+ * `role="tooltip"`: es un *disclosure* —un botón nativo con `aria-expanded` y
+ * `aria-controls`— sobre un panel que sólo existe en el DOM mientras está abierto. Eso es
+ * lo que evita el defecto anterior: un panel oculto con `pointer-events-none` y
+ * `role="tooltip"` dejaba el botón «Copiar» inalcanzable con el ratón, y la apertura por
+ * hover (CSS) era independiente del estado de React, con lo que no se podía recorrer la
+ * distancia entre activador y panel.
  *
  * ## Accesibilidad
  *
- * El globo se pinta siempre en el DOM (oculto con `opacity-0`) y se enlaza con
- * `aria-describedby`, como el tooltip de `GameBadges`: así llega a lectores de pantalla.
- * Se abre al pasar el ratón y al llegar con el teclado (`group-focus-within`), y también
- * con un clic, que es la única forma en pantalla táctil.
+ * - `Enter` y `Espacio` activan el botón de forma nativa.
+ * - `Escape` cierra el panel y devuelve el foco al botón «Comando».
+ * - Un clic fuera cierra el panel (también en táctil).
+ * - Cerrado, el panel no está en el DOM: no deja controles invisibles en el recorrido de
+ *   Tab ni en el árbol de accesibilidad.
  */
 
 export interface PruebaNProps {
@@ -34,21 +49,22 @@ export interface PruebaNProps {
   /** Clase extra para la etiqueta (color, tamaño). */
   className?: string;
   /**
-   * Variante compacta para listas: sin el globo de comando.
+   * Variante compacta para listas: sólo el número, sin botón «Comando».
    *
    * En la lista de «Mis pruebas» el número identifica la fila; el comando se consulta al
-   * abrir la prueba, donde ya está el tooltip completo y la configuración comparada.
-   * Dibujar un globo por fila multiplica nodos sin que nadie los abra desde ahí.
+   * abrir la prueba, donde ya está el panel completo y la configuración comparada.
+   * Dibujar un botón por fila multiplica nodos sin que nadie lo abra desde ahí.
    */
   compacto?: boolean;
 }
 
 export function PruebaN({ bench, onCopy, className = '', compacto = false }: PruebaNProps) {
-  const tipId = useId();
+  const panelId = useId();
   const [abierto, setAbierto] = useState(false);
   const raiz = useRef<HTMLSpanElement>(null);
+  const disparador = useRef<HTMLButtonElement>(null);
 
-  // Un clic fuera cierra el globo: sin esto, en táctil se queda abierto para siempre.
+  // Un clic fuera cierra el panel: sin esto, en táctil se queda abierto para siempre.
   useEffect(() => {
     if (!abierto) return;
     const fuera = (e: MouseEvent | TouchEvent) => {
@@ -72,55 +88,70 @@ export function PruebaN({ bench, onCopy, className = '', compacto = false }: Pru
     return <span className={className}>{etiquetaPrueba(bench)}</span>;
   }
 
+  const etiqueta = etiquetaPrueba(bench);
+
   return (
     <span
       ref={raiz}
-      className="relative inline-flex group"
+      className="relative inline-flex flex-wrap items-center gap-x-1.5 gap-y-1"
       onKeyDown={(e) => {
-        if (e.key === 'Escape') setAbierto(false);
+        if (e.key === 'Escape' && abierto) {
+          // Escape cierra y devuelve el foco al activador: quedarse con el foco dentro de
+          // un panel que ya no existe dejaría al usuario sin referencia.
+          setAbierto(false);
+          disparador.current?.focus();
+        }
       }}
     >
+      {/* Texto informativo: identifica la grabación, no es un control. */}
+      <span className={className}>{etiqueta}</span>
+
       <button
+        ref={disparador}
         type="button"
-        aria-describedby={tipId}
         aria-expanded={abierto}
+        aria-controls={panelId}
+        // El nombre accesible incluye la prueba para que, con varias filas, cada botón
+        // «Comando» se distinga del resto.
+        aria-label={`Comando de la ${etiqueta}`}
         onClick={() => setAbierto((v) => !v)}
-        className={`inline-flex items-center gap-1 rounded px-1 -mx-1 text-left underline decoration-dotted decoration-[var(--border-hover)] underline-offset-2 hover:decoration-current focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--action)] ${className}`}
+        className="shrink-0 inline-flex items-center gap-1 rounded px-1 py-0.5 text-xs font-semibold text-[var(--action)] transition-colors hover:bg-[var(--action)]/10 focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--action)]"
       >
-        {etiquetaPrueba(bench)}
+        <Terminal className="h-3 w-3 shrink-0" aria-hidden="true" />
+        Comando
       </button>
 
-      <span
-        id={tipId}
-        role="tooltip"
-        className={`absolute left-0 top-full z-30 mt-1.5 w-72 max-w-[min(20rem,80vw)] rounded-lg border border-[var(--border-hover)] bg-[var(--card)] px-3 py-2 text-left text-[11px] font-normal leading-snug shadow-xl transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 ${
-          abierto ? 'opacity-100' : 'pointer-events-none opacity-0'
-        }`}
-      >
-        <span className="block font-semibold text-[var(--text-muted)]">
-          {comando ? 'Comando registrado' : 'Sin dato'}
-        </span>
+      {abierto && (
         <span
-          className={`mt-1 block break-all font-mono text-[11px] ${
-            comando ? 'text-[var(--text)]' : 'italic text-[var(--text-dim)]'
-          }`}
+          id={panelId}
+          // Sin `role="tooltip"`: el panel tiene un botón dentro. Es un disclosure.
+          className="absolute left-0 top-full z-30 mt-1.5 w-72 max-w-[min(20rem,80vw)] rounded-lg border border-[var(--border-hover)] bg-[var(--card)] px-3 py-2 text-left text-[11px] font-normal leading-snug shadow-xl"
         >
-          {textoCompleto}
-        </span>
-        {paraCopiar && paraCopiar !== 'sin opciones de lanzamiento' && onCopy ? (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onCopy(paraCopiar);
-            }}
-            className="mt-2 inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 text-[11px] font-semibold text-[var(--action)] hover:bg-[var(--action)]/10"
+          <span className="block font-semibold text-[var(--text-muted)]">
+            {comando ? 'Comando registrado' : 'Sin dato'}
+          </span>
+          <span
+            className={`mt-1 block break-all font-mono text-[11px] ${
+              comando ? 'text-[var(--text)]' : 'italic text-[var(--text-dim)]'
+            }`}
           >
-            <Copy className="h-3 w-3" />
-            Copiar
-          </button>
-        ) : null}
-      </span>
+            {textoCompleto}
+          </span>
+          {paraCopiar && paraCopiar !== 'sin opciones de lanzamiento' && onCopy ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onCopy(paraCopiar);
+              }}
+              className="mt-2 inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 text-[11px] font-semibold text-[var(--action)] hover:bg-[var(--action)]/10 focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--action)]"
+            >
+              <Copy className="h-3 w-3" aria-hidden="true" />
+              Copiar
+            </button>
+          ) : null}
+        </span>
+      )}
     </span>
   );
 }

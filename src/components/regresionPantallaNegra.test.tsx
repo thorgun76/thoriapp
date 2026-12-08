@@ -6,7 +6,7 @@ import { cleanup, render, screen } from '@testing-library/react';
  *
  * El escenario es el real: Steam tiene
  * `RADV_PERFTEST=sam PROTON_USE_NTSYNC=1 game-performance mangohud %command%` y el usuario
- * pulsa «Traer a Thoriapp». Se montan los componentes reales con los segmentos **en la forma
+ * pulsa «Importar desde Steam». Se montan los componentes reales con los segmentos **en la forma
  * exacta que serializa Rust**; usar una forma «parecida» en el test fue justo lo que dejó
  * pasar el bug (`gestion.motivo` en vez de `gestion.razon`).
  */

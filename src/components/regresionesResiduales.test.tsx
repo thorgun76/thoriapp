@@ -269,8 +269,13 @@ describe('G · la guía práctica no declara ganador por FPS y estabilidad', () 
    */
   const renderGuia = () => {
     const { container } = render(<BenchmarksView />);
-    const articulos = Array.from(container.querySelectorAll('article'));
-    const guia = articulos.find((a) =>
+    /* [6.4.C · C07] La guía pasó de `<article>` a `<details>` plegable. Lo que garantiza
+       esta prueba —que la guía y su ejemplo se rendericen y que no declaren un ganador por
+       FPS— no cambia; solo cambia el contenedor que los contiene. Se busca por el mismo
+       criterio de texto, ampliando la consulta a `details` y `article` para no atarse a la
+       etiqueta concreta. */
+    const bloques = Array.from(container.querySelectorAll<HTMLElement>('details, article'));
+    const guia = bloques.find((a) =>
       /Gu[ií]a r[áa]pida de benchmarks/i.test(LIMPIO(a.textContent))
     );
     expect(guia, 'la guía rápida debe renderizarse').toBeDefined();

@@ -87,7 +87,7 @@ describe('CommandBox: aviso de Steam', () => {
   it('importar lleva el texto de Steam al editor sin tocar Steam', () => {
     const onImportarDeSteam = vi.fn();
     renderBox({ steamOpciones: { opciones: PALWORLD, cuenta: '1' }, onImportarDeSteam });
-    fireEvent.click(screen.getByRole('button', { name: /Traer a Thoriapp/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Importar desde Steam/i }));
     expect(onImportarDeSteam).toHaveBeenCalledTimes(1);
   });
 
@@ -104,8 +104,8 @@ describe('CommandBox: aviso de Steam', () => {
     // se mantiene para preparar pruebas sin tocar Steam). Lo que no se añaden son
     // botones nuevos permanentes, salvo el importador, que solo sale con discrepancia.
     const botones = screen.getAllByRole('button').map((b) => b.textContent ?? '');
-    expect(botones.filter((t) => /Traer a Thoriapp/.test(t)).length).toBe(1);
-    expect(botones.filter((t) => /Copiar el de Thoriapp/.test(t)).length).toBe(1);
+    expect(botones.filter((t) => /Importar desde Steam/.test(t)).length).toBe(1);
+    expect(botones.filter((t) => /Copiar para pegar en Steam/.test(t)).length).toBe(1);
   });
 
   it('sin discrepancia no aparece ningún texto sobre Steam', () => {

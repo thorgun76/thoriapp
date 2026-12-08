@@ -168,7 +168,9 @@ describe('OptimizeTab: el filtro oculta lo que no coincide', () => {
     renderTab(params, [false, false, false, false], { info: { name: 'J', native: true, errors: [] } });
 
     expect(screen.getByText('Herramientas de diagnóstico')).toBeTruthy();
-    expect(screen.getByText('Probar con Proton')).toBeTruthy();
+    // El bloque, no la entrada del índice: desde UX-04 el índice también dice
+    // «Probar con Proton», y aquí se comprueba que el bloque sigue en pantalla.
+    expect(screen.getByRole('heading', { name: 'Probar con Proton' })).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText('Buscar ajuste'), { target: { value: 'fsr' } });
 
@@ -183,7 +185,7 @@ describe('OptimizeTab: el filtro oculta lo que no coincide', () => {
 
     fireEvent.change(screen.getByLabelText('Buscar ajuste'), { target: { value: 'proton' } });
 
-    expect(screen.getByText('Probar con Proton')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Probar con Proton' })).toBeTruthy();
     expect(screen.queryByText('Activa FSR')).toBeNull();
   });
 
@@ -213,7 +215,7 @@ describe('OptimizeTab: el filtro oculta lo que no coincide', () => {
     fireEvent.click(screen.getByText('Quitar filtros'));
 
     expect(screen.getByText('HUD de FPS')).toBeTruthy();
-    expect(screen.getByText('Probar con Proton')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Probar con Proton' })).toBeTruthy();
     expect(screen.getByText('Herramientas de diagnóstico')).toBeTruthy();
   });
 
@@ -278,7 +280,7 @@ describe('OptimizeTab: las etiquetas de impacto filtran de verdad', () => {
     renderTab(params, [false, false, false], withExtras);
 
     expect(screen.getByText('Herramientas de diagnóstico')).toBeTruthy();
-    expect(screen.getByText('Probar con Proton')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Probar con Proton' })).toBeTruthy();
     expect(screen.getByText('NTSYNC=1')).toBeTruthy();
   });
 
@@ -657,5 +659,170 @@ describe('OptimizeTab: ajustes de diagnóstico y riesgo', () => {
     expect(document.querySelector('[data-clase="diagnostico"]')).toBeNull();
     expect(document.querySelector('[data-clase="riesgo"]')).toBeNull();
     expect(document.querySelector('[data-clase="experimental"]')).toBeNull();
+  });
+});
+
+// ==================== UX-03 / UX-04 / UX-05 ====================
+
+describe('OptimizeTab: índices de sección distinguibles (UX-04)', () => {
+  it('en un juego nativo hay dos entradas Proton con nombres distintos', () => {
+    renderTab(
+      [param({ kind: 'env', title: 'NTSYNC', value: 'PROTON_USE_NTSYNC=1', proton_only: true })],
+      [false],
+      // `forceProton` activa el modo Proton, que es cuando existen los dos bloques.
+      { info: { name: 'J', native: true, errors: [] }, forceProton: true },
+    );
+    const nav = screen.getByRole('navigation', { name: 'Secciones de esta pestaña' });
+    const etiquetas = Array.from(nav.querySelectorAll('a,button')).map((e) => e.textContent);
+    // Antes decían las dos «Proton»: el índice se leía «Proton | Proton | …».
+    expect(etiquetas).toContain('Probar con Proton');
+    expect(etiquetas).toContain('Ajustes de Proton');
+    expect(etiquetas.filter((t) => t === 'Proton')).toHaveLength(0);
+  });
+
+  it('los destinos del índice no cambian', () => {
+    const { container } = renderTab(
+      [param({ kind: 'env', title: 'NTSYNC', value: 'PROTON_USE_NTSYNC=1', proton_only: true })],
+      [false],
+      { info: { name: 'J', native: true, errors: [] }, forceProton: true },
+    );
+    // Los `id` son el contrato del IntersectionObserver y de los saltos: renombrar
+    // las etiquetas no los toca. (`sec-diagnostico` es condicional —solo con MangoHud—
+    // y no forma parte de este cambio.)
+    expect(container.querySelector('#sec-proton')).toBeTruthy();
+    expect(container.querySelector('#sec-proton-ajustes')).toBeTruthy();
+    expect(container.querySelector('#sec-ajustes')).toBeTruthy();
+  });
+});
+
+describe('OptimizeTab: interruptor de Proton reutiliza Toggle (UX-05)', () => {
+  it('conserva nombre accesible, rol y callback', () => {
+    const onToggleProton = vi.fn();
+    renderTab([], [false], {
+      info: { name: 'J', native: true, errors: [] },
+      onToggleProton,
+    });
+    const sw = screen.getByRole('switch', { name: 'Preparar ajustes para Proton' });
+    expect(sw.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(sw);
+    expect(onToggleProton).toHaveBeenCalledTimes(1);
+  });
+
+  it('usa el carril compartido y el indicador claro', () => {
+    renderTab([], [false], { info: { name: 'J', native: true, errors: [] } });
+    const sw = screen.getByRole('switch', { name: 'Preparar ajustes para Proton' });
+    expect(sw.className).toContain('bg-[var(--border)]');
+    const indicador = sw.querySelector('span') as HTMLElement;
+    expect(indicador.className).toContain('bg-[var(--toggle-knob)]');
+    expect(indicador.className).not.toContain('bg-white');
+  });
+});
+
+describe('OptimizeTab: recomendaciones sintéticas sin tipo acreditado (UX-03)', () => {
+  it('no etiqueta como «variable» una recomendación de motor inferida', () => {
+    // `paramSintetico` deriva el `kind` del texto; presentarlo como clasificación
+    // acreditada del catálogo sería afirmar un dato que no se ha leído.
+    const { container } = renderTab([], [false], {
+      info: { name: 'J', native: true, errors: [] },
+      engine: { name: 'Proton', env: {} } as never,
+      engineRecommendations: ['NTSYNC'],
+    });
+    expect(screen.queryByText('variable')).toBeNull();
+    // El valor técnico sigue visible y sin duplicar.
+    const codes = Array.from(container.querySelectorAll('code')).map((c) => c.textContent);
+    expect(codes).toContain('NTSYNC');
+  });
+
+  it('un parámetro del catálogo sí conserva su etiqueta acreditada', () => {
+    renderTab(
+      [param({ kind: 'wrapper', title: 'Gamescope', value: 'gamescope' })],
+      [false],
+      { info: { name: 'J', native: true, errors: [] } },
+    );
+    expect(screen.getByText('envoltorio')).toBeTruthy();
+  });
+});
+
+// ==================== Índice de accesos rápidos (sin resaltado) ====================
+
+describe('OptimizeTab: índice sin resaltado permanente', () => {
+  const conProton = () =>
+    renderTab(
+      [param({ kind: 'env', title: 'NTSYNC', value: 'PROTON_USE_NTSYNC=1', proton_only: true })],
+      [false],
+      { info: { name: 'J', native: true, errors: [] }, forceProton: true },
+    );
+
+  it('ninguna entrada queda marcada al pintarse', () => {
+    conProton();
+    const nav = screen.getByRole('navigation', { name: 'Secciones de esta pestaña' });
+
+    for (const b of Array.from(nav.querySelectorAll('button'))) {
+      expect(b.getAttribute('aria-current')).toBeNull();
+    }
+  });
+
+  it('pulsar una entrada no introduce resaltado persistente', () => {
+    const { container } = conProton();
+    const nav = screen.getByRole('navigation', { name: 'Secciones de esta pestaña' });
+    const ajustes = Array.from(nav.querySelectorAll('button')).find(
+      (b) => b.textContent === 'Ajustes de Proton',
+    ) as HTMLButtonElement;
+
+    // El bloque existe y es el destino correcto.
+    const destino = container.querySelector('#sec-proton-ajustes') as HTMLElement;
+    expect(destino).toBeTruthy();
+    destino.scrollIntoView = vi.fn();
+
+    fireEvent.click(ajustes);
+
+    expect(destino.scrollIntoView).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' });
+    for (const b of Array.from(nav.querySelectorAll('button'))) {
+      expect(b.getAttribute('aria-current')).toBeNull();
+    }
+  });
+
+  it('todas las entradas comparten el estilo neutro', () => {
+    conProton();
+    const nav = screen.getByRole('navigation', { name: 'Secciones de esta pestaña' });
+
+    for (const b of Array.from(nav.querySelectorAll('button'))) {
+      expect(b.className).toContain('bg-[var(--surface)]');
+      expect(b.className).not.toContain('bg-action/15');
+    }
+  });
+
+  it('no se crea IntersectionObserver en Juegos', () => {
+    const creados: unknown[] = [];
+    class Espia {
+      constructor() { creados.push(this); }
+      observe() {} unobserve() {} disconnect() {}
+      takeRecords() { return []; }
+    }
+    (globalThis as unknown as { IntersectionObserver: unknown }).IntersectionObserver = Espia;
+
+    try {
+      conProton();
+      expect(creados).toHaveLength(0);
+    } finally {
+      delete (globalThis as unknown as { IntersectionObserver?: unknown }).IntersectionObserver;
+    }
+  });
+
+  it('conserva las condiciones de aparición y los destinos de cada entrada', () => {
+    const { container } = conProton();
+    const nav = screen.getByRole('navigation', { name: 'Secciones de esta pestaña' });
+    const etiquetas = Array.from(nav.querySelectorAll('button')).map((b) => b.textContent);
+
+    // Las cuatro entradas del juego nativo con modo Proton, en orden.
+    expect(etiquetas).toEqual([
+      'Probar con Proton',
+      'Ajustes de Proton',
+      'Diagnóstico',
+      'Ajustes',
+    ]);
+    for (const id of ['sec-proton', 'sec-proton-ajustes', 'sec-ajustes']) {
+      expect(container.querySelector(`#${id}`)).toBeTruthy();
+    }
   });
 });

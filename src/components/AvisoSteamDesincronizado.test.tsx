@@ -36,16 +36,16 @@ describe('AvisoSteamDesincronizado', () => {
     expect(screen.getByText(/Thoriapp no modifica Steam por su cuenta/i)).toBeTruthy();
   });
 
-  it('«Traer a Thoriapp» llama al importador', () => {
+  it('«Importar desde Steam» llama al importador', () => {
     const onImportar = vi.fn();
     renderAviso({ onImportar });
-    fireEvent.click(screen.getByRole('button', { name: /Traer a Thoriapp/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Importar desde Steam/i }));
     expect(onImportar).toHaveBeenCalledTimes(1);
   });
 
   it('si Steam está vacío no se ofrece importar nada', () => {
     renderAviso({ steam: { opciones: '', cuenta: '123' } });
-    expect(screen.queryByRole('button', { name: /Traer a Thoriapp/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Importar desde Steam/i })).toBeNull();
     expect(screen.getByText(/vacío: Steam no añade nada/i)).toBeTruthy();
   });
 
@@ -62,7 +62,7 @@ describe('AvisoSteamDesincronizado', () => {
   it('permite copiar el comando de Thoriapp para pegarlo en Steam', () => {
     const onRevisar = vi.fn();
     renderAviso({ onRevisar });
-    fireEvent.click(screen.getByRole('button', { name: /Copiar el de Thoriapp/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Copiar para pegar en Steam/i }));
     expect(onRevisar).toHaveBeenCalledTimes(1);
   });
 

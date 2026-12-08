@@ -239,3 +239,146 @@ describe('TarjetaAjuste: título y valor técnico', () => {
     expect(screen.getByRole('switch')).toBeTruthy();
   });
 });
+
+// ==================== UX-03: compactación de la tarjeta ====================
+//
+// Estas pruebas son **estructurales**: comprueban qué se pinta y en qué contenedor,
+// no el aspecto. jsdom no aplica CSS, así que el ajuste de líneas, el centrado real
+// del interruptor y la ausencia de desbordamiento solo se acreditan en WebKitGTK.
+
+describe('TarjetaAjuste: UX-03, una sola fila de chips', () => {
+  it('el chip de tipo vive en la primera línea, junto al nombre y el estado', () => {
+    const { container } = pintar();
+    const chip = screen.getByText('envoltorio');
+    const primeraLinea = container.querySelector('.flex.flex-wrap.items-center');
+    expect(primeraLinea).toBeTruthy();
+    expect(primeraLinea!.contains(chip)).toBe(true);
+    // El nombre está en la misma línea que el chip.
+    expect(primeraLinea!.contains(screen.getByText('MangoHud'))).toBe(true);
+  });
+
+  it('el valor técnico va en su propia línea cuando difiere del nombre', () => {
+    const { container } = pintar();
+    const code = container.querySelector('code');
+    expect(code?.textContent).toBe('mangohud');
+    // Fuera de la fila de chips: es un bloque hermano, no un hijo del flex.
+    const primeraLinea = container.querySelector('.flex.flex-wrap.items-center')!;
+    expect(primeraLinea.contains(code)).toBe(false);
+  });
+
+  it('no duplica el valor cuando el título ya es el valor', () => {
+    const { container } = pintar({
+      param: { ...PARAM, title: 'mangohud', value: 'mangohud' } as Param,
+    });
+    expect(container.querySelector('code')).toBeNull();
+  });
+
+  it('sin valor que repetir no queda una fila vacía de chip de tipo', () => {
+    // El caso que reportó el usuario: título == valor, así que no hay `code`. Antes
+    // el chip de tipo se quedaba solo en su propia línea.
+    const { container } = pintar({
+      param: { ...PARAM, title: 'AMD_VULKAN_ICD=RADV', value: 'AMD_VULKAN_ICD=RADV' } as Param,
+    });
+    expect(container.querySelector('code')).toBeNull();
+    const chip = screen.getByText('envoltorio');
+    expect(chip.closest('.flex.flex-wrap.items-center')).toBeTruthy();
+  });
+
+  it('la descripción no lleva recorte artificial', () => {
+    pintar({ param: { ...PARAM, why: 'Una explicación larga que debe leerse entera.' } as Param });
+    const p = screen.getByText('Una explicación larga que debe leerse entera.');
+    expect(p.className).not.toContain('line-clamp');
+  });
+
+  it('las advertencias y la clase se conservan', () => {
+    pintar({
+      param: { ...PARAM, impact: 'evitar', warn: 'Puede romper el arranque.' } as Param,
+    });
+    expect(screen.getByText('Riesgo')).toBeTruthy();
+    expect(screen.getByText('Puede romper el arranque.')).toBeTruthy();
+  });
+
+  it('un tipo no acreditado no se presenta como clasificación', () => {
+    // Las recomendaciones sintéticas pasan `tipoAcreditado={false}`: su `kind` lo
+    // deriva el cliente del texto, no lo lee del catálogo.
+    const { container } = pintar({
+      param: { ...PARAM, kind: 'env', title: 'NTSYNC', value: 'NTSYNC=1' } as Param,
+      tipoAcreditado: false,
+    });
+    expect(screen.queryByText('variable')).toBeNull();
+    // Los datos originales siguen intactos y visibles.
+    expect(container.querySelector('code')?.textContent).toBe('NTSYNC=1');
+    expect(screen.getByText('NTSYNC')).toBeTruthy();
+  });
+
+  it('un tipo acreditado sí se etiqueta', () => {
+    pintar({ param: { ...PARAM, kind: 'env', title: 'HUD', value: 'DXVK_HUD=1' } as Param });
+    expect(screen.getByText('variable')).toBeTruthy();
+  });
+
+  it('no pinta el fallback genérico «ajuste»', () => {
+    // `config` no tiene nombre propio en TIPO_PIEZA: antes caía a un chip «ajuste»
+    // que no distinguía nada y ocupaba una línea propia.
+    pintar({ param: { ...PARAM, kind: 'config', title: 'Usa FSR', value: 'Usa FSR' } as Param });
+    expect(screen.queryByText('ajuste')).toBeNull();
+  });
+
+  it('el interruptor sigue siendo el único control y conserva su callback', () => {
+    const { onCambiar } = pintar();
+    const toggle = screen.getByRole('switch');
+    fireEvent.click(toggle);
+    expect(onCambiar).toHaveBeenCalledWith(0, true);
+  });
+});
+
+// ==================== UX-06: el valor técnico se lee ====================
+//
+// Comprobaciones estructurales: jsdom no aplica CSS, así que el color real se acredita
+// en la validación visual. Aquí se verifica que la declaración es la acordada.
+
+describe('TarjetaAjuste: valor técnico destacado (UX-06)', () => {
+  const conValor = (title: string, value: string) =>
+    pintar({ param: { ...PARAM, title, value } });
+
+  it('el valor usa el token semántico y no el gris atenuado', () => {
+    const code = conValor('MangoHud', 'mangohud').container.querySelector('code') as HTMLElement;
+    expect(code.className).toContain('text-[var(--text-code)]');
+    expect(code.className).not.toContain('text-[var(--text-dim)]');
+  });
+
+  it('mantiene monoespaciada, 12 px y peso normal', () => {
+    const code = conValor('MangoHud', 'mangohud').container.querySelector('code') as HTMLElement;
+    expect(code.className).toContain('font-mono');
+    // 12 px por la escala del sistema, no un `text-[11px]` suelto.
+    expect(code.className).toContain('text-xs');
+    expect(code.className).not.toContain('text-[11px]');
+    expect(code.className).toContain('font-normal');
+    expect(code.className).not.toMatch(/font-(medium|semibold|bold)/);
+  });
+
+  it('no añade adornos: ni fondo, ni borde, ni botón de copia', () => {
+    const { container } = conValor('MangoHud', 'mangohud');
+    const code = container.querySelector('code') as HTMLElement;
+    expect(code.className).not.toMatch(/\bbg-/);
+    expect(code.className).not.toMatch(/\bborder\b/);
+    expect(container.querySelector('button[aria-label*="opiar"]')).toBeNull();
+  });
+
+  it('el valor se enseña cuando difiere del título', () => {
+    const code = conValor('Wayland', 'PROTON_ENABLE_WAYLAND=1').container.querySelector('code') as HTMLElement;
+    expect(code.textContent).toBe('PROTON_ENABLE_WAYLAND=1');
+  });
+
+  it('no duplica el valor cuando coincide con el título', () => {
+    const { container } = conValor('game-performance', 'game-performance');
+    expect(container.querySelector('code')).toBeNull();
+  });
+
+  it('el resto de la información no cambia de color', () => {
+    const { container } = conValor('Wayland', 'PROTON_ENABLE_WAYLAND=1');
+    const h5 = container.querySelector('h5') as HTMLElement;
+    expect(h5.className).not.toContain('text-[var(--text-code)]');
+    // El token aparece exactamente una vez: solo en el `<code>`.
+    expect(container.innerHTML.split('--text-code').length - 1).toBe(1);
+  });
+});

@@ -37,13 +37,13 @@ separado, sin dar por hecha la siguiente:
 | **5.2 — Instantáneas de configuración** | **Cerrada** (incluye metadatos de MangoHud) |
 | **5.3 — Captura temprana y evidencias de ejecución** | **Cerrada con limitación conocida.** El observador es **experimental y opcional, apagado por defecto**. Compatibilidad **individual validada en el equipo** en Steam, Heroic, Heronite y Lutris (Wine); simultaneidad validada en **Steam + Steam** (Palworld + Deskrawl) y **Lutris + Steam** (Starsector + Deskrawl). **Heroic + Heronite no garantizada** (ver «Limitación conocida»). |
 | 5.4 — Calidad de comparación | **Funcional y técnicamente completada; pendiente de aceptación final y CI del commit de consolidación (C.1.D.5).** 5.4.0 (auditoría estadística) **cerrada**. 5.4.1 dividida en A/B/C; **bloque A cerrado**, **bloque B cerrado** (persistencia de evaluaciones); **C.1 cerrado** (motor puro desconectado de producción); **C.2 cerrado** (integración y persistencia atómica); **C.3 cerrada** (presentación y activación) dentro del alcance acordado, validada en el equipo con datos sintéticos. **5.4.2 (fiabilidad de la comparación de grupos) cerrada en A–E**, con validación visual en cuatro rondas sobre fixtures sintéticos. **5.4.3**: A (auditoría estadística), B.1 (infraestructura experimental), **B.2 (experimentación masiva)**, **B.3 (experimentación definitiva)** y **B.4 (consolidación)** cerradas; **C.1.A (identidad y atribución)**, **C.1.B (configuración registrada y trazabilidad)** y **C.1.C (gate de hardware)** cerradas con validación real; **C.1.D.1.A–C, C.1.D.2, C.1.D.3 y C.1.D.4 cerradas** con commit y CI verde. **La validación empírica de la metodología estadística (C–F) está aplazada por decisión expresa**: no bloquea este cierre, **no se declara ejecutada ni validada** y debe resolverse antes de la distribución pública (fase 10) o antes si afecta a contratos funcionales o interpretativos de otras fases. La metodología **no está validada con juegos reales**. |
-| 6 — Rediseño visual | **En curso.** 6.1 y 6.2 cerradas. **6.3 (layout y navegación)** y **6.4.A (Biblioteca y ficha de juego)**: implementación y validación aceptadas, **pendientes de commit, publicación y CI verde** — no se declaran cerradas todavía. Ver §6.3 y §6.4.A. |
+| 6 — Rediseño visual | **En curso.** 6.1, 6.2, **6.3 (layout y navegación)**, **6.4.A (Biblioteca y ficha de juego)** y **6.4.B (identidad de perfiles e integridad, HEAD de cierre `21c07a5`)** cerradas, con CI verde y repositorio limpio. **6.4.C (Benchmarks: UX/UI)**: implementación auditada y validación real del rediseño superada, **pendiente de commit, publicación y CI verde** — no se declara cerrada. **6.4.D**: pendiente de inicio. Ver §6.3, §6.4.A, §6.4.B y §6.4.C. |
 | 7 — (reservada) | Pendiente |
 | **8 — Internacionalización (i18n)** | **Pendiente, no empezada.** Registrada en `docs/planificacion-fases.md`. |
 | **9 — Seguridad y hardening** | **Pendiente, no empezada.** Auditoría avanzada; **no** autoriza a posponer vulnerabilidades conocidas. |
 | **10 — Distribución pública** | **Pendiente, no empezada.** |
 
-## 6.3 — Layout y navegación (**implementación y validación aceptadas; pendiente de commit, publicación y CI verde**)
+## 6.3 — Layout y navegación (**CERRADA**)
 
 **Estado:** no cerrada. El código está implementado y auditado, y la validación real en
 CachyOS está confirmada por el usuario; falta el commit, su publicación y el CI verde. Este
@@ -139,7 +139,7 @@ Rust, IPC, persistencia, metodología estadística, dependencias, `tailwind.conf
 `tauri.conf.json`, tests existentes y el resto de componentes de pantalla. No se introdujeron
 router, contexto de React, wrappers adicionales, listeners de `resize` ni sidebar plegable.
 
-## 6.4.A — Biblioteca y ficha de juego (**implementación y validación aceptadas; pendiente de commit, publicación y CI verde**)
+## 6.4.A — Biblioteca y ficha de juego (**CERRADA**)
 
 **Estado:** no cerrada. El código está implementado y auditado por diff
 (`05c0fbe1…cf089` sobre `c808cca`), y la validación visual real en CachyOS está confirmada
@@ -269,7 +269,7 @@ de alcance: en `CommandBox.tsx`, ternarios anidados, `aria-label` sobre un `div`
 ternario anidado y `role="button"`; en `DashboardView.tsx:451`, el `role="button"` de 6.4.D.
 Complejidad ciclomática de `LibraryView` de 16 a 22 por la cascada de estados vacíos.
 
-## 6.4.B — Identidad de perfiles e integridad (**implementado; validación real parcial; sin commit**)
+## 6.4.B — Identidad de perfiles e integridad (**CERRADA**; HEAD de cierre `21c07a5`, CI verde)
 
 **6.4.B.1.B (integración funcional), la simplificación visual y las correcciones F25–F33/O01 e
 IPC-01–03** están implementadas sobre `487a8b5`. **No se declara cerrada la fase**: falta
@@ -420,6 +420,376 @@ F31-B, F31-C, F32, F33 y O01. **Pendiente: F31-A.**
   en `useProfiles` y en un consumidor que reproduce el gesto de `App` con el mismo orden; el
   riesgo residual es que `App` cambie de orden sin cambiar el hook.
 - **`api.test.ts`** solo comprueba que las funciones existen, no el contrato de retorno.
+
+## 6.4.C — Benchmarks: UX/UI (**implementación y validación real completadas: 45 comprobaciones; pendiente de commit, push, CI verde y cierre oficial**)
+
+**Estado:** implementación terminada y auditoría estática final aprobada para el rediseño y
+para UX-01/UX-02. **Validación real acreditada por el usuario: 33/33** — 22/22 del rediseño de
+Benchmarks y **11/11 de UX-01 y UX-02** (panel «Comando»).
+
+Sobre esas 33 hay **7 comprobaciones funcionales adicionales** (UX-03 a UX-06), **1 de
+desplazamiento de Proton** acreditada con dos capturas y **4 comprobaciones finales**
+(navegación neutra de Juegos, resaltado conservado en Compatibilidad, importación desde Steam y
+copia para pegar en Steam). **Total: 45 comprobaciones reales superadas.**
+
+**UX-03, UX-05 y UX-06 tienen aprobación visual; UX-04 y UX-07 están validadas en el equipo.**
+El índice de Juegos es un **índice de accesos rápidos sin resaltado permanente**, por decisión
+UX aprobada, **no** porque el desplazamiento fallara.
+
+**El estado parcial del interruptor se registra como N/A en validación visual**, por decisión
+de ChatGPT: solo se alcanza duplicando a mano un token del catálogo, y no se provoca un comando
+artificial. Su cobertura automatizada se conserva.
+
+**No quedan incidencias funcionales abiertas dentro del alcance de 6.4.C.** **No se declara
+cerrada oficialmente la fase**: pendientes **commit selectivo y push del usuario, CI verde,
+actualización externa de `THORIAPP_HANDOFF.md` y cierre oficial**. Base `21c07a5`, versión
+`1.2.0`. No adelanta 6.4.D.
+
+### Alcance ejecutado
+
+Intervención **exclusivamente de presentación** en `BenchmarksView.tsx` y su prueba. No se
+tocaron Rust, IPC, hooks, persistencia, identidad, retención, numeración, comparabilidad,
+dependencias, lockfiles ni versión.
+
+- **Compactación del formulario de grabación.** Rejilla de dos columnas en `sm` para duración y
+  calentamiento (cuatro opciones cada uno: `DURATION_OPTIONS` 30/60/90/120 s; `WARMUP_OPTIONS`
+  0/10/15/30 s), con notas y botón de análisis en su propia fila y al ancho del contenedor. Se
+  reduce el recorrido vertical **sin reducir** el tamaño de letra para ganar densidad.
+- **Eliminación del scroll vertical interno del historial.** Fuera
+  `max-h-[500px] overflow-y-auto pr-1`; la lista crece con el contenido y usa el **scroll
+  principal de la aplicación**. Se retiró el límite de altura, **no** la restauración de
+  posición y foco.
+- **Scroll principal, posición y foco conservados.** El propietario sigue siendo único
+  (`main > div.flex-1.overflow-y-auto`, `App.tsx`), consultado con el mismo selector
+  `'main .overflow-y-auto'` en las cuatro referencias de la vista. La posición se captura en el
+  manejador que abre la ficha y se restaura al volver, con `preventScroll` para el foco.
+  Comprobado en la validación real (V02 y V04).
+- **Distribución adaptable del historial en tres escalones.** Rejilla de **tres columnas
+  explícitas** hasta `2xl`:
+  - base (< 1024 px): identidad `col-span-3` (fila 1); las tres métricas, una por columna
+    (fila 2); acciones `col-span-3` (fila 3).
+  - `lg` (1024–1535 px): identidad `col-span-2` y acciones en la columna 3 de la misma fila;
+    las tres métricas una por columna debajo.
+  - `2xl` (≥ 1536 px): cinco columnas, un hijo por columna, en una sola fila.
+
+  El escalón intermedio va en `lg` y no en `md` porque los breakpoints de Tailwind miden el
+  **viewport**, no el contenedor: la sidebar fija (`w-64`) más el padding de `App`
+  (`p-4 lg:p-6 xl:p-8`) y el de la tarjeta restan ~296–320 px, de modo que con `md` no hay
+  sitio para las acciones junto a la identidad.
+- **Tipografía conforme al sistema de diseño.** Los `text-[11px]` del historial pasan a
+  `text-xs` (12 px); los valores se mantienen en `text-sm` con `tabular-nums`. La compactación
+  se logra por distribución, **no** reduciendo por debajo de los tamaños consolidados.
+- **Diferenciación visual de recogida manual y automática.** La ruta de log manual y la carpeta
+  vigilada se presentan como dos controles distintos y etiquetados (V01).
+- **Guía rápida plegable y accesible.** `<details>` cerrado por defecto, contenido adaptable y
+  operativo con Enter y Espacio (V05).
+- **`SelectorDeGrupos` conservado sin modificaciones respecto a HEAD.** Se probó un ajuste
+  local y se **revirtió**: el fichero es byte-idéntico a `21c07a5`
+  (`git diff HEAD --quiet -- src/components/SelectorDeGrupos.tsx` → 0). Conserva `--bg`,
+  `colorScheme: 'dark'` y el componente nativo.
+
+### Correcciones F01–F05 y F01-A
+
+- **F01 — distribución sin escalón declarado.** Una rejilla de cinco columnas atada a `xl:` se
+  activaba cuando el hueco real no la admitía, y por debajo no había distribución declarada:
+  cada hijo caía en su propia fila. Se sustituyó por tres escalones explícitos.
+- **F02 — tamaños de letra fuera del sistema.** `text-[11px]` → `text-xs` en todo el historial.
+- **F03 — uniformidad del selector.** `SelectorDeGrupos` revertido a HEAD (ver arriba).
+- **F04 — guía en dos columnas estrechas.** `grid-cols-2` → `grid-cols-1 sm:grid-cols-2`.
+- **F05 — cobertura.** Cinco pruebas nuevas sobre el mecanismo real: cuatro opciones en cada
+  grupo (`setMangohudLogDuration` simulado), estado `Analizando…` deshabilitado, independencia
+  bidireccional de rutas, guía dependiente de `<details>` y declaración de rejilla base. Se
+  adaptó **un** localizador en `regresionesResiduales.test.tsx` (`article` → `('details,
+  article')`) sin cambiar ninguna aserción.
+- **F01-A — columnas implícitas (auditoría estática).** La fila declaraba **dos** columnas entre
+  `md` y `2xl` mientras la identidad pedía `col-span-3`: el navegador creaba una columna
+  implícita y las tres métricas no se repartían una por columna. Corregido con tres columnas
+  explícitas en todos los escalones, posiciones de fila y columna declaradas y
+  restablecimiento en `2xl`; comentario reescrito para describir las clases reales y aclarar
+  que los breakpoints miden el viewport. Se amplió la prueba de distribución **existente** (sin
+  duplicarla) para comprobar los tres escalones.
+- **Corrección residual (esta consolidación).** Un comentario de JSX decía «desde `md`» para la
+  posición intermedia de las acciones cuando las clases usan `lg`. Corregido **solo el
+  comentario**: ni clases, ni lógica, ni JSX, ni pruebas.
+
+### UX-01/UX-02 — el comando registrado, explícito y sin hover
+
+**Diagnóstico.** El usuario observó que al llevar el ratón de «Prueba N» a «Copiar» el panel
+desaparecía antes de poder pulsarlo. Causas acreditadas por lectura de código, en
+`PruebaN.tsx` (byte-idéntico a `21c07a5`: **defecto preexistente, no regresión de 6.4.C**):
+
+1. **Hueco físico de 6 px** entre el activador y el panel (`absolute top-full mt-1.5`) sin
+   ningún puente: al cruzar ese espacio el puntero dejaba de estar sobre la raíz.
+2. **`pointer-events-none` activo también con el ratón encima.** La visibilidad por hover era
+   CSS (`group-hover`, `group-focus-within`) y no tocaba el estado de React, así que el botón
+   «Copiar» quedaba inerte aunque se llegara a él. El clic sí funcionaba porque ponía
+   `abierto = true` y retiraba la clase.
+3. **Doble mecanismo de apertura** (CSS implícito + estado de clic), con `aria-expanded`
+   reflejando sólo el clic.
+4. **`role="tooltip"` sobre un panel con un botón** dentro: semántica inadecuada.
+
+**Diseño aprobado.** Sustituir el tooltip implícito por un **disclosure** explícito:
+
+- El número pasa a **texto informativo**, sin subrayado punteado ni interacción oculta.
+- Botón **«Comando»** con icono `Terminal` y color de acción del tema. **Sustituye** al
+  activador anterior: no añade una parada de Tab.
+- Panel con `aria-expanded` y `aria-controls`; sin `role="tooltip"`.
+- **Sólo** se abre con el botón: ni hover ni foco. Eliminadas las clases `group-hover` y
+  `group-focus-within`, sin pseudo-elementos puente, temporizadores ni listeners de ratón
+  nuevos.
+- Cerrado, el panel **no está en el DOM**: no deja controles invisibles en el recorrido de Tab.
+- Escape cierra y **devuelve el foco** al botón; clic exterior cierra; `Enter`/`Espacio` son
+  la activación nativa.
+
+**Consumidores.** `BenchmarksView` (historial) y `SavedComparisonDetail` (participantes) usan
+el mismo componente, así que el patrón nuevo llega a los dos con un solo cambio. La variante
+`compacto` de `DashboardView` no se tocó: sólo pinta el número, sin botón.
+
+**Contratos de datos preservados.** Comando registrado original, procedencia y trazabilidad,
+transformación para copiar sin prefijos de presentación (`Steam:` / `Comando:`), callback
+`onCopy`, comandos largos, comillas y variables, «Comando no registrado» y variantes sin
+botón «Copiar». Nada se reconstruye ni se infiere.
+
+**Estado:** implementada, auditada y **validada en el equipo (11/11)**. Las 22/22 anteriores
+siguen siendo válidas para el rediseño previamente auditado; estas 11/11 lo son para esta
+interacción. **Acumulado: 33/33.**
+
+### UX-03, UX-04 y UX-05 — compactación, índices y unificación de interruptores
+
+**UX-03 — una sola fila de chips en `TarjetaAjuste`.** El chip de tipo («variable»,
+«envoltorio», «argumento») vivía en una segunda fila junto al valor técnico, y cuando el título
+ya era el valor —recomendaciones de hardware, `title === value`— esa fila quedaba con un único
+chip diminuto: la línea «argumento / variable / envoltorio» que reportó el usuario. Ahora los
+chips están en la primera línea con el nombre y el estado, y el valor técnico va en su propia
+línea **solo si difiere** del nombre. Desaparece la fila residual y el `line-clamp-2` de la
+descripción. `flex-wrap` deja que los chips caigan solos en ventanas estrechas.
+
+**Procedencia de la etiqueta.** `paramSintetico` **deriva** el `kind` del texto para las
+recomendaciones de motor y hardware; no lo lee del catálogo. Presentarlo como clasificación
+acreditada era afirmar un dato no leído. Se resolvió **solo en presentación**, con una prop
+explícita `tipoAcreditado` que los cuatro puntos sintéticos pasan en `false`. No se tocaron
+`paramSintetico`, `kind`, `value` ni ninguna descripción. Se descartó reescribir `kind` a
+`config` como mecanismo de ocultación: habría cambiado datos funcionales para un problema
+visual. El fallback genérico «ajuste» se retira porque no distinguía nada.
+
+**UX-04 — dos entradas «Proton» en el índice.** `sections` declaraba dos entradas con la
+misma etiqueta y `id` distintos: el interruptor del modo (`sec-proton`) y la lista de
+variables (`sec-proton-ajustes`). **No era duplicación de componente**, sino dos bloques
+distintos con la misma palabra. Se renombraron las etiquetas a «Probar con Proton» y «Ajustes
+de Proton», tomadas del `h3` de cada bloque. `id`, condiciones, destinos e
+`IntersectionObserver` intactos; `SectionNav` no se tocó.
+
+**UX-05 — indicador claro en todos los interruptores.** 6.2 había elegido un indicador oscuro
+en activo y parcial porque el claro daba 2,27:1 sobre `--action`. Aquella medición era correcta
+y sigue siéndolo, así que la solución no fue ignorarla: se introdujo un **carril propio del
+interruptor** con más profundidad y se unificó el indicador claro.
+
+**Tabla corregida.** La anterior usaba `#353D4D` como valor de `--border`, que **no es el
+real**: `--border` es `#2A3347`. Todas las cifras de esta tabla son **cálculo** sobre los
+valores de `index.css`, componiendo el alfa donde corresponde; **no son medición en pantalla**.
+
+Fondos reales de los consumidores: `--surface` `#171D2A` (tarjetas de ajustes) y `--card`
+`#1C2333`.
+
+| Combinación | Fondo real | Contraste |
+|---|---|---|
+| Indicador `#E8EAF2` sobre carril violeta `#8B6BDF` | `#171D2A` | **3,32:1** |
+| Indicador sobre carril del observador `#16836D` | `#171D2A` | **3,88:1** |
+| Indicador sobre carril apagado `--border` `#2A3347` | `#171D2A` | **10,51:1** |
+| Indicador sobre parcial (alfa 80 % → `#745BBB`) | `#171D2A` | **4,42:1** |
+| Indicador sobre parcial (alfa 80 % → `#755DBD`) | `#1C2333` | **4,31:1** |
+| Carril parcial vs su fondo | `#171D2A` | **3,18:1** |
+| Carril parcial vs su fondo | `#1C2333` | **3,03:1** |
+| *(descartado)* indicador sobre `--action` `#A78BFA` | `#171D2A` | 2,27:1 — por eso no se usa para interruptores |
+
+El umbral aplicado es **3:1 de objeto gráfico** (WCAG 1.4.11), no 4,5:1 de texto. **No se
+declara conformidad WCAG global.** `--action`, `--action-fg` y los colores de botones **no se
+tocaron**.
+
+**Corrección del parcial (hallazgo de la auditoría).** La primera implementación atenuaba el
+parcial con `opacity-80` **en el botón entero**. Esa opacidad no distinguía carril de
+indicador: atenuaba también el indicador y el anillo de foco, y los ratios publicados no
+contemplaban esa composición. Ahora la atenuación va **en el alfa del propio carril**
+(`--toggle-on-parcial: rgba(139, 107, 223, 0.8)`), así que el indicador y el anillo quedan
+opacos y el carril conserva su tono atenuado. El parcial sigue distinguiéndose del activo
+pleno (carril más claro, `aria-checked="mixed"`), y el tratamiento de `disabled` no cambia.
+
+El 80 % se mantiene: al 60 % el carril caía a 2,27:1 frente al fondo y se desdibujaba.
+
+Se reutilizó `Toggle.tsx` en las dos copias a mano (`OptimizeTab`, «Probar con Proton»;
+`Sidebar`, «Observar procesos»), que además **no tenían `disabled` ni anillo de foco**. El
+observador conserva su identidad verde mediante una prop `carrilActivo`; sus colores en
+hexadecimal (`#38C9A3`, `#353D4D`) pasan a tokens. Callbacks, `aria-checked`, `role="switch"`
+y nombres accesibles preservados. Consumidores verificados: `TarjetaAjuste`, `BenchmarksView`
+y `LibraryView`.
+
+**Estado:** implementadas; auditoría estática favorable en lo formal, con la corrección del
+parcial ya aplicada. **Aprobación visual del usuario: UX-03, UX-05 y UX-06.** El estado
+**parcial** queda como **N/A en validación visual** (solo reproducible duplicando a mano un
+token del catálogo; no se provoca un comando artificial), con su cobertura automatizada
+conservada. Los 33/33 no las cubrían; sí lo hacen las 7 funcionales adicionales.
+
+### UX-06 — el valor técnico se lee
+
+El valor que va al comando (`mangohud`, `PROTON_ENABLE_WAYLAND=1`) se pintaba con
+`--text-dim`, el gris de lo secundario: era el dato más útil de la tarjeta y el que peor se
+leía. Ahora usa un token semántico propio, **`--text-code: #8BCDB5`**, un verde suave.
+
+Alcance deliberadamente estrecho: **solo el `<code>` del valor** en `TarjetaAjuste`. No se
+aplica a todos los `<code>` de la aplicación, y **títulos, descripciones, etiquetas, estados y
+advertencias conservan su color**. Tipografía: `text-xs` (12 px, escala del sistema, no un
+`text-[11px]` suelto), `font-mono`, peso normal. Sin adornos: ni fondo, ni borde, ni botón de
+copia. La condición `!valorRepetido` se conserva, así que el valor sigue sin duplicarse cuando
+coincide con el título y no aparece una fila vacía.
+
+Contrastes calculados: **9,23:1** sobre `--surface` `#171D2A` y **8,60:1** sobre `--card`
+`#1C2333`.
+
+**Estado:** implementada; **aprobación visual del usuario**.
+
+### UX-04 — resolución definitiva: índice de accesos rápidos
+
+**Diagnóstico cerrado con evidencia real.** El usuario aportó **dos capturas** tomadas después
+de pulsar cada entrada Proton. Acreditan que:
+
+- «Probar con Proton» desplaza correctamente a su bloque.
+- «Ajustes de Proton» desplaza correctamente a su bloque.
+- Las posiciones finales **son distintas y correctas**.
+- La barra de navegación **sale de la zona visible** al desplazarse.
+
+**No existe un defecto de desplazamiento.** La hipótesis anterior —que el usuario no percibiera
+cambio porque el resaltado volvía a la entrada superior— describía un comportamiento real del
+observer, comprobado con geometría simulada, pero **no era la causa del desplazamiento**. Ambas
+entradas siempre llevaron a su bloque.
+
+**Lo que explica la percepción — sin presentarlo como causa acreditada.** El único indicio de
+posición era el resaltado, y la barra desaparece de la vista justo cuando el usuario se desplaza.
+Un resaltado que no se puede ver no informa de nada. Esto es lo que sostiene la decisión de
+diseño; **las capturas acreditan que el desplazamiento es correcto, no el motivo de la
+percepción**. No se afirma una causa no medida.
+
+**Decisión aprobada (opción B).** Convertir la barra de Juegos en un **índice de accesos
+rápidos sin resaltado permanente**. Se conservan etiquetas, `id`, condiciones de aparición,
+destinos, `scrollIntoView({ behavior: 'smooth', block: 'start' })`, los márgenes actuales, la
+distribución adaptable, el hover, el foco visible y la activación por teclado.
+
+**Implementación.** `SectionNav` acepta una prop opcional `resaltarActiva`, **`true` por
+defecto**. Con `false`: estilo neutro en todas las entradas, sin `aria-current`, **sin crear
+`IntersectionObserver`** y sin actualizar el estado activo al pulsar. `OptimizeTab` pasa
+`resaltarActiva={false}`; **`CompatTab` no se tocó** y conserva el modo predeterminado.
+
+Deliberadamente **no** se aplicaron: barra fija (`sticky`), `scroll-mt-20`, temporizadores,
+guardias temporales ni listeners adicionales. Tampoco se rediseñó el algoritmo del observer
+para otros consumidores.
+
+**Validación real (usuario).** Juegos: las cuatro entradas tienen **apariencia neutra** y
+llevan a su destino. Compatibilidad: **conserva el resaltado y el funcionamiento anterior**. Es
+la cuarta de las comprobaciones finales.
+
+**Estado:** implementado y **validado en el equipo**.
+
+### UX-07 — acciones de Steam con nombres que dicen qué hacen
+
+«Traer a Thoriapp» no decía de dónde, y «Copiar el de Thoriapp para pegar en Steam» describía
+un recorrido en vez de la acción. Ahora:
+
+- **«Importar desde Steam»** (icono `ArrowDownToLine`, descarga/importación).
+- **«Copiar para pegar en Steam»** (icono `Copy`, el mismo que usa «Copiar comando»; antes
+  llevaba `RefreshCw`, que sugería refrescar).
+
+Conservados: callbacks, condiciones de aparición, procedencia del comando, contenido copiado
+exacto, estados de disponibilidad, colores, jerarquía y el aviso **«Thoriapp no modifica Steam
+por su cuenta»**. Los nombres accesibles son exactamente las etiquetas nuevas (los iconos van
+como `aria-hidden`). Sin cambios en Rust ni en la lógica de importación o generación de
+comando.
+
+**Estado:** implementada, **auditada estáticamente por ChatGPT (favorable)** y **validada en el
+equipo**: «Importar desde Steam» con texto correcto e importación funcional; «Copiar para pegar
+en Steam» con texto, icono y contenido copiado correctos.
+
+### Contratos funcionales preservados
+
+- Guardado **transaccional** y variantes de `ResultadoDeGuardado` intactas; el desenlace lo
+  decide Rust.
+- **Independencia** de las rutas manual y automática, comprobada en ambas direcciones.
+- **Retención** de 10 por juego y **numeración monótona** sin tocar.
+- Identidad **acreditada/pendiente** sin cambios; `localconfig.vdf` sigue siendo de solo
+  lectura.
+- **Recogida automática global** gobernada por `App`; `BenchmarksView` sigue sin montar el
+  vigilante.
+- Comparaciones guardadas **independientes**; evaluación **explícita**, sin evaluación
+  automática al seleccionar.
+- **Detalle de solo lectura**; posición y foco restaurados al volver.
+- `data-testid` y `aria-label` conservados.
+
+### Evidencias por plano
+
+- **Automatizado (ejecutado en esta intervención):** `npx tsc --noEmit` 0 · `npx vitest run`
+  **1884 pruebas en 92 ficheros** · focalizadas: `OptimizeTab` **59**, `SectionNav` **14**,
+  `TarjetaAjuste` **36**, `Sidebar` **19**, `Toggle` **18**, `BenchmarksView` **103**,
+  `SavedComparisonDetail` **81**, `regresionesResiduales` **66**, `PruebaN` **19**,
+  `LibraryView` **13**, `CompatTab` **5**, `AvisoSteamDesincronizado` **9**,
+  `CommandBoxSteam` **9** · `npm run build` 0 · `git diff --check` 0. **Rust no se repitió
+  localmente**: el alcance es exclusivamente frontend y documental; `src-tauri/`, IPC y
+  dependencias no se tocaron.
+  Las **15** pruebas nuevas respecto a las 1869 anteriores cubren el modo sin resaltado de
+  `SectionNav` (10) y el índice de Juegos en `OptimizeTab` (5).
+- **Auditoría estática:** aprobada por ChatGPT sobre `thoriapp-f6.4c-f01a-final.tar.gz`
+  (SHA-256 `887012018ed541a4cda741db8e6ad54cbf29ec4296839f41f429f8db36f7e0e3`). De ella salió
+  F01-A.
+- **Validación real (CachyOS, comunicada por el usuario): 45/45.** 22/22 del rediseño, 11/11
+  de UX-01/UX-02 (33/33 acumuladas), **7 funcionales** de UX-03 a UX-06, **1** de desplazamiento
+  de Proton con dos capturas y **4 comprobaciones finales**: Juegos con las cuatro entradas
+  neutras y con destino correcto; Compatibilidad con el resaltado y el funcionamiento anterior
+  conservados; «Importar desde Steam» con texto correcto e importación funcional; «Copiar para
+  pegar en Steam» con texto, icono y contenido copiado correctos. V01 formulario 4/4 · V02
+  historial 6/6 (barra única, compacto maximizado, correcto a ~1200 y ~900 px, sin
+  superposiciones) · V03 comparaciones 4/4 (selector integrado en el tema oscuro, opciones
+  legibles, sin evaluación automática) · V04 navegación y accesibilidad 4/4 (detalle,
+  recuperación de posición, Escape, foco visible sin atrapamiento) · V05 guía rápida 4/4
+  (cerrada, apertura y cierre, contenido adaptable, Enter y Espacio).
+
+### Limitaciones registradas
+
+- **El índice sin resaltado está validado en el equipo.** Las pruebas acreditan además que no
+  se emite `aria-current`, que no se crea `IntersectionObserver` y que el destino y los
+  argumentos de scroll no cambian. La **apariencia neutra** y el destino correcto de las cuatro
+  entradas los confirmó el usuario en pantalla, no las pruebas.
+- **Las acciones de UX-07 están validadas en el equipo.** La auditoría fue estática; el texto,
+  el icono, el contenido copiado y la importación los confirmó el usuario.
+- **El estado parcial del interruptor no se valida visualmente (N/A).** Solo se alcanza
+  duplicando a mano un token del catálogo en «Editar comando manualmente»; se decidió no
+  provocar ese comando artificialmente. La cobertura automatizada se conserva.
+- **Meseta de medición:** las 45 comprobaciones son las que el usuario ha comunicado. No se
+  afirman fechas ni resultados de CI no medidos.
+- **jsdom no aplica CSS**: las pruebas acreditan la **coherencia de las declaraciones** de
+  rejilla, no el renderizado. Tampoco activa `<summary>` nativo. Ambas cosas las cubre la
+  validación real, no las pruebas.
+- **La detección simultánea de Eslabong (Heronite) y Tattoo Tycoon (Heroic)** sigue incompleta
+  en ambos órdenes. Incidencia **aplazada** de 5.3, ajena a 6.4.C: no bloquea y no se declara
+  resuelta.
+- **Deuda de linter en el código de pruebas Rust**: no se ha ampliado.
+
+### Mejoras futuras acordadas (fuera del alcance de 6.4.C, NO implementadas)
+
+1. **Agrupar el historial de grabaciones por juego**, siguiendo el concepto visual de agrupación
+   de Perfiles. Debe usar la **identidad acreditada por Rust**, nunca una agrupación basada
+   exclusivamente en nombres.
+2. **Estudiar una navegación por teclado más cómoda en historiales extensos**, aprovechando esa
+   futura agrupación. Hoy todos los controles son accesibles con Tab y Shift+Tab y **no hay
+   ningún defecto bloqueante demostrado**.
+3. **Auditar el contenido y la vigencia de las recomendaciones de optimización**: que las
+   recomendaciones sigan correspondiendo a ajustes existentes y a prácticas vigentes. No se ha
+   hecho revisión de contenido.
+4. **Revisar la terminología del riesgo** para que los términos empleados describan con
+   precisión lo que se sabe y lo que no.
+5. **Defecto estructural del observer de `SectionNav` en el modo con resaltado**, sin impacto
+   real acreditado en Compatibilidad: el desempate `sort` por `top` elige la sección más alta
+   visible, de modo que con dos bloques contiguos y un `scroll-mt` pequeño la marca puede
+   volver a la anterior. Se documenta, **no se corrige**, para no cambiar el comportamiento de
+   quien ya lo usa.
+
+---
 
 ## 5.4.3 — Validez estadística (**en curso: A, B.1–B.4 y C.1.A–C.1.D cerradas; C–F pendientes**)
 

@@ -1368,11 +1368,15 @@ export function BenchmarksView({
           </div>
         </div>
 
-        <div className="space-y-4">
+        {/* [6.4.C · C02/C03] Dos grupos en rejilla en vez de seis bloques apilados:
+            duración y calentamiento comparten fila cuando hay ancho, y el análisis manual
+            queda agrupado con su acción. Por debajo de `lg` cae a una sola columna: no se
+            presupone que los campos de texto quepan de lado. */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {/* Duración de la grabación */}
-          <div className="p-4 rounded-lg bg-[var(--bg)] border border-[var(--border)]">
+          <div>
             <div className="flex items-center gap-2 mb-3">
-              <Timer className="w-4 h-4 text-[var(--action)]" />
+              <Timer className="w-4 h-4 text-[var(--action)]" aria-hidden="true" />
               <p className="text-sm font-bold text-[var(--text)]">¿Cuánto debe durar cada grabación?</p>
             </div>
 
@@ -1404,7 +1408,7 @@ export function BenchmarksView({
             </div>
 
             <p className="text-xs text-[var(--text-muted)] mt-3 flex items-start gap-1.5">
-              <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+              <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
               <span>
                 {durationHint} Más tiempo da resultados más fiables. Si cambias esto con el juego abierto y no se aplica, reinícialo.
               </span>
@@ -1423,9 +1427,9 @@ export function BenchmarksView({
           </div>
 
           {/* Calentamiento: se descarta el arranque de la grabación */}
-          <div className="p-4 rounded-lg bg-[var(--bg)] border border-[var(--border)]">
+          <div>
             <div className="flex items-center gap-2 mb-3">
-              <Clock className="w-4 h-4 text-[var(--action)]" />
+              <Clock className="w-4 h-4 text-[var(--action)]" aria-hidden="true" />
               <p className="text-sm font-bold text-[var(--text)]">¿Cuánto arranque descartar?</p>
             </div>
 
@@ -1457,7 +1461,7 @@ export function BenchmarksView({
             </div>
 
             <p className="text-xs text-[var(--text-muted)] mt-3 flex items-start gap-1.5">
-              <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+              <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
               <span>
                 Al empezar a grabar, el juego todavía carga el nivel y compila shaders: esos segundos hunden los
                 «peores momentos» sin que el juego vaya peor de verdad. Se descartan los primeros segundos de
@@ -1465,97 +1469,87 @@ export function BenchmarksView({
               </span>
             </p>
           </div>
+        </div>
 
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <label className="text-xs font-semibold text-[var(--text-muted)]">
-                Ruta del log de MangoHud
-              </label>
-              <button
-                onClick={async () => {
-                  const detectedPath = await detectLogPath();
-                  if (detectedPath) {
-                    handleLogPathChange(detectedPath);
-                    setToast('✓ Ruta detectada automáticamente');
-                  }
-                }}
-                className="text-xs text-[var(--action)] hover:text-[var(--action-hover)] flex items-center gap-1 transition-colors"
-              >
-                <Search className="w-3 h-3" />
-                Detectar automáticamente
-              </button>
+        {/* Análisis manual: lo que alimenta a «Analizar y guardar». La carpeta vigilada
+            **no** está aquí: pertenece a la recogida automática ([6.4.C · C04]) y se
+            mantiene independiente de esta ruta. */}
+        <div className="mt-5 pt-4 border-t border-[var(--border)]">
+          <p className="text-sm font-bold text-[var(--text)] mb-3">Análisis manual</p>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label
+                  htmlFor="ruta-log-manual"
+                  className="text-xs font-semibold text-[var(--text-muted)]"
+                >
+                  Ruta del log de MangoHud
+                </label>
+                <button
+                  onClick={async () => {
+                    const detectedPath = await detectLogPath();
+                    if (detectedPath) {
+                      handleLogPathChange(detectedPath);
+                      setToast('✓ Ruta detectada automáticamente');
+                    }
+                  }}
+                  className="text-xs text-[var(--action)] hover:text-[var(--action-hover)] flex items-center gap-1 transition-colors"
+                >
+                  <Search className="w-3 h-3" aria-hidden="true" />
+                  Detectar automáticamente
+                </button>
+              </div>
+              <input
+                id="ruta-log-manual"
+                type="text"
+                value={logPath}
+                onChange={(e) => handleLogPathChange(e.target.value)}
+                placeholder="/home/user/.local/share/goverlay/logs"
+                className="w-full px-3 py-2 rounded-lg bg-[var(--bg)] border border-[var(--border)] text-sm text-[var(--text)] focus:outline-none focus:border-[var(--action)] transition-colors"
+              />
             </div>
-            <input
-              type="text"
-              value={logPath}
-              onChange={(e) => handleLogPathChange(e.target.value)}
-              placeholder="/home/user/.local/share/goverlay/logs"
-              className="w-full px-3 py-2 rounded-lg bg-[var(--bg)] border border-[var(--border)] text-sm text-[var(--text)] focus:outline-none focus:border-[var(--action)] transition-colors"
-            />
-          </div>
 
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <label className="text-xs font-semibold text-[var(--text-muted)]">
-                Carpeta vigilada (recogida automática)
-              </label>
-              <button
-                onClick={async () => {
-                  const detectada = await detectLogPath();
-                  if (detectada) {
-                    onCarpetaVigiladaChange?.(detectada);
-                    setToast('✓ Carpeta vigilada detectada automáticamente');
-                  }
-                }}
-                className="text-xs text-[var(--action)] hover:text-[var(--action-hover)] flex items-center gap-1 transition-colors"
+            <div>
+              <label
+                htmlFor="notas-analisis"
+                className="text-xs font-semibold text-[var(--text-muted)] mb-1 block"
               >
-                <Search className="w-3 h-3" />
-                Detectar
-              </button>
+                Notas (opcional)
+              </label>
+              <input
+                id="notas-analisis"
+                type="text"
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Ej: Con game-performance activado"
+                className="w-full px-3 py-2 rounded-lg bg-[var(--bg)] border border-[var(--border)] text-sm text-[var(--text)] focus:outline-none focus:border-[var(--action)] transition-colors"
+              />
             </div>
-            <input
-              type="text"
-              value={carpetaVigilada ?? ''}
-              onChange={(e) => onCarpetaVigiladaChange?.(e.target.value)}
-              placeholder="/home/user/.local/share/goverlay/logs"
-              className="w-full px-3 py-2 rounded-lg bg-[var(--bg)] border border-[var(--border)] text-sm text-[var(--text)] focus:outline-none focus:border-[var(--action)] transition-colors"
-            />
-            <p className="text-[11px] text-[var(--text-muted)] mt-1">
-              Es independiente de la ruta de arriba: ahí eliges qué analizar a mano, aquí qué
-              carpeta se mira sola.
-            </p>
           </div>
 
-          <div>
-            <label className="text-xs font-semibold text-[var(--text-muted)] mb-1 block">
-              Notas (opcional)
-            </label>
-            <input
-              type="text"
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="Ej: Con game-performance activado"
-              className="w-full px-3 py-2 rounded-lg bg-[var(--bg)] border border-[var(--border)] text-sm text-[var(--text)] focus:outline-none focus:border-[var(--action)] transition-colors"
-            />
+          {/* La acción va junto a los campos que usa. En ventanas amplias no ocupa todo el
+              ancho: alineada a la derecha, como en el prototipo. En estrechas sí ocupa el
+              ancho completo, que es donde un botón estrecho se queda corto. */}
+          <div className="mt-4 flex justify-end">
+            <button
+              onClick={analyzeLog}
+              disabled={analyzing}
+              className="w-full sm:w-auto px-5 py-2.5 rounded-lg text-sm font-semibold bg-[var(--action)] text-[var(--action-fg)] hover:bg-[var(--action-hover)] transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+            >
+              {analyzing ? (
+                <>
+                  <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" aria-hidden="true" />
+                  Analizando...
+                </>
+              ) : (
+                <>
+                  <FileText className="w-4 h-4" aria-hidden="true" />
+                  Analizar y guardar benchmark
+                </>
+              )}
+            </button>
           </div>
-
-          <button
-            onClick={analyzeLog}
-            disabled={analyzing}
-            className="w-full px-4 py-2.5 rounded-lg text-sm font-semibold bg-[var(--action)] text-[var(--action-fg)] hover:bg-[var(--action-hover)] transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
-          >
-            {analyzing ? (
-              <>
-                <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                Analizando...
-              </>
-            ) : (
-              <>
-                <FileText className="w-4 h-4" />
-                Analizar y guardar benchmark
-              </>
-            )}
-          </button>
         </div>
 
         {/* Guardado automático: grabar con Shift+F2 y no volver a tocar nada */}
@@ -1582,6 +1576,47 @@ export function BenchmarksView({
               onChange={toggleAutoRecoger}
               label="Guardar las grabaciones automáticamente"
             />
+          </div>
+
+          {/* [6.4.C · C04] La carpeta vigilada pertenece a **este** bloque: es lo que la
+              recogida automática mira, no lo que se analiza a mano. Antes vivía en el
+              formulario de análisis y se confundía con la ruta del log. Sigue siendo un
+              valor **distinto** del de la ruta manual (`logPath`), con su propio estado y
+              su propio callback: solo ha cambiado de sitio en pantalla. */}
+          <div className="mt-3">
+            <div className="flex items-center justify-between mb-1">
+              <label
+                htmlFor="carpeta-vigilada"
+                className="text-xs font-semibold text-[var(--text-muted)]"
+              >
+                Carpeta vigilada (recogida automática)
+              </label>
+              <button
+                onClick={async () => {
+                  const detectada = await detectLogPath();
+                  if (detectada) {
+                    onCarpetaVigiladaChange?.(detectada);
+                    setToast('✓ Carpeta vigilada detectada automáticamente');
+                  }
+                }}
+                className="text-xs text-[var(--action)] hover:text-[var(--action-hover)] flex items-center gap-1 transition-colors"
+              >
+                <Search className="w-3 h-3" aria-hidden="true" />
+                Detectar
+              </button>
+            </div>
+            <input
+              id="carpeta-vigilada"
+              type="text"
+              value={carpetaVigilada ?? ''}
+              onChange={(e) => onCarpetaVigiladaChange?.(e.target.value)}
+              placeholder="/home/user/.local/share/goverlay/logs"
+              className="w-full px-3 py-2 rounded-lg bg-[var(--bg)] border border-[var(--border)] text-sm text-[var(--text)] focus:outline-none focus:border-[var(--action)] transition-colors"
+            />
+            <p className="text-[11px] text-[var(--text-muted)] mt-1">
+              Es independiente de la ruta del análisis manual: aquí eliges qué carpeta se mira
+              sola, arriba qué fichero se analiza a mano.
+            </p>
           </div>
 
           {/* Sin juego abierto, el guardado automático no puede registrar el comando: se
@@ -1782,7 +1817,12 @@ export function BenchmarksView({
             </button>
           </div>
 
-          <div className="space-y-3 max-h-[500px] overflow-y-auto pr-1">
+          {/* [6.4.C · C01] Sin scroll vertical propio: el desplazamiento es el de
+              `App` (`main .overflow-y-auto`), que es también el que consulta la captura y
+              restauración de posición al abrir y cerrar el detalle. Un segundo scroller
+              aquí producía dos barras verticales en la misma pantalla y limitaba el
+              historial a 500 px. El `pr-1` solo reservaba hueco para esa barra interna. */}
+          <div className="space-y-3">
             {shown.map((bench, idx) => {
               // idx 0 = la grabación más reciente, y es contra la que se compara.
               const isLatest = idx === 0;
@@ -1791,143 +1831,169 @@ export function BenchmarksView({
               const isShort = duraMenosDe(bench, SHORT_SECONDS);
 
               return (
+                /* [6.4.C · C05/F01] Fila compacta en pantallas amplias.
+                   Se retiraron las tres tarjetas interiores de métricas y la barra de
+                   estabilidad: repetían en cada fila lo que ahora se lee de un vistazo en
+                   una rejilla alineada. Las etiquetas y unidades siguen escritas junto a
+                   cada cifra.
+
+                   [F01/F01-A] Tres escalones, cada uno con sus posiciones declaradas.
+                   Los breakpoints de Tailwind miden el **viewport**, no el contenedor: la
+                   sidebar fija (`w-64`, 256 px) y el padding de `App`
+                   (`p-4 lg:p-6 xl:p-8`) más el de la tarjeta (`p-5`) restan 296-320 px, así
+                   que a 1024 px de ventana el contenido ronda 730 px. Por eso el escalón
+                   intermedio va en `lg` (1024 px) y no en `md` (768 px), donde no habría
+                   sitio para las acciones junto a la identidad.
+
+                   Los cinco hijos son fijos y siempre los mismos: identidad, las tres
+                   métricas y las acciones. La rejilla es de **tres columnas explícitas**
+                   hasta `2xl`, de modo que la identidad y las acciones nunca pidan más
+                   columnas de las declaradas (pedir `col-span-3` sobre una rejilla de dos
+                   columnas creaba una columna implícita y descolocaba las métricas):
+                   - base (< lg): identidad `col-span-3` en la fila 1; las tres métricas,
+                     una por columna, en la fila 2; acciones `col-span-3` en la fila 3.
+                   - `lg` (1024-1535 px): identidad `col-span-2` en la fila 1, acciones en
+                     la columna 3 de esa misma fila; las tres métricas, una por columna, en
+                     la fila 2.
+                   - `2xl` (>=1536 px): cinco columnas, un hijo por columna, todo en una
+                     fila. Ahí se restablecen fila y columna para que ninguna posición de
+                     los escalones anteriores se imponga.
+                   Sin alto fijo y sin scroll propio: la fila crece si el texto lo pide. */
                 <div
                   key={bench.id}
-                  className={`p-4 rounded-xl bg-[var(--bg)] border-2 transition-all duration-200 ${
+                  className={`grid grid-cols-3 lg:grid-cols-3 2xl:grid-cols-[minmax(0,2fr)_repeat(3,minmax(0,1fr))_auto] items-center gap-x-3 gap-y-1.5 p-3 rounded-lg bg-[var(--bg)] border-2 transition-all duration-200 ${
                     isLatest
                       ? 'border-[#38bdf8] shadow-lg shadow-[#38bdf8]/10'
                       : 'border-[var(--border)]'
                   }`}
                 >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex-1 min-w-0">
-                      {/* Identidad de la grabación: «Prueba N», con su comando consultable
-                          al pasar el ratón, al llegar con el teclado o al pulsar. El
-                          comando no se pinta siempre: ocupa dos líneas y ensucia la lista. */}
-                      <div className="mb-3 flex items-center gap-2">
-                        <PruebaN
-                          bench={bench}
-                          onCopy={copiarComando}
-                          className="text-sm font-bold text-[var(--text)]"
-                        />
-                        {isLatest && (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold text-white bg-[#38bdf8]">
-                            Más reciente
-                          </span>
-                        )}
-                      </div>
-
-                      {/* Nombre del juego */}
-                      <div className="flex items-center gap-2 mb-2">
-                        <Gamepad2 className="w-4 h-4 text-[var(--action)]" />
-                        <h4 className="text-base font-bold text-[var(--text)] truncate">
+                  {/* Identidad: Prueba N, juego, fecha y datos de la grabación */}
+                  <div className="min-w-0 col-span-3 row-start-1 lg:col-span-2 2xl:col-span-1 2xl:col-start-1 2xl:row-start-auto">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <PruebaN
+                        bench={bench}
+                        onCopy={copiarComando}
+                        className="text-sm font-bold text-[var(--text)]"
+                      />
+                      {isLatest && (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold text-white bg-[#38bdf8]">
+                          Más reciente
+                        </span>
+                      )}
+                      <span className="flex min-w-0 items-center gap-1 text-[var(--text)]">
+                        <Gamepad2 className="w-3.5 h-3.5 shrink-0 text-[var(--action)]" aria-hidden="true" />
+                        {/* [F01] `truncate` recorta y el nombre completo queda en
+                            `title`: el texto íntegro se puede consultar sin abrir la ficha
+                            y sin romper la alineación de la rejilla. */}
+                        <span
+                          className="truncate text-sm font-semibold"
+                          title={bench.game_name || 'Desconocido'}
+                        >
                           {bench.game_name || 'Desconocido'}
-                        </h4>
-                      </div>
+                        </span>
+                      </span>
+                    </div>
 
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--text-muted)] mb-4">
-                        <Clock className="w-3.5 h-3.5" />
-                        <span>{formatTimestamp(bench.timestamp)}</span>
-                        <span>•</span>
-                        <span>Duró {textoDeDuracion(bench, fmtDuration)}</span>
-                        {bench.warmup_seconds != null && bench.warmup_seconds > 0 && (
-                          <>
-                            <span>•</span>
-                            <span
-                              className="flex items-center gap-1"
-                              title="Se descartaron los primeros segundos (carga y compilación inicial de shaders)"
-                            >
-                              <Clock className="w-3.5 h-3.5" />
-                              sin los primeros {Math.round(bench.warmup_seconds)} s
-                            </span>
-                          </>
-                        )}
-                        {bench.noise_percent != null && (
+                    <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-[var(--text-muted)]">
+                      <span>{formatTimestamp(bench.timestamp)}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{textoDeDuracion(bench, fmtDuration)}</span>
+                      {bench.warmup_seconds != null && bench.warmup_seconds > 0 && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span
+                            className="flex items-center gap-1"
+                            title="Se descartaron los primeros segundos (carga y compilación inicial de shaders)"
+                          >
+                            sin los primeros {Math.round(bench.warmup_seconds)} s
+                          </span>
+                        </>
+                      )}
+                      {bench.noise_percent != null && (
+                        <>
+                          <span aria-hidden="true">·</span>
                           <span
                             className="font-semibold text-[var(--text-dim)]"
                             title="Cuánto puede moverse el FPS promedio solo por variación natural dentro de esta grabación"
                           >
-                            • ruido {marginLabel(bench.noise_percent)}
+                            ruido {marginLabel(bench.noise_percent)}
                           </span>
-                        )}
-                        {isShort && (
-                          <span className="flex items-center gap-1 text-[var(--caution)] font-semibold" title="Con grabaciones cortas el resultado puede variar">
-                            <AlertCircle className="w-3.5 h-3.5" />
-                            Grabación corta
-                          </span>
-                        )}
-                        {bench.notes && (
-                          <>
-                            <span>•</span>
-                            <span className="italic truncate max-w-[200px]">{bench.notes}</span>
-                          </>
-                        )}
-                      </div>
-
-                      {/* Resumen simple */}
-                      <div className="grid grid-cols-3 gap-3">
-                        <div className="bg-[var(--surface)] rounded-lg p-3 border border-[var(--border)]" title="FPS promedio">
-                          <div className="text-xs text-[var(--text-muted)] mb-1 font-medium">Velocidad</div>
-                          <div className="text-2xl font-bold text-[var(--text)]">
-                            {bench.avg_fps.toFixed(0)}
-                            <span className="text-xs font-medium text-[var(--text-muted)] ml-1">FPS</span>
-                          </div>
-                        </div>
-
-                        <div
-                          className="bg-[var(--surface)] rounded-lg p-3 border border-[var(--border)]"
-                          title="Qué tan parejo va el juego. Cuanto más alto, menos tirones."
-                        >
-                          {/* C3-08: es un índice 0-100, no un porcentaje de nada. */}
-                          <div className="text-xs text-[var(--text-muted)] mb-1 font-medium">Estabilidad</div>
-                          <div className="text-2xl font-bold text-[var(--text)]">{formatearCifra(score, 0)}<span className="text-sm font-normal text-[var(--text-dim)]">/100</span></div>
-                          <div className="h-1.5 rounded-full bg-[var(--bg)] overflow-hidden mt-1.5">
-                            <div className="h-full rounded-full bg-[var(--action)]" style={{ width: `${score}%` }} />
-                          </div>
-                          <div className="text-[11px] text-[var(--text-muted)] mt-1">{smoothLabel(score)}</div>
-                        </div>
-
-                        <div
-                          className="bg-[var(--surface)] rounded-lg p-3 border border-[var(--border)]"
-                          title="1% Low: tus FPS en el 1% de momentos más lentos"
-                        >
-                          <div className="text-xs text-[var(--text-muted)] mb-1 font-medium">Peores momentos</div>
-                          <div className="text-2xl font-bold text-[var(--text)]">
-                            {bench.fps_1_percent_low.toFixed(0)}
-                            <span className="text-xs font-medium text-[var(--text-muted)] ml-1">FPS</span>
-                          </div>
-                        </div>
-                      </div>
+                        </>
+                      )}
+                      {isShort && (
+                        <span className="flex items-center gap-1 text-[var(--caution)] font-semibold" title="Con grabaciones cortas el resultado puede variar">
+                          <AlertCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          Grabación corta
+                        </span>
+                      )}
+                      {bench.notes && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="min-w-0 break-words italic" title={bench.notes}>{bench.notes}</span>
+                        </>
+                      )}
                     </div>
+                  </div>
 
-                    <div className="flex shrink-0 flex-col gap-1">
-                      {/* Consultar no es elegir: este botón solo abre la ficha de **esta**
-                          grabación y no toca la selección de comparación. */}
-                      <button
-                        onClick={() => abrirDetalle(bench)}
-                        className="flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold text-[var(--text-muted)] hover:bg-action/10 hover:text-[var(--action)] transition-all duration-200"
-                        title={`Ver el detalle de ${etiquetaPrueba(bench)}`}
-                        aria-label={`Ver el detalle de ${etiquetaPrueba(bench)}`}
-                        data-testid={`abrir-detalle-${bench.id}`}
-                      >
-                        <Eye className="w-4 h-4" aria-hidden="true" />
-                        {/* [T7] El icono solo no dice qué hace. El texto lo nombra sin
-                            convertir la fila entera en pulsable: la acción sigue siendo
-                            este botón, y el resto de la fila no cambia de comportamiento.
+                  {/* Tres métricas, cada una con su etiqueta y su unidad a la vista */}
+                  <div className="flex flex-col leading-tight col-start-1 row-start-2 2xl:col-start-auto 2xl:row-start-auto" title="FPS promedio">
+                    <span className="text-xs uppercase tracking-wide text-[var(--text-muted)]">Velocidad</span>
+                    <span className="text-sm font-bold text-[var(--text)] tabular-nums">
+                      {bench.avg_fps.toFixed(0)} <span className="text-xs font-medium text-[var(--text-muted)]">FPS</span>
+                    </span>
+                  </div>
 
-                            [F4] Visible también en pantallas estrechas: `hidden sm:inline`
-                            dejaba solo el ojo, que no nombra nada por sí solo. */}
-                        <span>Ver detalle</span>
-                      </button>
-                      <button
-                        onClick={() => askDeleteBenchmark(bench.id)}
-                        className="p-2 rounded-lg text-[var(--error)] hover:bg-error/10 hover:scale-110 transition-all duration-200"
-                        title="Eliminar benchmark"
-                        aria-label="Eliminar benchmark"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
+                  <div
+                    className="flex flex-col leading-tight col-start-2 row-start-2 2xl:col-start-auto 2xl:row-start-auto"
+                    title="Qué tan parejo va el juego. Cuanto más alto, menos tirones."
+                  >
+                    {/* C3-08: es un índice 0-100, no un porcentaje de nada. */}
+                    <span className="text-xs uppercase tracking-wide text-[var(--text-muted)]">Estabilidad</span>
+                    <span className="text-sm font-bold text-[var(--text)] tabular-nums">
+                      {formatearCifra(score, 0)}<span className="text-xs font-medium text-[var(--text-muted)]">/100</span>
+                      {/* La clasificación descriptiva se conserva: el número solo no dice
+                          si el valor es bueno o malo. */}
+                      <span className="ml-1 text-xs font-normal text-[var(--text-muted)]">{smoothLabel(score)}</span>
+                    </span>
+                  </div>
+
+                  <div
+                    className="flex flex-col leading-tight col-start-3 row-start-2 2xl:col-start-auto 2xl:row-start-auto"
+                    title="1% Low: tus FPS en el 1% de momentos más lentos"
+                  >
+                    <span className="text-xs uppercase tracking-wide text-[var(--text-muted)]">Peores momentos</span>
+                    <span className="text-sm font-bold text-[var(--text)] tabular-nums">
+                      {bench.fps_1_percent_low.toFixed(0)} <span className="text-xs font-medium text-[var(--text-muted)]">FPS</span>
+                    </span>
+                  </div>
+
+                  {/* Acciones: siguen siendo botones propios, con su nombre accesible.
+                      [F01] En estrecho bajan a su propia fila (`col-span-3`); desde `lg`
+                      suben a la columna 3 de la fila de la identidad; en `2xl` cierran la
+                      fila única. */}
+                  <div className="flex items-center justify-end gap-1 col-span-3 row-start-3 lg:col-span-1 lg:col-start-3 lg:row-start-1 2xl:col-start-auto 2xl:row-start-auto shrink-0">
+                    {/* Consultar no es elegir: este botón solo abre la ficha de **esta**
+                        grabación y no toca la selección de comparación. */}
+                    <button
+                      onClick={() => abrirDetalle(bench)}
+                      className="flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-semibold text-[var(--text-muted)] hover:bg-action/10 hover:text-[var(--action)] transition-all duration-200"
+                      title={`Ver el detalle de ${etiquetaPrueba(bench)}`}
+                      aria-label={`Ver el detalle de ${etiquetaPrueba(bench)}`}
+                      data-testid={`abrir-detalle-${bench.id}`}
+                    >
+                      <Eye className="w-4 h-4" aria-hidden="true" />
+                      {/* [T7] El icono solo no dice qué hace. El texto lo nombra sin
+                          convertir la fila entera en pulsable. */}
+                      <span>Ver detalle</span>
+                    </button>
+                    <button
+                      onClick={() => askDeleteBenchmark(bench.id)}
+                      className="p-2 rounded-lg text-[var(--error)] hover:bg-error/10 transition-all duration-200"
+                      title="Eliminar benchmark"
+                      aria-label="Eliminar benchmark"
+                    >
+                      <Trash2 className="w-4 h-4" aria-hidden="true" />
+                    </button>
                   </div>
                 </div>
               );
@@ -2052,17 +2118,30 @@ export function BenchmarksView({
         </ComparisonResultCard>
       )}
 
-      {/* Guía rápida */}
-      <article className="p-6 rounded-xl bg-gradient-to-br from-[var(--surface)] to-[var(--bg)] border-2 border-[var(--border)]">
-        <div className="flex items-center gap-3 mb-5">
-          <div className="w-10 h-10 rounded-lg bg-gradient-to-br from-[var(--action)] to-[var(--caution)] flex items-center justify-center">
-            <Zap className="w-5 h-5 text-white" />
+      {/* [6.4.C · C07] Guía rápida plegada por defecto, con `<details>`/`<summary>`
+          nativos: mismo patrón que el detalle técnico de más arriba. La guía se lee una
+          vez y ocupa casi una pantalla entera, así que por defecto estorba. El resumen
+          lleva el título y los tres pasos, de modo que sigue siendo identificable y
+          descubrible sin desplegarla. `<summary>` ya es accesible con teclado y lector de
+          pantalla; no hace falta reconstruirlo.
+
+          No se pliega ningún aviso operativo: los de la recogida automática están fuera de
+          este bloque y siguen siempre visibles. */}
+      <details className="group rounded-xl bg-[var(--surface)] border border-[var(--border)]">
+        <summary className="cursor-pointer list-none p-4 rounded-xl flex items-center gap-3 hover:bg-action/5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--action)]">
+          <div className="w-9 h-9 rounded-lg bg-action/15 flex items-center justify-center shrink-0">
+            <Zap className="w-4.5 h-4.5 text-[var(--action)]" aria-hidden="true" />
           </div>
-          <div>
-            <h3 className="text-lg font-bold text-[var(--text)]">Guía rápida de benchmarks</h3>
+          <div className="min-w-0 flex-1">
+            <h3 className="text-sm font-bold text-[var(--text)]">Guía rápida de benchmarks</h3>
             <p className="text-xs text-[var(--text-muted)]">Mide si un cambio mejora tu juego, en 3 pasos</p>
           </div>
-        </div>
+          <ChevronRight className="w-4 h-4 shrink-0 text-[var(--action)] transition-transform duration-200 group-open:rotate-90" aria-hidden="true" />
+          <span className="group-open:hidden text-xs font-semibold text-[var(--action)]">Ver guía</span>
+          <span className="hidden group-open:inline text-xs font-semibold text-[var(--action)]">Ocultar</span>
+        </summary>
+
+        <div className="px-4 pb-4">
 
         {/* Explicación del historial */}
         <div className="mb-6 p-4 rounded-lg bg-[var(--bg)] border border-[var(--border)]">
@@ -2071,7 +2150,10 @@ export function BenchmarksView({
             Cada grabación se guarda sola al analizarla. Nada se compara hasta que tú lo pides:
             eliges los participantes y pulsas «Comparar».
           </p>
-          <div className="grid grid-cols-2 gap-3">
+          {/* [6.4.C · F04] Dos columnas solo cuando caben: en ventanas estrechas las dos
+              tarjetas explicativas se apilan en una. Las demás rejillas de la vista ya
+              llevaban su variante `sm:`; esta se había quedado sin ella. */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="p-3 rounded-lg bg-[var(--surface)] border-2 border-[#38bdf8]/30">
               <div className="flex items-center gap-2 mb-2">
                 <span className="w-5 h-5 rounded-full bg-[#38bdf8] text-[10px] font-bold text-white flex items-center justify-center">1</span>
@@ -2190,7 +2272,8 @@ export function BenchmarksView({
             </div>
           </div>
         </div>
-      </article>
+        </div>
+      </details>
 
       </>
       )}

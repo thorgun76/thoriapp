@@ -539,22 +539,29 @@ describe('SavedComparisonDetail: panel VS', () => {
     expect(screen.getByText('Provisional')).toBeTruthy();
   });
 
-  it('el nombre de cada prueba lleva su comando en un tooltip', () => {
+  it('cada prueba lleva su comando en un panel «Comando» que se abre explícitamente', () => {
     renderDetail(
       cmp(
         { number: 1, launch_command: 'mangohud %command%' },
         { number: 2, launch_command: 'PROTON_ENABLE_NVAPI=1 mangohud %command%' }
       )
     );
-    const tips = screen.getAllByRole('tooltip').map((t) => t.textContent ?? '');
-    expect(tips.some((t) => t.includes('mangohud %command%'))).toBe(true);
-    expect(tips.some((t) => t.includes('PROTON_ENABLE_NVAPI=1'))).toBe(true);
+    // UX-01/UX-02: dos activadores, uno por participante, cada uno con su prueba en el nombre.
+    const botones = screen.getAllByRole('button', { name: /^Comando de la / });
+    expect(botones).toHaveLength(2);
+    expect(botones[0].getAttribute('aria-expanded')).toBe('false');
+
+    // Cerrado no hay comando a la vista; se abre con el botón de su propia prueba.
+    expect(document.body.textContent).not.toContain('PROTON_ENABLE_NVAPI=1');
+    fireEvent.click(screen.getByRole('button', { name: 'Comando de la Prueba 2' }));
+    expect(document.body.textContent).toContain('PROTON_ENABLE_NVAPI=1 mangohud %command%');
   });
 
   it('sin comando registrado lo dice, sin inventar %command%', () => {
     renderDetail(cmp({ number: 1, launch_command: '' }, { number: 2, launch_command: '' }));
-    const tips = screen.getAllByRole('tooltip').map((t) => t.textContent ?? '');
-    expect(tips.some((t) => t.includes('Comando no registrado'))).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Comando de la Prueba 1' }));
+    const texto = document.body.textContent ?? '';
+    expect(texto).toContain('Comando no registrado');
   });
 
   it('la insignia «Mejor resultado» va en la misma fila que el nombre, no encima', () => {
@@ -577,9 +584,11 @@ describe('SavedComparisonDetail: panel VS', () => {
     const c = EMPEORA();
     renderDetail(c, {}, evaluacionDe(c, 'empeora')); // solo un lado lleva insignia
 
-    // El botón va dentro del span de `PruebaN`; la fila del nombre es su abuelo.
+    // El botón «Comando» (y el número) van dentro del span de `PruebaN`; la fila del
+    // nombre es su abuelo.
     const filas = ['Prueba 1', 'Prueba 2'].map(
-      (n) => screen.getByRole('button', { name: n }).parentElement!.parentElement!
+      (n) =>
+        screen.getByRole('button', { name: `Comando de la ${n}` }).parentElement!.parentElement!
     );
     expect(filas[0].className).toBe(filas[1].className);
     expect(filas[0].className).toContain('min-h-');

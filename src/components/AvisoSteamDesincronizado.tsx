@@ -1,4 +1,4 @@
-import { AlertCircle, ArrowDownToLine, RefreshCw } from 'lucide-react';
+import { AlertCircle, ArrowDownToLine, Copy } from 'lucide-react';
 import type { OpcionesSteam } from '../lib/types';
 
 /**
@@ -64,7 +64,7 @@ export function AvisoSteamDesincronizado({
             className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-[var(--action)] text-[var(--action-fg)] hover:bg-[var(--action-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--action)]"
           >
             <ArrowDownToLine className="w-3 h-3" aria-hidden="true" />
-            Traer a Thoriapp
+            Importar desde Steam
           </button>
         )}
         {onRevisar && (
@@ -73,8 +73,10 @@ export function AvisoSteamDesincronizado({
             onClick={onRevisar}
             className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold text-[var(--text-muted)] bg-[var(--surface)] border border-[var(--border)] hover:text-[var(--text)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--action)]"
           >
-            <RefreshCw className="w-3 h-3" aria-hidden="true" />
-            Copiar el de Thoriapp para pegar en Steam
+            {/* Icono de copiar, el mismo que usa «Copiar comando»: la acción es
+                copiar, no refrescar. */}
+            <Copy className="w-3 h-3" aria-hidden="true" />
+            Copiar para pegar en Steam
           </button>
         )}
         <span className="text-xs text-[var(--text-dim)]">

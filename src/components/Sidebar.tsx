@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Home, Star, TrendingUp, Activity, MonitorDot } from 'lucide-react';
 import type { SidebarView, EstadoObservador } from '../lib/types';
 import logo from '../assets/thoriapp-logo.png';
+import { Toggle } from './Toggle';
 
 interface SidebarProps {
   sidebarView: SidebarView;
@@ -193,26 +194,16 @@ function ObservadorDeProcesos({
         </span>
         {/* Qué hace el interruptor, en una línea: el estado de abajo es dinámico y
             dice si hay juego; esta dice para qué sirve. Sin tooltip: no es descubrible. */}
-        {/* Mismo patrón que el resto de interruptores de la app (`OptimizeTab`): carril
-            `h-6 w-11` y círculo `h-4 w-4` centrado con flex, desplazado con
-            `translate-x-1` / `translate-x-6`. La versión anterior usaba un carril más
-            estrecho que el desplazamiento y el círculo se salía por el borde derecho. */}
-        <button
-          type="button"
-          role="switch"
-          aria-checked={valor}
-          aria-label="Observar procesos de juegos"
-          onClick={alternar}
-          className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors duration-200 ease-in-out focus:outline-none ${
-            valor ? 'bg-[#38C9A3]' : 'bg-[#353D4D]'
-          }`}
-        >
-          <span
-            className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform duration-200 ease-in-out ${
-              valor ? 'translate-x-6' : 'translate-x-1'
-            }`}
-          />
-        </button>
+        {/* Antes era una copia a mano, con los colores en hexadecimal y sin `disabled`
+            ni anillo de foco. Ahora usa el interruptor compartido y conserva su verde
+            mediante `carrilActivo`: el observador tiene identidad propia y no debe
+            leerse como el violeta de los ajustes. */}
+        <Toggle
+          checked={valor}
+          onChange={() => alternar()}
+          label="Observar procesos de juegos"
+          carrilActivo="bg-[var(--toggle-on-observer)]"
+        />
       </div>
       <p className="mt-0.5 text-xs text-[var(--text-dim)]">Detecta juegos en ejecución.</p>
       <p className="mt-1 text-xs text-[var(--text-dim)] leading-snug">

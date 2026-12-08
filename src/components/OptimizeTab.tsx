@@ -8,6 +8,7 @@ import { SectionNav } from './SectionNav';
 import type { EstadoAjuste } from '../lib/motorComando';
 import type { CommunityRecommendation, GameEngine, GameInfo, GameRules, Param } from '../lib/types';
 import { TarjetaAjuste } from './TarjetaAjuste';
+import { Toggle } from './Toggle';
 
 /**
  * Qué se dice de un ajuste de Proton en un juego nativo.
@@ -354,10 +355,15 @@ export function OptimizeTab({
     !showMangoHud &&
     !showProton;
 
+  // Las etiquetas del índice repiten el `h3` de su bloque. Antes las dos primeras
+  // decían «Proton» y el índice mostraba «Proton | Proton | Diagnóstico | Ajustes»:
+  // no eran duplicadas, sino dos bloques distintos (el interruptor del modo y la
+  // lista de variables) con la misma palabra. Se renombran solo las etiquetas: los
+  // `id`, las condiciones y los destinos no cambian.
   const sections = [
-    ...(juegoNativo ? [{ id: 'sec-proton', label: 'Proton' }] : []),
+    ...(juegoNativo ? [{ id: 'sec-proton', label: 'Probar con Proton' }] : []),
     ...(filasProtonVisibles.length > 0
-      ? [{ id: 'sec-proton-ajustes', label: 'Proton' }]
+      ? [{ id: 'sec-proton-ajustes', label: 'Ajustes de Proton' }]
       : []),
     { id: 'sec-diagnostico', label: 'Diagnóstico' },
     { id: 'sec-ajustes', label: 'Ajustes' },
@@ -366,7 +372,10 @@ export function OptimizeTab({
   return (
     <div className="space-y-4">
       {/* Con un filtro activo las secciones se ocultan, así que el índice sobra. */}
-      {!filtering && <SectionNav sections={sections} />}
+      {/* Sin resaltado permanente: aquí es un índice de accesos rápidos. La barra
+          sale de la zona visible al desplazarse, así que marcar la sección visible no
+          aportaba nada y, con dos bloques contiguos, el resalte volvía al de arriba. */}
+      {!filtering && <SectionNav sections={sections} resaltarActiva={false} />}
 
       {/* FILTRO DE AJUSTES */}
       <div className="p-3 rounded-xl bg-[var(--surface)] border border-[var(--border)]">
@@ -438,21 +447,14 @@ export function OptimizeTab({
                                   Proton: aparecerán sus ajustes de compatibilidad.
                                 </p>
                               </div>
-                              <button
-                                onClick={() => onToggleProton()}
-                                aria-label="Preparar ajustes para Proton"
-                                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors duration-200 ease-in-out focus:outline-none ${
-                                  forceProton ? 'bg-[var(--action)]' : 'bg-[var(--border)]'
-                                }`}
-                                role="switch"
-                                aria-checked={forceProton}
-                              >
-                                <span
-                                  className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform duration-200 ease-in-out ${
-                                    forceProton ? 'translate-x-6' : 'translate-x-1'
-                                  }`}
-                                />
-                              </button>
+                              {/* Antes era una copia a mano del interruptor, con el
+                                  indicador y el carril escritos aquí. Ahora usa el
+                                  compartido: una sola forma en toda la app. */}
+                              <Toggle
+                                checked={forceProton}
+                                onChange={() => onToggleProton()}
+                                label="Preparar ajustes para Proton"
+                              />
                             </div>
                             {/* Advertencia discreta: Thoriapp prepara el comando, pero no
                                 toca la configuración de compatibilidad de Steam. Decirlo
@@ -528,6 +530,11 @@ export function OptimizeTab({
                                 return (
                                   <TarjetaAjuste
                                     key={`motor:${rec}`}
+                                    // `tipoAcreditado={false}`: el `kind` de esta recomendación
+                                    // lo deriva `paramSintetico` del texto, no lo lee del
+                                    // catálogo. Se pinta igual, pero sin presentarlo como una
+                                    // clasificación acreditada.
+                                    tipoAcreditado={false}
                                     param={paramSintetico(rec, REC_TITULO_MOTOR(rec), 'Parámetro específico del motor', 'engine', true)}
                                     indice={i}
                                     estado={estado}
@@ -549,6 +556,7 @@ export function OptimizeTab({
                               return (
                                 <TarjetaAjuste
                                   key={`hardware:${rec.parameter}`}
+                                  tipoAcreditado={false}
                                   param={paramSintetico(rec.parameter, rec.parameter, rec.description, 'community', true)}
                                   indice={i}
                                   estado={estado}
@@ -694,6 +702,7 @@ export function OptimizeTab({
                                         proton_only: esSoloProton(rec),
                                       }}
                                       indice={i}
+                                      tipoAcreditado={false}
                                       estado={estado}
                                       encendido={puesta}
                                       accionable={!(soloProton && !puesta) && estado?.estado !== 'ambiguo'}
@@ -736,6 +745,7 @@ export function OptimizeTab({
                                           rec.proton_only === true,
                                         )}
                                         indice={i}
+                                        tipoAcreditado={false}
                                         estado={estado}
                                         encendido={puesta}
                                         accionable={estado?.estado !== 'ambiguo'}

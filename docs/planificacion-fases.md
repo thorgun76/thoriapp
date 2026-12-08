@@ -92,21 +92,38 @@ Recogido en la sección siguiente.
 ### Estado de la fase 6
 
 - **6.1 y 6.2 — cerradas** (estructura y sistema de diseño / contraste y escala tipográfica).
-- **6.3 — layout y navegación: implementación y validación aceptadas, pendiente de commit,
-  publicación y CI verde.** No se declara cerrada. Resolvió el **marco** de la fase, no su
-  contenido: padding adaptable en `App.tsx` (`p-4 lg:p-6 xl:p-8`), ancho fluido en Benchmarks
-  y Mis pruebas, eliminación del padding duplicado de `DashboardView`, icono `Activity` para
-  Benchmarks y aclaración del subtítulo del observador. Detalle y evidencias en `STATUS.md`
-  §6.3. **No rediseñó ninguna pantalla individual.**
-- **6.4.A — implementación y validación aceptadas; pendiente de commit, publicación y CI
-  verde.** No se declara cerrada. Resolvió el **interior** de Biblioteca y de la ficha:
-  zona de control única en los filtros, anchura contenida y rejilla adaptable conservadas,
-  jerarquía y densidad de la ficha, reducción de halos y de dimensiones de controles,
-  eliminación de la redundancia visual de parámetros AMD (solo presentación) y retirada de la
-  prop muerta `activeParts`. Añadió F01 (estados vacíos diferenciados), F02 (comentario
-  obsoleto), F03 (`z-50` en el aviso flotante) y aceptó F04 sin cambios adicionales. Detalle y
-  evidencias en `STATUS.md` §6.4.A. **No rediseñó la navegación ni tocó Rust.**
-- **6.4.B–D — pendientes, no empezadas.** Lo que sigue abajo se reparte entre ellas.
+- **6.3 — layout y navegación: CERRADA.** Validada en el equipo, con commit y CI verde.
+  Resolvió el **marco** de la fase, no su contenido: padding adaptable en `App.tsx`
+  (`p-4 lg:p-6 xl:p-8`), ancho fluido en Benchmarks y Mis pruebas, eliminación del padding
+  duplicado de `DashboardView`, icono `Activity` para Benchmarks y aclaración del subtítulo
+  del observador. Detalle y evidencias en `STATUS.md` §6.3. **No rediseñó ninguna pantalla
+  individual.**
+- **6.4.A — CERRADA.** Validada en el equipo, con commit y CI verde. Resolvió el **interior**
+  de Biblioteca y de la ficha: zona de control única en los filtros, anchura contenida y
+  rejilla adaptable conservadas, jerarquía y densidad de la ficha, reducción de halos y de
+  dimensiones de controles, eliminación de la redundancia visual de parámetros AMD (solo
+  presentación) y retirada de la prop muerta `activeParts`. Añadió F01 (estados vacíos
+  diferenciados), F02 (comentario obsoleto), F03 (`z-50` en el aviso flotante) y aceptó F04
+  sin cambios adicionales. Detalle y evidencias en `STATUS.md` §6.4.A. **No rediseñó la
+  navegación ni tocó Rust.**
+- **6.4.C — Benchmarks (UX/UI): implementación y validación real completadas (45/45:
+  33 anteriores + 7 funcionales + 1 de desplazamiento + 4 finales); pendiente de commit
+  selectivo y push del usuario, CI verde y cierre oficial.** No se declara cerrada
+  oficialmente. Resolvió el
+  **interior** de Benchmarks sin tocar la navegación global: compactación del formulario de
+  grabación, eliminación del scroll interno del historial (queda el scroll principal),
+  distribución adaptable en tres escalones, tipografía conforme al sistema, guía rápida
+  plegable y accesible, y uniformidad del selector de grupos (conservado sin cambios respecto
+  a HEAD). Añadió F01–F05, F01-A, UX-01/UX-02 (panel «Comando» explícito, validado) y
+  UX-03 a UX-06 (compactación de tarjetas, índices distinguibles, interruptores unificados y
+  valor técnico destacado, con aprobación visual del usuario) y UX-07 (acciones de Steam con
+  nombres que dicen qué hacen). Detalle y evidencias en `STATUS.md` §6.4.C. **No tocó
+  Rust, IPC, hooks, persistencia ni comparaciones.**
+- **6.4.B — identidad de perfiles e integridad: CERRADA.** HEAD de cierre `21c07a5`, CI en
+  verde y repositorio limpio. Resolvió la identidad de perfiles acreditada por Rust, la
+  persistencia versionada y la gestión de perfiles (F19–F33, O01, IPC-01–03 y F31-A). Detalle
+  y evidencias en `STATUS.md` §6.4.B.
+- **6.4.D — pendiente de inicio.** Lo que sigue abajo se le reserva.
 
 ---
 
@@ -267,7 +284,62 @@ cae cada deuda ya existente.
 
 ### 6.4.C — Benchmarks: navegación interna y comparación
 
-> Observaciones **conservadas** tras 6.4.A; ninguna ejecutada. 6.4.A no toca Benchmarks.
+> **Estado: implementación y validación real completadas — 45/45 en CachyOS** (22/22 del
+> rediseño + 11/11 de UX-01/UX-02 + 7 funcionales de UX-03 a UX-06 + 1 del desplazamiento de
+> Proton con dos capturas + 4 comprobaciones finales: navegación neutra de Juegos, resaltado
+> conservado en Compatibilidad, importación desde Steam y copia para pegar en Steam).
+> **No quedan incidencias funcionales abiertas dentro del alcance.** Pendiente **commit
+> selectivo y push del usuario, CI verde, actualización externa de `THORIAPP_HANDOFF.md` y
+> cierre oficial**; la fase **no se declara cerrada** hasta entonces. Detalle en `STATUS.md`
+> §6.4.C.
+>
+> **Ejecutado:** compactación del formulario de grabación; retirada del scroll interno del
+> historial (`max-h-[500px]`) conservando la restauración de posición y foco; distribución
+> adaptable del historial en tres escalones (base, `lg`, `2xl`); tipografía conforme al sistema
+> de diseño; guía rápida plegable y accesible; selector de grupos conservado **sin cambios**
+> respecto a HEAD. F01–F05 y F01-A corregidas.
+>
+> **UX-01/UX-02 (posterior a la validación 22/22):** el comando registrado deja de ser un
+> tooltip implícito (hover/foco) y pasa a un botón explícito «Comando» que abre un panel de
+> disclosure accesible. **Auditadas y validadas en el equipo: 11/11.** Acumulado con el
+> rediseño: **33/33**.
+>
+> **UX-03/UX-04/UX-05 (posteriores a las 33/33):** una sola fila de chips en `TarjetaAjuste`
+> con el tipo acreditado solo cuando lo está; etiquetas del índice distinguibles («Probar con
+> Proton» / «Ajustes de Proton»); e indicador claro unificado en todos los interruptores, con
+> carril propio (`#8B6BDF`) para sostener el 3:1 y carril verde para el observador. La
+> atenuación del estado parcial vive en el **alfa del carril**, no en el botón: con `opacity`
+> se atenuaban también el indicador y el anillo de foco.
+>
+> **UX-06 (posterior):** el valor técnico de la tarjeta (`mangohud`, `PROTON_ENABLE_WAYLAND=1`)
+> pasa a un verde suave semántico, `--text-code: #8BCDB5`, en `text-xs` monoespaciada. Solo ese
+> `<code>`: no se generaliza al resto de la aplicación.
+>
+> **UX-03, UX-05 y UX-06 tienen aprobación visual del usuario**; las 33/33 no las cubrían, sí
+> las 7 funcionales adicionales. El estado **parcial** del interruptor queda como **N/A en
+> validación visual** (solo reproducible duplicando a mano un token del catálogo; no se provoca
+> un comando artificial), con cobertura automatizada conservada.
+>
+> **UX-04 — resolución definitiva (opción B, decisión UX aprobada).** Dos capturas reales
+> acreditaron que «Probar con Proton» y «Ajustes de Proton» **desplazan correctamente a
+> posiciones distintas y correctas**: no existía defecto de desplazamiento. Que el resaltado no
+> se vea —la barra sale de la zona visible al desplazarse— sostiene la decisión, pero **no se
+> presenta como causa acreditada**, porque las capturas prueban el desplazamiento, no el motivo
+> de la percepción. La barra de Juegos pasa a **índice de accesos rápidos sin resaltado
+> permanente**: `SectionNav` acepta `resaltarActiva` (`true` por defecto); en Juegos va en
+> `false`, sin `aria-current`, sin `IntersectionObserver` y sin actualizar el estado al pulsar.
+> `CompatTab` conserva el comportamiento predeterminado. **No** se añadieron `sticky`,
+> `scroll-mt-20`, temporizadores ni listeners. **Validado en el equipo**: cuatro entradas
+> neutras con destino correcto, y Compatibilidad con su resaltado anterior.
+>
+> **UX-07:** «Importar desde Steam» y «Copiar para pegar en Steam» (icono `Copy`), implementada,
+> auditada favorablemente y **validada en el equipo**: textos correctos, icono correcto,
+> importación funcional y contenido copiado correcto.
+>
+> **No ejecutado (fuera del alcance aprobado):** separación en pestañas Grabar / Historial /
+> Comparar —se mantiene la página continua con las zonas diferenciadas—, agrupación del
+> historial por juego, filtros, búsqueda, ordenación y paginación, y rediseño de las tarjetas de
+> comparación. La tabla de comparación con rejilla fija (`min-w-[520px]`) sigue sin tocar.
 
 - **Navegación interna Grabar / Historial / Comparar**: separar resumen, historial,
   comparación y grabación en zonas distintas.
@@ -279,11 +351,11 @@ cae cada deuda ya existente.
   fondo gris oscuro**, así que el estado actual del color es coherente. Queda revisar
   contraste, legibilidad y coherencia visual con el resto de desplegables, sin dar por hecho
   el estado observado por captura única.
-- **Scroll interno del historial de grabaciones** (`max-h-[500px]`): **preferencia expresa del
-  usuario de eliminarlo.** Debe usarse el **scroll principal de la aplicación**, retirando el
-  límite artificial de altura: hoy conviven dos barras verticales en la misma pantalla. La
-  retirada del límite **no autoriza a tocar la restauración de posición y foco**, que debe
-  seguir funcionando igual al abrir y cerrar una ficha.
+- **Scroll interno del historial de grabaciones** (`max-h-[500px]`) — **RESUELTO en 6.4.C.**
+  Se usaba el scroll principal de la aplicación, retirando el límite artificial de altura que
+  provocaba dos barras verticales en la misma pantalla. La retirada del límite **no tocó** la
+  restauración de posición y foco, que sigue funcionando igual al abrir y cerrar una ficha
+  (comprobado en la validación real, V02 y V04).
 - **Tabla de comparación con rejilla fija** (`min-w-[520px]`): el desbordamiento horizontal
   está contenido, no resuelto.
 - **Densidad** de la lista de grabaciones y de las tarjetas de resultado.
@@ -293,6 +365,17 @@ cae cada deuda ya existente.
   y funcionando. Lo pendiente en 6.4.C **no es reimplementarlas**, sino mejorar cómo se
   presentan y cómo se usan: terminología **Prueba N**, referencia y candidata explícitas, y —si
   procede— filtros, búsqueda y ordenación sobre el historial existente.
+
+#### Mejoras futuras acordadas para el historial de Benchmarks (NO implementadas)
+
+Fuera del alcance de 6.4.C; **no autorizan implementación** mientras no se abran como fase.
+
+1. **Agrupación del historial de grabaciones por juego**, siguiendo el concepto visual de
+   agrupación de Perfiles. Debe apoyarse en la **identidad acreditada por Rust**, nunca en una
+   agrupación basada exclusivamente en nombres.
+2. **Navegación por teclado más cómoda en historiales extensos**, aprovechando esa futura
+   agrupación. Hoy todos los controles son accesibles con Tab y Shift+Tab y **no hay ningún
+   defecto bloqueante demostrado**: es una mejora de comodidad, no la corrección de un fallo.
 
 ### 6.4.D — Mis pruebas: datos y terminología
 

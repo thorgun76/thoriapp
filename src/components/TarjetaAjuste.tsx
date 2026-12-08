@@ -34,6 +34,7 @@ export function TarjetaAjuste({
   onExplicar,
   requisito = null,
   motivoNoAccionable = null,
+  tipoAcreditado = true,
 }: {
   param: Param;
   indice: number;
@@ -64,6 +65,19 @@ export function TarjetaAjuste({
    * bloquea: quitar algo que él importó sería cambiar su comando sin permiso.
    */
   motivoNoAccionable?: string | null;
+  /**
+   * ¿El `kind` del parámetro es una clasificación **acreditada** del catálogo, y por
+   * tanto se puede etiquetar como «variable», «envoltorio» o «argumento»?
+   *
+   * Las recomendaciones de motor y hardware se construyen en el cliente con un `kind`
+   * derivado del texto (`paramSintetico`), no leído del catálogo. Etiquetarlas sería
+   * presentar una inferencia como dato, así que quien las crea pasa `false`.
+   *
+   * Es una declaración **explícita** de la capa de presentación: no se adivina mirando
+   * el `value` ni el `title`. Por defecto `true` para no cambiar nada de lo que ya
+   * venía del motor.
+   */
+  tipoAcreditado?: boolean;
 }) {
   const tipo = estado?.estado ?? 'inactivo';
   const aviso = EXPLICACION[tipo];
@@ -85,9 +99,15 @@ export function TarjetaAjuste({
   const tieneDetalle =
     tipo === 'ambiguo' || tipo === 'conflicto' || tipo === 'parcial';
 
+  // Solo se etiqueta la pieza si el tipo está acreditado **y** tiene nombre propio.
+  // `TIPO_PIEZA` no cubre `config` ni los `kind` de recomendación, y antes caía a un
+  // «ajuste» genérico que no distinguía nada: un chip que no aporta información en
+  // todas las tarjetas es ruido, no clasificación.
+  const etiquetaTipo = tipoAcreditado ? TIPO_PIEZA[param.kind] : undefined;
+
   return (
     <div
-      className={`group relative flex items-start gap-3 p-3.5 rounded-xl border transition-colors duration-150 ${
+      className={`group relative flex items-center gap-3 p-3.5 rounded-xl border transition-colors duration-150 ${
         encendido
           ? 'bg-[var(--card)] border-action/45'
           : 'bg-[var(--surface)] border-[var(--border)] hover:border-[var(--border-hover)]'
@@ -98,32 +118,25 @@ export function TarjetaAjuste({
       data-estado={tipo}
     >
       <div className="min-w-0 flex-1">
-        {/* Primera línea: nombre + indicador de estado, SIEMPRE en la misma posición.
-            Antes era `flex-wrap` + `items-baseline`: con el nombre largo, el indicador
-            caía a la línea siguiente en unos estados y no en otros («Desactivado» es más
-            ancho que «Activo»), así que al pulsar el toggle la etiqueta saltaba de sitio y
-            la tarjeta cambiaba de alto. Ahora no hay `wrap` en esta línea y el indicador
-            tiene ancho reservado, así que el cambio de estado no mueve nada. */}
-        <div className="flex items-center gap-2">
-          <h5 className="text-sm font-semibold text-[var(--text)] leading-tight truncate">
+        {/* Primera línea: nombre + estado + clase de pieza. Los chips viven aquí y no en
+            una fila propia: antes el de tipo ocupaba una línea entera cuando el título ya
+            era el valor (recomendaciones de hardware), y quedaban filas con un solo chip
+            diminuto. Con `flex-wrap` caen a la línea siguiente por sí solos en ventanas
+            estrechas, sin recortar nada ni forzar scroll horizontal. */}
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <h5 className="text-sm font-semibold text-[var(--text)] leading-tight truncate min-w-0">
             {titulo}
           </h5>
           {/* El estado va con texto, no solo con color: quien no distingue el morado del
               gris tiene que poder leer qué pasa. */}
           <EstadoEtiqueta tipo={tipo} encendido={encendido} />
-        </div>
-        <div className="mt-1 flex items-center gap-1.5 min-w-0">
-          {/* El valor técnico se pinta una sola vez: si el título ya es el valor, aquí no
-              se repite. La clasificación de la pieza y las etiquetas se mantienen. */}
-          {!valorRepetido && (
-            <code className="text-[11px] font-mono text-[var(--text-dim)] truncate">
-              {param.value}
-            </code>
+          {/* Qué clase de pieza es: no es lo mismo una variable que un envoltorio. Solo
+              si el tipo está acreditado y tiene nombre propio (ver `etiquetaTipo`). */}
+          {etiquetaTipo && (
+            <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg)] text-[var(--text-dim)] border border-[var(--border)]">
+              {etiquetaTipo}
+            </span>
           )}
-          {/* Qué clase de pieza es: no es lo mismo una variable que un envoltorio. */}
-          <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg)] text-[var(--text-dim)] border border-[var(--border)]">
-            {TIPO_PIEZA[param.kind] ?? 'ajuste'}
-          </span>
           {/* Solo se etiqueta lo que necesita una advertencia: diagnóstico, riesgo o
               experimental. El resto de ajustes no lleva chip, para no llenar la lista de
               etiquetas que no aportan. Sale de los metadatos que ya había (`impact`,
@@ -138,6 +151,15 @@ export function TarjetaAjuste({
             </span>
           )}
         </div>
+        {/* Valor técnico, en su propia línea y solo si aporta: cuando el título ya es el
+            valor no se repite, y si no hay nada que enseñar no queda una fila vacía. */}
+        {!valorRepetido && (
+          <div className="mt-1 min-w-0">
+            <code className="text-xs font-mono font-normal text-[var(--text-code)] block truncate">
+              {param.value}
+            </code>
+          </div>
+        )}
 
         {requisito && (
           <p className="mt-1 flex items-start gap-1.5 text-[11px] text-[var(--error)] leading-snug">
@@ -154,7 +176,9 @@ export function TarjetaAjuste({
         )}
 
         {descripcion && (
-          <p className="mt-1 text-xs text-[var(--text-muted)] leading-relaxed line-clamp-2">
+          // Sin `line-clamp-2`: el recorte dejaba la explicación a medias justo en los
+          // ajustes que más la necesitan. El texto se ajusta solo y la tarjeta crece.
+          <p className="mt-1 text-xs text-[var(--text-muted)] leading-relaxed">
             {descripcion}
           </p>
         )}
@@ -188,7 +212,7 @@ export function TarjetaAjuste({
         )}
       </div>
 
-      <div className="pt-0.5 flex items-center shrink-0">
+      <div className="flex items-center shrink-0">
         {/* Aquí había un punto morado que latía mientras el motor respondía. Se quitó:
             aparecía a la izquierda del toggle en cada pulsación, y como el flex no reservaba
             su ancho (`shrink-0` faltaba y el punto se comprimía a 0) el toggle se corría un

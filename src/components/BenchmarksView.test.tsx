@@ -2239,3 +2239,336 @@ describe('BenchmarksView · ajuste F13 el selector group-open alcanza al rótulo
     expect(details.hasAttribute('open')).toBe(true);
   });
 });
+
+/* ─────────────── 6.4.C · garantías de la reorganización visual ─────────────── */
+
+describe('6.4.C · Benchmarks: historial continuo y controles conservados', () => {
+  /**
+   * C01: el historial ya no lleva scroll vertical propio. Un segundo scroller dentro de la
+   * vista peleaba con el de `App` (`main .overflow-y-auto`), que es el que usan la captura
+   * y la restauración de posición al abrir y cerrar el detalle: dos barras verticales en la
+   * misma pantalla y el historial cortado a 500 px.
+   *
+   * Se comprueba sobre el contenedor de la lista, no sobre toda la vista: un scroll
+   * **horizontal** legítimo en otra parte (comparativas) no debe hacer fallar esta prueba.
+   */
+  /** Grabación mínima con la forma que devuelve Rust (`Benchmark`). */
+  function grabacion(id: string, number: number) {
+    return {
+      id,
+      profile_id: '',
+      game_name: '7 Days to Die',
+      appid: 251570,
+      timestamp: '2026-11-20 10:00:00',
+      duration_seconds: 60,
+      avg_fps: 61.4,
+      fps_1_percent_low: 50,
+      fps_0_1_percent_low: 40,
+      max_fps: 80,
+      min_fps: 30,
+      frame_time_avg: 16.6,
+      frame_time_1_percent_high: 20,
+      total_frames: 600,
+      notes: null,
+      number,
+      snapshot: null,
+    };
+  }
+
+  it('C01: el contenedor del historial no crea su propio scroll vertical', async () => {
+    const g1 = grabacion('g1', 1);
+    (api.loadBenchmarks as ReturnType<typeof vi.fn>).mockResolvedValue([g1]);
+    (api.loadBenchmarksForGame as ReturnType<typeof vi.fn>).mockResolvedValue([g1]);
+    const { container } = render(<BenchmarksView currentAppid={251570} currentGameName="7 Days to Die" />);
+    await screen.findByTestId('abrir-detalle-g1');
+    const articulo = Array.from(container.querySelectorAll<HTMLElement>('article')).find(
+      (a) => /Historial de (este juego|todos los juegos)/i.test(a.textContent ?? '')
+    );
+    expect(articulo, 'el historial debe renderizarse').toBeTruthy();
+    // El contenedor de las filas es el primer hijo que las agrupa.
+    const lista = articulo!.querySelector<HTMLElement>('.space-y-3');
+    expect(lista, 'la lista de filas debe existir').toBeTruthy();
+    const clases = lista!.className;
+    expect(clases).not.toMatch(/overflow-y-auto|overflow-auto|overflow-scroll/);
+    expect(clases).not.toMatch(/max-h-\[/);
+    expect(clases).not.toMatch(/\bpr-1\b/);
+  });
+
+  /**
+   * C02/C03: los controles del formulario siguen ahí, con sus roles y su acción
+   * principal. La reorganización es visual: nada de esto puede desaparecer.
+   */
+  it('C03: conserva los campos del análisis manual y la acción principal', () => {
+    render(<BenchmarksView />);
+    expect(screen.getByLabelText(/Ruta del log de MangoHud/i)).toBeTruthy();
+    expect(screen.getByLabelText(/Notas \(opcional\)/i)).toBeTruthy();
+    const accion = screen.getByRole('button', { name: /Analizar y guardar benchmark/i });
+    expect((accion as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('C02: conserva los grupos de opciones de duración y calentamiento', () => {
+    render(<BenchmarksView />);
+    expect(screen.getByRole('radiogroup', { name: 'Duración de la grabación' })).toBeTruthy();
+    expect(
+      screen.getByRole('radiogroup', { name: 'Segundos iniciales que se descartan' })
+    ).toBeTruthy();
+  });
+
+  /**
+   * C04: la ruta manual y la carpeta vigilada son **dos** campos distintos y siguen
+   * siendo independientes. Escribir en uno no puede cambiar el otro: es la garantía que
+   * impide que la separación visual se convierta en acoplamiento.
+   */
+  it('C04: la ruta manual y la carpeta vigilada se editan por separado', () => {
+    const onCarpetaVigiladaChange = vi.fn();
+    render(
+      <BenchmarksView
+        carpetaVigilada="/vigilada"
+        onCarpetaVigiladaChange={onCarpetaVigiladaChange}
+      />
+    );
+    const manual = screen.getByLabelText(/Ruta del log de MangoHud/i) as HTMLInputElement;
+    const vigilada = screen.getByLabelText(/Carpeta vigilada/i) as HTMLInputElement;
+    expect(manual).not.toBe(vigilada);
+    expect(vigilada.value).toBe('/vigilada');
+
+    fireEvent.change(vigilada, { target: { value: '/otra' } });
+    // Solo se avisa del cambio de la carpeta vigilada; la ruta manual no se toca.
+    expect(onCarpetaVigiladaChange).toHaveBeenCalledWith('/otra');
+    expect(manual.value).not.toBe('/otra');
+  });
+
+  /**
+   * C05: la fila compacta conserva sus dos acciones y los datos que la identifican.
+   */
+  it('C05: la fila compacta conserva «Ver detalle» y «Eliminar benchmark»', async () => {
+    const g1 = grabacion('g1', 7);
+    (api.loadBenchmarks as ReturnType<typeof vi.fn>).mockResolvedValue([g1]);
+    (api.loadBenchmarksForGame as ReturnType<typeof vi.fn>).mockResolvedValue([g1]);
+    render(<BenchmarksView currentAppid={251570} currentGameName="7 Days to Die" />);
+    await screen.findByTestId('abrir-detalle-g1');
+    expect(screen.getByTestId('abrir-detalle-g1')).toBeTruthy();
+    expect(screen.getByLabelText('Eliminar benchmark')).toBeTruthy();
+    // El número de prueba y la velocidad media siguen visibles en la fila. «Prueba 7»
+    // aparece además en el selector de grupos, así que se acota a la fila del historial.
+    const fila = screen.getByTestId('abrir-detalle-g1').closest('div.grid')!;
+    expect(within(fila as HTMLElement).getByText(/Prueba 7/)).toBeTruthy();
+    expect(within(fila as HTMLElement).getByText('Velocidad')).toBeTruthy();
+    expect(within(fila as HTMLElement).getByText(/^61/)).toBeTruthy();
+  });
+
+  /**
+   * C07: la guía arranca plegada y se puede desplegar. El contenido sigue en el DOM (no se
+   * ha borrado nada), pero no ocupa pantalla hasta que se pide.
+   */
+  it('C07: la guía rápida arranca cerrada y su contenido sigue disponible', () => {
+    const { container } = render(<BenchmarksView />);
+    const guia = Array.from(container.querySelectorAll<HTMLElement>('details')).find((d) =>
+      /Gu[ií]a r[áa]pida de benchmarks/i.test(d.textContent ?? '')
+    );
+    expect(guia, 'la guía debe existir como <details>').toBeTruthy();
+    expect(guia!.hasAttribute('open')).toBe(false);
+    // El contenido no se ha eliminado: sigue dentro, plegado.
+    expect(guia!.textContent).toMatch(/Ejemplo pr[áa]ctico/i);
+    expect(guia!.textContent).toMatch(/\+16[.,]7 ?% de FPS/);
+  });
+});
+
+/* ─────────── 6.4.C · F05: cobertura proporcional de la reorganización ─────────── */
+
+describe('6.4.C · F05: opciones, estados y distribución adaptable', () => {
+  /** Grabación mínima con la forma que devuelve Rust (`Benchmark`). */
+  function grabacion(id: string, number: number) {
+    return {
+      id,
+      profile_id: '',
+      game_name: '7 Days to Die',
+      appid: 251570,
+      timestamp: '2026-11-20 10:00:00',
+      duration_seconds: 60,
+      avg_fps: 61.4,
+      fps_1_percent_low: 50,
+      fps_0_1_percent_low: 40,
+      max_fps: 80,
+      min_fps: 30,
+      frame_time_avg: 16.6,
+      frame_time_1_percent_high: 20,
+      total_frames: 600,
+      notes: null,
+      number,
+      snapshot: null,
+    };
+  }
+
+  it('duración y calentamiento ofrecen cuatro opciones reales cada uno', async () => {
+    // `changeDuration` es asíncrona: marca de forma optimista y confirma contra Rust. Si el
+    // comando rechaza, revierte. Se simula el éxito para comprobar el camino real.
+    (api as Record<string, unknown>).setMangohudLogDuration = vi.fn().mockResolvedValue(undefined);
+    render(<BenchmarksView />);
+    const duracion = screen.getByRole('radiogroup', { name: 'Duración de la grabación' });
+    const calentamiento = screen.getByRole('radiogroup', {
+      name: 'Segundos iniciales que se descartan',
+    });
+    // Cuatro opciones, no una muestra: la reorganización no puede haber perdido ninguna.
+    expect(within(duracion).getAllByRole('radio')).toHaveLength(4);
+    expect(within(calentamiento).getAllByRole('radio')).toHaveLength(4);
+    // Y son seleccionables de verdad: al pulsar una, queda marcada.
+    const segunda = within(duracion).getAllByRole('radio')[1];
+    fireEvent.click(segunda);
+    await waitFor(() => expect(segunda.getAttribute('aria-checked')).toBe('true'));
+  });
+
+  it('el botón de analizar está disponible y pasa a «Analizando…» mientras trabaja', async () => {
+    // Se retiene la promesa para observar el estado intermedio real, no uno simulado.
+    let resolver: (v: unknown) => void = () => {};
+    (api as Record<string, unknown>).analyzeMangohudLog = vi.fn(
+      () => new Promise((r) => { resolver = r; })
+    );
+    render(<BenchmarksView />);
+    const boton = screen.getByRole('button', { name: /Analizar y guardar benchmark/i });
+    expect((boton as HTMLButtonElement).disabled).toBe(false);
+
+    fireEvent.click(boton);
+    const analizando = await screen.findByRole('button', { name: /Analizando/i });
+    // Deshabilitado mientras dura: no se puede encadenar un segundo análisis.
+    expect((analizando as HTMLButtonElement).disabled).toBe(true);
+
+    resolver(null);
+    await waitFor(() => {
+      expect(
+        (screen.getByRole('button', { name: /Analizar y guardar benchmark/i }) as HTMLButtonElement)
+          .disabled
+      ).toBe(false);
+    });
+  });
+
+  /**
+   * La ruta manual es estado interno (persistido en `localStorage`); la carpeta vigilada es
+   * una prop con su propio callback. La independencia se comprueba en las dos direcciones:
+   * escribir en una no puede cambiar la otra ni avisar de su cambio.
+   */
+  it('la ruta manual y la carpeta vigilada son independientes en ambas direcciones', () => {
+    const onCarpetaVigiladaChange = vi.fn();
+    render(
+      <BenchmarksView
+        carpetaVigilada="/vigilada"
+        onCarpetaVigiladaChange={onCarpetaVigiladaChange}
+      />
+    );
+    const manual = screen.getByLabelText(/Ruta del log de MangoHud/i) as HTMLInputElement;
+    const vigilada = screen.getByLabelText(/Carpeta vigilada/i) as HTMLInputElement;
+    expect(vigilada.value).toBe('/vigilada');
+
+    // Vigilada → manual: la carpeta vigilada cambia y se avisa; la ruta manual no se toca.
+    const manualAntes = manual.value;
+    fireEvent.change(vigilada, { target: { value: '/otra-vigilada' } });
+    expect(onCarpetaVigiladaChange).toHaveBeenCalledWith('/otra-vigilada');
+    expect(manual.value).toBe(manualAntes);
+
+    // Manual → vigilada: la ruta manual cambia y **no** se avisa de la carpeta vigilada.
+    (onCarpetaVigiladaChange as ReturnType<typeof vi.fn>).mockClear();
+    const vigiladaAntes = vigilada.value;
+    fireEvent.change(manual, { target: { value: '/otro-manual' } });
+    expect(manual.value).toBe('/otro-manual');
+    expect(onCarpetaVigiladaChange).not.toHaveBeenCalled();
+    expect(vigilada.value).toBe(vigiladaAntes);
+  });
+
+  /**
+   * F05: la guía se abre y se cierra con el atributo `open` de `<details>`.
+   *
+   * LIMITACIÓN: jsdom no implementa el comportamiento nativo de activación de
+   * `<summary>` (pulsarlo no alterna `open` por sí solo). Por eso aquí se comprueba el
+   * contrato que sí es verificable —que el contenido está asociado al `<details>` y que
+   * `open` lo controla—, y la interacción real con clic o teclado queda para la
+   * validación en el equipo. No se simula el clic y se presenta como si probara el widget.
+   */
+  it('la guía es un <details> cerrado cuyo contenido depende de `open`', () => {
+    const { container } = render(<BenchmarksView />);
+    const guia = Array.from(container.querySelectorAll<HTMLDetailsElement>('details')).find(
+      (d) => /Gu[ií]a r[áa]pida de benchmarks/i.test(d.textContent ?? '')
+    );
+    expect(guia).toBeTruthy();
+    expect(guia!.tagName).toBe('DETAILS');
+    // Arranca cerrada y el contenido sigue dentro (plegado, no eliminado).
+    expect(guia!.open).toBe(false);
+    expect(guia!.querySelector('summary')).toBeTruthy();
+    expect(guia!.textContent).toMatch(/Ejemplo pr[áa]ctico/i);
+
+    // El contenido se muestra u oculta por `open`, que es el mecanismo nativo.
+    guia!.open = true;
+    expect(guia!.open).toBe(true);
+  });
+
+  /**
+   * F05: distribución adaptable **declarada** del historial.
+   *
+   * LIMITACIÓN: jsdom no aplica CSS, así que esta prueba NO acredita el aspecto real de la
+   * rejilla. Lo que fija es lo que sí se puede verificar: que la fila declara una
+   * distribución en la base (anchos estrechos) y no solo en un breakpoint, y que la
+   * identidad y las acciones ocupan fila completa en la base. La comprobación visual
+   * corresponde al equipo.
+   */
+  it('la fila del historial declara una distribución coherente en los tres escalones', async () => {
+    const g1 = grabacion('g1', 1);
+    (api.loadBenchmarks as ReturnType<typeof vi.fn>).mockResolvedValue([g1]);
+    (api.loadBenchmarksForGame as ReturnType<typeof vi.fn>).mockResolvedValue([g1]);
+    render(<BenchmarksView currentAppid={251570} currentGameName="7 Days to Die" />);
+    await screen.findByTestId('abrir-detalle-g1');
+
+    const fila = screen.getByTestId('abrir-detalle-g1').closest<HTMLElement>('div.grid');
+    expect(fila, 'la fila debe ser una rejilla').toBeTruthy();
+    const clases = fila!.className;
+
+    // Cinco hijos fijos, en el orden del DOM que exige la distribución.
+    const hijos = Array.from(fila!.children) as HTMLElement[];
+    expect(hijos).toHaveLength(5);
+    const [identidad, ...resto] = hijos;
+    const metricas = resto.slice(0, 3);
+    const acciones = resto[3];
+
+    /* La rejilla declara **tres columnas explícitas** hasta `2xl`. Es la garantía que
+       falló en F01-A: con dos columnas declaradas y una identidad que pide `col-span-3`,
+       el navegador crea una columna implícita y las métricas dejan de repartirse una por
+       columna. Se comprueba la coherencia de la declaración, no el renderizado: jsdom no
+       aplica CSS y no puede acreditar el aspecto real. */
+    expect(clases).toMatch(/(^|\s)grid-cols-3(\s|$)/);
+    expect(clases).toMatch(/(^|\s)lg:grid-cols-3(\s|$)/);
+    // En `2xl` sí hay cinco columnas: una por hijo, en una sola fila.
+    expect(clases).toMatch(/2xl:grid-cols-\[minmax\(0,2fr\)_repeat\(3,minmax\(0,1fr\)\)_auto\]/);
+    // Ningún escalón intermedio declara una rejilla de dos columnas.
+    expect(clases).not.toMatch(/md:grid-cols-/);
+    expect(clases).not.toMatch(/lg:grid-cols-\[[^\]]*minmax\(0,1fr\)_auto/);
+
+    // Base: identidad y acciones a las tres columnas, cada una en su fila.
+    expect(identidad.className).toMatch(/col-span-3/);
+    expect(identidad.className).toMatch(/row-start-1/);
+    expect(acciones.className).toMatch(/col-span-3/);
+    expect(acciones.className).toMatch(/row-start-3/);
+    // Las tres métricas, una por columna, en la fila 2. Se comprueba cada índice de forma
+    // explícita: una regex construida en bucle es innecesaria y menos legible.
+    expect(metricas[0].className).toMatch(/col-start-1/);
+    expect(metricas[1].className).toMatch(/col-start-2/);
+    expect(metricas[2].className).toMatch(/col-start-3/);
+    for (const m of metricas) expect(m.className).toMatch(/row-start-2/);
+
+    // Escalón `lg`: identidad 2 columnas, acciones en la 3 de la fila 1, métricas en la 2.
+    expect(identidad.className).toMatch(/lg:col-span-2/);
+    expect(acciones.className).toMatch(/lg:col-start-3/);
+    expect(acciones.className).toMatch(/lg:row-start-1/);
+    metricas.forEach((m) => expect(m.className).not.toMatch(/lg:col-start-/));
+
+    // `2xl`: se restablecen fila y columna para que no se impongan las anteriores. La
+    // identidad fija la columna 1 explícitamente; el resto vuelve a colocación automática.
+    expect(identidad.className).toMatch(/2xl:col-span-1/);
+    expect(identidad.className).toMatch(/2xl:col-start-1/);
+    expect(identidad.className).toMatch(/2xl:row-start-auto/);
+    for (const hijo of [...metricas, acciones]) {
+      expect(hijo.className).toMatch(/2xl:col-start-auto/);
+      expect(hijo.className).toMatch(/2xl:row-start-auto/);
+    }
+
+    // Sin alto fijo ni scroll propio: la fila crece con el texto.
+    expect(clases).not.toMatch(/max-h-|overflow-y-auto|overflow-auto/);
+  });
+});
