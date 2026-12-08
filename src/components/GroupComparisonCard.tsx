@@ -1,4 +1,5 @@
-import { AlertCircle, Check, Info, Scale } from 'lucide-react';
+import { useState } from 'react';
+import { AlertCircle, Check, ChevronDown, Info, Scale } from 'lucide-react';
 import type {
   EstadoDeComparabilidad,
   EstadoGlobalDeGrupo,
@@ -107,10 +108,24 @@ const ESTADOS: Record<
   },
 };
 
+/**
+ * Rótulo principal de cada métrica en la tabla.
+ *
+ * [6.4.D] Se usan los nombres breves como etiqueta: en una columna estrecha, «1 % de los
+ * peores frames» empujaba las cifras y partía la fila. El significado completo no se
+ * pierde: `EXPLICACION` lo dice en el detalle de cada métrica.
+ */
 const NOMBRES: Record<string, string> = {
   avg_fps: 'FPS promedio',
-  fps1_percent_low: '1 % de los peores frames',
-  fps01_percent_low: '0,1 % de los peores frames',
+  fps1_percent_low: '1 % low',
+  fps01_percent_low: '0,1 % low',
+};
+
+/** Denominación explicativa completa, para el detalle desplegable de cada métrica. */
+const EXPLICACION: Record<string, string> = {
+  avg_fps: 'Frames por segundo de media.',
+  fps1_percent_low: '1 % de los peores frames: el 1 % de imágenes más lentas.',
+  fps01_percent_low: '0,1 % de los peores frames: el 0,1 % de imágenes más lentas.',
 };
 
 const fmt = (n: number, dec = 1) => n.toFixed(dec).replace('.', ',');
@@ -173,20 +188,6 @@ export function GroupComparisonCard({
    * MISMA configuración. Se da el lado peor de los dos para no enseñar el más halagüeño.
    * Sin dato se dice «—»: no se rellena con cero.
    */
-  function ruidoIntra(r: GroupComparison): string {
-    const vals = [
-      r.variacion.ruido_intragrabacion_referencia_percent,
-      r.variacion.ruido_intragrabacion_candidata_percent,
-    ].filter((v): v is number => v != null);
-    return vals.length ? `${fmt(Math.max(...vals))} %` : '—';
-  }
-
-  /** Variación entre grabaciones repetidas de la misma configuración, por lado. */
-  function entreGrabaciones(r: GroupComparison): string {
-    const v = r.variacion.variabilidad_entre_grabaciones_percent;
-    if (v == null) return '—';
-    return `${fmt(v.referencia_percent)} % / ${fmt(v.candidata_percent)} %`;
-  }
 
   if (!rows.length) return null;
 
@@ -269,7 +270,7 @@ export function GroupComparisonCard({
           {/* Las pérdidas se conservan aunque el global no concluya: son el dato más
               accionable de un resultado mixto o parcial. */}
           {(ganadas.length > 0 || perdidas.length > 0) && (
-            <ul className="mt-3 space-y-1 text-[11px] text-[var(--text-muted)]">
+            <ul className="mt-3 space-y-1.5 text-[12px] text-[var(--text-muted)]">
               {ganadas.length > 0 && (
                 <li>
                   Mejoran: {ganadas.map((m) => NOMBRES[m] ?? m).join(', ')}.
@@ -287,7 +288,7 @@ export function GroupComparisonCard({
           {(evaluacion.sin_datos_suficientes.length > 0 ||
             evaluacion.no_comparables.length > 0 ||
             evaluacion.sin_peso_en_el_conjunto.length > 0) && (
-            <p className="mt-2 text-[11px] text-[var(--text-muted)] leading-relaxed">
+            <p className="mt-2 text-[12px] text-[var(--text-muted)] leading-relaxed">
               {evaluacion.sin_datos_suficientes.length > 0 && (
                 <>Sin datos suficientes: {evaluacion.sin_datos_suficientes.map((m) => NOMBRES[m] ?? m).join(', ')}. </>
               )}
@@ -305,7 +306,7 @@ export function GroupComparisonCard({
           )}
 
           {evaluacion.comparabilidad !== 'compatible' && (
-            <p className="mt-2 text-[11px] text-[var(--text-muted)] leading-relaxed">
+            <p className="mt-2 text-[12px] text-[var(--text-muted)] leading-relaxed">
               {evaluacion.comparabilidad === 'desconocido'
                 ? 'No consta que las condiciones fueran las mismas: falta información, no es que coincidan.'
                 : 'Las condiciones no coinciden: el cambio medido mezcla más cosas que el cambio.'}
@@ -315,98 +316,57 @@ export function GroupComparisonCard({
       )}
 
       {/* Los percentiles, uno por línea: son la otra mitad del resultado y una mejora
-          de promedio con peores 1 % lows es justo lo que hay que ver. */}
+          de promedio con peores 1 % lows es justo lo que hay que ver.
+
+          [6.4.D] La tabla anterior metía seis columnas —incluido un `dl` de tres
+          conceptos dentro de «Intervalo 95 %»— en el ancho de la tarjeta, así que
+          «Cambio» y «Veredicto» quedaban pegadas y la última columna desbordaba. Ahora:
+
+           · Columnas con anchos relativos y separación real entre Cambio y Veredicto.
+           · El veredicto va bajo la métrica, con los descartes, no como columna estrecha.
+
+          [6.4.D · F02] El intervalo del 95 % **vuelve a la tabla**, en su propia columna y
+          junto a la métrica a la que pertenece. La primera implementación lo escondió en el
+          desplegable aunque estuviera calculado, y el intervalo es justo lo que permite leer
+          si una diferencia es sostenible: no puede estar a un clic. Lo que sigue plegado es
+          lo especializado —margen exigido, ruido intragrabación, variación entre
+          grabaciones y la explicación extensa—, que no se necesita para interpretar la
+          fila pero sí para auditar el criterio.
+
+          Nada se elimina: todo está a un control de distancia y el estado sigue visible. */}
       {rows.length > 1 && (
-        <table className="w-full text-xs">
-          <thead>
-            <tr className="text-left text-[var(--text-dim)] uppercase tracking-wider text-xs">
-              <th className="pb-2 font-semibold">Métrica</th>
-              <th className="pb-2 font-semibold text-right">{et.antes}</th>
-              <th className="pb-2 font-semibold text-right">{et.despues}</th>
-              <th className="pb-2 font-semibold text-right">Cambio</th>
-              <th className="pb-2 font-semibold">Veredicto</th>
-              <th className="pb-2 font-semibold text-right">Intervalo 95 %</th>
-            </tr>
-          </thead>
-          <tbody className="text-[var(--text)]">
-            {rows.map((r) => {
-              const s = STYLES[r.veredicto] ?? STYLES.no_concluyente;
-              return (
-                <tr
-                  key={r.metric}
-                  className="border-t border-[var(--border)]"
-                  // La frase completa queda accesible sin repetirla en cada celda.
-                  title={textoVeredicto(r)}
-                >
-                  <td className="py-1.5">{NOMBRES[r.metric] ?? r.metric}</td>
-                  <td className="py-1.5 text-right font-mono">
-                    {r.mediana_referencia == null ? '—' : fmt(r.mediana_referencia)}
-                  </td>
-                  <td className="py-1.5 text-right font-mono">
-                    {r.mediana_candidata == null ? '—' : fmt(r.mediana_candidata)}
-                  </td>
-                  <td className={`py-1.5 text-right font-mono font-semibold ${s.text}`}>
-                    {r.change_percent == null ? '—' : `${r.change_percent >= 0 ? '+' : ''}${fmt(r.change_percent)} %`}
-                  </td>
-                  {/* La redacción del veredicto de esta métrica vive en TypeScript; el
-                      código de Rust solo elige el color de la fila. */}
-                  <td className={`py-1.5 ${s.text}`}>
-                    {s.word}
-                    {/* Qué se descartó y por qué, **a la vista**: antes solo viajaba en el
-                        `title` de la fila y en pantalla no se veía. Los recuentos y los
-                        motivos son de Rust; aquí solo se redactan. */}
-                    {textoDescartes(r).map((frase) => (
-                      <div
-                        key={frase}
-                        className="mt-0.5 text-xs font-normal text-[var(--text-muted)]"
-                      >
-                        {frase}
-                      </div>
-                    ))}
-                  </td>
-                  <td className="py-1.5 text-[11px] text-[var(--text-muted)]">
-                    {r.variacion.incertidumbre_bootstrap_percent == null ? (
-                      '—'
-                    ) : (
-                      <>
-                        {fmt(r.variacion.incertidumbre_bootstrap_percent.bajo_percent)} % a{' '}
-                        {fmt(r.variacion.incertidumbre_bootstrap_percent.alto_percent)} %
-                      </>
-                    )}
-                    {/* Cuatro conceptos distintos, nombrados por separado: el margen que
-                        se exige, lo que cambia entre dos pasadas de la MISMA
-                        configuración, lo que cambia entre grabaciones y lo que la propia
-                        estimación no puede precisar. Fundirlos en una cifra daría a
-                        entender que el intervalo ya incluye el ruido del juego. */}
-                    <dl className="mt-1 space-y-0.5 text-xs leading-tight">
-                      <div className="flex gap-1">
-                        <dt className="text-[var(--text-dim)]">Margen exigido:</dt>
-                        <dd>
-                          {r.variacion.margen_practico_percent == null
-                            ? '—'
-                            : `${fmt(r.variacion.margen_practico_percent)} %`}
-                        </dd>
-                      </div>
-                      <div className="flex gap-1">
-                        <dt className="text-[var(--text-dim)]">Ruido en una misma grabación:</dt>
-                        <dd>{ruidoIntra(r)}</dd>
-                      </div>
-                      <div className="flex gap-1">
-                        <dt className="text-[var(--text-dim)]">Variación entre grabaciones:</dt>
-                        <dd>{entreGrabaciones(r)}</dd>
-                      </div>
-                    </dl>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+        <div className="overflow-x-auto">
+          <div className="min-w-[560px]">
+            <div
+              className="grid grid-cols-[1.2fr_0.7fr_0.7fr_0.75fr_1.05fr] gap-3 px-2 pb-2 border-b border-[var(--border)] text-[12px] font-semibold uppercase tracking-wide"
+              data-testid="cabecera-grupo"
+            >
+              <span className="text-[var(--text-dim)]">Métrica</span>
+              <span className="text-right" style={{ color: 'var(--serie-referencia)' }}>
+                {et.antes}
+              </span>
+              <span className="text-right" style={{ color: 'var(--serie-candidata)' }}>
+                {et.despues}
+              </span>
+              <span className="text-right text-[var(--text-dim)]">Cambio</span>
+              <span className="text-right text-[var(--text-dim)]">Estado por métrica</span>
+            </div>
+            {/* El intervalo se rotula una vez, sobre la columna que lo contiene. */}
+            <p className="px-2 pb-1 text-[12px] text-[var(--text-dim)]">
+              El intervalo del 95 % de cada métrica aparece en su fila, bajo el cambio.
+            </p>
+            <div className="divide-y divide-[var(--border)]">
+              {rows.map((r) => (
+                <FilaGrupal key={r.metric} r={r} />
+              ))}
+            </div>
+          </div>
+        </div>
       )}
 
       {/* El intervalo es una estimación condicionada; se dice una sola vez, con la tabla. */}
       {rows.some((r) => r.variacion.incertidumbre_bootstrap_percent) && (
-        <p className="mt-3 text-[11px] text-[var(--text-muted)] leading-relaxed">
+        <p className="mt-3 text-[12px] text-[var(--text-muted)] leading-relaxed">
           El intervalo del 95 % describe <strong>estas</strong> grabaciones y el margen
           exigido es el de cada métrica: no demuestra que el resultado se repita.
         </p>
@@ -419,7 +379,7 @@ export function GroupComparisonCard({
           caso en que Rust no calcula intervalo. Se deja explícito y no se reutiliza
           `presentadas`: son dos conceptos distintos y mezclarlos ocultaría el aviso. */}
       {minimoValidoPrincipal < MIN_RUNS_UI && (
-        <p className="mt-3 text-[11px] text-[var(--text-muted)] flex items-start gap-1.5 leading-relaxed">
+        <p className="mt-3 text-[12px] text-[var(--text-muted)] flex items-start gap-1.5 leading-relaxed">
           <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />
           Con menos de 3 grabaciones por lado no se puede separar el efecto del cambio
           del ruido del juego. Graba la misma escena varias veces antes y después.
@@ -428,6 +388,180 @@ export function GroupComparisonCard({
     </section>
   );
 }
+
+/** Ruido dentro de una misma grabación, por el lado peor (no el más halagüeño). */
+function ruidoIntra(r: GroupComparison): string {
+  const vals = [
+    r.variacion.ruido_intragrabacion_referencia_percent,
+    r.variacion.ruido_intragrabacion_candidata_percent,
+  ].filter((v): v is number => v != null);
+  return vals.length ? `${fmt(Math.max(...vals))} %` : '—';
+}
+
+/** Variación entre grabaciones repetidas de la misma configuración, por lado. */
+function entreGrabaciones(r: GroupComparison): string {
+  const v = r.variacion.variabilidad_entre_grabaciones_percent;
+  if (v == null) return '—';
+  return `${fmt(v.referencia_percent)} % / ${fmt(v.candidata_percent)} %`;
+}
+
+/**
+ * Una métrica del resultado de grupo.
+ *
+ * [6.4.D] Existe como componente propio porque la tabla pasó de seis columnas apretadas a
+ * cinco legibles y los cuatro datos estadísticos se pliegan **por métrica**. La fila
+ * conserva todo lo que mostraba la tabla anterior:
+ *
+ *  · las medianas de cada lado y el cambio observado (una cifra, sin juicio de color);
+ *  · el veredicto de la métrica, con sus descartes, en su propia celda —ya no comparte
+ *    columna con el cambio, que era lo que los pegaba;
+ *  · intervalo del 95 %, margen exigido, ruido en una misma grabación y variación entre
+ *    grabaciones, en un desplegable con `aria-expanded` y control por teclado.
+ *
+ * La frase completa de `textoVeredicto` deja de vivir solo en el `title`: se muestra al
+ * desplegar, así que existe para teclado, para táctil y para lectores de pantalla. El
+ * `title` se conserva como pista del ratón, no como único acceso.
+ */
+function FilaGrupal({ r }: { r: GroupComparison }) {
+  const [abierta, setAbierta] = useState(false);
+  const s = STYLES[r.veredicto] ?? STYLES.no_concluyente;
+  const descartes = textoDescartes(r);
+  const incertidumbre = r.variacion.incertidumbre_bootstrap_percent;
+  const idDetalle = `grupo-detalle-${r.metric}`;
+
+  return (
+    <div className="py-2.5 px-2">
+      <div className="grid grid-cols-[1.2fr_0.7fr_0.7fr_0.75fr_1.05fr] gap-3 items-baseline">
+        <div className="min-w-0">
+          <p className="text-[13px] font-semibold text-[var(--text)] leading-tight">
+            {NOMBRES[r.metric] ?? r.metric}
+          </p>
+          {/*
+            [6.4.D · UX-04] El control va **debajo del nombre de su métrica**, en la
+            primera columna.
+
+            Antes vivía en una segunda cuadrícula con un hueco `aria-hidden` delante, para
+            empujarlo a partir de la segunda columna: en pantalla real aparecía desplazado
+            hacia el espacio entre «Métrica» y «Referencia», sin pertenecer visualmente a
+            ninguna de las dos. Aquí queda alineado a la izquierda con el nombre que
+            describe, y todos los controles de la tabla comparten el mismo eje.
+
+            Sigue siendo un `<button>` nativo, con `aria-expanded`/`aria-controls` y
+            `focus-visible` intactos.
+          */}
+          <button
+            type="button"
+            onClick={() => setAbierta((v) => !v)}
+            aria-expanded={abierta}
+            aria-controls={idDetalle}
+            className="mt-1 inline-flex items-center gap-1 rounded px-1.5 py-0.5 -ml-1.5 text-[12px] font-semibold text-[var(--action)] hover:bg-[var(--action)]/10 hover:underline underline-offset-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--action)]"
+            title={textoVeredicto(r)}
+          >
+            <ChevronDown
+              className={`h-3.5 w-3.5 shrink-0 motion-safe:transition-transform motion-safe:duration-200 ${abierta ? 'rotate-180' : ''}`}
+              aria-hidden="true"
+            />
+            {abierta ? 'Ocultar detalle del criterio' : 'Ver detalle del criterio'}
+          </button>
+        </div>
+        <p className="text-right text-[20px] font-bold tabular-nums leading-none text-[var(--text)]">
+          {r.mediana_referencia == null ? '—' : fmt(r.mediana_referencia)}
+        </p>
+        <p className="text-right text-[20px] font-bold tabular-nums leading-none text-[var(--text)]">
+          {r.mediana_candidata == null ? '—' : fmt(r.mediana_candidata)}
+        </p>
+        {/* Cambio observado: solo la cifra y su sentido. El color NO sale del signo. */}
+        <div className="text-right">
+          <p className="text-[20px] font-bold tabular-nums leading-none text-[var(--text)]">
+            {r.change_percent == null
+              ? '—'
+              : `${r.change_percent >= 0 ? '+' : ''}${fmt(r.change_percent)} %`}
+          </p>
+          {/* [6.4.D · F02] El intervalo del 95 %, visible y pegado a su métrica. Sin él, un
+              «+32,3 %» parece una mejora; con él se ve si el rango deja el cero dentro. */}
+          <p
+            className="text-[12px] tabular-nums text-[var(--text-muted)] leading-tight"
+            data-testid={`intervalo-${r.metric}`}
+          >
+            {/* Sin intervalo calculado se dice con «—», igual que el resto de ausencias:
+                no se escribe un cero ni se deja el hueco vacío. */}
+            {incertidumbre == null
+              ? '—'
+              : `${fmt(incertidumbre.bajo_percent)} a ${fmt(incertidumbre.alto_percent)} %`}
+          </p>
+        </div>
+        {/* La redacción del veredicto de esta métrica vive en TypeScript; el código de
+            Rust solo elige el texto y el color de la celda. */}
+        <div className="text-right">
+          <span className={`text-[12px] font-bold inline-block px-2 py-0.5 rounded-md ${s.box} ${s.text}`}>
+            {s.word}
+          </span>
+        </div>
+      </div>
+
+      {/* Descartes: a la vista, no solo en el `title`. Son información accionable. */}
+      {descartes.length > 0 && (
+        <ul className="mt-1 grid grid-cols-[1.35fr_3.65fr] gap-3">
+          <li aria-hidden="true" />
+          <li className="text-[12px] text-[var(--text-muted)] leading-relaxed">
+            {descartes.map((frase) => (
+              <span key={frase} className="block">
+                {frase}
+              </span>
+            ))}
+          </li>
+        </ul>
+      )}
+
+      {/* [6.4.D · F02] Aquí queda lo especializado que **no** hace falta para interpretar la
+          fila: el margen exigido, el ruido de una misma grabación, la variación entre
+          grabaciones y la explicación extensa del veredicto. El intervalo del 95 % ya está
+          en la tabla y no se repite. */}
+      {/* [6.4.D · UX-04] El contenido desplegado conserva el ancho completo: es una
+          explicación, no una columna de la tabla. */}
+      {abierta && (
+        <div className="mt-1.5">
+          <div id={idDetalle} className="rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 space-y-1.5">
+          {/* El significado completo de la métrica, que en la fila va abreviada. */}
+          {EXPLICACION[r.metric] && (
+            <p className="text-[12px] text-[var(--text-dim)] leading-relaxed">
+              {EXPLICACION[r.metric]}
+            </p>
+          )}
+          {/* La frase que antes solo existía en el `title`, ahora legible sin ratón. */}
+          <p className="text-[13px] text-[var(--text)] leading-relaxed" data-testid={`motivo-${r.metric}`}>
+            {textoVeredicto(r)}
+          </p>
+          {/* Cuatro conceptos distintos, nombrados por separado: el intervalo que
+              estima la diferencia con estas grabaciones, el margen que se exige, lo
+              que cambia entre dos pasadas de la MISMA configuración y lo que cambia
+              entre grabaciones. Fundirlos en una cifra daría a entender que el
+              intervalo ya incluye el ruido del juego. */}
+          <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 text-[12px] leading-snug">
+            <div className="flex items-baseline justify-between gap-2">
+              <dt className="text-[var(--text-dim)]">Margen exigido</dt>
+              <dd className="tabular-nums text-[var(--text)]">
+                {r.variacion.margen_practico_percent == null
+                  ? '—'
+                  : `${fmt(r.variacion.margen_practico_percent)} %`}
+              </dd>
+            </div>
+            <div className="flex items-baseline justify-between gap-2">
+              <dt className="text-[var(--text-dim)]">Ruido en una misma grabación</dt>
+              <dd className="tabular-nums text-[var(--text)]">{ruidoIntra(r)}</dd>
+            </div>
+            <div className="flex items-baseline justify-between gap-2">
+              <dt className="text-[var(--text-dim)]">Variación entre grabaciones</dt>
+              <dd className="tabular-nums text-[var(--text)]">{entreGrabaciones(r)}</dd>
+            </div>
+          </dl>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 
 /**
  * ¿Hay evidencia suficiente para que el veredicto de una sola comparación valga?

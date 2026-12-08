@@ -231,7 +231,7 @@ describe('U1 · guardado de la evaluación individual', () => {
     await waitFor(() => expect(screen.getByText(/Mejor con Candidata/i)).toBeTruthy());
 
     // 6. El botón de guardar está **habilitado** si de verdad está conectado.
-    const boton = await screen.findByRole('button', { name: /Guardar en Mis pruebas/i });
+    const boton = await screen.findByRole('button', { name: /Guardar comparación/i });
     expect((boton as HTMLButtonElement).disabled).toBe(false);
 
     // 7–8. Se guarda una sola vez, con la confirmación exacta que devolvió el IPC.
@@ -241,7 +241,7 @@ describe('U1 · guardado de la evaluación individual', () => {
 
     // 9. El resultado del guardado se confirma en la interfaz.
     await waitFor(() =>
-      expect(screen.getByText(/Guardada en Mis pruebas/i)).toBeTruthy()
+      expect(screen.getByText(/Guardada en Comparaciones/i)).toBeTruthy()
     );
 
     // Guardar **no** reevalúa: la evaluación presentada no se vuelve a pedir.
@@ -307,7 +307,7 @@ describe('U2 · cierre de la tarjeta individual', () => {
     await elegirParejaYComparar();
     await waitFor(() => expect(screen.getByText(/Mejor con Candidata/i)).toBeTruthy());
 
-    fireEvent.click(await screen.findByRole('button', { name: /Guardar en Mis pruebas/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Guardar comparación/i }));
     await waitFor(() => expect(saveComparisonEvaluada).toHaveBeenCalledTimes(1));
 
     // Cerrar la tarjeta **después** del fallo no puede borrar la constancia de la duda.
@@ -336,7 +336,7 @@ describe('U3 · cerrojo de guardado sobre la evaluación', () => {
     await waitFor(() => expect(screen.getByText(/Mejor con Candidata/i)).toBeTruthy());
 
     // 1. Se guarda y el guardado **queda pendiente**.
-    fireEvent.click(await screen.findByRole('button', { name: /Guardar en Mis pruebas/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Guardar comparación/i }));
     await waitFor(() => expect(saveComparisonEvaluada).toHaveBeenCalledTimes(1));
 
     const evaluaciones = compareBenchmarksEvaluada.mock.calls.length;
@@ -374,7 +374,7 @@ describe('U3 · cerrojo de guardado sobre la evaluación', () => {
     const botonComparar = screen.getByTestId('comparar-pruebas') as HTMLButtonElement;
     expect(botonComparar.disabled).toBe(false);
 
-    fireEvent.click(await screen.findByRole('button', { name: /Guardar en Mis pruebas/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Guardar comparación/i }));
 
     // El estado **visual** del botón también se bloquea, no solo el manejador.
     await waitFor(() => expect(botonComparar.disabled).toBe(true));
@@ -411,7 +411,7 @@ describe('garantías de integración del guardado', () => {
 
     await waitFor(() => expect(screen.getByText(/Mejor con Candidata/i)).toBeTruthy());
 
-    fireEvent.click(await screen.findByRole('button', { name: /Guardar en Mis pruebas/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Guardar comparación/i }));
     await waitFor(() =>
       expect(document.body.textContent).toMatch(/No se pudo confirmar si esta comparación se guardó|Ya hay una comparación guardada de estas dos pruebas|No se pudo confirmar si se guardó/i)
     );

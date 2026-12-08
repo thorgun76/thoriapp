@@ -37,7 +37,7 @@ separado, sin dar por hecha la siguiente:
 | **5.2 — Instantáneas de configuración** | **Cerrada** (incluye metadatos de MangoHud) |
 | **5.3 — Captura temprana y evidencias de ejecución** | **Cerrada con limitación conocida.** El observador es **experimental y opcional, apagado por defecto**. Compatibilidad **individual validada en el equipo** en Steam, Heroic, Heronite y Lutris (Wine); simultaneidad validada en **Steam + Steam** (Palworld + Deskrawl) y **Lutris + Steam** (Starsector + Deskrawl). **Heroic + Heronite no garantizada** (ver «Limitación conocida»). |
 | 5.4 — Calidad de comparación | **Funcional y técnicamente completada; pendiente de aceptación final y CI del commit de consolidación (C.1.D.5).** 5.4.0 (auditoría estadística) **cerrada**. 5.4.1 dividida en A/B/C; **bloque A cerrado**, **bloque B cerrado** (persistencia de evaluaciones); **C.1 cerrado** (motor puro desconectado de producción); **C.2 cerrado** (integración y persistencia atómica); **C.3 cerrada** (presentación y activación) dentro del alcance acordado, validada en el equipo con datos sintéticos. **5.4.2 (fiabilidad de la comparación de grupos) cerrada en A–E**, con validación visual en cuatro rondas sobre fixtures sintéticos. **5.4.3**: A (auditoría estadística), B.1 (infraestructura experimental), **B.2 (experimentación masiva)**, **B.3 (experimentación definitiva)** y **B.4 (consolidación)** cerradas; **C.1.A (identidad y atribución)**, **C.1.B (configuración registrada y trazabilidad)** y **C.1.C (gate de hardware)** cerradas con validación real; **C.1.D.1.A–C, C.1.D.2, C.1.D.3 y C.1.D.4 cerradas** con commit y CI verde. **La validación empírica de la metodología estadística (C–F) está aplazada por decisión expresa**: no bloquea este cierre, **no se declara ejecutada ni validada** y debe resolverse antes de la distribución pública (fase 10) o antes si afecta a contratos funcionales o interpretativos de otras fases. La metodología **no está validada con juegos reales**. |
-| 6 — Rediseño visual | **En curso.** 6.1, 6.2, **6.3 (layout y navegación)**, **6.4.A (Biblioteca y ficha de juego)** y **6.4.B (identidad de perfiles e integridad, HEAD de cierre `21c07a5`)** cerradas, con CI verde y repositorio limpio. **6.4.C (Benchmarks: UX/UI)**: implementación auditada y validación real del rediseño superada, **pendiente de commit, publicación y CI verde** — no se declara cerrada. **6.4.D**: pendiente de inicio. Ver §6.3, §6.4.A, §6.4.B y §6.4.C. |
+| 6 — Rediseño visual | **En curso.** 6.1, 6.2, **6.3 (layout y navegación)**, **6.4.A (Biblioteca y ficha de juego)** y **6.4.B (identidad de perfiles e integridad, HEAD de cierre `21c07a5`)** cerradas, con CI verde y repositorio limpio. **6.4.C (Benchmarks: UX/UI)**: implementación auditada y validación real del rediseño superada, **pendiente de commit, publicación y CI verde** — no se declara cerrada. **6.4.D (Benchmarks: datos, terminología y jerarquía)**: implementación, validación real y auditoría **aceptadas** técnica, funcional y visualmente; **pendiente de commit, push y CI final** — no se declara cerrada. Ver §6.3, §6.4.A, §6.4.B, §6.4.C y §6.4.D. |
 | 7 — (reservada) | Pendiente |
 | **8 — Internacionalización (i18n)** | **Pendiente, no empezada.** Registrada en `docs/planificacion-fases.md`. |
 | **9 — Seguridad y hardening** | **Pendiente, no empezada.** Auditoría avanzada; **no** autoriza a posponer vulnerabilidades conocidas. |
@@ -788,6 +788,257 @@ en Steam» con texto, icono y contenido copiado correctos.
    visible, de modo que con dos bloques contiguos y un `scroll-mt` pequeño la marca puede
    volver a la anterior. Se documenta, **no se corrige**, para no cambiar el comportamiento de
    quien ya lo usa.
+
+---
+
+## 6.4.D — Benchmarks: datos, terminología y jerarquía (**implementación, validación real y auditoría aceptadas; pendiente de commit, push y CI final**)
+
+**Estado:** implementación terminada. **Aceptada técnica, funcional y visualmente** por el
+usuario y por ChatGPT. **No se declara cerrada oficialmente**: pendientes **commit selectivo y
+push del usuario, CI verde, actualización externa de `THORIAPP_HANDOFF.md` y cierre oficial**.
+**No se documenta CI verde: no hay evidencia de CI para este trabajo.** Base `1afb55a1`, versión
+`1.2.0`.
+
+**Ningún defecto bloqueante conocido dentro del alcance autorizado.** El guardado de resultados
+grupales **no es una regresión de 6.4.D** (§«Guardado grupal»).
+
+### Naturaleza del cambio
+
+Intervención **exclusivamente de presentación y de terminología visible**, en el frontend. **No**
+se tocaron Rust, IPC, persistencia, contratos, esquemas, metodología, umbrales, `MIN_RUNS`,
+identidad de juegos, numeración de grabaciones, retención, snapshots, evaluación histórica,
+selección explícita, recogida global, lógica de comparación, perfiles, biblioteca, formulario de
+grabación, dependencias ni versión. **Rust sigue siendo la autoridad de la lógica de negocio**:
+el rediseño consume lo que Rust decide y no reimplementa ninguna regla.
+
+### Alcance ejecutado — resultados individuales
+
+- **Jerarquía visual de métricas.** Las tres protagonistas y la fluidez dejan de compartir bloque
+  con métricas secundarias; el bloque de secundarias pasa a llamarse «Métricas adicionales» para
+  no repetir lo que ya se ve arriba.
+- **Barras alineadas y series con color coherente.** La barra de cada métrica usa el mismo token
+  de serie que su origen; el color **identifica la serie**, no el resultado.
+- **Botón «Guardar comparación» compacto y centrado.** Deja de ocupar el ancho completo de la
+  tarjeta; se centra con un ancho acotado, sin cambiar su texto, su estado ni su acción.
+- **Cambios observados diferenciados de los veredictos.** En la tabla individual, la columna
+  «Cambio observado» y la columna «Resultado» son conceptos distintos y así se rotulan. El
+  **cambio observado** es **dirección descriptiva del número**, calculada con el
+  `higherIsBetter` **que ya existía** en cada fila de `comparisonRows`; **no** es una evaluación.
+  El **veredicto** sigue viniendo de Rust (`preferencia`).
+- **Verde y rojo suaves, exclusivamente descriptivos, en la tabla individual.** Dos tokens
+  nuevos (`--cambio-favorable` `#6EE7B7`, `--cambio-desfavorable` `#FCA5A5`) distinguen la
+  **dirección** del cambio. **Los colores descriptivos no son evidencia de mejora estadística**
+  ni un veredicto: la misma fila puede mostrar un cambio «favorable» y un resultado
+  desfavorable, y eso es correcto. Se reservan para esta tabla; el resto de la app mantiene los
+  colores de veredicto acreditados.
+- **Dirección desconocida, cambio cero o no finito: neutro.** Si la orientación no está
+  declarada, el cambio es `0` o no es finito, no se inventa dirección ni se pinta color. Ver
+  **F02**.
+- **Evaluación, advertencias, valores y metodología originales conservados.** El rediseño no
+  recalcula ni reinterpreta nada: cambia la presentación de lo que Rust ya entregaba.
+
+### Alcance ejecutado — resultados grupales
+
+- **Medianas y diferencias observadas con mayor legibilidad**, e **intervalos visibles** en el
+  criterio. Es presentación: no se reconstruye ningún intervalo ni se recalcula ninguna mediana.
+- **Detalles del criterio desplegables y alineados.** El control «Ver/Ocultar detalle del
+  criterio» se coloca bajo el nombre de la métrica, con `aria-expanded`/`aria-controls`,
+  chevron y foco visible. Se eliminó una rejilla que reservaba una columna vacía con
+  `aria-hidden`, que dejaba un hueco sin función.
+- **Veredictos, limitaciones, descartes y advertencias conservados.** Sin cambios en la
+  **evaluación grupal**: mismos criterios, mismos textos de limitación, mismos descartes.
+
+### Alcance ejecutado — comparaciones
+
+- **Renombrado visible de «Mis pruebas» a «Comparaciones».** La pantalla guarda comparaciones,
+  no grabaciones. **El identificador interno de navegación se conserva**, de modo que enlaces,
+  estado y restauración de posición siguen funcionando igual.
+- **Listado centrado con `max-w-[61rem]`**, el mismo ancho que Perfiles: en un monitor grande la
+  lista ya no se estira hasta el borde. En ventanas estrechas el contenido sigue siendo fluido.
+- **Orden cronológico y fechas originales conservados.**
+- **Acciones nativas independientes para abrir y eliminar.** Cada fila ofrece dos controles
+  propios, alcanzables por separado con Tab. Implementado con controles nativos, no con
+  `div role="button"` ni con listeners globales.
+- **Textos de eliminación individual y colectiva coherentes** entre sí y con el nuevo nombre de
+  la pantalla. **Sin cambios en los contratos de borrado**: quién puede borrar qué sigue
+  decidiéndolo Rust; aquí solo cambian los textos.
+
+### Alcance ejecutado — comparaciones guardadas
+
+- **Eliminación de elementos competitivos redundantes** (medallas, halos y jerarquías de podio)
+  para dejar el tono descriptivo que mantiene el resto de la app.
+- **Métricas y barras alineadas.**
+- **Códigos técnicos reconocibles como desplegable.** Un motivo de evaluación se presenta con
+  su código **y** su explicación, no como una cadena opaca.
+- **Gráficas con series plata y violeta** (`--serie-referencia`, `--serie-candidata`). Se
+  retiraron los colores sueltos (`#38bdf8`, `#f59e0b`). **Verde y rojo quedan reservados a los
+  veredictos acreditados**; el color de serie identifica la serie y nada más.
+- **Marcadores de picos conservados**, incluidos los desplazamientos fuera de escala.
+- **Configuración comparada sin títulos redundantes.** El título y el subtítulo ya visibles en
+  el control de la vista no se repiten dentro de cada bloque.
+- **Un único desplegable por configuración registrada.** Se retiró el envoltorio
+  `ConfiguracionRegistrada`, que anidaba una tarjeta por configuración.
+- **`soloRegistrado` explícito en ambas configuraciones históricas.** Es una corrección
+  necesaria: sin ese flag, `InstantaneaCard` consulta la sesión viva (`sesion_de_benchmark`) al
+  desplegar, y una comparación **guardada** mostraría estado actual en lugar de lo persistido.
+  Con el flag, **no se consultan sesiones vivas desde esas configuraciones** y se lee solo lo
+  guardado. Hay prueba que lo fija.
+- **Evaluaciones originales conservadas**, y **comparaciones antiguas sin evaluación registrada
+  conservadas como tales**: no se rellenan, no se reconstruyen con el estado actual y no se
+  marcan como evaluadas.
+- **Comandos exactos y procedencias preservados** (argumentos, orden, comillas y wrappers).
+
+### Alcance ejecutado — detalle de grabación
+
+- **Identidad y métricas principales con jerarquía clara**; **fluidez** visible sin desplegar.
+- **Resumen metodológico accesible**: muestras analizadas y versión de metodología se leen con
+  el bloque cerrado.
+- **Métricas adicionales y percentiles organizados**; **configuración y trazabilidad
+  accesibles**.
+- **Distribución compacta de la información del equipo.** Ver **F01**.
+- **Procedencias, valores y contexto histórico conservados.** Se distingue lo **declarado**, lo
+  **inferido** y lo **observado**, y se mantiene la diferencia entre datos de la grabación y
+  datos del análisis. Ningún campo ni procedencia se pierde al compactar.
+- **Acceso desde historial y desde comparación guardada.**
+- **Restauración de foco, posición y navegación** al volver, conservada.
+- **Cabeceras desplegables con superficie pulsable completa.** Ver **F03**.
+- **Hover coherente entre desplegables.** Ver **F04**.
+
+### Hallazgos finales de auditoría
+
+#### F01 — Distribución del equipo
+
+La solución implementada usa **cuadrículas internas compactas** (`repeat(auto-fit,
+minmax(15rem, 1fr))`) para los dos bloques de equipo, **en lugar de la distribución inicialmente
+propuesta de ambos bloques en paralelo**. **Aceptada expresamente por el usuario mediante
+validación visual.** No requiere modificaciones adicionales.
+
+La procedencia común de un bloque se muestra **una vez** en su cabecera, y se sigue mostrando
+por fila la excepción que no coincide. No se pierde ningún campo ni ninguna procedencia.
+
+#### F02 — Orientación desconocida
+
+Corrección **defensiva** en `BenchmarksView.tsx` (cálculo del cambio observado): una orientación
+**no booleana** produce un cambio descriptivo **neutro**, en vez de deducir una dirección del
+signo del número.
+
+**Fallo reproducido antes de corregir** y prueba posterior superada. La prueba de regresión se
+**corrigió** para usar cambios **finitos y distintos de cero, positivos y negativos**: la
+anterior lo daba por bueno con `change: 0`, donde el neutro salía por otra rama y ocultaba el
+defecto. No se eliminó ninguna aserción; se reforzó.
+
+**Limitación declarada:** **no se ha demostrado que este supuesto sea alcanzable en
+producción**, porque `comparisonRows.ts` declara `higherIsBetter` como `boolean` obligatorio. La
+corrección se aplica por prudencia, no porque se haya observado el caso.
+
+#### F03 — Superficie pulsable
+
+El resumen de «Muestras y metodología» se pintaba en un `<p>` **fuera** del `<button>` que
+gobierna el desplegable, así que pulsar el resumen no hacía nada: solo respondía la línea del
+título.
+
+Se integra como **segunda línea dentro del mismo botón**, que ahora cubre las dos líneas de la
+cabecera. Se conservan `aria-expanded`, `aria-controls`, el contenido desplegado **fuera** del
+botón (se puede seleccionar texto sin cerrar), el estado inicial plegado, la apertura por clic,
+Enter y Espacio, y la apariencia de los bloques **sin** resumen. No se añadió un segundo botón,
+ni `onClick` en la `section`, ni listeners globales, ni mediciones del DOM.
+
+**Fallo reproducido antes de corregir.** **Seis pruebas añadidas**;
+`DetalleGrabacion.test.tsx`: **60/60**. **Validación real posterior: 5/5.**
+
+#### F04 — Coherencia del hover
+
+`InstantaneaCard.tsx`: sustitución **exclusiva** de `hover:bg-[var(--bg)]` por
+`hover:bg-[var(--card-hover)]` en el botón principal de «Configuración registrada».
+
+**Causa:** `--bg` (`#0B0E15`) es **más oscuro** que el fondo de la tarjeta (`--surface`,
+`#171D2A`), así que el hover oscurecía; los desplegables de `DetalleGrabacion` usan
+`--card-hover` (`#222940`), que aclara.
+
+**Consumidores revisados:** `BenchmarksView`, `DetalleGrabacion` y `SavedComparisonDetail`
+(**ambos** participantes). Sin cambios funcionales. `InstantaneaCard.test.tsx`: **50/50**.
+**Validación visual real confirmada por el usuario.**
+
+**No se interviene en otros botones secundarios sin evidencia.** En particular,
+`DetalleGrabacion.tsx:675` conserva `hover:bg-[var(--bg)]`: es un botón secundario con borde y
+fondo propios, no una cabecera desplegable, y no se ha acreditado defecto alguno.
+
+### Guardado grupal (posible funcionalidad futura, **NO implementada ni asignada**)
+
+El usuario observó que **no aparece botón de guardado para resultados grupales**. La integración
+actual ofrece guardado **en la rama individual**.
+
+**No se considera una regresión de 6.4.D.** Se registra como **posible funcionalidad futura**,
+que **requeriría un diagnóstico específico de contratos y persistencia** (qué se guardaría, con
+qué identidad y en qué formato versionado). **No se implementa ni se asigna automáticamente a
+ninguna fase.**
+
+### Evidencias reales
+
+Rondas **independientes**; **no se suman** porque comprueban cosas distintas y algunas se
+solapan.
+
+- **Validación inicial:** **19 superadas**, **1 no aplicable**, **16 pendientes** en aquel
+  momento.
+- **Validación visual posterior: 8/8** — (1) distribución de datos del equipo y MangoHud;
+  (2) colores descriptivos; (3) botón «Guardar comparación»; (4) alineación del criterio
+  grupal; (5) códigos técnicos; (6) «Configuración registrada» con un clic; (7) gráficas
+  plata/violeta; (8) configuración comparada sin títulos duplicados.
+- **Validación funcional final: 21/21** tras resolver F03 — comparaciones individuales y
+  grupales 4/4; listado de Comparaciones 4/4; comparaciones guardadas 5/5; detalle de grabación
+  4/4; adaptación y accesibilidad 4/4. Confirmados expresamente: cerrar resultado y volver a
+  comparar; conservación de métricas, advertencias y veredictos; desplegables del criterio
+  grupal; guardado individual de comparación; orden y fechas; navegación Tab independiente para
+  abrir y eliminar; cancelación de borrado individual y colectivo; evaluación histórica moderna
+  conservada; comparación antigua sin evaluación registrada; apertura independiente de
+  configuraciones; visualización y copia de comandos; gráficas avanzadas y sus modos; métricas
+  adicionales y percentiles; configuración, trazabilidad y notas; acceso desde ambos contextos;
+  volver y Escape, foco y posición; ventana maximizada; ventana de ~1200 px; ventana de ~900 px;
+  foco visible y uso mediante teclado.
+- **Validación real de F03: 5/5** — pulsar el título abre; pulsar el resumen abre y cierra;
+  foco y hover abarcan toda la cabecera; pulsar o seleccionar texto del contenido no cierra el
+  bloque; los demás desplegables conservan su funcionamiento.
+- **Validación real de F04:** confirmada — «Configuración registrada» **aclara** su fondo al
+  pasar el ratón, de forma coherente con los demás desplegables.
+
+**En los borrados se validó la cancelación, no se ejecutaron borrados reales.** **No se
+guardaron comparaciones grupales.** **No se declara conformidad WCAG global**: la validación
+cubre foco visible y uso con teclado, no una auditoría de accesibilidad completa.
+
+Limitación de método vigente: **jsdom no aplica CSS**, así que los colores, el contraste, las
+dimensiones y la alineación **no quedan acreditados** por las pruebas; eso lo cubren las
+capturas y la validación visual en WebKitGTK.
+
+### Evidencias automatizadas
+
+**Última suite completa, posterior a F03:**
+
+- **1939 pruebas frontend en 92 archivos**, `npx vitest run` exit 0. Incremento de **55**
+  pruebas desde las **1884** de 6.4.C.
+- `BenchmarksView.test.tsx`: **113/113** tras F02. `DetalleGrabacion.test.tsx`: **60/60** tras
+  F03.
+- `npx tsc --noEmit` exit 0 · `npm run build` exit 0 · `git diff --check` exit 0.
+
+**Validación focalizada posterior a F04:**
+
+- `npx tsc --noEmit` exit 0 · `InstantaneaCard.test.tsx` **50/50** exit 0 · `npm run build`
+  exit 0 · `git diff --check` exit 0.
+
+**La suite completa no se repitió después de F04**, por tratarse de una única clase CSS. **Las
+1939 pruebas corresponden al estado posterior a F03, no al posterior a F04.** Ninguna de estas
+cifras procede de una ejecución independiente de ChatGPT.
+
+### Límites y decisiones conservadas
+
+- **Rust es la autoridad** de la lógica de negocio: el frontend presenta y pide, no decide.
+- **Sin cambios** en Rust, IPC, persistencia, contratos, metodología, umbrales, dependencias ni
+  versión.
+- **H4/groupRows**: **no se interviene.** Se evaluó y se **rechazó como defecto**; es
+  non-bloqueante.
+- **H2 residual del selector** (`#38bdf8` en la UI de selección de `BenchmarksView`): **fuera
+  del alcance** de 6.4.D.
+- **Deudas previamente aceptadas: conservadas**, no reabiertas.
+- **No se reabren fases anteriores y no se inicia 6.5.** Sin refactorizaciones.
 
 ---
 

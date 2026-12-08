@@ -72,13 +72,26 @@ function DistintivoProcedencia({ procedencia }: { procedencia: Procedencia }) {
   );
 }
 
-/** Una fila «etiqueta: valor» con la procedencia a la derecha. */
+/**
+ * Par etiqueta / valor de la ficha, en columna y pegado.
+ *
+ * [6.4.D · UX-01] Antes la etiqueta iba al extremo izquierdo y el valor al derecho, con todo
+ * el ancho de la sección entre ellos: en pantalla maximizada había que cruzar media tarjeta
+ * para emparejar «GPU» con su valor. Ahora el valor acompaña a la etiqueta y la cuadrícula
+ * del contenedor reparte las columnas.
+ *
+ * `procedenciaComun` expresa de una vez la procedencia que comparten todos los campos del
+ * bloque (la de MangoHud, por ejemplo), para no repetir el mismo distintivo en cada fila.
+ * Una procedencia **distinta** de la común se sigue diciendo en su propia fila: la común no
+ * tapa ninguna excepción.
+ */
 function Fila({
   etiqueta,
   valor,
   vacio = 'No consta',
   sufijo = '',
   nota,
+  procedenciaComun = null,
 }: {
   etiqueta: string;
   valor: ConProcedencia<string | number | boolean> | null | undefined;
@@ -87,17 +100,30 @@ function Fila({
   sufijo?: string;
   /** Aclaración bajo la etiqueta, para valores que se malinterpretarían solos. */
   nota?: string;
+  /**
+   * Procedencia ya declarada en la cabecera del bloque. Si el valor tiene **esta misma**,
+   * no se repite el distintivo; si tiene otra, se sigue mostrando.
+   */
+  procedenciaComun?: Procedencia | null;
 }) {
+  const propia = valor?.procedencia ?? null;
+  const distintivo = propia != null && propia !== procedenciaComun;
   return (
-    <div className="flex items-start justify-between gap-3 py-1.5 min-h-[30px]">
-      <span className="shrink-0 text-[var(--text-dim)]">
+    <div className="flex flex-col gap-0.5 py-1 min-w-0">
+      <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-dim)]">
         {etiqueta}
-        {nota && <span className="block text-xs opacity-80">{nota}</span>}
+        {nota && (
+          <span className="block normal-case font-normal tracking-normal text-[11px] opacity-80">
+            {nota}
+          </span>
+        )}
       </span>
-      <span className="flex items-center gap-2 min-w-0 justify-end">
+      <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1 min-w-0">
         {valor ? (
           <>
-            <span className="text-[var(--text)] text-right break-all">
+            {/* El valor nunca se recorta: los nombres de GPU y CPU son largos y se
+                parten en varias líneas antes que perderse. */}
+            <span className="text-[var(--text)] break-words min-w-0">
               {typeof valor.valor === 'boolean'
                 ? valor.valor
                   ? 'Sí'
@@ -107,7 +133,7 @@ function Fila({
                     `${valor.valor}${sufijo}`
                   : String(valor.valor)}
             </span>
-            <DistintivoProcedencia procedencia={valor.procedencia} />
+            {distintivo && <DistintivoProcedencia procedencia={valor.procedencia} />}
           </>
         ) : (
           // Se dice «no consta», no se rellena con el valor actual: eso convertiría un
@@ -117,6 +143,22 @@ function Fila({
       </span>
     </div>
   );
+}
+
+/**
+ * Procedencia común de un grupo de campos.
+ *
+ * Devuelve la procedencia solo si **todos** los valores presentes la comparten; en cuanto uno
+ * difiere devuelve `null` y cada fila vuelve a decir la suya. No es una inferencia sobre el
+ * hardware: es leer lo que ya declara cada campo.
+ */
+function procedenciaComunDe(
+  campos: (ConProcedencia<string | number | boolean> | null | undefined)[]
+): Procedencia | null {
+  const presentes = campos.filter((c): c is ConProcedencia<string | number | boolean> => !!c);
+  if (presentes.length === 0) return null;
+  const primera = presentes[0].procedencia;
+  return presentes.every((c) => c.procedencia === primera) ? primera : null;
 }
 
 export interface InstantaneaCardProps {
@@ -329,6 +371,39 @@ export function InstantaneaCard({
   // anteriores a este incremento: entonces las condiciones quedan desconocidas.
   const grabacion = snap.hardware_grabacion ?? null;
 
+  /*
+   * [6.4.D · UX-01] Procedencia común de cada bloque.
+   *
+   * Los campos del bloque de grabación vienen casi siempre del mismo sitio (MangoHud), y
+   * repetir el distintivo en cada fila lo convertía en ruido. Se calcula sobre los valores
+   * realmente presentes: si uno solo difiere, no hay común y cada fila vuelve a decir la
+   * suya. No se deduce nada: se lee la procedencia que ya trae cada campo.
+   */
+  const procGrabacion = grabacion
+    ? procedenciaComunDe([
+        grabacion.gpu,
+        grabacion.cpu,
+        grabacion.ram_gib,
+        grabacion.kernel,
+        grabacion.driver,
+        grabacion.os,
+        grabacion.cpuscheduler,
+        grabacion.intervalo_muestreo_ms,
+      ])
+    : null;
+
+  const procAnalisis = procedenciaComunDe([
+    entorno.gpu,
+    entorno.cpu,
+    entorno.ram_gb,
+    entorno.kernel,
+    entorno.mesa,
+    entorno.driver,
+    entorno.proton_seleccionado,
+    entorno.build_id,
+    entorno.log_interval_ms,
+  ]);
+
   // ── Hardware declarado frente a contexto de software ───────────────────────────
   //
   // Son dos cosas distintas y se presentan por separado:
@@ -364,7 +439,7 @@ export function InstantaneaCard({
         onClick={() => setAbierta((v) => !v)}
         aria-expanded={abierta}
         aria-controls={`inst-${id}`}
-        className="w-full flex items-center justify-between gap-3 px-4 py-3 text-left hover:bg-[var(--bg)] transition-colors"
+        className="w-full flex items-center justify-between gap-3 px-4 py-3 text-left hover:bg-[var(--card-hover)] transition-colors"
       >
         <span className="min-w-0">
           <span className="block text-sm font-bold text-[var(--text)]">
@@ -469,34 +544,80 @@ export function InstantaneaCard({
               describe las condiciones de la prueba; el bloque de abajo es el equipo de
               hoy. Van separados a propósito, porque pueden ser distintos. */}
           <section className="py-3 border-t border-[var(--border)]/50">
-            <h4 className="text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-wide mb-1">
+            {/*
+              [6.4.D · UX-01] La procedencia común se dice **una vez**, en la cabecera del
+              bloque, en lugar de repetirse en cada fila. No añade información: la agrupa.
+              Si algún campo difiere, `procGrabacion` es `null` y cada fila recupera la suya.
+            */}
+            <h4 className="text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-wide mb-1 flex flex-wrap items-center gap-x-2 gap-y-1">
               Equipo durante la grabación
+              {procGrabacion && (
+                <span className="normal-case tracking-normal">
+                  <DistintivoProcedencia procedencia={procGrabacion} />
+                </span>
+              )}
             </h4>
             {grabacion ? (
               <>
-                <Fila etiqueta="GPU" valor={grabacion.gpu} />
-                <Fila etiqueta="CPU" valor={grabacion.cpu} />
-                <Fila etiqueta="RAM" valor={grabacion.ram_gib} sufijo=" GiB" />
-                <Fila etiqueta="Kernel" valor={grabacion.kernel} />
-                <Fila etiqueta="Driver" valor={grabacion.driver} vacio="No registrado" />
-                <Fila
-                  etiqueta="Entorno de ejecución"
-                  valor={grabacion.os}
-                  nota="Puede ser el runtime de Steam, no tu distribución"
-                />
-                <Fila etiqueta="Planificador de CPU" valor={grabacion.cpuscheduler} />
-                <Fila
-                  etiqueta="Muestreo"
-                  valor={
-                    grabacion.intervalo_muestreo_ms
-                      ? {
-                          valor: `${grabacion.intervalo_muestreo_ms.valor.toFixed(0)} ms`,
-                          procedencia: grabacion.intervalo_muestreo_ms.procedencia,
-                        }
-                      : null
-                  }
-                  vacio="No registrado"
-                />
+                {/*
+                  [6.4.D · UX-01] Cuadrícula local: parejas etiqueta/valor próximas, y dos
+                  columnas en cuanto hay ancho. `auto-fit` con un mínimo de 15rem decide
+                  según el espacio real del contenedor —sin medir nada en JS— y en ventana
+                  estrecha vuelve sola a una columna.
+                */}
+                <div className="grid grid-cols-[repeat(auto-fit,minmax(15rem,1fr))] gap-x-6 gap-y-1">
+                  <Fila
+                    etiqueta="GPU"
+                    valor={grabacion.gpu}
+                    procedenciaComun={procGrabacion}
+                  />
+                  <Fila
+                    etiqueta="CPU"
+                    valor={grabacion.cpu}
+                    procedenciaComun={procGrabacion}
+                  />
+                  <Fila
+                    etiqueta="RAM"
+                    valor={grabacion.ram_gib}
+                    sufijo=" GiB"
+                    procedenciaComun={procGrabacion}
+                  />
+                  <Fila
+                    etiqueta="Kernel"
+                    valor={grabacion.kernel}
+                    procedenciaComun={procGrabacion}
+                  />
+                  <Fila
+                    etiqueta="Driver"
+                    valor={grabacion.driver}
+                    vacio="No registrado"
+                    procedenciaComun={procGrabacion}
+                  />
+                  <Fila
+                    etiqueta="Entorno de ejecución"
+                    valor={grabacion.os}
+                    nota="Puede ser el runtime de Steam, no tu distribución"
+                    procedenciaComun={procGrabacion}
+                  />
+                  <Fila
+                    etiqueta="Planificador de CPU"
+                    valor={grabacion.cpuscheduler}
+                    procedenciaComun={procGrabacion}
+                  />
+                  <Fila
+                    etiqueta="Muestreo"
+                    valor={
+                      grabacion.intervalo_muestreo_ms
+                        ? {
+                            valor: `${grabacion.intervalo_muestreo_ms.valor.toFixed(0)} ms`,
+                            procedencia: grabacion.intervalo_muestreo_ms.procedencia,
+                          }
+                        : null
+                    }
+                    vacio="No registrado"
+                    procedenciaComun={procGrabacion}
+                  />
+                </div>
               </>
             ) : (
               <p className="py-1.5 text-[var(--text-dim)] leading-relaxed">
@@ -518,33 +639,73 @@ export function InstantaneaCard({
           </section>
 
           <section className="py-3 border-t border-[var(--border)]/50">
-            <h4 className="text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-wide mb-1">
+            <h4 className="text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-wide mb-1 flex flex-wrap items-center gap-x-2 gap-y-1">
               Equipo al analizar
+              {procAnalisis && (
+                <span className="normal-case tracking-normal">
+                  <DistintivoProcedencia procedencia={procAnalisis} />
+                </span>
+              )}
             </h4>
-            <Fila etiqueta="GPU" valor={entorno.gpu} />
-            <Fila etiqueta="CPU" valor={entorno.cpu} />
-            <Fila etiqueta="RAM (GB)" valor={entorno.ram_gb} />
-            <Fila etiqueta="Kernel" valor={entorno.kernel} />
-            <Fila etiqueta="Mesa" valor={entorno.mesa} />
-            <Fila etiqueta="Driver" valor={entorno.driver} vacio="No registrado" />
-            <Fila
-              etiqueta="Proton (instalado/seleccionado)"
-              valor={entorno.proton_seleccionado}
-              vacio="No registrado"
-            />
-            <Fila etiqueta="BuildID del juego" valor={entorno.build_id} vacio="No disponible" />
-            <Fila
-              etiqueta="Intervalo de MangoHud"
-              valor={
-                entorno.log_interval_ms
-                  ? {
-                      valor: `${entorno.log_interval_ms.valor} ms`,
-                      procedencia: entorno.log_interval_ms.procedencia,
-                    }
-                  : null
-              }
-              vacio="No registrado"
-            />
+            {/* [6.4.D · UX-01] Misma cuadrícula local que el bloque de grabación. */}
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(15rem,1fr))] gap-x-6 gap-y-1">
+              <Fila
+                etiqueta="GPU"
+                valor={entorno.gpu}
+                procedenciaComun={procAnalisis}
+              />
+              <Fila
+                etiqueta="CPU"
+                valor={entorno.cpu}
+                procedenciaComun={procAnalisis}
+              />
+              <Fila
+                etiqueta="RAM (GB)"
+                valor={entorno.ram_gb}
+                procedenciaComun={procAnalisis}
+              />
+              <Fila
+                etiqueta="Kernel"
+                valor={entorno.kernel}
+                procedenciaComun={procAnalisis}
+              />
+              <Fila
+                etiqueta="Mesa"
+                valor={entorno.mesa}
+                procedenciaComun={procAnalisis}
+              />
+              <Fila
+                etiqueta="Driver"
+                valor={entorno.driver}
+                vacio="No registrado"
+                procedenciaComun={procAnalisis}
+              />
+              <Fila
+                etiqueta="Proton (instalado/seleccionado)"
+                valor={entorno.proton_seleccionado}
+                vacio="No registrado"
+                procedenciaComun={procAnalisis}
+              />
+              <Fila
+                etiqueta="BuildID del juego"
+                valor={entorno.build_id}
+                vacio="No disponible"
+                procedenciaComun={procAnalisis}
+              />
+              <Fila
+                etiqueta="Intervalo de MangoHud"
+                valor={
+                  entorno.log_interval_ms
+                    ? {
+                        valor: `${entorno.log_interval_ms.valor} ms`,
+                        procedencia: entorno.log_interval_ms.procedencia,
+                      }
+                    : null
+                }
+                vacio="No registrado"
+                procedenciaComun={procAnalisis}
+              />
+            </div>
           </section>
 
           {/* Resumen que calculó MangoHud. Se muestra como fuente independiente, con su

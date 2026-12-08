@@ -4,7 +4,7 @@ import type { Benchmark, BenchmarkComparison } from '../lib/types';
 import type { SavedComparison } from '../hooks/useSavedComparisons';
 
 /**
- * Pruebas de «Mis pruebas» (lista de comparaciones guardadas).
+ * Pruebas de «Comparaciones» (lista de comparaciones guardadas).
  *
  * Se sustituye el hook por datos fijos: aquí lo que se comprueba es la JERARQUÍA de la
  * pantalla (qué se ve y cuántas veces), no la carga desde el backend.
@@ -27,10 +27,12 @@ vi.mock('../hooks/useSavedComparisons', () => ({
 const { DashboardView } = await import('./DashboardView');
 
 /**
- * Fila de la lista (el `<div role="button">` de una prueba).
+ * Control de apertura de una fila de la lista.
  *
- * Se busca por `role` y no por texto porque el nombre del juego también aparece en el
- * `<button>` de borrar de su propia fila.
+ * [6.4.D · H1] Antes la fila era un `<div role="button">` que contenía el botón de
+ * borrar. Ahora es un `<button>` nativo y el de borrar es su hermano, así que sigue
+ * localizándose por su nombre accesible —el que empieza por los FPS— y no por el nombre
+ * del juego, que también aparece en el otro botón de la fila.
  */
 function filaDe(indice = 0) {
   return screen.getAllByRole('button', { name: /FPS\./ })[indice]!;
@@ -98,7 +100,7 @@ function guardada(
   } as SavedComparison;
 }
 
-describe('Mis pruebas: resumen de cabecera', () => {
+describe('Comparaciones: resumen de cabecera', () => {
   it('no hay tarjetas de estadísticas sueltas', () => {
     guardadas.push(
       guardada('1', { avg_fps: 68.2 }, { avg_fps: 84.6, id: 'b2', timestamp: '2026-11-24 19:20:05' }, 24)
@@ -129,7 +131,7 @@ describe('Mis pruebas: resumen de cabecera', () => {
   });
 });
 
-describe('Mis pruebas: filas de la lista', () => {
+describe('Comparaciones: filas de la lista', () => {
   it('hay un solo contenedor con borde, no una tarjeta por prueba', () => {
     guardadas.push(
       guardada('1', { avg_fps: 68.2 }, { avg_fps: 84.6, id: 'b2' }, 24),
@@ -256,14 +258,69 @@ describe('Mis pruebas: filas de la lista', () => {
   });
 
   it('cada fila se puede abrir con el teclado', () => {
+    /*
+     * [6.4.D · H1] Antes esto se comprobaba con `role="button"` y `tabindex="0"` puestos a
+     * mano, que es justo lo que había que quitar. Ahora la fila es un `<button>` nativo:
+     * el teclado lo activa el navegador y no hace falta simular el `keyDown`. Se afirma la
+     * garantía —que un botón de verdad abre la fila— sin atarla al marcado antiguo.
+     */
     guardadas.push(guardada('1', { avg_fps: 68.2 }, { avg_fps: 84.6, id: 'b2' }, 24));
     render(<DashboardView />);
     const fila = filaDe();
-    expect(fila.getAttribute('role')).toBe('button');
-    expect(fila.getAttribute('tabindex')).toBe('0');
-    fireEvent.keyDown(fila, { key: 'Enter' });
-    // Al abrir se entra en el detalle de la prueba guardada.
-    return waitFor(() => expect(screen.getByText(/Prueba guardada/i)).toBeDefined());
+    expect(fila.tagName).toBe('BUTTON');
+    // Un botón nativo es enfocable y activable con Enter por el propio navegador; aquí se
+    // acciona el clic equivalente para comprobar el efecto.
+    fireEvent.click(fila);
+    // Al abrir se entra en el detalle de la comparación guardada.
+    return waitFor(() => expect(screen.getByText(/Comparación guardada/i)).toBeDefined());
+  });
+
+  /* ═══ H1 · abrir y eliminar son dos controles independientes ═══ */
+
+  it('h1_los_dos_controles_de_la_fila_son_hermanos_y_no_uno_dentro_de_otro', () => {
+    guardadas.push(guardada('1', { avg_fps: 68.2 }, { avg_fps: 84.6, id: 'b2' }, 24));
+    render(<DashboardView />);
+
+    const abrir = filaDe();
+    const eliminar = screen.getByRole('button', { name: /^Eliminar la comparación de/i });
+
+    // Contenido interactivo anidado: el defecto original. Ninguno contiene al otro.
+    expect(abrir.contains(eliminar)).toBe(false);
+    expect(eliminar.contains(abrir)).toBe(false);
+    // Y los dos comparten contenedor inmediato: son hermanos, no descendientes lejanos.
+    expect(abrir.parentElement).toBe(eliminar.parentElement!.parentElement);
+    // Ningún ancestro de la fila se anuncia como botón: no hay dos paradas anidadas.
+    let nodo: HTMLElement | null = abrir.parentElement;
+    while (nodo && nodo !== document.body) {
+      expect(nodo.getAttribute('role')).not.toBe('button');
+      nodo = nodo.parentElement;
+    }
+  });
+
+  it('h1_eliminar_no_abre_la_comparacion', () => {
+    guardadas.push(guardada('1', { avg_fps: 68.2 }, { avg_fps: 84.6, id: 'b2' }, 24));
+    render(<DashboardView />);
+
+    fireEvent.click(screen.getByRole('button', { name: /^Eliminar la comparación de/i }));
+    // Se pide confirmación y **no** se abre el detalle: antes el clic del botón interior
+    // tenía que detener la propagación a mano para lograrlo.
+    // El resumen de la cabecera dice «comparaciones guardadas» desde el principio, así que
+    // la comprobación iba anclada al subtítulo antiguo («Prueba guardada»). Ahora se ancla al
+    // control que solo existe dentro del detalle: si no se abrió, no está.
+    expect(screen.queryByText('Volver a Comparaciones')).toBeNull();
+    // Aparece el diálogo de confirmación del borrado. Se comprueba por su botón de
+    // confirmar, no por el título, que es texto de producto y cambia con las
+    // denominaciones de la pantalla.
+    expect(screen.getByRole('button', { name: /^Eliminar$/ })).toBeTruthy();
+  });
+
+  it('h1_abrir_la_fila_no_pide_confirmacion_de_borrado', () => {
+    guardadas.push(guardada('1', { avg_fps: 68.2 }, { avg_fps: 84.6, id: 'b2' }, 24));
+    render(<DashboardView />);
+
+    fireEvent.click(filaDe());
+    // La acción de abrir no dispara la de eliminar: la simetría de la prueba anterior.
+    expect(screen.queryByRole('button', { name: /^Eliminar$/ })).toBeNull();
   });
 
   it('la lista va de la más reciente a la más antigua', () => {
@@ -308,23 +365,23 @@ describe('Mis pruebas: filas de la lista', () => {
 });
 
 /**
- * C.1.D.3: detalle individual de un participante desde «Mis pruebas».
+ * C.1.D.3: detalle individual de un participante desde «Comparaciones».
  *
  * La regla propia de esta superficie es que la ficha se lee de la **evidencia embebida en la
  * comparación guardada**. No se consulta el historial vivo —una comparación guardada sobrevive
  * al borrado de sus grabaciones, así que rebuscarlas lo haría depender de algo que puede faltar—
  * ni se reclasifican los participantes con las reglas de hoy.
  */
-describe('Mis pruebas · detalle individual de un participante (C.1.D.3)', () => {
+describe('Comparaciones · detalle individual de un participante (C.1.D.3)', () => {
   /**
    * Abre la comparación guardada.
    *
-   * Se detecta por su botón «Eliminar prueba», que es único de esta pantalla y ya existía;
+   * Se detecta por su botón «Eliminar comparación», que es único de esta pantalla;
    * no se añade un `data-testid` de producción solo para la prueba.
    */
   const abrirComparacion = async () => {
     fireEvent.click(filaDe(0));
-    return await screen.findByRole('button', { name: /Eliminar prueba/i });
+    return await screen.findByRole('button', { name: /Eliminar comparación/i });
   };
 
   it('abre el detalle de cada uno de los dos participantes', async () => {
@@ -416,7 +473,7 @@ describe('Mis pruebas · detalle individual de un participante (C.1.D.3)', () =>
     // La ficha se cierra…
     expect(screen.queryByTestId('detalle-grabacion')).toBeNull();
     // …y la comparación guardada sigue abierta: no se cierra también.
-    expect(screen.getByRole('button', { name: /Eliminar prueba/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Eliminar comparación/i })).toBeTruthy();
   });
 
   /**
@@ -433,7 +490,7 @@ describe('Mis pruebas · detalle individual de un participante (C.1.D.3)', () =>
     await abrirComparacion();
 
     // Confirmación abierta (borrar la comparación) y, encima, la ficha de un participante.
-    fireEvent.click(screen.getByRole('button', { name: /^Eliminar prueba$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Eliminar comparación$/i }));
     expect(await screen.findByRole('dialog')).toBeTruthy();
     fireEvent.click(screen.getByTestId('abrir-detalle-participante-base1'));
     expect(screen.getByTestId('detalle-grabacion')).toBeTruthy();
@@ -528,12 +585,12 @@ describe('Mis pruebas · detalle individual de un participante (C.1.D.3)', () =>
     fireEvent.click(screen.getByTestId('detalle-volver'));
 
     // Se vuelve a la comparación que estaba abierta: su selección no se pierde por consultar.
-    expect(await screen.findByRole('button', { name: /Eliminar prueba/i })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: /Eliminar comparación/i })).toBeTruthy();
     expect(screen.queryByTestId('detalle-grabacion')).toBeNull();
   });
 });
 
-describe('Mis pruebas · T6: el orden es el de guardado, y se ve', () => {
+describe('Comparaciones · T6: el orden es el de guardado, y se ve', () => {
   /** Guarda con una fecha de guardado explícita y una fecha de grabación distinta. */
   function conFechas(
     id: string,
@@ -766,4 +823,89 @@ describe('DashboardView · F6 texto exacto de la fecha de guardado', () => {
   });
 });
 
+});
+
+/**
+ * [6.4.D · F03] El rendimiento registrado se lee de un vistazo.
+ *
+ * Los FPS iban a 12 px dentro de un párrafo de fechas y el porcentaje a 14 px, en un
+ * contenedor de 13 rem que truncaba el titular del veredicto. La cifra y la conclusión
+ * ahora están separadas y completas: el veredicto no se recorta.
+ */
+describe('DashboardView · F03 jerarquía de la fila de comparación', () => {
+  it('muestra los dos FPS y la diferencia observada en su propio bloque', () => {
+    guardadas.push(guardada('1', { avg_fps: 100 }, { avg_fps: 140, id: 'b2' }, 40));
+    render(<DashboardView />);
+    // Se identifica por el id de la comparación guardada.
+    const bloque = screen.getByTestId('fps-1');
+    const texto = bloque.textContent ?? '';
+    // Referencia y candidata, las dos cifras, en el mismo bloque.
+    expect(texto).toContain('100.0');
+    expect(texto).toContain('140.0');
+    expect(texto).toMatch(/FPS/);
+  });
+
+  it('la diferencia va rotulada como observada, no como veredicto', () => {
+    guardadas.push(guardada('1', { avg_fps: 100 }, { avg_fps: 140, id: 'b2' }, 40));
+    render(<DashboardView />);
+    // El porcentaje es una magnitud medida: lleva su rótulo al lado.
+    expect(screen.getAllByText(/^observado$/).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByTestId('fps-1').parentElement?.textContent).toMatch(/40\.0%/);
+  });
+
+  it('el titular del veredicto no se trunca', () => {
+    guardadas.push(guardada('1', { avg_fps: 68.2 }, { avg_fps: 84.6, id: 'b2' }, 24));
+    const { container } = render(<DashboardView />);
+    // Una conclusión recortada no se puede leer: ningún titular del veredicto lleva
+    // `truncate`. Se busca por la clase del texto que el motor decidió.
+    const titulares = Array.from(
+      container.querySelectorAll('p.font-semibold.leading-snug')
+    );
+    expect(titulares.length).toBeGreaterThanOrEqual(1);
+    for (const t of titulares) expect(t.className).not.toMatch(/\btruncate\b/);
+  });
+});
+
+/**
+ * [6.4.D · acabado] Renombrado del borrado colectivo y ancho del listado.
+ *
+ * El alcance real de `deleteAllComparisons` es vaciar las comparaciones guardadas: no toca
+ * grabaciones, perfiles ni benchmarks. La etiqueta dice eso, y estas pruebas fijan que el
+ * texto y el alcance sigan coincidiendo.
+ */
+describe('[6.4.D · acabado] borrado colectivo y ancho', () => {
+  it('el control se llama «Eliminar todas las comparaciones»', () => {
+    guardadas.push(guardada('1', { avg_fps: 68.2 }, { avg_fps: 84.6, id: 'b2' }, 24));
+    render(<DashboardView />);
+    expect(
+      screen.getByRole('button', { name: /Eliminar todas las comparaciones/i })
+    ).toBeTruthy();
+    // La denominación anterior no debe quedar en el control.
+    expect(screen.queryByRole('button', { name: /^Borrar todas las pruebas$/i })).toBeNull();
+  });
+
+  it('la confirmación habla de comparaciones y no de grabaciones', () => {
+    guardadas.push(
+      guardada('1', { avg_fps: 68.2 }, { avg_fps: 84.6, id: 'b2' }, 24),
+      guardada('2', { avg_fps: 75, game_name: 'Elden Ring' }, { avg_fps: 68.5, id: 'b3', game_name: 'Elden Ring' }, -8.7)
+    );
+    render(<DashboardView />);
+    fireEvent.click(screen.getByRole('button', { name: /Eliminar todas las comparaciones/i }));
+
+    const cuadro = screen.getByText(/Eliminar todas las comparaciones/i, {
+      selector: '#confirm-title',
+    }).closest('div')!;
+    expect(cuadro.textContent).toMatch(/2 comparaciones guardadas/);
+    // Ni «pruebas» ni «grabaciones»: el alcance es el guardado, no el historial.
+    expect(cuadro.textContent).not.toMatch(/grabaci/i);
+  });
+
+  it('el listado se centra con un máximo de 61rem', () => {
+    guardadas.push(guardada('1', { avg_fps: 68.2 }, { avg_fps: 84.6, id: 'b2' }, 24));
+    const { container } = render(<DashboardView />);
+    // Se comprueba la clase declarada: jsdom no aplica CSS ni mide anchos.
+    const centrado = container.querySelector('.max-w-\\[61rem\\]');
+    expect(centrado).toBeTruthy();
+    expect(centrado?.className).toMatch(/mx-auto/);
+  });
 });

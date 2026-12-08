@@ -71,7 +71,7 @@ function abrirDetalleDe(c: SavedComparison): HTMLElement {
   fireEvent.click(
     within(container).getByRole('button', { name: new RegExp(`^${c.game_name}:`, 'i') })
   );
-  expect(within(container).queryByText(/Volver a Mis pruebas/i)).not.toBeNull();
+  expect(within(container).queryByText(/Volver a Comparaciones/i)).not.toBeNull();
   return container;
 }
 

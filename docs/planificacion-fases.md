@@ -123,7 +123,21 @@ Recogido en la sección siguiente.
   verde y repositorio limpio. Resolvió la identidad de perfiles acreditada por Rust, la
   persistencia versionada y la gestión de perfiles (F19–F33, O01, IPC-01–03 y F31-A). Detalle
   y evidencias en `STATUS.md` §6.4.B.
-- **6.4.D — pendiente de inicio.** Lo que sigue abajo se le reserva.
+- **6.4.D — Benchmarks: datos, terminología y jerarquía: implementación, validación real y
+  auditoría aceptadas técnica, funcional y visualmente; pendiente de commit selectivo y push
+  del usuario, CI final y cierre oficial.** No se declara cerrada oficialmente y **no se
+  documenta CI verde: no hay evidencia**. Resolvió el **interior** de Benchmarks, Comparaciones
+  y el detalle de grabación sin tocar Rust: jerarquía de métricas y barras alineadas, cambio
+  observado diferenciado del veredicto (con verde/rojo suaves **solo descriptivos**), botón
+  «Guardar comparación» compacto, detalles grupales desplegables, renombrado visible de «Mis
+  pruebas» a «Comparaciones» con el **identificador interno de navegación conservado**, listado
+  centrado, acciones nativas de abrir y eliminar, tarjetas guardadas sin elementos competitivos
+  y con series plata/violeta, `soloRegistrado` explícito en ambas configuraciones históricas
+  (sin consultar sesiones vivas), y cabeceras desplegables con superficie pulsable completa y
+  hover coherente. Añadió F01 (distribución compacta del equipo, aceptada por validación
+  visual), F02 (orientación desconocida ⇒ neutro), F03 (resumen dentro del botón) y F04
+  (`--card-hover` en «Configuración registrada»). Detalle y evidencias en `STATUS.md` §6.4.D.
+  **No tocó Rust, IPC, persistencia, metodología, umbrales, dependencias ni versión.**
 
 ---
 
@@ -377,25 +391,42 @@ Fuera del alcance de 6.4.C; **no autorizan implementación** mientras no se abra
    agrupación. Hoy todos los controles son accesibles con Tab y Shift+Tab y **no hay ningún
    defecto bloqueante demostrado**: es una mejora de comodidad, no la corrección de un fallo.
 
-### 6.4.D — Mis pruebas: datos y terminología
+### 6.4.D — Mis pruebas: datos y terminología (**ejecutada; pendiente de commit, push y CI final**)
 
-> Observaciones **conservadas** tras 6.4.A; ninguna ejecutada. 6.4.A no toca Mis pruebas ni
-> `DashboardView`.
+> Observaciones **conservadas** tras 6.4.A. La implementación está **aceptada** técnica,
+> funcional y visualmente; no se declara cerrada oficialmente. El estado de cada punto se marca
+> abajo. Evidencias en `STATUS.md` §6.4.D.
 
-- **Distribución interna de los datos** de las comparaciones guardadas.
-- **Separación excesiva entre etiquetas y valores** en las tarjetas.
+- **Distribución interna de los datos** de las comparaciones guardadas. — **HECHO en 6.4.D:**
+  métricas y barras alineadas, y distribución compacta de la información del equipo en el
+  detalle de grabación.
+- **Separación excesiva entre etiquetas y valores** en las tarjetas. — **HECHO en 6.4.D:**
+  la etiqueta va sobre el valor, sin la distancia que obligaba a recorrer la tarjeta con la
+  vista.
 - **Estética excesivamente competitiva** (medallas, halos, jerarquías de podio) frente al tono
-  descriptivo que el resto de la app mantiene.
+  descriptivo que el resto de la app mantiene. — **HECHO en 6.4.D:** eliminados los elementos
+  competitivos redundantes en las comparaciones guardadas.
 - **Códigos técnicos de evaluación poco legibles**: un motivo desconocido se muestra por su
-  código.
+  código. — **HECHO en 6.4.D:** el código se presenta como desplegable reconocible, con su
+  explicación al lado.
 - **Posible renombrado de «Mis pruebas» a «Comparaciones».** Es semánticamente más preciso
   —la pantalla guarda comparaciones, no grabaciones—, pero se aplazó en 6.3 a propósito: el
   cambio arrastra seis textos de `BenchmarksView` («Guardar en Mis pruebas», avisos de borrado
   y de guardado) y el título de la propia pantalla, que son superficie de 6.4. Debe hacerse
   junto con la jerarquía de los cuatro conceptos (grabación, prueba, comparación, informe).
+  — **HECHO en 6.4.D:** renombrado visible aplicado y coherente en títulos, avisos de guardado
+  y de borrado, y botones. El **identificador interno de navegación se conserva**, de modo que
+  enlaces, estado y restauración de posición no cambian. Los comentarios internos del código que
+  aún dicen «Mis pruebas» son andamiaje, no superficie visible, y **no se tocaron** en una
+  intervención de documentación.
 - **Navegación interna de «Mis pruebas»**: hoy no hay atajos ni filtros; se recorre la lista.
+  — **NO ejecutado.** 6.4.D no añadió atajos ni filtros; la navegación por teclado se limita a
+  Tab y Shift+Tab, con las acciones de abrir y eliminar **independientes**.
 - **Redundancias visuales y precisión de métricas**: datos repetidos entre bloques y escasa
-  distinción entre lo declarado, lo inferido y lo observado.
+  distinción entre lo declarado, lo inferido y lo observado. — **HECHO en 6.4.D:** retiradas las
+  repeticiones entre bloques y conservadas las procedencias, con declarado, inferido y observado
+  distinguidos. El verde y el rojo suaves de la tabla individual son **dirección descriptiva del
+  cambio observado**, no veredicto ni evidencia de mejora.
 - **Accesibilidad de `DashboardView.tsx:451`**: un `<div role="button" tabIndex={0}>` que actúa
   como elemento pulsable. **Es una observación preexistente pendiente de diagnóstico, no un
   defecto confirmado ni un bloqueante de 6.3**: no se ha verificado qué pierde respecto a un

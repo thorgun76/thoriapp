@@ -290,6 +290,15 @@ export function CompareMeter({
 }) {
   const dec = precisionMostrada ?? decimals;
   const max = escalaAbsoluta ?? Math.max(base, test, 0.0001);
+  /**
+   * [6.4.D] Las dos barras de una tarjeta llevan **la misma estructura interna** para que
+   * referencia y candidata se comparen de un vistazo: rótulo de la prueba, cifra grande
+   * alineada a la derecha y, debajo, su barra sobre el mismo carril. Antes el rótulo y la
+   * cifra compartían una línea de 12 px y la cifra no destacaba.
+   *
+   * La escala no cambia: sigue siendo `escalaAbsoluta` cuando existe y relativa a la mayor
+   * de las dos cuando no. Solo se ha movido el marcado, no el cálculo.
+   */
   const pct = (v: number) => {
     // La barra mide la cifra **visible**, no el valor en bruto: si la etiqueta dice 73,2
     // la barra no puede quedar en 73,17 %.
@@ -298,45 +307,92 @@ export function CompareMeter({
   };
   const style = level === 'descriptiva' ? null : LEVEL_STYLE[level];
 
+  /**
+   * [6.4.D · D.1] Una fila del medidor: rótulo de la prueba, barra y cifra, siempre igual.
+   *
+   * La estructura de las dos filas es idéntica y cada una ocupa una pista de altura fija
+   * en la rejilla del medidor. Eso es lo que alinea de verdad las barras entre tarjetas:
+   * `items-stretch` y `h-full` igualaban la **altura total**, pero si una ayuda o un pie
+   * medían distinto, la primera barra arrancaba a otra altura y las dos cifras no se podían
+   * leer en la misma línea.
+   */
+  const Fila = ({
+    etiqueta,
+    valor,
+    color,
+    ancho,
+  }: {
+    etiqueta: string;
+    valor: number;
+    color: string;
+    ancho: string;
+  }) => (
+    <div className="min-w-0">
+      <div className="flex items-baseline justify-between gap-3">
+        <span className="text-[12px] font-semibold truncate text-[var(--text-muted)]" title={etiqueta}>
+          {etiqueta}
+        </span>
+        {/* `tabular-nums` porque las dos cifras se leen en columna: con cifras
+            proporcionales, «122,6» y «98,7» no alinean sus dígitos. */}
+        <span className="text-[26px] font-bold tabular-nums leading-none text-[var(--text)] shrink-0">
+          {valor.toFixed(dec)}
+          <span className="ml-1 text-[12px] font-medium text-[var(--text-muted)]">{unit}</span>
+        </span>
+      </div>
+      {/* Carril sobre el fondo de la tarjeta, no sobre `--surface`: así la barra se
+          despega del panel y el extremo se lee aunque el valor sea bajo. */}
+      <div className="mt-2 h-2.5 rounded-full bg-[var(--bg)] overflow-hidden">
+        <div
+          className="h-full rounded-full"
+          style={{ width: ancho, backgroundColor: color }}
+        />
+      </div>
+    </div>
+  );
+
   return (
-    <div className="p-4 rounded-xl bg-[var(--bg)] border border-[var(--border)]">
-      <div className="flex items-center justify-between gap-2 mb-1">
-        <h4 className="text-sm font-bold text-[var(--text)] flex items-center gap-2">
-          {icon}
-          {title}
-        </h4>
-        {/* Sin chip cuando la métrica no se evalúa: un «Igual» o un «Mejor» aquí sería
-            un veredicto que el motor no ha dado. */}
-        {style && (
-          <span className={`text-xs font-bold px-2.5 py-1 rounded-md whitespace-nowrap ${style.chip}`}>
-            {style.word}
-          </span>
-        )}
-      </div>
-      <p className="text-xs text-[var(--text-muted)] mb-4">{help}</p>
-
-      <div className="space-y-3">
-        <div>
-          <div className="flex justify-between text-xs mb-1">
-            <span className="font-semibold text-[#38bdf8]" title={etiquetaBase}>{etiquetaBase}</span>
-            <span className="font-bold text-[var(--text)]">{base.toFixed(dec)}{unit}</span>
-          </div>
-          <div className="h-2.5 rounded-full bg-[var(--surface)] overflow-hidden">
-            <div className="h-full rounded-full bg-[#38bdf8] transition-all duration-500" style={{ width: pct(base) }} />
-          </div>
+    <div className="h-full flex flex-col p-4 rounded-xl bg-[var(--bg)] border border-[var(--border)]">
+      {/* Cabecera con altura mínima reservada, no recortada: el texto de ayuda se lee
+          entero (aquí no se trunca nada) y el chip del veredicto cabe siempre. */}
+      <div className="flex flex-col">
+        <div className="flex items-start justify-between gap-2">
+          <h4 className="text-sm font-bold text-[var(--text)] flex items-center gap-2">
+            {icon}
+            {title}
+          </h4>
+          {/* Sin chip cuando la métrica no se evalúa: un «Igual» o un «Mejor» aquí sería
+              un veredicto que el motor no ha dado. */}
+          {style && (
+            <span className={`text-[11px] font-bold px-2 py-0.5 rounded-md whitespace-nowrap ${style.chip}`}>
+              {style.word}
+            </span>
+          )}
         </div>
-        <div>
-          <div className="flex justify-between text-xs mb-1">
-            <span className="font-semibold text-[var(--caution)]" title={etiquetaTest}>{etiquetaTest}</span>
-            <span className="font-bold text-[var(--text)]">{test.toFixed(dec)}{unit}</span>
-          </div>
-          <div className="h-2.5 rounded-full bg-[var(--surface)] overflow-hidden">
-            <div className="h-full rounded-full bg-[var(--caution)] transition-all duration-500" style={{ width: pct(test) }} />
-          </div>
-        </div>
+        <p className="mt-1 text-[12px] text-[var(--text-muted)] leading-snug">{help}</p>
       </div>
 
-      <p className="text-xs text-[var(--text-muted)] mt-3">{footer}</p>
+      {/* Los dos medidores comparten pistas fijas: la barra de referencia de esta tarjeta
+          cae a la misma altura que la de la tarjeta vecina, y la de candidata también. */}
+      <div className="mt-auto space-y-3.5">
+        <Fila
+          etiqueta={etiquetaBase}
+          valor={base}
+          color="var(--serie-referencia)"
+          ancho={pct(base)}
+        />
+        <Fila
+          etiqueta={etiquetaTest}
+          valor={test}
+          color="var(--serie-candidata)"
+          ancho={pct(test)}
+        />
+      </div>
+
+      {/* Pie de altura fija reservada, para que un texto más largo no descuadre el bloque
+          de barras respecto de la tarjeta de al lado. */}
+      <div className="mt-3 min-h-[2.5rem] border-t border-[var(--border)] pt-2">
+        <p className="text-[12px] text-[var(--text-muted)] leading-snug">{footer}</p>
+      </div>
     </div>
   );
 }
@@ -375,16 +431,38 @@ export function DetailsTable({
   return (
     <div className="overflow-x-auto mt-3">
       <div className="min-w-[520px] space-y-4">
-        <div className="grid grid-cols-[1.6fr_0.8fr_0.8fr_1.4fr] gap-3 px-4 text-xs font-semibold">
+        {/* [6.4.D] Cinco columnas con la «Dirección» separada de la «Preferencia».
+            Antes eran cuatro y el cambio y el resultado compartían la última celda
+            (» ▲ 3,2 % · Mejor candidata»), de modo que la cifra y el juicio se leían
+            como un solo dato. Ahora la dirección tiene su columna y el resultado la suya. */}
+        <div className="grid grid-cols-[1.5fr_0.75fr_0.75fr_0.75fr_1.15fr] gap-3 px-4 pb-2 border-b border-[var(--border)] text-[11px] font-semibold uppercase tracking-wide">
           <span className="text-[var(--text-dim)]">Medida</span>
-          <span className="text-[#38bdf8] text-right">{etiquetaBase}</span>
-          <span className="text-[var(--caution)] text-right">{etiquetaTest}</span>
-          <span className="text-[var(--text-dim)] text-right">Resultado</span>
+          <span className="text-right" style={{ color: 'var(--serie-referencia)' }}>
+            {etiquetaBase}
+          </span>
+          <span className="text-right" style={{ color: 'var(--serie-candidata)' }}>
+            {etiquetaTest}
+          </span>
+          {/* [6.4.D · UX-02] La columna se llama «Cambio observado» y lleva una
+              aclaración explícita: el color describe la dirección del número, no una
+              mejora demostrada. El juicio vive en «Resultado», que sale de Rust. */}
+          <span className="text-right text-[var(--text-dim)] whitespace-nowrap">
+            Cambio observado
+            <span
+              className="mt-0.5 block text-[10px] font-normal normal-case tracking-normal text-[var(--text-muted)]"
+              title="El color indica la dirección del cambio observado, no una mejora o empeoramiento demostrado"
+            >
+              dirección, no mejora
+            </span>
+          </span>
+          <span className="text-right text-[var(--text-dim)]">Resultado</span>
         </div>
 
         {groups.map((g) => (
-          <div key={g.id} className="space-y-2">
-            <p className="px-4 text-xs font-bold text-[var(--text-muted)]">{g.title}</p>
+          <div key={g.id} className="space-y-1">
+            <p className="px-4 pt-1 text-[11px] font-bold uppercase tracking-wide text-[var(--text-muted)]">
+              {g.title}
+            </p>
             {rows.filter((r) => r.group === g.id).map((r) => {
               const ev = porClave.get(CLAVE_POR_FILA[r.key] ?? '') ?? null;
               // C3-21: el chip sale de la preferencia de Rust, nunca del signo del cambio.
@@ -398,6 +476,26 @@ export function DetailsTable({
                   : ev.preferencia?.codigo === 'favor_de_referencia'
                   ? 'bg-error/15 text-[var(--error)]'
                   : 'bg-compatible/15 text-[var(--compatible)]';
+              /*
+               * [6.4.D · UX-02] Dirección **observada** de esta fila, para el color.
+               *
+               * - `favorable`   — el número se movió hacia donde la métrica quiere ir.
+               * - `desfavorable`— se movió en contra.
+               * - `neutro`      — sin cambio, sin orientación acreditada o sin datos.
+               *
+               * `r.change` es el % del número y `r.higherIsBetter` su orientación; ambos
+               * ya existen. No hay aquí ningún umbral, preferencia ni catálogo nuevo: es la
+               * misma pareja con la que `comparisonRows.ts` calculó `gain`.
+               */
+              const cambioObservado =
+                !Number.isFinite(r.change) ||
+                r.change === 0 ||
+                typeof r.higherIsBetter !== 'boolean'
+                  ? 'neutro'
+                  : (r.change > 0) === r.higherIsBetter
+                    ? 'favorable'
+                    : 'desfavorable';
+
               const word =
                 ev?.estado === 'descriptiva' || ev == null
                   ? 'Descriptiva'
@@ -412,9 +510,9 @@ export function DetailsTable({
               return (
                 <div
                   key={r.key}
-                  className="grid grid-cols-[1.6fr_0.8fr_0.8fr_1.4fr] gap-3 items-center px-4 py-2.5 rounded-lg bg-[var(--bg)] border border-[var(--border)]"
+                  className="grid grid-cols-[1.5fr_0.75fr_0.75fr_0.75fr_1.15fr] gap-3 items-center px-4 py-2.5 rounded-lg bg-[var(--bg)] border border-[var(--border)]"
                 >
-                  <div>
+                  <div className="min-w-0">
                     <p className="text-sm font-semibold text-[var(--text)]">{r.label}</p>
                     <p className="text-[11px] text-[var(--text-dim)]">{r.hint}</p>
                   </div>
@@ -423,16 +521,47 @@ export function DetailsTable({
                     lado «ganador», lo que destacaba una cifra a partir de un umbral
                     calculado en React. La preferencia ya está dicha en la columna de
                     resultado, con el dato que estableció Rust.
+
+                    [6.4.D] Las dos columnas se identifican con el color de su serie, no
+                    con un color de resultado: son la misma prueba en todas las filas.
                   */}
-                  <span className="text-right text-sm text-[var(--text-muted)]">
+                  <span className="text-right text-sm tabular-nums text-[var(--text-muted)]">
                     {formatearCifra(r.base, r.decimals)}{r.unit}
                   </span>
-                  <span className="text-right text-sm text-[var(--text-muted)]">
+                  <span className="text-right text-sm tabular-nums text-[var(--text-muted)]">
                     {formatearCifra(r.test, r.decimals)}{r.unit}
                   </span>
+                  {/*
+                    Dirección: un hecho medido. La flecha y el signo informan del sentido, y
+                    el color **descriptivo** refuerza la misma información sin añadir un
+                    juicio.
+
+                    [6.4.D · UX-02] El tono sale de `r.higherIsBetter`, la orientación que
+                    ya declara `comparisonRows.ts` para cada métrica —la misma que decidió el
+                    ganador— y **no** del signo bruto: bajar el frametime, el jitter o el peor
+                    fotograma es bajar el número y aun así va en la dirección favorable.
+
+                    No se toca la columna «Resultado»: su chip sigue saliendo de
+                    `preferencia` (Rust). Un cambio favorable en el número no acredita una
+                    mejora, y por eso aquí no se escribe «mejor» en ninguna parte.
+                  */}
+                  <span
+                    className={`text-right text-sm font-semibold tabular-nums ${
+                      cambioObservado === 'favorable'
+                        ? 'text-[var(--cambio-favorable)]'
+                        : cambioObservado === 'desfavorable'
+                          ? 'text-[var(--cambio-desfavorable)]'
+                          : 'text-[var(--text)]'
+                    }`}
+                    data-testid={`cambio-${r.key}`}
+                    data-cambio-direccion={cambioObservado}
+                  >
+                    {r.change > 0 ? '▲' : r.change < 0 ? '▼' : '='}{' '}
+                    {Math.abs(r.change).toFixed(1)}%
+                  </span>
                   <div className="flex justify-end">
-                    <span className={`text-xs font-bold px-2 py-1 rounded-md whitespace-nowrap ${chip}`}>
-                      {r.change > 0 ? '▲' : r.change < 0 ? '▼' : '='} {Math.abs(r.change).toFixed(1)}% · {word}
+                    <span className={`text-[11px] font-bold px-2 py-1 rounded-md whitespace-nowrap ${chip}`}>
+                      {word}
                     </span>
                   </div>
                 </div>
@@ -519,7 +648,7 @@ export function evidenciaCorrespondeAlPar(
 
 
 // `sufijoOrigen` y `textoComando` viven en `lib/pruebaLabel` para compartirse con el
-// tooltip de `PruebaN` y con «Mis pruebas» sin dependencias circulares.
+// tooltip de `PruebaN` y con «Comparaciones» sin dependencias circulares.
 export { sufijoOrigen, textoComando };
 
 /* ─────────────────────────────── Vista principal ─────────────────────────────── */
@@ -841,7 +970,7 @@ export function BenchmarksView({
    * marcado por lados— y dos botones «Comparar». Cada una tenía su propio ciclo de
    * invalidación, y presentar el resultado de una junto al marco de la otra permitía enseñar
    * una evaluación que no correspondía a lo seleccionado. Ahora hay **una** selección, **un**
-   * botón y **un** coordinador, compartido con «Mis pruebas».
+   * botón y **un** coordinador, compartido con «Comparaciones».
    *
    * El coordinador no es un tercer motor: decide a qué comando se pregunta según cuántas
    * pruebas haya por lado (1+1 pareja, más de una conjunto), y delega en Rust la identidad,
@@ -1120,7 +1249,7 @@ export function BenchmarksView({
       //
       // C.1.D.1.A: el borrado de benchmarks ya **no** toca las comparaciones guardadas, así
       // que la confirmación lo dice. Antes «todas las pruebas guardadas» se leía como si
-      // también se fueran los informes de «Mis pruebas», que es justo lo que ya no ocurre.
+      // también se fueran los informes de «Comparaciones», que es justo lo que ya no ocurre.
       //
       // El borrado por juego **conserva** las grabaciones de identidad pendiente
       // (`juego_borrable_en_bloque` exige pertenencia acreditada), así que su confirmación
@@ -1129,7 +1258,7 @@ export function BenchmarksView({
       message:
         alcance.tipo === 'juego'
           ? mensajeBorradoPorJuego(alcance.nombre ?? 'este juego', shown, identidades)
-          : `Se eliminarán las ${shown.length} grabaciones de ${juegosEnPantalla === 1 ? '1 juego' : `los ${juegosEnPantalla} juegos`} del historial. Se borrarán todas las pruebas guardadas de esos juegos. Las comparaciones que hayas guardado en «Mis pruebas» se conservan. Esta acción no se puede deshacer.`,
+          : `Se eliminarán las ${shown.length} grabaciones de ${juegosEnPantalla === 1 ? '1 juego' : `los ${juegosEnPantalla} juegos`} del historial. Se borrarán todas las pruebas guardadas de esos juegos. Las comparaciones que hayas guardado en «Comparaciones» se conservan. Esta acción no se puede deshacer.`,
       confirmLabel: 'Borrar historial',
       // **Alcance real del borrado.** Antes llamaba siempre a `deleteAllBenchmarks`, que vacía
       // el archivo entero. Desde la ficha de un juego eso se llevaba por delante las pruebas
@@ -2079,7 +2208,7 @@ export function BenchmarksView({
           {guardadoPerdidoComparacion?.tipo === 'desconocido' && (
             <p className="w-full mt-4 p-3 rounded-lg text-xs font-semibold bg-[var(--caution-bg)] border border-caution/50 text-[var(--caution)] flex items-start gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
-              No se pudo confirmar si esta comparación se guardó. Abre «Mis pruebas» antes
+              No se pudo confirmar si esta comparación se guardó. Abre «Comparaciones» antes
               de intentarlo otra vez: si está, ya no hace falta.
             </p>
           )}
@@ -2089,15 +2218,22 @@ export function BenchmarksView({
             <p className="w-full mt-4 p-3 rounded-lg text-xs font-semibold bg-[var(--caution-bg)] border border-caution/50 text-[var(--caution)] flex items-start gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
               Ya hay una comparación guardada de estas dos pruebas, pero no se pudo
-              confirmar si es la de este intento. Ábrela en «Mis pruebas» para ver qué
+              confirmar si es la de este intento. Ábrela en «Comparaciones» para ver qué
               quedó registrado.
             </p>
           )}
+          {/*
+            [6.4.D · UX-03] Solo cambia la presentación. `w-full` hacía que la acción
+            ocupara todo el ancho del resultado: en escritorio maximizado, un botón de más
+            de 800 px para una acción que no es la principal de la pantalla. Ahora se
+            centra con un máximo de ~300 px y conserva altura, icono, texto y color de
+            acción. En ventanas estrechas `w-full` vuelve a mandar, así que no se recorta.
+          */}
           <button
             type="button"
             onClick={guardarComparacion}
             disabled={!sePuedeGuardar || isCurrentSaved}
-            className={`w-full mt-4 px-4 py-3 rounded-lg text-sm font-semibold transition-all duration-200 flex items-center justify-center gap-2 ${
+            className={`w-full sm:w-auto sm:min-w-[260px] sm:max-w-[300px] mx-auto mt-4 px-4 py-3 rounded-lg text-sm font-semibold transition-all duration-200 flex items-center justify-center gap-2 ${
               isCurrentSaved
                 ? 'bg-compatible/10 text-[var(--compatible)] border border-compatible/40 cursor-default'
                 : 'bg-[var(--action)] text-[var(--action-fg)] hover:bg-[var(--action-hover)] disabled:opacity-50 disabled:cursor-not-allowed'
@@ -2106,12 +2242,12 @@ export function BenchmarksView({
             {isCurrentSaved ? (
               <>
                 <Check className="w-4 h-4" />
-                Guardada en Mis pruebas
+                Guardada en Comparaciones
               </>
             ) : (
               <>
                 <Save className="w-4 h-4" />
-                {savingComparison ? 'Guardando…' : 'Guardar en Mis pruebas'}
+                {savingComparison ? 'Guardando…' : 'Guardar comparación'}
               </>
             )}
           </button>
@@ -2243,7 +2379,7 @@ export function BenchmarksView({
               Si quieres empezar una serie limpia, pulsa <strong className="text-[var(--text)]">Borrar historial</strong>. Los otros juegos no se tocan.
             </li>
             <li>
-              Al comparar eliges <strong className="text-[var(--text)]">una o varias pruebas por lado</strong>: una por lado enfrenta esas dos; varias comparan el conjunto. El historial de <strong className="text-[var(--text)]">Mis pruebas</strong> guarda las comparaciones que decidas conservar.
+              Al comparar eliges <strong className="text-[var(--text)]">una o varias pruebas por lado</strong>: una por lado enfrenta esas dos; varias comparan el conjunto. El historial de <strong className="text-[var(--text)]">Comparaciones</strong> guarda las comparaciones que decidas conservar.
             </li>
           </ul>
         </div>

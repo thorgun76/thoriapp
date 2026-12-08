@@ -11,7 +11,7 @@ import comparisonResultCard from '../components/ComparisonResultCard.tsx?raw';
 /**
  * Guardia estructural contra la reinterpretación automática.
  *
- * **Actualizado en C.3.** El defecto original [5.4.1.B]: «Mis pruebas» y el detalle de una
+ * **Actualizado en C.3.** El defecto original [5.4.1.B]: «Comparaciones» y el detalle de una
  * prueba guardada llamaban a `interpretar()` sobre el dato guardado, así que una prueba de
  * hace meses aparecía con un veredicto nuevo, indistinguible de uno registrado.
  *

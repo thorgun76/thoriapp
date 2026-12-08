@@ -29,7 +29,7 @@ describe('empaquetado', () => {
   it('las vistas bajo demanda tienen un hueco de carga', () => {
     // Sin fallback, el primer cambio de sección enseña un salto en blanco.
     //
-    // Son tres: Benchmarks, Mis pruebas y la ventana de pruebas del juego. La ventana
+    // Son tres: Benchmarks, Comparaciones y la ventana de pruebas del juego. La ventana
     // usa `fallback={null}` a propósito: se abre encima de la ficha, y un texto de
     // «cargando» parpadeando sobre el juego abierto distraería más que ayudar.
     const fallbacks = app.match(/<Suspense fallback=/g) ?? [];

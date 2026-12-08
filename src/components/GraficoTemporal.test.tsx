@@ -356,3 +356,72 @@ describe('GraficoTemporal: funciones de recorte', () => {
     ]);
   });
 });
+
+/**
+ * [6.4.D · UX-07] Las dos series usan los tokens del resto de la aplicación.
+ *
+ * Antes eran cian y naranja —dos colores que no aparecían en ninguna otra pantalla, y el
+ * naranja se confundía con el ámbar de advertencia—. Ahora son plata (`--serie-referencia`)
+ * y violeta (`--serie-candidata`), los mismos que identifican la referencia y la candidata
+ * en tablas, fichas y comparaciones.
+ *
+ * Lo que **no** cambia se acredita también: el trazo discontinuo de la candidata, los
+ * marcadores de pico y los fuera de escala conservan su propio significado.
+ */
+describe('[6.4.D · UX-07] colores de serie unificados', () => {
+  /**
+   * Serie con un pico real: el umbral es el doble de la mediana, así que una muestra suelta
+   * muy por encima es lo que hace que el gráfico marque picos. Sin ella, la prueba de los
+   * marcadores pasaría sin haber dibujado ninguno.
+   */
+  const conPico = (base: number, i: number): MuestrasTemporales => {
+    const s = serie(60, base);
+    s.frame_time_ms[i] = base * 8;
+    return s;
+  };
+
+  const pintar = () => {
+    const { container } = render(
+      <GraficoTemporal
+        comparacion={{
+          baseline: bench({ muestras_temporales: conPico(16, 20) }),
+          test: bench({ id: 'c', muestras_temporales: conPico(12, 40) }),
+        }}
+      />
+    );
+    return container;
+  };
+
+  it('el trazo de cada serie usa su token, no un color literal', () => {
+    const container = pintar();
+
+    const trazos = Array.from(container.querySelectorAll('path[data-testid^="pico-"]'));
+    expect(trazos).toHaveLength(2);
+
+    const colores = trazos.map((t) => t.getAttribute('stroke'));
+    expect(colores).toContain('var(--serie-referencia)');
+    expect(colores).toContain('var(--serie-candidata)');
+
+    // Ni rastro de los colores anteriores: cian y naranja.
+    for (const c of colores) {
+      expect(c ?? '').not.toMatch(/#38bdf8|#f59e0b/i);
+    }
+  });
+
+  it('la candidata sigue distinguiéndose además por el trazo discontinuo', () => {
+    const container = pintar();
+    // El color no es el único canal: quien no distinga plata de violeta también lo ve.
+    const discontinuos = container.querySelectorAll('path[stroke-dasharray]');
+    expect(discontinuos.length).toBeGreaterThan(0);
+  });
+
+  it('los marcadores de pico conservan su color de advertencia', () => {
+    const container = pintar();
+    const circulos = Array.from(container.querySelectorAll('circle'));
+    expect(circulos.length).toBeGreaterThan(0);
+    // Los picos siguen marcados en `--caution`: no adoptan el color de la serie.
+    for (const c of circulos) {
+      expect(c.getAttribute('fill')).toBe('var(--caution)');
+    }
+  });
+});

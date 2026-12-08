@@ -833,3 +833,121 @@ describe('InstantaneaCard · H3, los huecos no son el mismo hueco', () => {
     expect(screen.queryByText(/no hay información suficiente para acreditar/i)).toBeNull();
   });
 });
+
+/**
+ * [6.4.D · UX-01] Distribución compacta del equipo.
+ *
+ * La tarjeta enseñaba cada etiqueta en un extremo y su valor en el otro, con toda la
+ * sección entre medias. Lo que se acredita aquí es que la reorganización **no pierde ni
+ * reinterpreta ningún dato**: se conservan todos los campos, las procedencias y la
+ * separación entre lo grabado y lo detectado al analizar.
+ */
+describe('[6.4.D · UX-01] equipo compacto sin pérdida de datos', () => {
+  const conGrabacion = () =>
+    snapshot({
+      hardware_grabacion: {
+        gpu: { valor: 'AMD Radeon RX 6600 (RADV NAVI23)', procedencia: 'registrado_por_mangohud' },
+        cpu: { valor: 'AMD Ryzen 5 5600X', procedencia: 'registrado_por_mangohud' },
+        // MangoHud escribe la RAM en KiB; el GiB es la misma cifra convertida.
+        ram_kib: { valor: 16777216, procedencia: 'registrado_por_mangohud' },
+        ram_gib: { valor: 16, procedencia: 'registrado_por_mangohud' },
+        kernel: { valor: '6.8.0-49-generic', procedencia: 'registrado_por_mangohud' },
+        driver: null,
+        os: { valor: 'Steam Runtime 3 (sniper)', procedencia: 'registrado_por_mangohud' },
+        cpuscheduler: { valor: 'sched_ext', procedencia: 'registrado_por_mangohud' },
+        intervalo_muestreo_ms: { valor: 100, procedencia: 'registrado_por_mangohud' },
+      },
+    });
+
+  it('conserva todos los campos del equipo de la grabación', () => {
+    render(<InstantaneaCard bench={bench({ snapshot: conGrabacion() })} />);
+    abrir();
+
+    for (const frag of [
+      'AMD Radeon RX 6600 (RADV NAVI23)',
+      'AMD Ryzen 5 5600X',
+      '16 GiB', // la unidad se añade al pintar; el dato guardado es el número
+      '6.8.0-49-generic',
+      'Steam Runtime 3 (sniper)',
+      'sched_ext',
+    ]) {
+      expect(screen.getByText(frag)).toBeTruthy();
+    }
+  });
+
+  it('conserva todos los campos del equipo al analizar', () => {
+    render(<InstantaneaCard bench={bench()} />);
+    abrir();
+
+    for (const frag of [
+      'AMD Radeon RX 6800',
+      'AMD Ryzen 7 5800X',
+      '6.8.0',
+      '24.0.9',
+    ]) {
+      expect(screen.getByText(frag)).toBeTruthy();
+    }
+  });
+
+  it('no fusiona el equipo grabado con el detectado al analizar', () => {
+    render(<InstantaneaCard bench={bench({ snapshot: conGrabacion() })} />);
+    abrir();
+
+    // Cada bloque conserva su propio título, y hay dos GPUs distintas en pantalla: una
+    // por bloque. Se usa el encabezado de cada sección como referencia.
+    expect(screen.getByText(/Equipo durante la grabación/)).toBeTruthy();
+    expect(screen.getByText(/Equipo al analizar/)).toBeTruthy();
+    expect(screen.getByText('AMD Radeon RX 6600 (RADV NAVI23)')).toBeTruthy();
+    expect(screen.getByText('AMD Radeon RX 6800')).toBeTruthy();
+  });
+
+  it('una procedencia común se declara una sola vez en la cabecera', () => {
+    render(<InstantaneaCard bench={bench({ snapshot: conGrabacion() })} />);
+    abrir();
+
+    // Todos los campos del bloque vienen de MangoHud: el distintivo aparece una vez.
+    const distintivos = screen.getAllByText('Registrado por MangoHud');
+    expect(distintivos).toHaveLength(1);
+  });
+
+  it('una procedencia distinta de la común se sigue diciendo en su fila', () => {
+    const s = conGrabacion();
+    // Un solo campo con otra procedencia rompe la uniformidad del bloque.
+    s.hardware_grabacion!.gpu = {
+      valor: 'GPU declarada a mano',
+      procedencia: 'declarado_por_usuario',
+    } as never;
+    render(<InstantaneaCard bench={bench({ snapshot: s })} />);
+    abrir();
+
+    // La excepción no queda tapada por la procedencia común del bloque.
+    expect(screen.getByText('Declarado por ti')).toBeTruthy();
+  });
+
+  it('un campo ausente sigue diciendo «No registrado», no se rellena con hoy', () => {
+    render(<InstantaneaCard bench={bench({ snapshot: conGrabacion() })} />);
+    abrir();
+    // `driver` es null en el equipo grabado.
+    expect(screen.getAllByText('No registrado').length).toBeGreaterThan(0);
+  });
+
+  it('el resumen de MangoHud conserva sus valores', () => {
+    const s = snapshot({
+      resumen_mangohud: {
+        valores: [
+          ['Average FPS', '61.4'],
+          ['1% Min FPS', '48.2'],
+          ['0.1% Min FPS', '39.7'],
+          ['97% Percentile FPS', '58.1'],
+        ],
+        // Campos que el componente no usa para pintar: se declaran para tipar el fixture.
+      } as never,
+    });
+    render(<InstantaneaCard bench={bench({ snapshot: s })} />);
+    abrir();
+
+    for (const v of ['61.4', '48.2', '39.7', '58.1']) {
+      expect(screen.getByText(v)).toBeTruthy();
+    }
+  });
+});

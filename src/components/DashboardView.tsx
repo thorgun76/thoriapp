@@ -108,7 +108,7 @@ function resumenDeGuardada(c: SavedComparison): {
   }
 }
 
-/** «Mis pruebas»: las comparaciones guardadas, de la más reciente a la más antigua. */
+/** «Comparaciones»: las comparaciones guardadas, de la más reciente a la más antigua. */
 export function DashboardView() {
   const { toast, setToast } = useToast();
   const { confirmState, ask, close } = useConfirm();
@@ -219,7 +219,7 @@ export function DashboardView() {
 
   const askDeleteOne = (c: SavedComparison) =>
     ask({
-      title: 'Eliminar prueba',
+      title: 'Eliminar comparación',
       message: `Se eliminará la prueba de ${c.game_name || 'este juego'}. Esta acción no se puede deshacer.`,
       confirmLabel: 'Eliminar',
       onConfirm: () => deleteOne(c.id),
@@ -227,9 +227,11 @@ export function DashboardView() {
 
   const askDeleteAll = () =>
     ask({
-      title: 'Borrar todas las pruebas',
-      message: `Se eliminarán las ${items.length} pruebas guardadas. Esta acción no se puede deshacer.`,
-      confirmLabel: 'Borrar todas',
+      // El alcance real es `delete_all_comparisons`: vacía las comparaciones guardadas y
+      // **no** toca las grabaciones. La etiqueta lo dice tal cual.
+      title: 'Eliminar todas las comparaciones',
+      message: `Se eliminarán las ${items.length} comparaciones guardadas. Esta acción no se puede deshacer.`,
+      confirmLabel: 'Eliminar todas',
       onConfirm: deleteAll,
     });
 
@@ -342,7 +344,7 @@ export function DashboardView() {
   // que probablemente existen.
   if (error) {
     return (
-      <div className="max-w-4xl mx-auto">
+      <div className="max-w-[61rem] mx-auto">
         <div
           role="alert"
           className="p-5 rounded-xl bg-[var(--caution-bg)] border border-caution/50"
@@ -367,7 +369,7 @@ export function DashboardView() {
   /* ───────────────────────── Sin pruebas guardadas ───────────────────────── */
   if (items.length === 0) {
     return (
-      <div className="max-w-4xl mx-auto">
+      <div className="max-w-[61rem] mx-auto">
         <div className="text-center py-16">
           <BarChart3 className="w-16 h-16 text-[var(--text-dim)] mx-auto mb-4" />
           <h2 className="text-2xl font-bold text-[var(--text)] mb-2">
@@ -377,7 +379,7 @@ export function DashboardView() {
             Aquí aparecerán las comparaciones que guardes para consultarlas cuando quieras
           </p>
           <div className="text-sm text-[var(--text-dim)]">
-            <p>💡 Consejo: en la pestaña "Benchmarks" compara dos grabaciones y pulsa "Guardar en Mis pruebas"</p>
+            <p>💡 Consejo: en la pestaña "Benchmarks" compara dos grabaciones y pulsa "Guardar comparación"</p>
           </div>
         </div>
         {overlays}
@@ -408,22 +410,30 @@ export function DashboardView() {
     .join(' · ');
 
   return (
-    <div className="space-y-5">
+    /*
+     * [6.4.D] El ancho se limita y se centra, igual que la pantalla de Perfiles
+     * (`max-w-[61rem] mx-auto`): esta vista se pintaba a todo lo ancho de la ventana, así que
+     * en un monitor grande la lista se estiraba hasta el borde y las cifras quedaban a
+     * media pantalla de distancia del nombre. No es un defecto de adaptación estrecha: en
+     * ventanas pequeñas el contenido sigue siendo fluido y el espacio lateral es
+     * deliberado.
+     */
+    <div className="max-w-[61rem] mx-auto space-y-5">
       {/* Header: título, resumen en una línea y la única acción destructiva. */}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
           <p className="text-xs text-[var(--text-muted)] mb-1">Dashboard</p>
-          <h2 className="text-2xl font-bold text-[var(--text)]">Mis pruebas de rendimiento</h2>
+          <h2 className="text-2xl font-bold text-[var(--text)]">Comparaciones guardadas</h2>
           <p className="text-sm text-[var(--text-muted)] mt-1">{subtitulo}</p>
         </div>
         <button
           type="button"
           onClick={askDeleteAll}
           className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-error/10 text-[var(--error)] border border-error/30 hover:bg-error/20 hover:border-error/50 transition-all duration-200 flex items-center gap-1.5 group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--error)]"
-          title="Eliminar todas las pruebas guardadas"
+          title="Eliminar todas las comparaciones"
         >
           <Trash2 className="w-3.5 h-3.5 group-hover:rotate-12 transition-transform" aria-hidden="true" />
-          Borrar todas las pruebas
+          Eliminar todas las comparaciones
         </button>
       </div>
 
@@ -446,94 +456,124 @@ export function DashboardView() {
           const pctCambio = test.fps_change_percent;
 
           return (
-            <li key={test.id}>
-              <div
-                role="button"
-                tabIndex={0}
+            <li key={test.id} className="relative group flex items-stretch">
+              {/*
+                H1 · [6.4.D] Aquí había un `<div role="button">` que **contenía** el botón
+                de eliminar: contenido interactivo anidado dentro de un control. El HTML
+                no lo permite, el nombre accesible del contenedor envolvía la acción de
+                borrar y el recorrido con Tab tenía dos paradas donde debía haber dos
+                controles hermanos (y no un control dentro de otro).
+
+                Ahora son **dos controles nativos independientes** dentro de un `<li>`
+                neutro: abrir la comparación y eliminarla. Cada uno tiene su Tab, su
+                activación con Enter y Espacio —las de un botón de verdad— y su anillo de
+                foco. El `stopPropagation` y el `onKeyDown` defensivos desaparecen: ya no
+                hay propagación que detener porque no hay anidamiento.
+
+                La fila sigue siendo compacta: el botón de abrir ocupa el ancho
+                disponible y el de eliminar se superpone a su derecha, fuera del flujo.
+              */}
+              <button
+                type="button"
                 onClick={() => setSelectedId(test.id)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    setSelectedId(test.id);
-                  }
-                }}
                 aria-label={`${nombreLegible(test.game_name)}: ${et.antes} ${test.before_fps.toFixed(1)} FPS, ${et.despues} ${test.after_fps.toFixed(1)} FPS. ${titulo}`}
-                className="group flex items-center gap-3 px-3 sm:px-4 py-2.5 cursor-pointer hover:bg-[var(--bg)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--action)]"
+                className="flex-1 min-w-0 flex items-center gap-3 pl-3 sm:pl-4 pr-16 sm:pr-20 py-2.5 text-left hover:bg-[var(--bg)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--action)]"
               >
-                {/* Juego (solo cuando cambia) y la línea de números. */}
+                {/* Juego (solo cuando cambia) y la línea de identificación.
+                    [6.4.D · F03] El juego deja de ser una línea más: es lo que identifica
+                    la fila. La conclusión ya no se trunca a una línea corta, porque
+                    truncarla perdía justo lo que dice el veredicto. */}
                 <div className="min-w-0 flex-1">
                   <p
-                    className={`text-sm font-semibold text-[var(--text)] truncate ${
-                      mismoJuego ? 'sr-only' : ''
+                    className={`text-[15px] font-semibold text-[var(--text)] ${
+                      mismoJuego ? 'sr-only' : 'truncate'
                     }`}
                   >
                     {nombreLegible(test.game_name)}
                   </p>
-                  <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--text-muted)]">
+                  <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-[var(--text-muted)]">
                     <span className="font-mono tabular-nums">
                       <PruebaN bench={test.comparison.baseline} compacto />
-                      {' '}
-                      <span className="text-[var(--text)]">{test.before_fps.toFixed(1)}</span>
                       <span className="text-[var(--text-dim)]"> → </span>
                       <PruebaN bench={test.comparison.test} compacto />
-                      {' '}
-                      <span className="text-[var(--text)]">{test.after_fps.toFixed(1)}</span>
-                      <span className="text-[var(--text-dim)]"> FPS</span>
                     </span>
                     <span className="text-[var(--text-dim)]" aria-hidden="true">·</span>
-                    {/* [T6] La fecha de la **prueba**, que es la que se comparaba antes y
-                        sigue siendo útil. Va rotulada: sin rótulo, junto a la de guardado,
-                        las dos parecerían la misma. */}
+                    {/* [T6] La fecha de la **prueba**, rotulada: sin rótulo, junto a la de
+                        guardado, las dos parecerían la misma. */}
                     <span className="font-mono tabular-nums">
                       <span className="text-[var(--text-dim)]">prueba </span>
                       {formatTimestamp(testDateOf(test))}
                     </span>
                     <span className="text-[var(--text-dim)]" aria-hidden="true">·</span>
-                    {/* [T6] La fecha por la que se ordena la lista. Antes `saved_at` no se
-                        enseñaba en ninguna superficie, así que el orden no tenía
-                        explicación visible. Se rotula «guardada» para no confundirla con la
-                        de la prueba. */}
                     {/* [F2.B] La fecha por la que se ordena la lista, leída con el mismo
                         intérprete validado que el orden. Si no se puede interpretar se dice
-                        que no está disponible, en vez de pintar la cadena cruda con el
-                        formato del timestamp de la prueba. */}
+                        que no está disponible, en vez de pintar la cadena cruda. */}
                     <span className="font-mono tabular-nums" data-testid={`guardada-${test.id}`}>
                       {textoDeFechaDeGuardado(test.saved_at, 'guardada el')}
                     </span>
                   </p>
+                  {/* El titular del veredicto, legible y sin truncar: es una conclusión,
+                      no una etiqueta decorativa. */}
+                  <p className={`mt-1 text-[13px] font-semibold leading-snug ${resumen.color}`}>
+                    {titulo}
+                  </p>
                 </div>
 
-                {/* Resultado: variación de FPS y titular del intérprete. */}
-                <div className="flex items-center gap-3 shrink-0">
-                  <div className="text-right max-w-[13rem]">
+                {/* [6.4.D · F03] Rendimiento en cifras grandes: los dos FPS registrados y la
+                    diferencia observada. Antes los FPS iban a 12 px dentro de un párrafo y
+                    el porcentaje a 14 px, así que la fila no se podía leer de un vistazo.
+                    El color NO sale del signo: la magnitud va en texto normal. */}
+                <div className="flex items-center gap-3 shrink-0 sm:gap-5">
+                  <div
+                    className="text-right whitespace-nowrap"
+                    data-testid={`fps-${test.id}`}
+                  >
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-dim)]">
+                      FPS
+                    </p>
+                    <p className="text-[19px] font-bold tabular-nums leading-tight">
+                      <span style={{ color: 'var(--serie-referencia)' }}>
+                        {test.before_fps.toFixed(1)}
+                      </span>
+                      <span className="mx-1 text-[var(--text-dim)] font-normal">→</span>
+                      <span style={{ color: 'var(--serie-candidata)' }}>
+                        {test.after_fps.toFixed(1)}
+                      </span>
+                    </p>
+                  </div>
+                  <div className="text-right whitespace-nowrap">
                     {/* Magnitud medida: color de texto normal, sin heredar el tono del
                         veredicto. Que el cambio sea del +8 % no lo hace bueno. */}
-                    <p className="text-sm font-bold font-mono tabular-nums text-[var(--text)]">
+                    <p className="text-[19px] font-bold font-mono tabular-nums leading-tight text-[var(--text)]">
                       {pctCambio > 0 ? '+' : ''}
                       {pctCambio.toFixed(1)}%
                     </p>
-                    <p className={`text-xs font-semibold truncate ${resumen.color}`}>{titulo}</p>
+                    <p className="text-[11px] text-[var(--text-dim)]">observado</p>
                   </div>
-
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      askDeleteOne(test);
-                    }}
-                    onKeyDown={(e) => e.stopPropagation()}
-                    className="p-1.5 rounded-lg text-[var(--text-dim)] hover:text-[var(--error)] hover:bg-error/10 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--error)]"
-                    title="Eliminar esta prueba"
-                    aria-label={`Eliminar la prueba de ${test.game_name || 'este juego'}`}
-                  >
-                    <Trash2 className="w-4 h-4" aria-hidden="true" />
-                  </button>
-
-                  <ChevronRight
-                    className="w-4 h-4 text-[var(--text-dim)] group-hover:text-[var(--action)] transition-colors"
-                    aria-hidden="true"
-                  />
                 </div>
+              </button>
+
+              {/*
+                H1 · el segundo control, **hermano** del anterior y no dentro de él. Se
+                superpone a la derecha de la fila para que el conjunto siga siendo compacto,
+                y por eso el botón de abrir reserva ese hueco con `pr-16 sm:pr-20`.
+              */}
+              <div className="absolute inset-y-0 right-0 flex items-center gap-1 pr-3 sm:pr-4 pointer-events-none">
+                <button
+                  type="button"
+                  onClick={() => askDeleteOne(test)}
+                  className="pointer-events-auto p-1.5 rounded-lg text-[var(--text-dim)] hover:text-[var(--error)] hover:bg-error/10 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--error)]"
+                  title="Eliminar esta comparación"
+                  aria-label={`Eliminar la comparación de ${test.game_name || 'este juego'}`}
+                >
+                  <Trash2 className="w-4 h-4" aria-hidden="true" />
+                </button>
+
+                {/* La flecha es decorativa: no es un control y no debe capturar el puntero. */}
+                <ChevronRight
+                  className="pointer-events-none w-4 h-4 text-[var(--text-dim)] group-hover:text-[var(--action)] transition-colors"
+                  aria-hidden="true"
+                />
               </div>
             </li>
           );

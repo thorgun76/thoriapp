@@ -709,7 +709,7 @@ describe('useBenchmarks: borrado filtrado al juego', () => {
       );
       await waitFor(() => expect(result.current.benchmarks).toEqual([]));
       await result.current.removeAllForGame();
-      // Si avisara, la interfaz recargaría «Mis pruebas» para un cambio que no ha ocurrido.
+      // Si avisara, la interfaz recargaría «Comparaciones» para un cambio que no ha ocurrido.
       expect(oyente).not.toHaveBeenCalled();
     } finally {
       window.removeEventListener(COMPARISONS_CHANGED_EVENT, oyente);

@@ -41,8 +41,18 @@ interface Serie {
   muestras: number;
 }
 
-const COLOR_ANTES = '#38bdf8';
-const COLOR_DESPUES = '#f59e0b';
+/*
+ * [6.4.D · UX-07] Los dos trazos usan los tokens de serie del resto de la aplicación:
+ * plata la referencia, violeta la candidata. Antes eran cian y naranja, que identificaban la
+ * serie con colores que no aparecían en ninguna otra pantalla —y el naranja, además, se
+ * confundía con el ámbar de advertencia.
+ *
+ * Los tokens dicen **qué prueba es cuál**, no quién gana. El trazo discontinuo de la
+ * candidata, las medianas, los marcadores de pico (`--caution`) y los fuera de escala
+ * (`--error`) no cambian: cada uno conserva su propio significado.
+ */
+const COLOR_ANTES = 'var(--serie-referencia)';
+const COLOR_DESPUES = 'var(--serie-candidata)';
 
 /** Un pico se define como un valor por encima del doble de la mediana. */
 export function umbralDePico(valores: number[]): number {

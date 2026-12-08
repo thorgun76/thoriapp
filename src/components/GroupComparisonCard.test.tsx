@@ -1,9 +1,25 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { EvaluacionGlobal, GroupComparison } from '../lib/types';
 import { GroupComparisonCard } from './GroupComparisonCard';
 
 afterEach(cleanup);
+
+/**
+ * [6.4.D] Abre el desplegable de cifras de **una** métrica.
+ *
+ * La tabla de seis columnas pasó a una cuadrícula de cinco con los datos estadísticos
+ * plegados por métrica. La información sigue ahí y sigue siendo la misma; solo hay que
+ * pedirla. Abrir antes de leer no debilita ninguna comprobación: los casos que usaban
+ * este helper siguen afirmando exactamente los mismos valores.
+ */
+function desplegar(indice = 0): void {
+  // Se vuelve a consultar en cada llamada: tras el primer clic React re-renderiza y el
+  // nodo del segundo botón ya no es el que estaba en el DOM.
+  fireEvent.click(
+    screen.getAllByRole('button', { name: /Ver detalle del criterio/i })[indice]
+  );
+}
 
 function makeRow(over: Partial<GroupComparison> = {}): GroupComparison {
   return {
@@ -63,7 +79,9 @@ describe('GroupComparisonCard', () => {
     expect(screen.getByText(/Todas las métricas concluyentes mejoran/)).toBeTruthy();
     // El cambio y el intervalo son de cada métrica: aparecen en su fila.
     expect(screen.getAllByText(/20,7 %/).length).toBe(2);
-    expect(screen.getAllByText(/18,2 % a 22,4 %/).length).toBe(2);
+    // [6.4.D · F02] El intervalo del 95 % se ve **sin desplegar nada**, en las dos filas:
+    // es lo que permite juzgar si una diferencia es sostenible.
+    expect(screen.getAllByText('18,2 a 22,4 %').length).toBe(2);
   });
 
   it('un resultado no concluyente se dice sin disfrazar', () => {
@@ -101,8 +119,10 @@ describe('GroupComparisonCard', () => {
 
   it('enseña también los percentiles, no solo el promedio', () => {
     render(<GroupComparisonCard rows={[makeRow(), ...percentiles]} />);
-    expect(screen.getByText('1 % de los peores frames')).toBeTruthy();
-    expect(screen.getByText('0,1 % de los peores frames')).toBeTruthy();
+    // [6.4.D] La etiqueta principal es el nombre breve; el significado completo vive en
+    // el detalle de la métrica.
+    expect(screen.getByText('1 % low')).toBeTruthy();
+    expect(screen.getByText('0,1 % low')).toBeTruthy();
   });
 
   it('con pocas grabaciones explica que no se puede separar el efecto del ruido', () => {
@@ -282,7 +302,7 @@ describe('GroupComparisonCard', () => {
     expect(screen.getByText(/Unas métricas mejoran y otras empeoran/)).toBeTruthy();
     expect(screen.getByText(/No hay ganadora/)).toBeTruthy();
     // La pérdida observada se conserva: es el dato accionable del caso mixto.
-    expect(screen.getByText(/Empeoran: 1 % de los peores frames/)).toBeTruthy();
+    expect(screen.getByText(/Empeoran: 1 % low/)).toBeTruthy();
   });
 
   it('un resultado parcial dice qué quedó fuera y por qué', () => {
@@ -298,7 +318,7 @@ describe('GroupComparisonCard', () => {
       />
     );
     expect(screen.getByText(/Se pudo concluir solo en parte/)).toBeTruthy();
-    expect(screen.getByText(/Sin datos suficientes: 1 % de los peores frames/)).toBeTruthy();
+    expect(screen.getByText(/Sin datos suficientes: 1 % low/)).toBeTruthy();
   });
 
   it('comparabilidad desconocida se dice como falta de información', () => {
@@ -356,14 +376,18 @@ describe('GroupComparisonCard · conceptos de variación', () => {
     // La tabla se pinta con dos métricas o más: se acompaña de una segunda fila.
     render(<GroupComparisonCard rows={[fila, makeRow({ metric: 'fps1_percent_low' })]} />);
 
-    // Dos filas pintan las mismas etiquetas: se mira la primera.
-    expect(screen.getAllByText('Margen exigido:').length).toBe(2);
+    // Los tres conceptos especializados viven en el desplegable de su métrica.
+    desplegar(0);
+    expect(screen.getByText('Margen exigido')).toBeTruthy();
     expect(screen.getByText('5,0 %')).toBeTruthy();
-    expect(screen.getAllByText('Ruido en una misma grabación:').length).toBe(2);
+    expect(screen.getByText('Ruido en una misma grabación')).toBeTruthy();
     // El lado peor (4), no el más halagüeño (2,5).
     expect(screen.getByText('4,0 %')).toBeTruthy();
-    expect(screen.getAllByText('Variación entre grabaciones:').length).toBe(2);
+    expect(screen.getByText('Variación entre grabaciones')).toBeTruthy();
     expect(screen.getByText('1,5 % / 3,5 %')).toBeTruthy();
+    // [6.4.D · F02] El intervalo sigue siendo de la métrica y se ve **en su fila**, junto al
+    // cambio, sin necesidad de desplegar. No se ha perdido por el camino.
+    expect(screen.getByTestId('intervalo-avg_fps').textContent).toBe('1,0 a 9,0 %');
   });
 
   it('sin dato no inventa un cero en ninguno de los cuatro', () => {
@@ -380,8 +404,10 @@ describe('GroupComparisonCard · conceptos de variación', () => {
     // Los tres conceptos que son mediciones quedan ausentes y se dicen con «—»; el
     // margen es una decisión configurada y por eso siempre tiene valor. Ninguno se
     // convierte en un «0 %» inventado.
+    desplegar(0);
     expect(screen.getAllByText('3,0 %').length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByText(/^0,0 %$/)).toBeNull();
+    // Intervalo, ruido y variación entre grabaciones: los tres sin dato.
     expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(3);
   });
 });
@@ -698,11 +724,12 @@ describe('GroupComparisonCard · H3 explica el motivo real', () => {
         evaluacion={globalNeutralizado('desconocido')}
       />
     );
+    // [6.4.D · F02] El intervalo se ve directamente, sin desplegar nada.
     const texto = container.textContent ?? '';
 
     // Cifras, intervalo y recuentos se conservan: son observaciones, no conclusiones.
     expect(texto).toMatch(/20,7 %/);
-    expect(texto).toMatch(/18,2 % a 22,4 %/);
+    expect(texto).toMatch(/18,2 a 22,4 %/);
     expect(texto).toMatch(/58,0/);
     expect(texto).toMatch(/70,0/);
   });
@@ -823,13 +850,18 @@ describe('F1 · recuento de grabaciones por lado', () => {
  * «Después» no aparecen en los encabezados visibles.
  */
 describe('GroupComparisonCard · F5.B encabezados de grupo', () => {
-  /** Los `<th>` de la tabla, en orden, para comprobar también la orientación. */
+  /**
+   * [6.4.D] Las celdas de cabecera, en orden, para comprobar también la orientación.
+   *
+   * La tabla de seis columnas se sustituyó por una cuadrícula de cinco: el marcado cambió,
+   * la garantía que estos casos protegen —qué nombres se ven y en qué orden— no. Se
+   * localiza la cabecera por su clase de cuadrícula en lugar de por `<table>`, que ya no
+   * existe, y se recogen sus hijos directos, que son las celdas en el orden visual.
+   */
   function cabeceras(): string[] {
-    const tabla = document.querySelector('table');
-    expect(tabla).not.toBeNull();
-    return Array.from(tabla!.querySelectorAll('thead th')).map((th) =>
-      (th.textContent ?? '').trim()
-    );
+    const cabecera = document.querySelector('[data-testid="cabecera-grupo"]');
+    expect(cabecera).not.toBeNull();
+    return Array.from(cabecera!.children).map((th) => (th.textContent ?? '').trim());
   }
 
   it('sin etiquetas del llamador, los encabezados dicen «Grupo de referencia» y «Grupo candidato»', () => {
@@ -880,5 +912,114 @@ describe('GroupComparisonCard · F5.B encabezados de grupo', () => {
     expect(th).not.toContain('Antes');
     expect(th).not.toContain('Después');
     expect(th).toContain('Grupo de referencia');
+  });
+});
+
+/**
+ * [6.4.D · F02] El intervalo del 95 % no puede estar a un clic.
+ *
+ * La primera implementación lo escondió en el desplegable de la métrica aunque estuviera
+ * calculado. Sin intervalo, un «+32,3 %» en el 0,1 % low parece una mejora; con él se ve si
+ * el rango deja el cero dentro. Estas pruebas fijan que siga visible y pegado a su métrica.
+ */
+describe('GroupComparisonCard · F02 el intervalo se ve sin desplegar', () => {
+  it('muestra el intervalo de cada métrica sin abrir el detalle del criterio', () => {
+    render(
+      <GroupComparisonCard
+        rows={[
+          makeRow(),
+          makeRow({
+            metric: 'fps1_percent_low',
+            variacion: {
+              margen_practico_percent: 3,
+              incertidumbre_bootstrap_percent: { bajo_percent: -4, alto_percent: 12 },
+            },
+          }),
+        ]}
+      />
+    );
+    // Ni un solo desplegable abierto, y los dos intervalos ya están.
+    expect(screen.getByTestId('intervalo-avg_fps').textContent).toBe('18,2 a 22,4 %');
+    expect(screen.getByTestId('intervalo-fps1_percent_low').textContent).toBe('-4,0 a 12,0 %');
+  });
+
+  it('el intervalo no se repite dentro del detalle del criterio', () => {
+    render(<GroupComparisonCard rows={[makeRow(), makeRow({ metric: 'fps1_percent_low' })]} />);
+    desplegar(0);
+    const detalle = document
+      .querySelector('[data-testid="motivo-avg_fps"]')
+      ?.closest('[id]') as HTMLElement | null;
+    expect(detalle).toBeTruthy();
+    // El intervalo vive en la tabla; el detalle se queda con margen, ruido y variación.
+    expect(detalle?.textContent ?? '').not.toMatch(/18,2 a 22,4 %/);
+    expect(detalle?.textContent ?? '').toMatch(/Margen exigido/);
+  });
+
+  it('sin intervalo calculado se dice con «—», no se inventa un cero', () => {
+    render(
+      <GroupComparisonCard
+        rows={[
+          makeRow({
+            variacion: { margen_practico_percent: 3, incertidumbre_bootstrap_percent: null },
+          }),
+          makeRow({ metric: 'fps1_percent_low' }),
+        ]}
+      />
+    );
+    expect(screen.getByTestId('intervalo-avg_fps').textContent).toBe('—');
+  });
+});
+
+/**
+ * [6.4.D · acabado] La jerarquía cambia; lo que se puede concluir, no.
+ *
+ * Las cifras ganan protagonismo, pero el intervalo del 95 %, los descartes y el veredicto
+ * por métrica siguen donde estaban, y una diferencia sin evidencia sigue siendo neutra.
+ */
+describe('[6.4.D · acabado] coherencia tras la jerarquía', () => {
+  it('usa los nombres breves como etiqueta principal', () => {
+    render(
+      <GroupComparisonCard
+        rows={[makeRow({ metric: 'fps1_percent_low' }), makeRow({ metric: 'fps01_percent_low' })]}
+      />
+    );
+    expect(screen.getByText('1 % low')).toBeTruthy();
+    expect(screen.getByText('0,1 % low')).toBeTruthy();
+    // El significado completo sigue disponible en el detalle.
+    desplegar(0);
+    expect(screen.getByText(/1 % de los peores frames/i)).toBeTruthy();
+  });
+
+  it('conserva el intervalo del 95 % junto a su métrica', () => {
+    render(
+      <GroupComparisonCard
+        rows={[
+          makeRow({
+            variacion: {
+              margen_practico_percent: 3,
+              incertidumbre_bootstrap_percent: { bajo_percent: 18.2, alto_percent: 22.4 },
+            },
+          }),
+          makeRow({ metric: 'fps1_percent_low' }),
+        ]}
+      />
+    );
+    expect(screen.getByTestId('intervalo-avg_fps').textContent).toBe('18,2 a 22,4 %');
+  });
+
+  it('una diferencia no concluyente no se colorea por su signo', () => {
+    render(
+      <GroupComparisonCard
+        rows={[
+          makeRow({ veredicto: 'no_concluyente', change_percent: 32.3 }),
+          makeRow({ metric: 'fps1_percent_low' }),
+        ]}
+      />
+    );
+    // La cifra alta no convierte la fila en una mejora: el chip sigue diciendo lo que dijo
+    // el motor, y no hay verde ni rojo de rendimiento en la tabla.
+    expect(screen.getAllByText(/No concluyente/i).length).toBeGreaterThanOrEqual(1);
+    const tabla = screen.getByTestId('cabecera-grupo').parentElement!;
+    expect(tabla.querySelector('.text-emerald-400, .text-green-400, .text-red-400')).toBeNull();
   });
 });

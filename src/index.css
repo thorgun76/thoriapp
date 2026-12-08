@@ -61,6 +61,39 @@
      apagado, para que oro y bronce no se confundan de un vistazo. */
   --bronze: #CB9068;
 
+  /* [6.4.D] Identificación de las dos pruebas de una comparación.
+
+     Son colores de **serie**, no de resultado: dicen *qué prueba es cuál*, y por eso no
+     cambian nunca con el veredicto. Se nombran por su papel en la comparación
+     (referencia / candidata) y no por su orden de grabación, que el registro no acredita:
+     los participantes se eligen en cualquier orden.
+
+     Referencia toma el gris plata de la paleta de texto secundario (#A0A9BA, el mismo de
+     `--text-muted`) y candidata el violeta de la acción (#A78BFA): el violeta identifica
+     lo elegido, que es el papel de la candidata, y el plata no compite con ningún
+     acento. El verde y el rojo **no** se usan aquí: están reservados para
+     interpretaciones que el modelo de presentación haya acreditado.
+
+     Contraste medido sobre `--surface` #171D2A: referencia 7,13:1 y candidata 6,20:1; sobre
+     `--card` #1C2333: 6,64:1 y 5,77:1. Muy por encima del 3:1 de WCAG 1.4.11 para
+     elementos no textuales, y también por encima de 4,5:1 para el texto de una barra. */
+  --serie-referencia: #A0A9BA;
+  --serie-candidata: #A78BFA;
+
+  /* [6.4.D · UX-02] Color **descriptivo** de un cambio observado en los detalles técnicos
+     del resultado individual.
+
+     No son los colores de un veredicto y no los sustituyen: el verde y el rojo de
+     evaluación siguen reservados a lo que el motor acreditó (`--compatible`, `--error`), y
+     el chip de «Resultado» de esa misma tabla sigue saliendo de `preferencia`. Estos dos
+     tokens solo dicen hacia dónde apuntó el número **según la orientación ya declarada de
+     cada métrica** (más FPS es más, menos frametime es más). Un cambio en la dirección
+     favorable de una métrica no acredita una mejora: la cabecera de la columna lo dice.
+
+     Tonos suaves, elegidos para leerse sobre `--bg` sin competir con la cifra. */
+  --cambio-favorable: #6EE7B7;
+  --cambio-desfavorable: #FCA5A5;
+
   /* Los mismos colores en tripletes RGB, para Tailwind.
      `bg-[var(--action)]/10` NO funciona: Tailwind no puede aplicar el
      modificador de opacidad a un `var()` (lo descarta sin avisar). Con un
@@ -78,6 +111,8 @@
   --error-rgb: 248 113 113;
   --border-rgb: 42 51 71;
   --text-muted-rgb: 160 169 186;
+  --serie-referencia-rgb: 160 169 186;
+  --serie-candidata-rgb: 167 139 250;
   --platinum-rgb: 237 240 247;
   --silver-rgb: 169 177 198;
   --bronze-rgb: 203 144 104;

@@ -38,7 +38,7 @@ export function Sidebar({
 }: SidebarProps) {
   const items: NavItem[] = [
     { view: 'library', label: 'Mi biblioteca', icon: Home },
-    { view: 'tests', label: 'Mis pruebas', icon: TrendingUp, badge: savedTestsCount },
+    { view: 'tests', label: 'Comparaciones', icon: TrendingUp, badge: savedTestsCount },
     { view: 'profiles', label: 'Perfiles', icon: Star, badge: profilesCount },
     { view: 'benchmarks', label: 'Benchmarks', icon: Activity },
   ];

@@ -69,7 +69,7 @@ export function useSavedComparisons(onNotify?: (message: string) => void) {
   const removeAll = useCallback(async () => {
     try {
       await api.deleteAllComparisons();
-      onNotify?.('✓ Se eliminaron todas las pruebas');
+      onNotify?.('✓ Se eliminaron todas las comparaciones');
       notifyComparisonsChanged();
     } catch (e) {
       onNotify?.(`❌ Error al eliminar: ${e}`);

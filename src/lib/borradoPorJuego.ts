@@ -50,6 +50,6 @@ export function mensajeBorradoPorJuego(
   return (
     `Se eliminarán las grabaciones de ${gameName} cuya pertenencia a este juego esté acreditada.` +
     conservadas +
-    ' Las comparaciones que hayas guardado en «Mis pruebas» se conservan, y las grabaciones de otros juegos no se tocan.'
+    ' Las comparaciones que hayas guardado en «Comparaciones» se conservan, y las grabaciones de otros juegos no se tocan.'
   );
 }

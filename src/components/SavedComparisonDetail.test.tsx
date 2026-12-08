@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { SavedComparisonDetail, tokenizarComando, diffComandos } from './SavedComparisonDetail';
 import type { EvaluacionPersistida } from '../lib/api';
+import { api } from '../lib/api';
 import type { Benchmark, BenchmarkComparison } from '../lib/types';
 
 afterEach(cleanup);
@@ -212,6 +213,22 @@ describe('diffComandos', () => {
 
 /* ─────────────────────────── Pantalla de detalle ─────────────────────────── */
 
+/**
+ * [6.4.D · F04] Despliega las dos configuraciones registradas, que ahora nacen plegadas.
+ *
+ * Se busca por el nombre que anuncia el botón, no por una clase CSS, y se vuelve a consultar
+ * en cada vuelta: desplegar una re-renderiza y el nodo de la otra deja de ser el de la lista.
+ */
+function desplegarConfiguraciones(): void {
+  for (let vuelta = 0; vuelta < 5; vuelta++) {
+    const cerrado = screen
+      .queryAllByRole('button', { name: /Configuración registrada de/i })
+      .find((b) => b.getAttribute('aria-expanded') === 'false');
+    if (!cerrado) return;
+    fireEvent.click(cerrado);
+  }
+}
+
 describe('SavedComparisonDetail: jerarquía', () => {
   it('el resultado va ANTES que la configuración', () => {
     // Se registra `sin_cambio`, que es lo que el motor diría de dos grabaciones iguales.
@@ -313,7 +330,7 @@ describe('SavedComparisonDetail: acciones y accesibilidad', () => {
   it('el botón Eliminar pide confirmación al padre', () => {
     const onDelete = vi.fn();
     renderDetail(cmp(), { onDelete });
-    fireEvent.click(screen.getByRole('button', { name: /Eliminar prueba/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Eliminar comparación/i }));
     expect(onDelete).toHaveBeenCalledTimes(1);
   });
 
@@ -415,23 +432,38 @@ describe('SavedComparisonDetail: panel VS', () => {
     cmp({ number: 1, avg_fps: 100, fps_1_percent_low: 70, fps_0_1_percent_low: 60 },
         { number: 2, avg_fps: 100.3, fps_1_percent_low: 70.2, fps_0_1_percent_low: 60.2 });
 
-  it('muestra las dos pruebas con sus FPS y el VS', () => {
+  it('muestra las dos pruebas con sus FPS y el separador', () => {
+    /*
+     * [6.4.D] El separador dejó de ser un «VS» en ámbar con resplandor y pasó a «frente a»
+     * en el gris de lo secundario. Lo que protege el caso es lo mismo: que las dos pruebas
+     * se vean, identificadas, con sus FPS y con algo entre ellas que diga que se comparan.
+     * Se acepta cualquiera de las dos redacciones para no atar el caso a una palabra.
+     */
     renderDetail(EMPEORA());
     const texto = document.body.textContent ?? '';
-    expect(texto).toContain('VS');
+    expect(texto).toMatch(/\bVS\b|frente a/);
+    expect(texto).not.toMatch(/\bVS\b/); // el ámbar competitivo ya no está
     expect(texto).toContain('Prueba 1');
     expect(texto).toContain('Prueba 2');
     expect(texto).toContain('75.0');
     expect(texto).toContain('68.5');
   });
 
-  it('empeora: corona a la Prueba 1 y dice que la Prueba 2 rinde peor', () => {
+  it('empeora: señala a la Prueba 1 como mejor resultado y dice que la Prueba 2 rinde peor', () => {
+    /*
+     * [6.4.D] La insignia con corona desaparece. El hecho que el caso protegía —cuál de
+     * las dos dio la cifra más alta y que el veredicto es «Empeora»— sigue afirmándose,
+     * ahora en la frase y sin insignia de premio.
+     */
     renderDetail(EMPEORA(), {}, evaluacionDe(EMPEORA(), 'empeora'));
     const texto = document.body.textContent ?? '';
     expect(texto).toContain('Mejor resultado observado');
     expect(texto).toContain('Empeora');
-    // La insignia va con el mejor resultado, que aquí es la prueba de referencia.
-    expect(screen.getByText(/Mejor resultado$/i)).toBeTruthy();
+    // Y el mejor resultado es la prueba de referencia, la única que puede serlo con
+    // «empeora»: el modelo solo favorece a la candidata en «mejora».
+    expect(texto).toContain('Mejor resultado observado: Prueba 1');
+    // Sin insignia de competición.
+    expect(screen.queryByText(/^Mejor resultado$/i)).toBeNull();
     expect(texto).not.toContain('Gana «Prueba 1»');
   });
 
@@ -564,18 +596,27 @@ describe('SavedComparisonDetail: panel VS', () => {
     expect(texto).toContain('Comando no registrado');
   });
 
-  it('la insignia «Mejor resultado» va en la misma fila que el nombre, no encima', () => {
-    // Si la insignia va en su propio bloque, empuja el marcador de FPS hacia abajo y los
-    // dos números quedan a distinta altura: el duelo se ve descuadrado.
+  it('sin insignia, la fila del nombre ya no necesita reservar altura', () => {
+    /*
+     * [6.4.D] Este caso existía porque la insignia «Mejor resultado» vivía en la fila del
+     * nombre y solo en un lado: había que forzar `min-h` para que los dos marcadores de
+     * FPS no quedaran descuadrados. Retirada la insignia, la fila del nombre ya no varía
+     * de altura entre lados y la garantía pasa a ser **esa**: que las dos filas midan lo
+     * mismo, sin depender de una reserva artificial.
+     */
     renderDetail(EMPEORA(), {}, evaluacionDe(EMPEORA(), 'empeora'));
 
-    const insignia = screen.getByText(/^Mejor resultado$/i).parentElement!;
-    const filaNombre = insignia.parentElement!;
-
-    // La fila que contiene la insignia contiene también el nombre de la prueba.
-    expect(filaNombre.textContent).toContain('Prueba 1');
-    // Y no contiene el marcador de FPS: está en otra fila, ya alineada por min-h.
-    expect(filaNombre.textContent).not.toMatch(/\bFPS\b/);
+    const filas = ['Prueba 1', 'Prueba 2'].map(
+      (n) =>
+        screen.getByRole('button', { name: `Comando de la ${n}` }).parentElement!.parentElement!
+    );
+    expect(filas[0].className).toBe(filas[1].className);
+    // Y los dos marcadores de FPS siguen ahí, cada uno con su cifra.
+    const texto = document.body.textContent ?? '';
+    expect(texto).toContain('75.0');
+    expect(texto).toContain('68.5');
+    // Ya no queda insignia de competición.
+    expect(screen.queryByText(/^Mejor resultado$/i)).toBeNull();
   });
 
   it('las dos filas de nombre son idénticas en altura, con o sin insignia', () => {
@@ -904,9 +945,7 @@ describe('SavedComparisonDetail · H3 y evaluaciones guardadas', () => {
     const { container } = renderDetail(c, {}, ev);
 
     // Las instantáneas nacen plegadas: se despliegan para leer lo que traen.
-    for (const b of screen.getAllByRole('button', { name: /Configuración registrada de/i })) {
-      fireEvent.click(b);
-    }
+    desplegarConfiguraciones();
 
     const texto = container.textContent ?? '';
 
@@ -932,9 +971,7 @@ describe('SavedComparisonDetail · H3 y evaluaciones guardadas', () => {
     } as EvaluacionPersistida;
     const { container } = renderDetail(c, {}, ev);
 
-    for (const b of screen.getAllByRole('button', { name: /Configuración registrada de/i })) {
-      fireEvent.click(b);
-    }
+    desplegarConfiguraciones();
 
     const texto = container.textContent ?? '';
     expect(texto).toMatch(/no hay información suficiente para acreditar/i);
@@ -1159,5 +1196,132 @@ describe('SavedComparisonDetail · F9 procedencia del comando', () => {
     expect(texto).toMatch(/según la informaci[oó]n registrada\s+y su procedencia/i);
     expect(texto).toMatch(/No acreditan qué comando se ejecutó realmente/i);
     expect(texto).not.toMatch(/tenía configurado cuando se capturó/i);
+  });
+});
+
+/**
+ * [6.4.D · F04 / UX-06] La configuración registrada no puede empujar hacia abajo lo que se
+ * viene a leer, y cada una tiene **un solo** control.
+ *
+ * Las dos `InstantaneaCard` completas iban apiladas entre el resultado y las métricas
+ * avanzadas. Ahora nacen plegadas; la tarjeta se reutiliza intacta y no se pierde nada.
+ *
+ * Estas pruebas acreditaban además el envoltorio `ConfiguracionRegistrada` que se añadió en
+ * aquel cambio:
+ * contaban **sus** botones y comprobaban que el contenido no se montaba plegado. El
+ * envoltorio duplicaba el título de `InstantaneaCard`, que ya se pliega sola, así que para
+ * ver una configuración había que abrir dos desplegables con el mismo rótulo.
+ *
+ * Retirado el envoltorio, lo que se acredita aquí es la garantía que importa: **un solo
+ * control por participante**, cerrado al abrir la vista, que al desplegarse monta la
+ * tarjeta sin sustituir el resto de la ficha.
+ */
+describe('SavedComparisonDetail · UX-06 una configuración, un control', () => {
+  it('hay exactamente un control por configuración registrada y nace cerrado', () => {
+    const c = cmp(
+      { avg_fps: 100, snapshot: snapshotDePrueba() as never },
+      { avg_fps: 140, id: 'b2', snapshot: snapshotDePrueba() as never }
+    );
+    renderDetail(c);
+
+    // Dos participantes, dos controles: ni el doble (envoltorio + tarjeta) ni uno solo.
+    const botones = screen.getAllByRole('button', { name: /^Configuración registrada de/i });
+    expect(botones).toHaveLength(2);
+
+    // Cada uno anuncia la configuración de una prueba, y no un rótulo genérico.
+    for (const b of botones) {
+      expect(b.textContent ?? '').toMatch(/Configuración registrada de \S/i);
+    }
+
+    for (const b of botones) {
+      expect(b.getAttribute('aria-expanded')).toBe('false');
+      const id = b.getAttribute('aria-controls');
+      expect(id).toBeTruthy();
+      // Plegada no se monta: el contenido no está en el documento.
+      expect(document.getElementById(id!)).toBeNull();
+    }
+  });
+
+  it('no queda un desplegable exterior con el mismo título', () => {
+    const c = cmp(
+      { avg_fps: 100, snapshot: snapshotDePrueba() as never },
+      { avg_fps: 140, id: 'b2', snapshot: snapshotDePrueba() as never }
+    );
+    renderDetail(c);
+
+    // Si el envoltorio siguiera, cada configuración tendría dos controles con el mismo
+    // nombre: el recuento de arriba daría 4. Se comprueba también que no hay contenedores
+    // anidados de configuración.
+    const botones = screen.getAllByRole('button', { name: /^Configuración registrada de/i });
+    expect(botones).toHaveLength(2);
+    for (const b of botones) {
+      // El control no está dentro de otro control de configuración.
+      expect(b.closest('button')?.parentElement?.closest('button')).toBeNull();
+    }
+  });
+
+  it('cada configuración se abre y se cierra de forma independiente', () => {
+    const c = cmp(
+      { avg_fps: 100, snapshot: snapshotDePrueba() as never },
+      { avg_fps: 140, id: 'b2', snapshot: snapshotDePrueba() as never }
+    );
+    renderDetail(c);
+    const [primera, segunda] = screen.getAllByRole('button', {
+      name: /^Configuración registrada de/i,
+    });
+
+    fireEvent.click(primera);
+    expect(primera.getAttribute('aria-expanded')).toBe('true');
+    // Abrir una no abre la otra.
+    expect(segunda.getAttribute('aria-expanded')).toBe('false');
+
+    fireEvent.click(segunda);
+    expect(segunda.getAttribute('aria-expanded')).toBe('true');
+
+    // Y cerrar la primera no cierra la segunda.
+    fireEvent.click(primera);
+    expect(primera.getAttribute('aria-expanded')).toBe('false');
+    expect(segunda.getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('desplegar no consulta la sesión viva: lo guardado es histórico', async () => {
+    // Una comparación guardada es un registro inmutable. `InstantaneaCard` consulta
+    // `sessions.json` al abrirse salvo con `soloRegistrado`; esta vista tiene que pasarlo.
+    // El envoltorio anterior no lo garantizaba por sí mismo y además no lo pasaba.
+    const c = cmp(
+      { avg_fps: 100, snapshot: snapshotDePrueba() as never },
+      { avg_fps: 140, id: 'b2', snapshot: snapshotDePrueba() as never }
+    );
+    // Se espía sin sustituir el módulo: la tarjeta importa `api` directamente.
+    const espia = vi.spyOn(api, 'sesionDeBenchmark').mockResolvedValue(null);
+    try {
+      renderDetail(c);
+      desplegarConfiguraciones();
+      await Promise.resolve();
+      expect(espia).not.toHaveBeenCalled();
+    } finally {
+      espia.mockRestore();
+    }
+  });
+
+  it('desplegar añade la tarjeta sin sustituir el resto de la ficha', () => {
+    const c = cmp(
+      { avg_fps: 100, snapshot: snapshotDePrueba() as never },
+      { avg_fps: 140, id: 'b2', snapshot: snapshotDePrueba() as never }
+    );
+    const { container } = renderDetail(c);
+    const antes = container.textContent ?? '';
+
+    desplegarConfiguraciones();
+
+    const despues = container.textContent ?? '';
+    expect(despues.length).toBeGreaterThan(antes.length);
+    // Lo que ya estaba sigue estando.
+    for (const frag of ['Comparación de rendimiento', 'FPS medios', 'Ver métricas avanzadas']) {
+      expect(despues).toContain(frag);
+    }
+    for (const b of screen.getAllByRole('button', { name: /^Configuración registrada de/i })) {
+      expect(b.getAttribute('aria-expanded')).toBe('true');
+    }
   });
 });

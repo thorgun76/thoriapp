@@ -98,15 +98,24 @@ export function ComparisonResultCard({
 
   return (
     <article
-      className="p-5 rounded-xl bg-[var(--surface)] border-2 border-[var(--action)] shadow-xl shadow-action/10"
+      /* [6.4.D] El marco violeta de 2 px del contenedor se retira: el acento ya lo llevan
+         el veredicto y los valores, y un borde de acento alrededor de **todo** competía
+         con ellos. Queda un contorno neutro, más sobrio, que sigue separando la tarjeta
+         del fondo sin gritar. Los anillos de foco de los controles no se tocan. */
+      className="p-4 sm:p-5 rounded-2xl bg-[var(--surface)] border border-[var(--border)]"
     >
       <h3 className="text-base font-bold text-[var(--text)] mb-4">{title}</h3>
 
+      {/* Las limitaciones van **antes** del veredicto: condicionan lo que se puede leer y
+          tienen que verse sin desplazarse. Nunca se pliegan. */}
       {modelo.limitaciones.length > 0 && (
-        <div className="mb-4 p-3 rounded-lg bg-[var(--caution-bg)] border border-caution/50 space-y-1.5">
+        <div className="mb-4 p-3 rounded-xl bg-[var(--caution-bg)] border border-caution/40 space-y-1.5">
           {modelo.limitaciones.map((l) => (
-            <p key={l.codigo} className="text-xs text-[var(--caution)] font-semibold flex items-start gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
+            <p
+              key={l.codigo}
+              className="text-xs text-[var(--caution)] font-semibold flex items-start gap-2 leading-relaxed"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0 mt-px" aria-hidden="true" />
               {textoDeEtiqueta(l)}
             </p>
           ))}
@@ -114,13 +123,17 @@ export function ComparisonResultCard({
       )}
 
       {/* Veredicto: una sola fuente, la evaluación de Rust. */}
-      <div className={`p-5 rounded-xl border-2 mb-4 flex items-start gap-4 ${style.box}`}>
-        <div className={`w-12 h-12 rounded-xl flex items-center justify-center shrink-0 ${style.iconBox}`}>
-          <VerdictIcon className={`w-6 h-6 ${style.text}`} />
+      <div className={`p-4 sm:p-5 rounded-xl border ${style.box} mb-4 flex items-start gap-3 sm:gap-4`}>
+        <div className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${style.iconBox}`}>
+          <VerdictIcon className={`w-5 h-5 ${style.text}`} aria-hidden="true" />
         </div>
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2 mb-1">
-            <p className={`text-xl font-bold ${style.text}`}>{tituloDeCabecera(modelo, etiquetas)}</p>
+            {/* El titular del veredicto es la conclusión: el mayor peso tipográfico de la
+                tarjeta después de las cifras. */}
+            <p className={`text-lg sm:text-xl font-bold leading-tight ${style.text}`}>
+              {tituloDeCabecera(modelo, etiquetas)}
+            </p>
             {modelo.confianza && (
               <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-[var(--surface)] text-[var(--text-muted)] border border-[var(--border)]">
                 {textoDeEtiqueta(modelo.confianza)}
@@ -265,8 +278,13 @@ export function ComparisonResultCard({
       </div>
 
       {/* FPS medios y estabilidad. El nivel de los FPS sale de la preferencia que
-          estableció el motor; la estabilidad no tiene nivel porque no se evalúa. */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+          estableció el motor; la estabilidad no tiene nivel porque no se evalúa.
+
+          [6.4.D] `items-stretch` + `h-full` en cada medidor: las dos tarjetas miden lo
+          mismo y sus barras de referencia caen en la misma línea horizontal, igual que
+          las de candidata. Sin esto, una ayuda más larga en un lado desalineaba las dos
+          columnas de barras. */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-4 items-stretch">
         <CompareMeter
           icon={<Gauge className="w-4 h-4 text-[var(--action)]" />}
           title="FPS medios"
@@ -306,35 +324,47 @@ export function ComparisonResultCard({
         />
       </div>
 
-      {/* Detalles técnicos */}
+      {/* Detalles técnicos: plegados. La información especializada no compite con la
+          conclusión. */}
       <button
         type="button"
         onClick={() => setShowDetails((s) => !s)}
         aria-expanded={showDetails}
-        className="w-full flex items-center justify-between px-4 py-2.5 rounded-lg text-sm font-semibold text-[var(--text-muted)] bg-[var(--bg)] border border-[var(--border)] hover:border-action/50 hover:text-[var(--text)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--action)]"
+        aria-controls="detalles-tecnicos-resultado"
+        className="w-full flex items-center justify-between px-4 py-2.5 rounded-lg text-[13px] font-semibold text-[var(--text-muted)] bg-[var(--bg)] border border-[var(--border)] hover:border-action/50 hover:text-[var(--text)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--action)]"
       >
-        Ver detalles técnicos
-        <ChevronDown className={`w-4 h-4 transition-transform duration-200 ${showDetails ? 'rotate-180' : ''}`} />
+        Detalles técnicos
+        <ChevronDown
+          className={`w-4 h-4 motion-safe:transition-transform motion-safe:duration-200 ${showDetails ? 'rotate-180' : ''}`}
+          aria-hidden="true"
+        />
       </button>
       {showDetails && (
-        <DetailsTable
-          rows={rows}
-          modelo={modelo}
-          etiquetaBase={etiquetas.antes}
-          etiquetaTest={etiquetas.despues}
-        />
+        <div id="detalles-tecnicos-resultado">
+          <DetailsTable
+            rows={rows}
+            modelo={modelo}
+            etiquetaBase={etiquetas.antes}
+            etiquetaTest={etiquetas.despues}
+          />
+        </div>
       )}
 
       {children}
 
+      {/* La acción de cierre se compacta y pierde el ancho completo: a lo ancho de un
+          resultado de dos columnas, un botón de 400 px para «Cerrar» pesaba más que la
+          propia conclusión. Se alinea a la derecha y conserva su jerarquía secundaria. */}
       {onClose && (
-        <button
-          type="button"
-          onClick={onClose}
-          className="w-full mt-4 px-4 py-2.5 rounded-lg text-sm font-semibold bg-[var(--surface)] text-[var(--text)] border border-[var(--border)] hover:bg-[var(--card-hover)] hover:border-action/50 transition-all duration-200"
-        >
-          {closeLabel}
-        </button>
+        <div className="mt-4 flex justify-end">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-2 rounded-lg text-[13px] font-semibold bg-[var(--surface)] text-[var(--text)] border border-[var(--border)] hover:bg-[var(--card-hover)] hover:border-action/50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--action)]"
+          >
+            {closeLabel}
+          </button>
+        </div>
       )}
     </article>
   );

@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { BenchmarksView, evidenciaCorrespondeAlPar } from './BenchmarksView';
+import { BenchmarksView, DetailsTable, evidenciaCorrespondeAlPar } from './BenchmarksView';
+import { buildRows } from './comparisonRows';
+import { presentarSinEvaluacion } from '../lib/presentacionEvaluacion';
+import type { Benchmark, BenchmarkComparison } from '../lib/types';
 
 // El backend no existe en los tests: se simula lo que devuelven los comandos.
 vi.mock('../lib/api', () => ({
@@ -424,7 +427,7 @@ describe('BenchmarksView · alcance del historial', () => {
  * Las comparaciones guardadas son documentos históricos autónomos: embuten copia completa de
  * las dos grabaciones y **no** se borran al borrar el historial. Antes el texto decía «se
  * borrarán todas las pruebas guardadas», que se lee como si también se fueran los informes de
- * «Mis pruebas». Estas pruebas fijan que la confirmación lo aclara, en los dos alcances.
+ * «Comparaciones». Estas pruebas fijan que la confirmación lo aclara, en los dos alcances.
  */
 describe('BenchmarksView · las confirmaciones avisan de que las comparaciones se conservan', () => {
   function prueba(id: string, appid: number, nombre: string): any {
@@ -468,7 +471,7 @@ describe('BenchmarksView · las confirmaciones avisan de que las comparaciones s
     fireEvent.click(await screen.findByRole('button', { name: /Borrar todo el historial/i }));
 
     // El aviso de conservación aparece en el diálogo de confirmación.
-    expect(await screen.findByText(/comparaciones que hayas guardado en «Mis pruebas» se conservan/i))
+    expect(await screen.findByText(/comparaciones que hayas guardado en «Comparaciones» se conservan/i))
       .toBeTruthy();
   });
 
@@ -480,7 +483,7 @@ describe('BenchmarksView · las confirmaciones avisan de que las comparaciones s
 
     fireEvent.click(await screen.findByRole('button', { name: /^Borrar historial$/i }));
 
-    expect(await screen.findByText(/comparaciones que hayas guardado en «Mis pruebas» se conservan/i))
+    expect(await screen.findByText(/comparaciones que hayas guardado en «Comparaciones» se conservan/i))
       .toBeTruthy();
   });
 
@@ -516,7 +519,7 @@ describe('BenchmarksView · las confirmaciones avisan de que las comparaciones s
 
     expect(texto).toContain('Prueba 1 se conservará porque su identidad está pendiente');
     expect(texto).not.toMatch(/Se eliminarán las \d+ grabaciones/);
-    expect(texto).toContain('«Mis pruebas» se conservan');
+    expect(texto).toContain('«Comparaciones» se conservan');
     expect(texto).toContain('otros juegos');
   });
 
@@ -2570,5 +2573,167 @@ describe('6.4.C · F05: opciones, estados y distribución adaptable', () => {
 
     // Sin alto fijo ni scroll propio: la fila crece con el texto.
     expect(clases).not.toMatch(/max-h-|overflow-y-auto|overflow-auto/);
+  });
+});
+
+/* ══════════════ [6.4.D · UX-02] Cambio observado, color descriptivo ══════════════ */
+
+/**
+ * El color de la columna de cambio sale de `higherIsBetter`, la orientación que ya declara
+ * `comparisonRows.ts` para cada métrica (espejo de `mas_es_mejor` de Rust), y **no** del
+ * signo bruto ni de un catálogo nuevo.
+ *
+ * Se acredita aquí, con las filas reales de `buildRows`, que:
+ * - bajar el frametime, el jitter o el peor fotograma es **favorable** aunque el número baje;
+ * - subir los FPS es favorable;
+ * - un cambio nulo o sin orientación queda **neutro**;
+ * - el color **no** decide el veredicto: la columna «Resultado» no cambia por esto.
+ */
+describe('BenchmarksView · UX-02 el color describe la dirección, no juzga', () => {
+  const comparacion = (base: Partial<Benchmark>, test: Partial<Benchmark>): BenchmarkComparison =>
+    ({
+      baseline: {
+        id: 'a',
+        game_name: 'Palworld',
+        appid: 1623730,
+        timestamp: '2026-11-20 10:00:00',
+        avg_fps: 60,
+        fps_1_percent_low: 50,
+        fps_0_1_percent_low: 40,
+        max_fps: 80,
+        min_fps: 30,
+        frame_time_avg: 16.6,
+        frame_time_1_percent_high: 20,
+        total_frames: 600,
+        spikes_per_min: 2,
+        pct_over_33ms: 1,
+        jitter_ms: 1.5,
+        worst_frame_ms: 25,
+        number: 1,
+        snapshot: null,
+        ...base,
+      },
+      test: {
+        id: 'b',
+        game_name: 'Palworld',
+        appid: 1623730,
+        timestamp: '2026-11-21 10:00:00',
+        avg_fps: 60,
+        fps_1_percent_low: 50,
+        fps_0_1_percent_low: 40,
+        max_fps: 80,
+        min_fps: 30,
+        frame_time_avg: 16.6,
+        frame_time_1_percent_high: 20,
+        total_frames: 600,
+        spikes_per_min: 2,
+        pct_over_33ms: 1,
+        jitter_ms: 1.5,
+        worst_frame_ms: 25,
+        number: 2,
+        snapshot: null,
+        ...test,
+      },
+      fps_change_percent: 0,
+      fps_1_percent_change_percent: 0,
+      fps_0_1_percent_change_percent: 0,
+      frame_time_change_percent: 0,
+      conclusion: '',
+      noise_percent: 5,
+      within_noise: false,
+    }) as BenchmarkComparison;
+
+  /** Pinta la tabla con las filas y el modelo reales del proyecto. */
+  const pintar = (c: BenchmarkComparison) => {
+    const rows = buildRows(c);
+    const modelo = presentarSinEvaluacion(c);
+    render(<DetailsTable rows={rows} modelo={modelo} />);
+    return { rows, modelo };
+  };
+
+  const direccion = (key: string) =>
+    screen.getByTestId(`cambio-${key}`).getAttribute('data-cambio-direccion') as string;
+
+  it('subir los FPS medios es favorable', () => {
+    pintar(comparacion({}, { avg_fps: 72 }));
+    expect(direccion('avg')).toBe('favorable');
+  });
+
+  it('bajar los FPS medios es desfavorable', () => {
+    pintar(comparacion({}, { avg_fps: 48 }));
+    expect(direccion('avg')).toBe('desfavorable');
+  });
+
+  it('bajar el frametime es favorable aunque el número descienda', () => {
+    // El caso que motivaba la corrección: 16,6 → 12,5 ms es ▼ y aun así va a mejor.
+    pintar(comparacion({}, { frame_time_avg: 12.5 }));
+    const el = screen.getByTestId('cambio-ft');
+    expect(el.getAttribute('data-cambio-direccion')).toBe('favorable');
+    // La flecha sigue diciendo que el número bajó: no se disfraza el hecho medido.
+    expect(el.textContent).toContain('▼');
+  });
+
+  it('subir el frametime es desfavorable', () => {
+    pintar(comparacion({}, { frame_time_avg: 22 }));
+    expect(direccion('ft')).toBe('desfavorable');
+  });
+
+  it('bajar el jitter y el peor fotograma es favorable', () => {
+    pintar(comparacion({}, { jitter_ms: 0.7, worst_frame_ms: 18 }));
+    expect(direccion('jitter')).toBe('favorable');
+    expect(direccion('worst')).toBe('favorable');
+  });
+
+  it('un cambio nulo es neutro, no favorable', () => {
+    pintar(comparacion({}, {}));
+    expect(direccion('avg')).toBe('neutro');
+    expect(direccion('ft')).toBe('neutro');
+  });
+
+  it('sin orientación no se inventa una dirección, suba o baje el número', () => {
+    /*
+     * [F02] La prueba anterior forzaba a la vez `higherIsBetter: undefined` **y**
+     * `change: 0`. Con cambio cero la primera condición ya devolvía `neutro`, así que la
+     * prueba pasaba sin ejercitar nunca la ausencia de orientación: el defecto quedaba
+     * tapado. Ahora se usa un cambio finito y distinto de cero, en los dos sentidos.
+     */
+    for (const cambio of [10, -10]) {
+      const c = comparacion({}, { avg_fps: 90 });
+      const rows = buildRows(c).map((r) =>
+        r.key === 'avg' ? { ...r, higherIsBetter: undefined as never, change: cambio } : r
+      );
+      const { unmount } = render(
+        <DetailsTable rows={rows} modelo={presentarSinEvaluacion(c)} />
+      );
+      // Sin orientación acreditada no hay dirección: ni favorable ni desfavorable.
+      expect(direccion('avg')).toBe('neutro');
+      unmount();
+    }
+  });
+
+  it('la cabecera dice «Cambio observado» y aclara que no es «mejora»', () => {
+    pintar(comparacion({}, { avg_fps: 72 }));
+    expect(screen.getByText(/Cambio observado/i)).toBeTruthy();
+    // La aclaración está en el texto de la cabecera, no solo en un title.
+    expect(screen.getByText(/dirección, no mejora/i)).toBeTruthy();
+  });
+
+  it('el color no cambia el veredicto: la columna «Resultado» sale del modelo', () => {
+    // Mismo cambio favorable en el número, pero sin evaluación: el resultado sigue siendo
+    // descriptivo y no se convierte en «Mejor» por estar en verde.
+    pintar(comparacion({}, { avg_fps: 72 }));
+    const tabla = screen.getByTestId('cambio-avg').closest('div')!;
+    const texto = tabla.parentElement?.parentElement?.textContent ?? '';
+    expect(texto).toMatch(/Descriptiva/i);
+    expect(texto).not.toMatch(/Mejor candidata/i);
+  });
+
+  it('no usa verde ni rojo de veredicto, sino los tokens descriptivos', () => {
+    pintar(comparacion({ avg_fps: 60 }, { avg_fps: 72, frame_time_avg: 14 }));
+    const favorable = screen.getByTestId('cambio-avg').getAttribute('class') ?? '';
+    expect(favorable).toContain('--cambio-favorable');
+    // Ni el verde de veredicto ni el rojo de veredicto.
+    expect(favorable).not.toMatch(/emerald|green-400|text-green/);
+    expect(favorable).not.toMatch(/red-400/);
   });
 });

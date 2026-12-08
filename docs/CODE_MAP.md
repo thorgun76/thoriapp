@@ -338,10 +338,25 @@ toca el disco.
   en modo `soloRegistrado`.
 - **Bloques** (`data-testid`): `detalle-general`, `detalle-metricas`, `detalle-muestras`,
   `detalle-contabilidad`, `detalle-apoyo`, `detalle-trazabilidad`, `detalle-notas`.
+  Desde 6.4.D las tres métricas protagonistas y la fluidez **no** viven dentro del bloque de
+  secundarias, que se titula **«Métricas adicionales»** para no repetir lo ya visible.
+- **Bloque desplegable (`Bloque`, 6.4.D · F03)**: el `<button>` de la cabecera cubre **las dos
+  líneas** —título y `resumen`—; el resumen (`detalle-muestras-resumen` en
+  «Muestras y metodología») se pinta **dentro** del botón, no en un `<p>` hermano. Antes, pulsar
+  el resumen no hacía nada. Contratos: un **único** `<button>` nativo por cabecera,
+  `aria-expanded`, `aria-controls`, contenido desplegado **fuera** del botón (se puede
+  seleccionar texto sin cerrar) y los bloques **sin** resumen conservan su cabecera de una
+  línea. **Hover: `hover:bg-[var(--card-hover)]`** (6.4.D · F04), el mismo token en todas las
+  cabeceras desplegables; `--bg` es más oscuro que la tarjeta y oscurecía al pasar el ratón.
 - **Modo registrado**: `src/components/InstantaneaCard.tsx::soloRegistrado`. Apaga la
   consulta de `sesion_de_benchmark` (incluso al desplegar) y sustituye la sección de sesión
   por `TextoDeSesionRegistrada`: solo enseña `sesion_id` y `asociacion_sesion` persistidos.
   Sin el flag, el comportamiento es el de siempre (5.3).
+  **6.4.D**: `SavedComparisonDetail` pasa el flag **explícitamente** en **ambas**
+  configuraciones históricas (`soloRegistrado`, junto a `onCopy`). Sin él, una comparación
+  **guardada** consultaría la sesión viva al desplegar y mostraría estado actual en lugar de lo
+  persistido. Lo fija una prueba que espía `sesion_de_benchmark` y comprueba que **no se llama**
+  al expandir.
 - **Accesos**: `RankingCard.tsx::onOpenDetalle` (historial de Benchmarks y Pruebas del
   juego, botón `abrir-detalle-<id>`) · `SavedComparisonDetail.tsx::onOpenDetalle`
   (participantes de una comparación guardada, botón `abrir-detalle-participante-<id>`).
@@ -358,7 +373,9 @@ toca el disco.
   posterior llega tarde: el contenido ya se sustituyó y el navegador pudo recortarla. El
   efecto solo desplaza al inicio y, al volver, restaura la posición y devuelve el foco con
   `preventScroll`. Hay **dos propietarios distintos** del scroll: `App.tsx:1406`
-  (`main > div.flex-1.overflow-y-auto`) para Benchmarks y Mis pruebas, y el cuerpo de la
+  (`main > div.flex-1.overflow-y-auto`) para Benchmarks y Comparaciones (pantalla renombrada
+  en 6.4.D: «Mis pruebas» → **«Comparaciones»**; el **identificador interno de navegación y
+  los comentarios de código se conservan**, solo cambia la superficie visible), y el cuerpo de la
   ventana de `PruebasJuego` (`div.flex-1.overflow-y-auto`, con `cuerpoRef`) para Pruebas del
   juego. Si el acceso de origen desapareció, el foco va a la primera grabación de la lista o
   al contenedor. El desplazamiento se aplica con `src/lib/desplazamiento.ts::desplazar`
@@ -382,7 +399,8 @@ toca el disco.
 - **Lo que NO hace**: no usa `estabilidadDe`/`estabilidadLabel`/`smoothLabel`/`smoothScore`,
   no clasifica el rendimiento, no emite veredictos, no dibuja gráficas ni `ShaderStutterCard`,
   no añade avisos por duración corta y no recalcula ninguna métrica.
-- **Tests**: `components/DetalleGrabacion.test.tsx` · `components/InstantaneaCard.test.tsx`
+- **Tests**: `components/DetalleGrabacion.test.tsx` (incluye `F03 el resumen pertenece al
+  control de la cabecera`) · `components/InstantaneaCard.test.tsx`
   (`soloRegistrado`) · `components/RankingCard.test.tsx` · `components/PruebasJuego.test.tsx`
   · `components/BenchmarksView.test.tsx` · `components/DashboardView.test.tsx` ·
   contrato serde: `benchmarks.rs::tests::la_trazabilidad_de_sesion_se_serializa_con_su_forma_exacta`,
@@ -569,6 +587,14 @@ validada** — ver `docs/ARCHITECTURE.md` §6.
   - Presentación separada: `components/ComparisonResultCard.tsx` (tarjeta individual,
     extraída de `BenchmarksView`) y `components/comparisonRows.ts` (filas de métrica
     compartidas). `BenchmarksView` las reexporta para no romper importaciones existentes.
+  - **Cambio observado ≠ veredicto (6.4.D · UX-02)**: cada fila de `comparisonRows` declara
+    `higherIsBetter`; `BenchmarksView` lo usa **tal cual** —sin inventar orientación— para
+    pintar la **dirección descriptiva** del número en la columna «Cambio observado»
+    (`data-cambio-direccion`, tokens `--cambio-favorable` / `--cambio-desfavorable`). La
+    columna «Resultado» **sigue viniendo de Rust** (`preferencia`). Los colores describen la
+    dirección del número y **no son evidencia de mejora estadística**: una fila puede mostrar
+    cambio favorable y resultado desfavorable, y es correcto. **Orientación no booleana,
+    `change` cero o no finito ⇒ neutro** (F02), sin color.
   - El guardado solo existe en la pareja 1+1: `useComparison` recibe la confirmación ya
     presentada mediante `ConfirmacionExterna { confirmacion, vigente }` (fuente **única**, sin
     reevaluar) y conserva su ciclo de dudas por par, cerrojo síncrono, relectura y

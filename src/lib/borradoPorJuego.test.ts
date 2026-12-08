@@ -52,7 +52,7 @@ describe('mensajeBorradoPorJuego', () => {
       a: ident('acreditada'),
     });
 
-    expect(texto).toContain('«Mis pruebas» se conservan');
+    expect(texto).toContain('«Comparaciones» se conservan');
     expect(texto).toContain('otros juegos');
   });
 

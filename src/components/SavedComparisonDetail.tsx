@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import {
   ArrowLeft, Trash2, Copy, Terminal, ChevronDown, Info,
   AlertCircle, TrendingUp, TrendingDown, Minus, HelpCircle,
-  ThumbsUp, ThumbsDown, Scale, Check, Crown, Swords, ArrowDownRight, Eye,
+  ThumbsUp, ThumbsDown, Scale, Check, ArrowRight, ArrowDownRight, Eye,
 } from 'lucide-react';
 import type { Benchmark, BenchmarkComparison } from '../lib/types';
 import { nombreLegible, etiquetasDe, type Etiquetas } from '../lib/etiquetas';
@@ -44,10 +44,31 @@ const TONO: Record<Tono, { caja: string; icono: string; texto: string; Icon: typ
   neutro:   { caja: 'border-[var(--border)] bg-[var(--bg)]', icono: 'bg-border/40',     texto: 'text-[var(--text-muted)]', Icon: Minus },
 };
 
-/** Colores fijos de las dos series. Nunca dependen del resultado. */
+/**
+ * Colores fijos de las dos series. Nunca dependen del resultado.
+ *
+ * [6.4.D] Antes eran un cian de fuera de la paleta (#38bdf8) y dos ámbar distintos
+ * (`var(--caution)` y #f5b964) que convivían en la misma pantalla. Ahora salen de los
+ * tokens `--serie-referencia` / `--serie-candidata`, que son los mismos que usan
+ * `CompareMeter`, `DetailsTable` y la tabla de grupo: la prueba de referencia es plata y
+ * la candidata violeta en todas las superficies, y ninguna de las dos usa el verde ni el
+ * rojo, que están reservados para conclusiones acreditadas.
+ */
 const SERIE = {
-  antes: { texto: 'text-[#38bdf8]', barra: 'bg-[#38bdf8]', hex: '#38bdf8' },
-  despues: { texto: 'text-[var(--caution)]', barra: 'bg-[var(--caution)]', hex: 'var(--caution)' },
+  antes: {
+    texto: 'text-[var(--serie-referencia)]',
+    barra: 'bg-[var(--serie-referencia)]',
+    hex: 'var(--serie-referencia)',
+    borde: 'border-[var(--serie-referencia)]/30',
+    fondo: 'bg-[var(--serie-referencia)]/5',
+  },
+  despues: {
+    texto: 'text-[var(--serie-candidata)]',
+    barra: 'bg-[var(--serie-candidata)]',
+    hex: 'var(--serie-candidata)',
+    borde: 'border-[var(--serie-candidata)]/30',
+    fondo: 'bg-[var(--serie-candidata)]/5',
+  },
 } as const;
 
 /**
@@ -125,10 +146,13 @@ function Barras({
   };
   const fila = (v: number | null, serie: { texto: string; barra: string }, nombre: string) => (
     <div>
-      <div className="flex justify-between items-baseline text-xs mb-1 gap-2">
-        <span className={`font-semibold ${serie.texto}`}>{nombre}</span>
-        <span className="font-bold text-[var(--text)] font-mono tabular-nums">
-          {f(v, decimals)}{unidad}
+      <div className="flex justify-between items-baseline mb-1.5 gap-2">
+        <span className={`text-[12px] font-semibold truncate ${serie.texto}`}>{nombre}</span>
+        {/* Cifra principal a 24 px y unidad secundaria: es la lectura que se compara de un
+            vistazo entre las dos tarjetas. */}
+        <span className="text-[24px] font-bold leading-none text-[var(--text)] tabular-nums shrink-0">
+          {f(v, decimals)}
+          {unidad && <span className="ml-1 text-[12px] font-medium text-[var(--text-muted)]">{unidad}</span>}
         </span>
       </div>
       <div
@@ -192,8 +216,14 @@ function TarjetaMetrica({
   const maxEst = 100;
 
   return (
-    <div className="p-4 rounded-xl bg-[var(--bg)] border border-[var(--border)] min-w-0">
-      <div className="flex items-start justify-between gap-2 mb-1">
+    <div className="flex flex-col p-4 rounded-xl bg-[var(--bg)] border border-[var(--border)] min-w-0">
+      {/* Orden fijo en las dos tarjetas: 1) cabeza de métrica y estado, 2) medidores,
+          3) explicaciones. Antes la estabilidad ponía su explicación **antes** de las
+          barras y, como ese texto mide más, sus barras caían por debajo de las de FPS: las
+          dos tarjetas no se podían leer en la misma línea. Poniendo la explicación al final
+          y dejando los medidores en la misma posición, la alineación sale de la composición
+          y no de medir el DOM. */}
+      <div className="flex items-start justify-between gap-2">
         <h4 className="text-sm font-bold text-[var(--text)] flex items-center gap-2 min-w-0">
           {esEstabilidad ? <Scale className="w-4 h-4 text-[var(--action)] shrink-0" aria-hidden="true" /> : <TrendingUp className="w-4 h-4 text-[var(--action)] shrink-0" aria-hidden="true" />}
           <span className="truncate">{etiqueta}</span>
@@ -207,28 +237,36 @@ function TarjetaMetrica({
         )}
       </div>
 
-      {esEstabilidad && antes != null && despues != null && (
-        <p className="text-[11px] text-[var(--text-dim)] mb-3">
-          {estabilidadLabel(antes)} → {estabilidadLabel(despues)}
-        </p>
-      )}
-      {esEstabilidad && (
-        <p className="text-[11px] text-[var(--text-dim)] mb-3">
-          Índice descriptivo sobre 100. No se evalúa: no dice si la diferencia es real ni
-          cuál de las dos pruebas es mejor.
-        </p>
-      )}
+      {/* Los medidores van siempre aquí, en el mismo sitio de las dos tarjetas. */}
+      <div className="mt-3">
+        <Barras
+          antes={antes}
+          despues={despues}
+          max={esEstabilidad ? maxEst : maxFps}
+          /* I: estabilidad siempre sobre 0-100, igual que en la vista previa. */
+          escalaAbsoluta={esEstabilidad ? 100 : undefined}
+          unidad={esEstabilidad ? '' : ' FPS'}
+          decimals={esEstabilidad ? 0 : 1}
+          etiquetas={etiquetas}
+        />
+      </div>
 
-      <Barras
-        antes={antes}
-        despues={despues}
-        max={esEstabilidad ? maxEst : maxFps}
-        /* I: estabilidad siempre sobre 0-100, igual que en la vista previa. */
-        escalaAbsoluta={esEstabilidad ? 100 : undefined}
-        unidad={esEstabilidad ? '' : ' FPS'}
-        decimals={esEstabilidad ? 0 : 1}
-        etiquetas={etiquetas}
-      />
+      {/* Explicaciones y aclaraciones, después de las barras. */}
+      {(esEstabilidad || (antes == null && despues == null)) && (
+        <div className="mt-3 space-y-1.5">
+          {esEstabilidad && antes != null && despues != null && (
+            <p className="text-[12px] text-[var(--text-dim)]">
+              {estabilidadLabel(antes)} → {estabilidadLabel(despues)}
+            </p>
+          )}
+          {esEstabilidad && (
+            <p className="text-[12px] text-[var(--text-dim)] leading-snug">
+              Índice descriptivo sobre 100. No se evalúa: no dice si la diferencia es real ni
+              cuál de las dos pruebas es mejor.
+            </p>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -364,8 +402,10 @@ function TablaMetricas({
         <thead>
           <tr className="bg-[var(--bg)] text-[11px] uppercase tracking-wide">
             <th scope="col" className="text-left font-semibold text-[var(--text-dim)] px-3 py-2">Métrica</th>
-            <th scope="col" className="text-right font-semibold text-[#38bdf8] px-3 py-2 whitespace-nowrap">{etiquetas.antes}</th>
-            <th scope="col" className="text-right font-semibold text-[var(--caution)] px-3 py-2 whitespace-nowrap">{etiquetas.despues}</th>
+            <th scope="col" className="text-right font-semibold text-[var(--serie-referencia)] px-3 py-2 whitespace-nowrap">{etiquetas.antes}</th>
+            {/* Token de serie: esta columna identifica a un participante. El ámbar queda
+                reservado para advertencias y limitaciones. */}
+            <th scope="col" className="text-right font-semibold text-[var(--serie-candidata)] px-3 py-2 whitespace-nowrap">{etiquetas.despues}</th>
             <th scope="col" className="text-right font-semibold text-[var(--text-dim)] px-3 py-2">Cambio</th>
             <th scope="col" className="text-left font-semibold text-[var(--text-dim)] px-3 py-2">Evaluación</th>
           </tr>
@@ -400,7 +440,7 @@ function TablaMetricas({
               <tr key={m.clave} className="hover:bg-[var(--bg)]/60 transition-colors">
                 <th scope="row" className="text-left px-3 py-2 font-normal">
                   <span className="text-[var(--text)] font-medium">{m.label}</span>
-                  <span className="block text-[11px] text-[var(--text-dim)]">{m.descripcion}</span>
+                  <span className="block text-[12px] text-[var(--text-dim)]">{m.descripcion}</span>
                 </th>
                 <td className="px-3 py-2 text-right font-mono tabular-nums text-[var(--text-muted)]">
                   {f(m.antes, m.decimals)}{m.sufijo}
@@ -411,7 +451,7 @@ function TablaMetricas({
                 <td className={`px-3 py-2 text-right font-mono tabular-nums whitespace-nowrap ${color}`}>
                   {d ? d.texto : '—'}
                 </td>
-                <td className={`px-3 py-2 text-[11px] ${marca ?? 'text-[var(--text-dim)]'}`}>
+                <td className={`px-3 py-2 text-[12px] ${marca ?? 'text-[var(--text-dim)]'}`}>
                   {m.descriptiva
                     ? 'Descriptiva: no se evalúa'
                     : /* C3-06 / A: con una evaluación que no se puede leer no se afirma
@@ -512,23 +552,31 @@ function textoDeCabeceraNoLegible(lectura: EstadoDeLectura): string {
   }
 }
 
-/** Icono del participante: escudo con espada arriba, flecha abajo si empeoró. */
+/**
+ * Icono del participante.
+ *
+ * [6.4.D] Eran unas espadas cruzadas —un duelo— y pasan a marcar **qué lado** es: la
+ * referencia lleva flecha hacia la izquierda y la candidata hacia la derecha, en el gris
+ * de lo secundario. La flecha descendente de «empeoró» se conserva porque informa de una
+ * pérdida observada, no de una competición.
+ */
 function IconoParticipante({ lado, peor }: { lado: 'antes' | 'despues'; peor: boolean }) {
   if (peor) return <ArrowDownRight className="w-5 h-5" aria-hidden="true" />;
-  return <Swords className="w-5 h-5" aria-hidden="true" data-lado={lado} />;
+  const Flecha = lado === 'antes' ? ArrowLeft : ArrowRight;
+  return <Flecha className="w-4 h-4 text-[var(--text-dim)]" aria-hidden="true" data-lado={lado} />;
 }
 
 /**
- * Un participante del enfrentamiento.
+ * Un participante de la comparación.
  *
- * La corona NO se decide aquí: se pinta solo si `ganadora` llega ya resuelta por el
- * intérprete. Este componente no compara números.
+ * Este componente no compara números: recibe su lado y lo pinta con el color de su serie.
+ * Ninguna marca de «mejor» llega hasta aquí, ni corona ni aro, porque el veredicto lo da
+ * la evaluación guardada y se dice en palabras.
  */
 function Participante({
   fps,
   bench,
   lado,
-  ganadora,
   peor,
   onCopy,
   onOpenDetalle,
@@ -536,27 +584,27 @@ function Participante({
   fps: number | null;
   bench: Benchmark;
   lado: 'antes' | 'despues';
-  ganadora: boolean;
   peor: boolean;
   onCopy: (t: string) => void;
   /** Abre el detalle individual de este participante. Sin esto no se pinta el botón. */
   onOpenDetalle?: (b: Benchmark) => void;
 }) {
-  // Se reutilizan los colores de serie ya establecidos en toda la aplicación
-  // (cian #38bdf8 / ámbar de `--caution`) en vez de introducir un cian y un naranja
-  // nuevos: dos tonos casi iguales en la misma pantalla se leen como un error.
-  const cian = lado === 'antes';
-  const colorTexto = cian ? SERIE.antes.texto : 'text-[#f5b964]';
-  // Resplandor sutil detrás del participante, con el color de su serie.
-  const halo = cian
-    ? 'shadow-[inset_0_0_40px_-22px_#38bdf8]'
-    : 'shadow-[inset_0_0_40px_-22px_#f5b964]';
+  // Identificación por serie: plata la referencia, violeta la candidata, en todas las
+  // pantallas. El color dice *qué prueba es cuál*, nunca quién gana.
+  const ref = lado === 'antes';
+  const serie = ref ? SERIE.antes : SERIE.despues;
+  const colorTexto = serie.texto;
 
+  /**
+   * [6.4.D] Se retiran el resplandor interior y el anillo dorado del «ganador». Eran
+   * escenografía competitiva —un halo de color detrás de cada participante y un aro de
+   * oro al mejor número—, no información: el veredicto ya lo da la evaluación de Rust y
+   * destacar una cifra con oro hacía parecer confirmado lo que el motor puede no haber
+   * concluido. Queda el color de serie en el borde, el fondo y las cifras.
+   */
   return (
     <div
-      className={`relative flex-1 min-w-0 rounded-xl border px-4 py-3 ${halo} ${
-        cian ? 'border-[#38bdf8]/30 bg-[#38bdf8]/5' : 'border-[#f5b964]/30 bg-[#f5b964]/5'
-      } ${ganadora ? 'ring-1 ring-amber-300/40' : ''}`}
+      className={`relative flex-1 min-w-0 rounded-xl border px-4 py-3 ${serie.borde} ${serie.fondo}`}
     >
       {/* Fila del nombre con altura fija: la insignia «Mejor resultado» solo existe en un lado,
           así que si la fila creciera con ella los dos FPS quedarían a distinta altura y
@@ -590,15 +638,11 @@ function Participante({
           </button>
         )}
 
-        {/* Corona: solo para el mejor resultado observado, nunca para una victoria
-            confirmada. Va en la misma línea que el nombre, no encima: así no empuja
-            el marcador de FPS hacia abajo. */}
-        {ganadora && (
-          <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-amber-300/10 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-300">
-            <Crown className="w-3 h-3" aria-hidden="true" />
-            Mejor resultado
-          </span>
-        )}
+        {/* [6.4.D] Aquí había una insignia con corona para el «mejor resultado observado».
+            Se retira: una corona sobre una cifra es un juicio de competición que el motor
+            no ha dado, y el mejor promedio de dos grabaciones no equivale a una mejora
+            acreditada. La comparación concreta sigue dicha, en palabras y sin insignia,
+            en `MejorResultado` más abajo. */}
       </div>
 
       <p className={`mt-2 text-3xl font-bold font-mono tabular-nums leading-none ${colorTexto}`}>
@@ -961,15 +1005,17 @@ function PanelVS({
             fps={baseFps}
             bench={comparison.baseline}
             lado="antes"
-            ganadora={mejor?.lado === 'antes'}
             peor={false}
             onCopy={onCopy}
             onOpenDetalle={onOpenDetalle}
           />
 
           <div className="flex items-center justify-center shrink-0 sm:px-1" aria-hidden="true">
-            <span className="text-2xl font-black italic tracking-tighter text-[#fbbf24] drop-shadow-[0_0_10px_rgba(251,191,36,0.35)]">
-              VS
+            {/* [6.4.D] «VS» era un ámbar de competición con resplandor y cursiva
+                inclinada. Se queda el separador —dice que son dos pruebas— pero en el
+                gris de lo secundario y sin brillo: no es un resultado. */}
+            <span className="text-sm font-bold uppercase tracking-widest text-[var(--text-dim)]">
+              frente a
             </span>
           </div>
 
@@ -977,7 +1023,6 @@ function PanelVS({
             fps={testFps}
             bench={comparison.test}
             lado="despues"
-            ganadora={mejor?.lado === 'despues'}
             peor={peor}
             onCopy={onCopy}
             onOpenDetalle={onOpenDetalle}
@@ -1020,7 +1065,7 @@ function PanelVS({
                   : 'Texto original que sí consta en esta prueba'}
               </p>
               {interpretable && (
-                <p className="text-[11px] text-[var(--text-dim)] mb-1">
+                <p className="text-[12px] text-[var(--text-dim)] mb-1">
                   Se conserva tal cual se escribió. El resultado que cuenta es el de la
                   evaluación registrada.
                 </p>
@@ -1082,7 +1127,7 @@ function PanelVS({
                           {m.motivos.map(textoDeEtiqueta).join('; ')}
                         </span>
                         {(m.apoyoReferencia || m.apoyoCandidata) && (
-                          <span className="block text-[11px] text-[var(--text-dim)]">
+                          <span className="block text-[12px] text-[var(--text-dim)]">
                             Apoyo por lado:{' '}
                             {m.apoyoReferencia
                               ? `${m.apoyoReferencia.muestras} muestras (${etiquetas.antes})`
@@ -1120,10 +1165,22 @@ function PanelVS({
                   saturar con identificadores internos no ayuda a decidir. */}
               {[...modelo.limitaciones, ...modelo.motivos].length > 0 && (
                 <details
-                  className="mt-1 text-[11px] text-[var(--text-dim)]"
+                  className="mt-1 text-[12px] text-[var(--text-dim)]"
                   data-testid="codigos-tecnicos"
                 >
-                  <summary className="cursor-pointer select-none hover:text-[var(--text-muted)]">
+                  {/*
+                    [6.4.D · UX-05] El `<summary>` se veía como texto secundario: heredaba
+                    el gris apagado del contenedor y su chevron nativo era casi invisible,
+                    así que no se leía como algo pulsable. Ahora usa el color de interacción,
+                    peso medio, chevron explícito y un área pulsable con `focus-visible`.
+                    Sigue siendo `details`/`summary` nativos: no se inventa un desplegable.
+                    El contenido técnico conserva su presentación neutra.
+                  */}
+                  <summary className="group flex cursor-pointer select-none items-center gap-1.5 rounded px-1 -ml-1 py-1 text-[12px] font-medium text-[var(--action)] hover:underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--action)] [&::-webkit-details-marker]:hidden [&::marker]:content-none">
+                    <ChevronDown
+                      className="h-3.5 w-3.5 shrink-0 motion-safe:transition-transform motion-safe:duration-200 group-open:rotate-180"
+                      aria-hidden="true"
+                    />
                     Códigos técnicos de la evaluación
                   </summary>
                   <ul className="mt-1 space-y-0.5 font-mono">
@@ -1160,10 +1217,13 @@ function PanelVS({
           {/* Mejor resultado observado: es lo único que se puede afirmar con una sola
               comparación. Sin ganadora clara no se pinta. */}
           {mejor ? (
+            /* [6.4.D] Se retiran la corona y el oro. El dato —qué prueba dio la cifra
+               más alta de las dos— es real y se conserva en palabras, sin insignia de
+               premio: es una observación de esta pareja de grabaciones, no un veredicto. */
             <p className="mt-2 text-sm font-semibold text-[var(--text)] flex items-start gap-1.5">
-              <Crown className="w-3.5 h-3.5 mt-0.5 shrink-0 text-amber-300" aria-hidden="true" />
+              <Info className="w-3.5 h-3.5 mt-0.5 shrink-0 text-[var(--text-dim)]" aria-hidden="true" />
               <span>
-                Mejor resultado observado: <span className="text-amber-300">{mejor.nombre}</span>
+                Mejor resultado observado: <span className="text-[var(--text)] font-bold">{mejor.nombre}</span>
               </span>
             </p>
           ) : (
@@ -1298,14 +1358,19 @@ function ConfiguracionComparada({
     </button>
   );
 
-  /** «No registrado» no es `%command%`: son cosas distintas y se dicen distinto. */
+  /**
+   * «No registrado» no es `%command%`: son cosas distintas y se dicen distinto.
+   *
+   * [6.4.D · UX-08] El comando es texto técnico y usa el token de código del resto de la
+   * aplicación (`--text-code`), no el color del texto corriente.
+   */
   const TextoComando = ({ comando }: { comando: string }) =>
     comando ? (
-      <code className="block text-[11px] leading-relaxed font-mono text-[var(--text)] break-all select-text">
+      <code className="block text-[12px] leading-relaxed font-mono text-[var(--text-code)] break-all select-text">
         {comando}
       </code>
     ) : (
-      <p className="text-[11px] italic text-[var(--text-dim)]">Comando no registrado</p>
+      <p className="text-[12px] italic text-[var(--text-dim)]">Comando no registrado</p>
     );
 
   const Caja = ({ titulo, color, comando }: { titulo: string; color: string; comando: string }) => (
@@ -1326,16 +1391,17 @@ function ConfiguracionComparada({
     </div>
   );
 
+  /*
+   * [6.4.D · UX-08] La cabecera interna ya no repite el título ni el subtítulo.
+   *
+   * «Configuración comparada» y «Comandos asociados a las grabaciones» son exactamente el
+   * texto del control que abre esta sección: se leían dos veces, una dentro de otra. La
+   * aclaración de abajo se conserva entera, porque no repite nada: dice qué son esos
+   * comandos y qué **no** demuestran.
+   */
   const Cabecera = () => (
     <>
-      <h3 className="text-base font-bold mb-1 flex items-center gap-2 text-[var(--text)]">
-        <Terminal className="w-5 h-5 text-[var(--action)]" aria-hidden="true" />
-        Configuración comparada
-      </h3>
-      <p className="text-xs text-[var(--text-muted)] mb-1">
-        Comandos asociados a las grabaciones
-      </p>
-      <p className="text-[11px] text-[var(--text-muted)] mb-4 leading-relaxed">
+      <p className="text-[12px] text-[var(--text-muted)] mb-4 leading-relaxed">
         {/* [F11] Antes decía «lo que Thoriapp tenía configurado cuando se capturó cada
             grabación». Ese «cuando» no vale para todos los orígenes registrados: una
             instantánea, el lanzador o un comando escrito a mano no describen el estado de
@@ -1506,7 +1572,7 @@ function TablaMetricasGuardadas({
             ? 'Métricas registradas'
             : 'Métricas tal como se evaluaron'}
         </h4>
-        <p className="text-[11px] text-[var(--text-muted)]">
+        <p className="text-[12px] text-[var(--text-muted)]">
           {/* C: sin evaluación interpretable no se puede afirmar que la compatibilidad no
               constara; lo único comprobable es que esta versión no lee el registro. */}
           {modelo.veredicto.tipo === 'no_legible'
@@ -1668,13 +1734,13 @@ export function SavedComparisonDetail({
         className="flex items-center gap-2 text-sm font-semibold text-[var(--text-muted)] hover:text-[var(--text)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--action)] rounded"
       >
         <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-        Volver a Mis pruebas
+        Volver a Comparaciones
       </button>
 
       {/* 1. Cabecera */}
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
-          <p className="text-xs text-[var(--text-muted)] mb-1">Prueba guardada</p>
+          <p className="text-xs text-[var(--text-muted)] mb-1">Comparación guardada</p>
           <h2 className="text-xl sm:text-2xl font-bold truncate">
             {nombreLegible(comparison.test.game_name)}
           </h2>
@@ -1722,7 +1788,7 @@ export function SavedComparisonDetail({
           className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-error/10 text-[var(--error)] border border-error/30 hover:bg-error/20 hover:border-error/50 transition-all duration-200 flex items-center gap-1.5 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--error)]"
         >
           <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-          Eliminar prueba
+          Eliminar comparación
         </button>
       </header>
 
@@ -1740,7 +1806,12 @@ export function SavedComparisonDetail({
           Antes cada medida era una caja con su borde: aquí solo hay dos cajas y una tabla. */}
       <section className="space-y-3">
         <h3 className="text-base font-bold text-[var(--text)]">Comparación de rendimiento</h3>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        {/* `items-start` + `grid-rows-[auto_auto_1fr]`: las dos tarjetas comparten las
+            mismas pistas verticales —cabecera, medidores y explicación—, así que las barras
+            de referencia quedan a la misma altura y las de candidata también, independientemente
+            de lo que mida cada explicación. No hay alturas rígidas: la tercera pista es `1fr`
+            y absorbe la diferencia sin recortar nada. En una columna el apilado es natural. */}
+        <div className="grid grid-cols-1 md:grid-cols-2 md:grid-rows-[auto_auto_1fr] gap-3 items-start">
           <TarjetaMetrica metrica={tarjetaFps} modo="fps" etiquetas={etiquetas} />
           <TarjetaMetrica metrica={tarjetaEstabilidad} modo="estabilidad" etiquetas={etiquetas} />
         </div>
@@ -1767,7 +1838,7 @@ export function SavedComparisonDetail({
         {/* Un solo bloque de notas. El aviso del 0,1 % low aparece una única vez y
             solo si la grabación es corta. */}
         <div className="p-3 rounded-lg bg-[var(--bg)] border border-[var(--border)] space-y-1.5">
-          <p className="text-[11px] text-[var(--text-muted)] leading-relaxed flex items-start gap-2">
+          <p className="text-[12px] text-[var(--text-muted)] leading-relaxed flex items-start gap-2">
             <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[var(--action)]" aria-hidden="true" />
             <span>
               <strong className="text-[var(--text)]">La estabilidad de FPS es un índice propio de
@@ -1777,7 +1848,7 @@ export function SavedComparisonDetail({
             </span>
           </p>
           {cortaLaGrabacion && (
-            <p className="text-[11px] text-[var(--caution)] leading-relaxed flex items-start gap-2">
+            <p className="text-[12px] text-[var(--caution)] leading-relaxed flex items-start gap-2">
               <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
               <span>
                 El <strong>0,1 % low</strong> puede variar mucho con grabaciones cortas.
@@ -1833,15 +1904,35 @@ export function SavedComparisonDetail({
                          instantánea registra esto, no `null`.
             · `undefined` (sin evaluación) — la tarjeta queda sin condición: es una
                          grabación suelta, no una comparación, y no se inventa ninguna. */}
+      {/*
+        [6.4.D · UX-06] Un único control por configuración registrada.
+
+        Aquí había un envoltorio propio (`ConfiguracionRegistrada`) con exactamente el mismo
+        título que la cabecera de `InstantaneaCard`, y la tarjeta **también** se pliega. Para
+        ver la configuración de una prueba había que abrir dos desplegables anidados con el
+        mismo rótulo, y el exterior no aportaba ninguna garantía de plegado: la tarjeta ya
+        monta su contenido solo al desplegarse.
+
+        Se elimina el envoltorio y se usa el plegado nativo del componente compartido. Cada
+        configuración sigue siendo independiente y sigue cerrada al abrir la vista.
+
+        `soloRegistrado` se pasa **explícitamente**. Antes no se pasaba, y esta vista dejaba
+        que la tarjeta consultara la sesión si la había: una comparación guardada es un
+        registro histórico inmutable y no debe leer `sessions.json`, que es estado vivo y
+        puede haber cambiado o desaparecido desde que se guardó. Al quitar el envoltorio se
+        declara aquí la garantía que antes no estaba escrita en ninguna parte.
+      */}
       <InstantaneaCard
         bench={comparison.baseline}
         onCopy={onCopy}
         hardwareDeclarado={evaluacion?.condiciones?.hardware_declarado}
+        soloRegistrado
       />
       <InstantaneaCard
         bench={comparison.test}
         onCopy={onCopy}
         hardwareDeclarado={evaluacion?.condiciones?.hardware_declarado}
+        soloRegistrado
       />
 
       {/* 5. Detalles técnicos */}
@@ -1862,7 +1953,7 @@ export function SavedComparisonDetail({
         {showDetails && (
           <div id="detalles-tecnicos" className="mt-3 space-y-3">
             <GraficoTemporal comparacion={comparison} etiquetas={etiquetas} />
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] text-[var(--text-muted)]">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[12px] text-[var(--text-muted)]">
               <p>
                 <strong className="text-[var(--text)]">Muestras:</strong><br />
                 {comparison.baseline.sample_count ?? comparison.baseline.total_frames}{' '}
@@ -1892,7 +1983,7 @@ export function SavedComparisonDetail({
                 {textoDeMargenAplicado(modelo)}
               </p>
             </div>
-            <p className="text-[11px] text-[var(--text-dim)] leading-relaxed flex items-start gap-1.5">
+            <p className="text-[12px] text-[var(--text-dim)] leading-relaxed flex items-start gap-1.5">
               <Info className="w-3 h-3 shrink-0 mt-0.5" aria-hidden="true" />
               <span>
                 El ruido combinado es cuánto varió la medición entre las dos grabaciones y no

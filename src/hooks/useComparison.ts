@@ -372,7 +372,7 @@ export function useComparison(
       limpiarDuda(parDelIntento);
       // La respuesta puede llegar cuando el usuario ya ha cambiado de selección: en ese
       // caso se refresca la lista (el guardado ocurrió) pero no se toca la vista actual.
-      onNotify?.('✓ Guardada en Mis pruebas');
+      onNotify?.('✓ Guardada en Comparaciones');
       await refreshSaved();
       if (tokenDelIntento === tokenVigente.current && claveDelIntento === claveActual) {
         notifyComparisonsChanged();
@@ -559,7 +559,7 @@ function mensajeDeErrorDeComparacion(e: unknown, prefijo: string): string {
     case 'identificador_ambiguo':
       return `${prefijo}: el identificador corresponde a varias grabaciones, así que no se puede saber cuál evaluar.`;
     case 'comparacion_ya_existente':
-      return 'Esta comparación ya está guardada en Mis pruebas.';
+      return 'Esta comparación ya está guardada en Comparaciones.';
     case 'identidad_no_comparable':
       // El motivo lo redacta Rust, que distingue «no está acreditada» de «es otro juego».
       // Aquí no se deduce nada del texto: se muestra tal cual y no se reescribe el prefijo

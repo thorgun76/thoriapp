@@ -293,7 +293,7 @@ describe('PruebasJuego (historial del juego abierto)', () => {
     expect(texto).not.toContain('las 3 grabaciones');
     expect(texto).not.toMatch(/Se eliminarán las \d+ grabaciones/);
     // Y se comunica lo que sí se conserva.
-    expect(texto).toContain('«Mis pruebas»');
+    expect(texto).toContain('«Comparaciones»');
     expect(texto).toContain('otros juegos');
   });
 
@@ -311,7 +311,7 @@ describe('PruebasJuego (historial del juego abierto)', () => {
     expect(texto).toContain('cuya pertenencia a este juego esté acreditada');
     expect(texto).not.toContain('se conservará porque su identidad');
     // Sigue avisando de las comparaciones, que el motor no toca.
-    expect(texto).toContain('«Mis pruebas»');
+    expect(texto).toContain('«Comparaciones»');
   });
 
   it('cancelar la confirmación no borra nada', async () => {

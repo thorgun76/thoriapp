@@ -7,7 +7,7 @@
  * frase que lee el usuario— debe romper aquí.
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 
 import { DetalleGrabacion } from './DetalleGrabacion';
 import type { Benchmark } from '../lib/types';
@@ -298,6 +298,12 @@ describe('T8 · los comandos se rotulan por su procedencia', () => {
         onVolver={() => {}}
       />
     );
+    // [6.4.D] «Trazabilidad» pasó a ser un bloque plegado, así que el rótulo del comando
+    // hay que desplegarlo. El valor y el rótulo no cambian.
+    const control = screen.queryByRole('button', { name: /^Trazabilidad$/i });
+    if (control && control.getAttribute('aria-expanded') === 'false') {
+      fireEvent.click(control);
+    }
     const texto = document.body.textContent ?? '';
     // El valor no cambia; el rótulo dice de qué comando se trata.
     expect(texto).toContain('Comando asociado a la grabación');

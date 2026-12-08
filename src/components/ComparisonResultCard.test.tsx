@@ -200,7 +200,7 @@ describe('ComparisonResultCard · F9.B etiqueta de evaluación parcial', () => {
  * Los motivos ya llegaban por el contrato (`EvaluacionPersistida.motivos`) y el modelo de
  * presentación ya los exponía (`modelo.motivos`), pero esta tarjeta no los pintaba: solo los
  * veía la comparación guardada. La misma evaluación descriptiva decía menos aquí que en
- * «Mis pruebas».
+ * «Comparaciones».
  *
  * Los códigos son los que emite Rust de verdad, no inventados: `metodologias_no_comparables`
  * está en el motor y `compatibilidad_no_establecida`, `hardware_incompatible` y

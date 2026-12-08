@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { DetalleGrabacion } from './DetalleGrabacion';
 import type { Benchmark, IdentidadParaFicha } from '../lib/types';
 
@@ -44,9 +44,36 @@ function renderDetalle(
   bench: Benchmark,
   props: Partial<React.ComponentProps<typeof DetalleGrabacion>> = {}
 ) {
-  return render(
+  const r = render(
     <DetalleGrabacion bench={bench} onVolver={() => {}} {...props} />
   );
+  // [6.4.D · F01] Las secciones especializadas de la ficha pasaron a ser plegables: antes
+  // siete bloques siempre abiertos empujaban fuera de la primera pantalla lo que se consulta
+  // de verdad. El contenido sigue ahí íntegro; hay que desplegarlo. Se abre aquí, una sola
+  // vez, en lugar de repetirlo en cada caso que lo inspecciona.
+  //
+  // Que las aserciones sigan leyendo `detalle-trazabilidad`, `detalle-muestras` o
+  // `detalle-notas` es deliberado: acreditan que **no se ha perdido ningún campo** al
+  // plegar. Lo que cambia es que hay que abrir el bloque para verlo.
+  abrirTodosLosBloques();
+  return r;
+}
+
+/**
+ * Despliega todos los bloques plegados que sigan cerrados.
+ *
+ * Se busca por el nombre que anuncia el botón (`aria-expanded`), no por una clase CSS: si un
+ * rótulo cambiara, el caso fallaría aquí y no en una comprobación de estilos. Se re-consulta
+ * el DOM en cada vuelta porque desplegar un bloque monta contenido nuevo.
+ */
+function abrirTodosLosBloques(): void {
+  for (let vuelta = 0; vuelta < 10; vuelta++) {
+    const cerrado = screen
+      .queryAllByRole('button')
+      .find((b) => b.getAttribute('aria-expanded') === 'false');
+    if (!cerrado) return;
+    fireEvent.click(cerrado);
+  }
 }
 
 /** Texto completo renderizado, para aserciones negativas (nada de clasificaciones). */
@@ -383,6 +410,71 @@ describe('DetalleGrabacion · notas', () => {
   });
 });
 
+describe('[6.4.D · F01] divulgación progresiva de la ficha', () => {
+  /** Renderiza **sin** desplegar nada: es el estado con el que se abre la ficha. */
+  function renderSinDesplegar(bench: Benchmark) {
+    return render(<DetalleGrabacion bench={bench} onVolver={() => {}} />);
+  }
+
+  it('los detalles especializados nacen plegados', () => {
+    renderSinDesplegar(base());
+    for (const nombre of [
+      // [6.4.D · 7.4] El bloque se llama ahora «Métricas adicionales»: las tres
+      // protagonistas y la fluidez ya no están dentro, así que repetirlas era duplicación.
+      /^Métricas adicionales$/i,
+      // [6.4.D · F03] El resumen pasó a formar parte del botón, así que su nombre
+      // accesible ya no es solo el título: empieza por él y sigue con las muestras. Se
+      // busca por el comienzo en vez de exigir el nombre completo. La garantía que
+      // acredita esta prueba —que el bloque nace plegado— no cambia.
+      /^Muestras y metodología/i,
+      /^Trazabilidad$/i,
+      /^Notas$/i,
+    ]) {
+      const control = screen.getByRole('button', { name: nombre });
+      expect(control.getAttribute('aria-expanded')).toBe('false');
+    }
+  });
+
+  it('las cifras principales se ven sin desplegar nada', () => {
+    renderSinDesplegar({ ...base(), avg_fps: 122, fps_1_percent_low: 99, fps_0_1_percent_low: 88 });
+    const destacadas = screen.getByTestId('detalle-metricas-destacadas').textContent ?? '';
+    expect(destacadas).toContain('122');
+    expect(destacadas).toContain('99');
+    expect(destacadas).toContain('88');
+  });
+
+  it('la identificación de la grabación se ve sin desplegar nada', () => {
+    renderSinDesplegar(base());
+    const general = screen.getByTestId('detalle-general').textContent ?? '';
+    expect(general).toContain('Palworld');
+    expect(general).toContain('Prueba 3');
+  });
+
+  it('desplegar una sección añade su contenido y no lo sustituye', () => {
+    renderSinDesplegar({ ...base(), notes: 'Nota registrada.' });
+    const control = screen.getByRole('button', { name: /^Notas$/i });
+    // Cerrado: el bloque existe (su rótulo se ve) pero la nota todavía no está montada.
+    expect(screen.getByTestId('detalle-notas').textContent).not.toContain('Nota registrada.');
+    fireEvent.click(control);
+    // Abierto: aparece la nota íntegra. Nada se ha recalculado ni reescrito.
+    expect(screen.getByTestId('detalle-notas').textContent).toContain('Nota registrada.');
+  });
+
+  it('el control anuncia el contenido que gobierna y responde al teclado', () => {
+    renderSinDesplegar(base());
+    const control = screen.getByRole('button', { name: /^Trazabilidad$/i });
+    const id = control.getAttribute('aria-controls');
+    expect(id).toBeTruthy();
+    // Cerrado: el contenido no está montado, así que el destino no existe todavía.
+    expect(document.getElementById(id as string)).toBeNull();
+    // Un botón nativo activa con Intro y con Espacio; aquí basta con que sea un botón y
+    // que cambiar `aria-expanded` monte el contenido declarado en `aria-controls`.
+    fireEvent.click(control);
+    expect(control.getAttribute('aria-expanded')).toBe('true');
+    expect(document.getElementById(id as string)).not.toBeNull();
+  });
+});
+
 describe('DetalleGrabacion · histórico sin campos opcionales', () => {
   it('una grabación antigua se abre sin inventar snapshot, muestras ni metodología', () => {
     const antigua: Benchmark = {
@@ -577,5 +669,139 @@ describe('DetalleGrabacion · métricas de fluidez persistidas (F5)', () => {
     renderDetalle({ ...base() });
     const bloque = screen.getByTestId('detalle-fluidez').textContent ?? '';
     expect(bloque).toContain('no consta');
+  });
+});
+
+/**
+ * [6.4.D · acabado] Lo que se lee sin desplegar y lo que no se duplica.
+ *
+ * La ficha enseñaba la fluidez solo dentro de un desplegable y repetía las tres cifras
+ * protagonistas dentro de él. Estas pruebas fijan el reparto resultante.
+ */
+describe('[6.4.D · acabado] fluidez visible y sin duplicación', () => {
+  it('los indicadores de fluidez se ven sin desplegar nada', () => {
+    render(<DetalleGrabacion bench={base()} onVolver={() => {}} />);
+    const fluidez = screen.getByTestId('detalle-fluidez');
+    // Visible de entrada: no está dentro de un bloque plegado.
+    const plegado = fluidez.closest('[aria-expanded]');
+    expect(plegado).toBeNull();
+    for (const rotor of [/Tirones por minuto/i, /33 ms/i, /Jitter/i, /Peor fotograma/i]) {
+      expect(within(fluidez).getByText(rotor)).toBeTruthy();
+    }
+  });
+
+  it('las tres cifras protagonistas no se repiten dentro del desplegable', () => {
+    const bench = base();
+    render(<DetalleGrabacion bench={bench} onVolver={() => {}} />);
+    abrirTodosLosBloques();
+
+    // «FPS promedio» aparece una sola vez en toda la ficha: en las destacadas.
+    expect(screen.getAllByText('FPS promedio')).toHaveLength(1);
+    expect(screen.getAllByText('0,1 % low')).toHaveLength(1);
+    // Y la fluidez tampoco se repite dentro del bloque adicional.
+    const adicionales = screen.getByTestId('detalle-metricas');
+    expect(within(adicionales).queryByText(/Tirones por minuto/i)).toBeNull();
+  });
+
+  it('las métricas adicionales conservan las cifras que no son protagonistas', () => {
+    render(<DetalleGrabacion bench={base()} onVolver={() => {}} />);
+    abrirTodosLosBloques();
+    const adicionales = screen.getByTestId('detalle-metricas');
+    for (const rotor of [/FPS máximo/i, /FPS mínimo/i, /Frametime medio/i, /1 % alto/i]) {
+      expect(within(adicionales).getByText(rotor)).toBeTruthy();
+    }
+  });
+
+  /**
+   * [6.4.D · F03] La cabecera del bloque es **toda** pulsable.
+   *
+   * El resumen se pintaba en un `<p>` fuera del `<button>` que gobierna el desplegable, así
+   * que pulsar «500 muestras analizadas · metodología v2» no hacía nada: solo respondía la
+   * línea del título. Se acredita aquí pulsando el elemento que contiene el resumen, no el
+   * botón por su nombre accesible, que es lo que ocultaba el defecto.
+   *
+   * jsdom no mide superficies: esto acredita la **pertenencia** del resumen al control, no
+   * el tamaño real de la zona pulsable.
+   */
+  describe('F03 el resumen pertenece al control de la cabecera', () => {
+    const botonDeMuestras = () =>
+      screen.getByRole('button', { name: /Muestras y metodología/i });
+
+    it('el resumen vive dentro del único botón de la cabecera', () => {
+      render(<DetalleGrabacion bench={base()} onVolver={() => {}} />);
+      const resumen = screen.getByTestId('detalle-muestras-resumen');
+      const boton = botonDeMuestras();
+
+      expect(boton.contains(resumen)).toBe(true);
+      // Un solo botón en el bloque: no se añadió un control para el resumen.
+      const bloque = screen.getByTestId('detalle-muestras');
+      expect(within(bloque).getAllByRole('button')).toHaveLength(1);
+    });
+
+    it('pulsar el resumen abre el bloque y volver a pulsarlo lo cierra', () => {
+      render(<DetalleGrabacion bench={base()} onVolver={() => {}} />);
+      const boton = botonDeMuestras();
+      expect(boton.getAttribute('aria-expanded')).toBe('false');
+
+      fireEvent.click(screen.getByTestId('detalle-muestras-resumen'));
+      expect(boton.getAttribute('aria-expanded')).toBe('true');
+
+      fireEvent.click(screen.getByTestId('detalle-muestras-resumen'));
+      expect(boton.getAttribute('aria-expanded')).toBe('false');
+    });
+
+    it('pulsar el título conserva su comportamiento y el contenido queda fuera', () => {
+      render(<DetalleGrabacion bench={base()} onVolver={() => {}} />);
+      const boton = botonDeMuestras();
+
+      // El título sigue abriendo por sí solo.
+      fireEvent.click(within(boton).getByText('Muestras y metodología'));
+      expect(boton.getAttribute('aria-expanded')).toBe('true');
+
+      // El contenido desplegado no forma parte del botón: se puede seleccionar sin cerrar.
+      const panel = document.getElementById(boton.getAttribute('aria-controls')!)!;
+      expect(panel).toBeTruthy();
+      expect(boton.contains(panel)).toBe(false);
+      expect(panel.textContent).toMatch(/Muestras/i);
+    });
+
+    it('Enter y Espacio siguen abriendo el botón nativo', () => {
+      render(<DetalleGrabacion bench={base()} onVolver={() => {}} />);
+      const boton = botonDeMuestras();
+
+      fireEvent.keyDown(boton, { key: 'Enter', code: 'Enter' });
+      fireEvent.click(boton); // Enter activa un <button> nativo mediante click
+      expect(boton.getAttribute('aria-expanded')).toBe('true');
+
+      fireEvent.keyDown(boton, { key: ' ', code: 'Space' });
+      fireEvent.click(boton); // Espacio, igual
+      expect(boton.getAttribute('aria-expanded')).toBe('false');
+      // Sigue siendo un botón nativo, no un div con rol.
+      expect(boton.tagName.toLowerCase()).toBe('button');
+      expect(boton.getAttribute('type')).toBe('button');
+    });
+
+    it('los bloques sin resumen conservan su cabecera de una línea', () => {
+      render(<DetalleGrabacion bench={base()} onVolver={() => {}} />);
+      // «Notas» no recibe resumen: su botón no gana una segunda línea.
+      const notas = screen.getByRole('button', { name: /^Notas$/i });
+      expect(notas.querySelectorAll('span.block')).toHaveLength(0);
+      expect(notas.textContent?.trim()).toBe('Notas');
+    });
+
+    it('el resumen sigue visible con el bloque abierto y no se duplica', () => {
+      render(<DetalleGrabacion bench={base()} onVolver={() => {}} />);
+      fireEvent.click(screen.getByTestId('detalle-muestras-resumen'));
+      // El contenido desplegado queda fuera del botón y no repite el resumen.
+      expect(screen.getAllByTestId('detalle-muestras-resumen')).toHaveLength(1);
+    });
+  });
+
+  it('el resumen de muestras y metodología se ve con el bloque cerrado', () => {
+    render(<DetalleGrabacion bench={base()} onVolver={() => {}} />);
+    // Sin desplegar: el resumen está.
+    const resumen = screen.getByTestId('detalle-muestras-resumen');
+    expect(resumen.textContent).toMatch(/muestras analizadas/i);
+    expect(resumen.textContent).toMatch(/metodología/i);
   });
 });
