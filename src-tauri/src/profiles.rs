@@ -990,6 +990,16 @@ fn leer_coleccion() -> Result<ColeccionLeida, String> {
     leer_coleccion_con(false)
 }
 
+/// Lee los perfiles para un consumidor de **solo lectura** (6.5.B.3, inventario).
+///
+/// Existe para no abrir `leer_coleccion` a todo el módulo: quien inventaría datos no debe
+/// poder escribir. Devuelve los perfiles completos, no los de interfaz, porque el inventario
+/// necesitará agrupar por identidad y no por lo que se enseña.
+pub(crate) fn leer_coleccion_para_inventario() -> Result<Vec<PerfilParaUi>, String> {
+    let leida = leer_coleccion()?;
+    Ok(para_ui(&leida.data))
+}
+
 /// Igual que [`leer_coleccion`], pero puede dejar copia de un fichero ilegible.
 ///
 /// La copia solo la pide la ruta que va a **escribir**: leer no puede tocar el disco. Antes

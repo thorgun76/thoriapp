@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ArrowRight, Info, X } from 'lucide-react';
 import type { Benchmark } from '../lib/types';
 import { useBenchmarks } from '../hooks/useBenchmarks';
@@ -12,9 +12,15 @@ import { RankingCard } from './RankingCard';
 import { DetalleGrabacion } from './DetalleGrabacion';
 import { api } from '../lib/api';
 import type { IdentidadParaFicha } from '../lib/types';
+import type { SavedComparison } from '../hooks/useSavedComparisons';
+import { useSavedComparisons } from '../hooks/useSavedComparisons';
+import { useDetalleDeParticipante } from '../hooks/useDetalleDeParticipante';
+import { ListaDeComparaciones } from './ListaDeComparaciones';
+import { SavedComparisonDetail } from './SavedComparisonDetail';
 import { etiquetaPrueba } from '../lib/pruebaLabel';
 import { mensajeBorradoPorJuego } from '../lib/borradoPorJuego';
 import { desplazar, desplazamientoDe } from '../lib/desplazamiento';
+import { ordenarPorFechaDesc } from '../lib/format';
 
 /**
  * «Pruebas de este juego»: el historial de un juego concreto, en una ventana.
@@ -32,6 +38,13 @@ import { desplazar, desplazamientoDe } from '../lib/desplazamiento';
 interface Props {
   appid: number;
   gameName: string;
+  /**
+   * [F18] Clave de identidad del juego **calculada por Rust** (`steam:<appid>`, `heroic:…`).
+   *
+   * El AppID solo no basta: un juego de Heroic o Lutris no está en Steam y aun así puede
+   * tener comparaciones guardadas. `null` cuando el juego no tiene identidad acreditada.
+   */
+  claveDeJuego?: string | null;
   onClose: () => void;
   /**
    * Lleva a la pestaña Benchmarks con este juego abierto, que es donde se analiza y se
@@ -43,6 +56,7 @@ interface Props {
 export function PruebasJuego({
   appid,
   gameName,
+  claveDeJuego = null,
   onClose,
   onMedir,
 }: Props) {
@@ -222,33 +236,6 @@ export function PruebasJuego({
     [abrirDetalleInterno]
   );
 
-  /**
-   * Escape, con la prioridad **en el contenedor** (C.1.D.3 · §9).
-   *
-   * `useConfirm` y esta ventana registran listeners en `window`, y `stopPropagation` no evita
-   * que otro listener del mismo `window` se ejecute. Por eso el orden se decide aquí, en un
-   * único listener, en vez de añadir uno en `DetalleGrabacion` que competiría con ellos:
-   *
-   *  1. Confirmación abierta → la cierra su listener; esta ventana no hace nada.
-   *  2. Detalle abierto → se cierra **solo** el detalle, la ventana sigue.
-   *  3. Sin detalle → se cierra la ventana, como siempre.
-   *
-   * La rama 1 se acredita además con una prueba que abre la confirmación con el detalle
-   * abierto y comprueba que el detalle sigue visible.
-   */
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      if (confirmState) return;
-      if (detalle) {
-        setDetalle(null);
-        return;
-      }
-      onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose, detalle, confirmState]);
 
   /**
    * [C.1.D.3 · F2] Al presentar la ficha se sube al principio del cuerpo; al volver se
@@ -319,6 +306,269 @@ export function PruebasJuego({
       onConfirm: () => removeAllForGame(),
     });
 
+  /* ═══════════════════ Comparaciones guardadas de este juego ═══════════════════ */
+
+  /**
+   * Pestaña activa. `historial` primero: es el uso normal de esta ventana, y las
+   * comparaciones guardadas son una consulta puntual.
+   */
+  const [pestana, setPestana] = useState<'historial' | 'comparaciones'>('historial');
+
+  const guardadas = useSavedComparisons(notify);
+
+  /**
+   * Entrada del inventario que corresponde a **este** juego, resuelta por Rust.
+   *
+   * La pertenencia **no** se decide aquí. `appid` no basta: un perfil de Heroic o Lutris
+   * tiene identidad estructurada y puede no tener AppID de Steam. Rust ya agrupa con las
+   * claves que conoce y entrega `idsDeComparaciones`, así que basta con localizar la
+   * entrada. Se prueban las dos vías que el inventario ofrece —el AppID acreditado y las
+   * claves estructuradas— y, si ninguna identifica el juego sin ambigüedad, no se asocia
+   * nada: se dice que no se pudo, en vez de enseñar una lista vacía que afirmaría «no hay».
+   */
+  const [inventario, setInventario] = useState<{
+    estado: 'cargando' | 'listo' | 'error';
+    /**
+     * [F18-r2] Estado explícito de incertidumbre, en vez de un booleano.
+     *
+     * `sin_datos` y `identidad_sin_resolver` son cosas distintas y no se pueden confundir:
+     *
+     *   - `resuelta`: se localizó la entrada del juego. Sus `idsDeComparaciones` son suyos.
+     *   - `sin_datos`: el juego está identificado por Rust y **no tiene** entrada porque no
+     *     conserva ninguna comparación. Es una ausencia real, no un fallo.
+     *   - `identidad_sin_resolver`: no se puede afirmar qué comparaciones le corresponden
+     *     (ambigüedad, o un juego sin identidad acreditada). No se afirma que existan.
+     *   - `error`: la consulta falló. Nunca equivale a «no hay».
+     */
+    situacion: 'resuelta' | 'historica' | 'sin_datos' | 'identidad_sin_resolver' | 'error';
+    mensaje: string;
+    /** [F19] Solo en `historica`: las comparaciones presentables y su AppID observado. */
+    historica?: { appid: number | null; ids: string[] };
+    /** [F18-r5] Ids que devolvió Rust, sin envolverlos en un objeto inventado. */
+    pruebaIds?: string[];
+    comparacionIds?: string[];
+    comparaciones?: number;
+    /** Clave del grupo resuelto, solo informativa (no se usa para decidir nada). */
+    claveResuelta?: string;
+    porNombre?: boolean;
+  }>({ estado: 'cargando', situacion: 'resuelta', mensaje: '' });
+
+  const cargarInventario = useCallback(async () => {
+    try {
+      /*
+       * [F18-r4] La pertenencia se resuelve en **Rust**, no aquí.
+       *
+       * Antes el frontend comparaba claves (`steam:<appid>`, `appid:<n>`) contra las del
+       * inventario. Eso era un segundo motor de identidad y fallaba justo en el caso
+       * nominal: un juego con AppID conocido cuyos datos están agrupados por nombre
+       * (`name:palworld`) no casaba por ninguna vía y se anunciaba «sin datos» teniendo
+       * cuatro comparaciones.
+       *
+       * Ahora se pide la resolución con el contexto real del juego abierto y se obedece el
+       * resultado, incluido su motivo. Esta llamada sirve solo para **presentar**: no
+       * autoriza a comparar ni a borrar, y el frontend no la usa para eso.
+       */
+      const r = await api.presentacionDeJuego({
+        appid,
+        nombre: gameName,
+        clave: claveDeJuego,
+      });
+
+      /*
+       * [F18-r5] Se consume el contrato **directamente**: el estado guarda los ids y los
+       * contadores de la resolución, sin fabricar un `JuegoConDatos` falso.
+       *
+       * Fabricarlo obligaba a inventar `asignacionSegura: true` e `instalacion:
+       * 'sin_evidencia'`, dos afirmaciones que Rust nunca hizo. Esas invenciones son
+       * justamente lo que la auditoría señaló.
+       */
+      if ('resuelta' in r) {
+        const j = r.resuelta;
+        setInventario({
+          estado: 'listo',
+          situacion: j.comparaciones > 0 ? 'resuelta' : 'sin_datos',
+          mensaje: '',
+          pruebaIds: j.ids_de_pruebas,
+          comparacionIds: j.ids_de_comparaciones,
+          comparaciones: j.comparaciones,
+          claveResuelta: j.clave,
+          porNombre: j.por_nombre,
+        });
+        return;
+      }
+
+      // [F19] Sin grupo propio, pero con comparaciones presentables como históricas.
+      if ('historica' in r) {
+        const h = r.historica;
+        setInventario({
+          estado: 'listo',
+          situacion: 'historica',
+          mensaje:
+            'Estas comparaciones se guardaron cuando el juego todavía no tenía identidad acreditada. Se pueden consultar, pero no cuentan como nuevas evaluaciones.',
+          comparacionIds: h.ids_de_comparaciones,
+          comparaciones: h.ids_de_comparaciones.length,
+          historica: { appid: h.appid, ids: h.ids_de_comparaciones },
+        });
+        return;
+      }
+
+      // Sin resolución: se presenta el motivo, no una lista vacía que afirmaría «no hay».
+      const { motivo } = r.sin_resolucion;
+      if (motivo === 'sin_datos') {
+        setInventario({ estado: 'listo', situacion: 'sin_datos', mensaje: '' });
+        return;
+      }
+      if (motivo === 'ambigua') {
+        setInventario({
+          estado: 'listo',
+          situacion: 'identidad_sin_resolver',
+          mensaje:
+            'No se puede determinar con certeza qué comparaciones guardadas son de este juego: hay más de una identidad que podría corresponderle.',
+        });
+        return;
+      }
+      if (motivo === 'contradictoria') {
+        setInventario({
+          estado: 'listo',
+          situacion: 'identidad_sin_resolver',
+          mensaje:
+            'Los datos conservados de este juego se contradicen entre sí, así que no se le asignan comparaciones. Siguen accesibles desde la sección global.',
+        });
+        return;
+      }
+      // `identidad_sin_resolver`
+      setInventario({
+        estado: 'listo',
+        situacion: 'identidad_sin_resolver',
+        mensaje:
+          'Este juego no tiene una identidad vinculada, así que no se puede determinar qué comparaciones guardadas son suyas.',
+      });
+    } catch (e) {
+      // Un fallo de lectura **no** es «no hay comparaciones».
+      setInventario({
+        estado: 'error',
+        situacion: 'error',
+        mensaje: String(e),
+      });
+    }
+  }, [appid, claveDeJuego, gameName]);
+
+  // Se consulta al abrir y cuando cambia la colección guardada (se borró o se añadió algo),
+  // para que los contadores no se queden viejos. `guardadas.items` es la señal: el hook ya
+  // recarga por su cuenta al recibir el aviso entre pantallas.
+  useEffect(() => {
+    void cargarInventario();
+  }, [cargarInventario, guardadas.items]);
+
+  /**
+   * Comparaciones de este juego: cruce de los ids que resolvió Rust con los registros
+   * guardados. Se cruzan **ids**, no nombres: `SavedComparison` solo trae `game_name`, y
+   * agrupar por él reintroduciría la regla de identidad que Rust ya aplicó.
+   *
+   * Se ordenan de la más reciente a la más antigua, con el mismo criterio que la lista
+   * global (fecha de guardado).
+   */
+  const comparacionesDelJuego = useMemo(() => {
+    const idsResueltos = inventario.comparacionIds;
+    if (!idsResueltos || idsResueltos.length === 0) return [];
+    const ids = new Set(idsResueltos);
+    return ordenarPorFechaDesc(
+      guardadas.items.filter((c) => ids.has(c.id)),
+      (c: SavedComparison) => c.saved_at
+    );
+  }, [inventario.comparacionIds, guardadas.items]);
+
+  /**
+   * Contador de la pestaña. `null` = no se muestra.
+   *
+   * Se calcula sobre las filas que de verdad se van a pintar, no sobre el contador de Rust
+   * (`inventario.juego.comparaciones`), porque si alguna comparación se borró y el
+   * inventario aún no se ha recargado, ese número sería el viejo. Y solo existe cuando hay
+   * una asociación segura: si no se pudo resolver la identidad, no hay cifra que dar.
+   */
+  const contadorDeComparaciones =
+    inventario.estado === 'listo' &&
+    (inventario.situacion === 'resuelta' || inventario.situacion === 'historica')
+      ? comparacionesDelJuego.length
+      : null;
+
+  /** Detalle de una comparación guardada (no del historial). */
+  const [comparacionAbierta, setComparacionAbierta] = useState<string | null>(null);
+  const seleccionada =
+    guardadas.items.find((c) => c.id === comparacionAbierta) ?? null;
+
+  /**
+   * Detalle de participante dentro de una comparación guardada. Usa el hook compartido con
+   * el `scroller` de **esta** ventana: su cuerpo es suyo y no el de `App.tsx`.
+   */
+  const detalleGuardada = useDetalleDeParticipante({
+    scroller: () => cuerpoRef.current,
+    origenDelFoco: () =>
+      document.querySelector<HTMLElement>('[data-testid^="abrir-detalle-participante-"]'),
+    bloqueadoPorConfirmacion: !!confirmState,
+    // El orden de Escape lo decide el listener único de esta ventana (hay cuatro niveles).
+    gestionaEscape: false,
+  });
+
+  /**
+   * Escape, con la prioridad **en el contenedor** (C.1.D.3 · §9).
+   *
+   * `useConfirm` y esta ventana registran listeners en `window`, y `stopPropagation` no evita
+   * que otro listener del mismo `window` se ejecute. Por eso el orden se decide aquí, en un
+   * único listener, en vez de añadir uno en `DetalleGrabacion` que competiría con ellos:
+   *
+   *  1. Confirmación abierta → la cierra su listener; esta ventana no hace nada.
+   *  2. Detalle de participante dentro de una comparación guardada.
+   *  3. Detalle de la comparación guardada (vuelve al listado).
+   *  4. Detalle de una grabación del historial.
+   *  5. Sin nada abierto → se cierra la ventana, como siempre.
+   *
+   * La rama 1 se acredita además con una prueba que abre la confirmación con el detalle
+   * abierto y comprueba que el detalle sigue visible.
+   *
+   * [6.5.D.1] El efecto se declara **después** de `detalle`, `pestana`, `seleccionada` y
+   * `detalleGuardada`: los necesita en su lista de dependencias.
+   */
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      // Un solo listener decide el orden de los cuatro niveles (6.5.D.1). `stopPropagation`
+      // no bastaría: los demás listeners están en el mismo `window` y se ejecutarían igual.
+      //   1. Confirmación abierta → la cierra `useConfirm`; aquí no se hace nada.
+      //   2. Detalle de participante dentro de una comparación guardada.
+      //   3. Detalle de la comparación guardada (vuelve al listado).
+      //   4. Detalle de una grabación del historial.
+      //   5. Nada abierto → se cierra la ventana.
+      if (confirmState) return;
+      if (detalleGuardada.abierto) {
+        detalleGuardada.cerrar();
+        return;
+      }
+      if (pestana === 'comparaciones' && seleccionada) {
+        setComparacionAbierta(null);
+        return;
+      }
+      if (detalle) {
+        setDetalle(null);
+        return;
+      }
+      onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose, detalle, confirmState, detalleGuardada, pestana, seleccionada]);
+
+  const askEliminarComparacion = (c: SavedComparison) =>
+    ask({
+      title: 'Eliminar comparación',
+      message: `Se eliminará la prueba de ${c.game_name || 'este juego'}. Esta acción no se puede deshacer.`,
+      confirmLabel: 'Eliminar',
+      onConfirm: async () => {
+        await guardadas.remove(c.id);
+        if (comparacionAbierta === c.id) setComparacionAbierta(null);
+      },
+    });
+
   const vacio = benchmarks.length === 0;
 
   return (
@@ -331,11 +581,20 @@ export function PruebasJuego({
       {/* Cierra al pulsar fuera: el overlay no es accionable, solo un atajo. */}
       <div className="absolute inset-0" onClick={onClose} aria-hidden="true" />
 
-      <div className="relative w-full max-w-3xl max-h-[85vh] flex flex-col rounded-2xl bg-[var(--bg)] border border-[var(--border)] shadow-2xl overflow-hidden">
+      {/* [6.5.D.1] De `3xl` a `4xl`: la lista de comparaciones y su detalle necesitan algo más
+            de ancho. Sigue siendo `w-full` con `p-4` en el overlay, así que en ventanas
+            pequeñas ocupa el ancho disponible y nunca desborda. */}
+      {/*
+        [6.5.D.1] Altura estable entre pestañas: el panel ocupa una fracción fija de la
+        ventana en vez de encogerse al contenido, así que cambiar de pestaña no hace bailar
+        el pie ni el botón de medir. `dvh` sigue a la ventana real (incluida la barra del
+        navegador en móvil) y `min-h-0` deja que sea el cuerpo, y no el panel, quien desplace.
+      */}
+      <div className="relative w-full max-w-4xl h-[85dvh] max-h-[85vh] flex flex-col rounded-2xl bg-[var(--bg)] border border-[var(--border)] shadow-2xl overflow-hidden">
         <header className="flex items-start justify-between gap-3 px-6 py-4 border-b border-[var(--border)] bg-[var(--surface)] shrink-0">
           <div className="min-w-0">
             <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--text-dim)]">
-              Historial de este juego
+              Pruebas del juego
             </p>
             <h2 id="titulo-pruebas-juego" className="text-lg font-bold text-[var(--text)] truncate">
               {gameName}
@@ -351,12 +610,146 @@ export function PruebasJuego({
           </button>
         </header>
 
-        <div ref={cuerpoRef} className="flex-1 overflow-y-auto p-6 space-y-5">
+        {/*
+          Pestañas. Los contadores solo se muestran cuando el dato es fiable: el de
+          comparaciones sale del inventario resuelto por Rust, y no se pinta mientras se
+          está cargando, si falló o si la identidad no permite afirmar cuáles son del juego.
+          Un número inventado o desactualizado sería peor que ninguno.
+        */}
+        <div
+          role="tablist"
+          aria-label="Contenido de las pruebas del juego"
+          className="flex items-center gap-1 px-4 sm:px-6 pt-3 border-b border-[var(--border)] shrink-0"
+        >
+          <button
+            type="button"
+            role="tab"
+            id="pestana-historial"
+            aria-selected={pestana === 'historial'}
+            aria-controls="panel-historial"
+            onClick={() => setPestana('historial')}
+            className={`px-3 py-2 text-sm font-semibold rounded-t-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--action)] ${
+              pestana === 'historial'
+                ? 'text-[var(--text)] border-b-2 border-[var(--action)]'
+                : 'text-[var(--text-muted)] hover:text-[var(--text)] border-b-2 border-transparent'
+            }`}
+          >
+            Historial
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="pestana-comparaciones"
+            aria-selected={pestana === 'comparaciones'}
+            aria-controls="panel-comparaciones"
+            onClick={() => setPestana('comparaciones')}
+            className={`px-3 py-2 text-sm font-semibold rounded-t-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--action)] ${
+              pestana === 'comparaciones'
+                ? 'text-[var(--text)] border-b-2 border-[var(--action)]'
+                : 'text-[var(--text-muted)] hover:text-[var(--text)] border-b-2 border-transparent'
+            }`}
+          >
+            Comparaciones guardadas
+            {contadorDeComparaciones !== null && (
+              <span className="ml-1.5 text-xs text-[var(--text-dim)] tabular-nums">
+                ({contadorDeComparaciones})
+              </span>
+            )}
+          </button>
+        </div>
+
+        <div ref={cuerpoRef} className="flex-1 min-h-0 overflow-y-auto p-6 space-y-5">
           {/* [C.1.D.3] Detalle individual. Se pinta **antes** que la lista y los avisos y
               los sustituye: es navegación interna dentro de esta misma ventana, no un modal
               encima. La ventana, el header y su botón de cerrar siguen siendo los mismos, así
               que no hay dos capas que puedan cerrarse a la vez. */}
-          {detalle ? (
+          {pestana === 'comparaciones' ? (
+            <div role="tabpanel" id="panel-comparaciones" aria-labelledby="pestana-comparaciones" className="space-y-4">
+              {/* Nivel 1 del detalle: la comparación guardada sustituye al listado. */}
+              {detalleGuardada.abierto ? (
+                <DetalleGrabacion
+                  bench={detalleGuardada.abierto.bench}
+                  procedencia={detalleGuardada.abierto.procedencia}
+                  onCopy={copiarComando}
+                  onVolver={detalleGuardada.cerrar}
+                />
+              ) : seleccionada ? (
+                /* Nivel 2: la comparación entera. La evaluación se transporta **tal cual**
+                   la guardó Rust: no se reinterpreta al abrirla. */
+                <SavedComparisonDetail
+                  comparison={seleccionada.comparison}
+                  evaluacion={seleccionada.evaluacion}
+                  estadoDeLaEvaluacion={seleccionada.estado_de_la_evaluacion}
+                  savedAt={seleccionada.saved_at}
+                  onBack={() => setComparacionAbierta(null)}
+                  onDelete={() => askEliminarComparacion(seleccionada)}
+                  onCopy={copiarComando}
+                  onOpenDetalle={(b) =>
+                    detalleGuardada.abrir(b, `abrir-detalle-participante-${b.id}`)
+                  }
+                />
+              ) : inventario.estado === 'cargando' ? (
+                <p className="text-sm text-[var(--text-muted)]">
+                  Comprobando qué comparaciones guardadas son de este juego…
+                </p>
+              ) : inventario.estado === 'error' ? (
+                /* Un fallo de lectura no es «no hay ninguna». */
+                <div role="alert" className="p-4 rounded-xl bg-[var(--caution-bg)] border border-caution/50">
+                  <p className="flex items-center gap-2 text-sm font-semibold text-[var(--caution)] mb-1">
+                    <AlertTriangle className="w-4 h-4" />
+                    No se pudieron leer tus comparaciones guardadas
+                  </p>
+                  <p className="text-xs text-[var(--text-muted)] break-words">{inventario.mensaje}</p>
+                </div>
+              ) : inventario.situacion === 'identidad_sin_resolver' ? (
+                /* No se puede afirmar qué comparaciones son suyas. Se dice, y no se
+                   enseña una lista vacía que afirmaría «no hay». */
+                <div className="p-4 rounded-xl bg-[var(--surface)] border border-[var(--border)]">
+                  <p className="flex items-center gap-2 text-sm font-semibold text-[var(--text)] mb-1">
+                    <Info className="w-4 h-4 text-[var(--text-muted)]" />
+                    No se puede determinar qué comparaciones son de este juego
+                  </p>
+                  <p className="text-xs text-[var(--text-muted)] leading-relaxed">
+                    {inventario.mensaje} Puedes consultarlas todas en «Comparaciones».
+                  </p>
+                </div>
+              ) : inventario.situacion === 'historica' ? (
+                /* [F19] Sin grupo propio, pero ambos participantes conservaron la misma
+                   identidad observada. Se consultan, con la advertencia a la vista: no son
+                   una nueva evaluación ni acreditan identidad. */
+                <div className="space-y-3">
+                  <div className="p-4 rounded-xl bg-[var(--surface)] border border-[var(--border)]">
+                    <p className="flex items-center gap-2 text-sm font-semibold text-[var(--text)] mb-1">
+                      <Info className="w-4 h-4 text-[var(--text-muted)]" />
+                      Comparaciones históricas
+                    </p>
+                    <p className="text-xs text-[var(--text-muted)] leading-relaxed">
+                      {inventario.mensaje}
+                    </p>
+                  </div>
+                  <ListaDeComparaciones
+                    registros={comparacionesDelJuego}
+                    onAbrir={(c) => setComparacionAbierta(c.id)}
+                    onEliminar={askEliminarComparacion}
+                    mostrarJuego="nunca"
+                  />
+                </div>
+              ) : comparacionesDelJuego.length === 0 ? (
+                /* Ausencia real: el juego está identificado y no conserva ninguna
+                   comparación (`sin_datos`), o el inventario lo sitúa sin ninguna. */
+                <p className="text-sm text-[var(--text-muted)]">
+                  Este juego no tiene comparaciones guardadas.
+                </p>
+              ) : (
+                <ListaDeComparaciones
+                  registros={comparacionesDelJuego}
+                  onAbrir={(c) => setComparacionAbierta(c.id)}
+                  onEliminar={askEliminarComparacion}
+                  mostrarJuego="nunca"
+                />
+              )}
+            </div>
+          ) : detalle ? (
             <DetalleGrabacion
               bench={detalle.bench}
               procedencia="historial"

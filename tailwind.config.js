@@ -45,6 +45,8 @@ export default {
         'action-fg': alpha('action-fg'),
         'toggle-knob': alpha('toggle-knob'),
         compatible: alpha('compatible'),
+        pruebas: alpha('pruebas'),
+        'pruebas-hover': alpha('pruebas-hover'),
         caution: alpha('caution'),
         error: alpha('error'),
         // Metales de los niveles de ProtonDB (platino casi blanco, plata gris).

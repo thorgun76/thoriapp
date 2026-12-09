@@ -231,20 +231,38 @@ export function usarComando(
   const analizarYAdoptar = useCallback(
     async (
       texto: string,
-      opciones: { originalImportado?: string | null; procedencia?: Procedencia } = {},
+      opciones: {
+        originalImportado?: string | null;
+        procedencia?: Procedencia;
+        /**
+         * ¿Sigue siendo esta la operación vigente?
+         *
+         * Sin esta comprobación, una operación **superada** que termina mal publicaba su
+         * error encima de la que sí manda: el usuario veía un fallo de algo que ya había
+         * descartado, con el comando nuevo en pantalla. Un error solo describe lo que el
+         * usuario está viendo si su operación es todavía la actual.
+         */
+        sigueVigente?: () => boolean;
+      } = {},
     ): Promise<RevisionComando | null> => {
       if (appid === undefined) return null;
       let analisis: AnalisisComando;
+      let estados: Awaited<ReturnType<typeof api.launchCommandStates>>;
       try {
         analisis = await api.analyzeLaunchCommand(texto, appid, extras);
+        // Los estados se piden después del análisis y con el MISMO análisis: así no puede
+        // colarse un análisis nuevo entre una cosa y la otra.
+        //
+        // Va **dentro** del `try` a propósito: antes estaba fuera y su rechazo escapaba sin
+        // pasar por aquí, así que quien esperaba esta operación se quedaba esperando un
+        // resultado que nunca llegaba y el indicador de carga no se apagaba.
+        estados = await api.launchCommandStates(analisis, appid, extras);
       } catch (e) {
-        setFallo({ mensaje: mensajeDeError(e) });
+        if (!opciones.sigueVigente || opciones.sigueVigente()) {
+          setFallo({ mensaje: mensajeDeError(e) });
+        }
         return null;
       }
-
-      // Los estados se piden después del análisis y con el MISMO análisis: así no puede
-      // colarse un análisis nuevo entre una cosa y la otra.
-      const estados = await api.launchCommandStates(analisis, appid, extras);
       return {
         comando: texto,
         analisis,
@@ -271,6 +289,34 @@ export function usarComando(
         original: actual.original,
       });
       setCargando(true);
+      // El conjunto que esta operación ve como propio al empezar. Si más tarde `pedido`
+      // apunta a otro objeto, es que alguien pidió algo nuevo y no se le puede borrar.
+      const losQuePuse = pedido.current;
+
+      // Deja de estar en vuelo, pero **solo** si esta operación sigue vigente: una respuesta
+      // superada no puede apagar el indicador de otra más reciente ni limpiar su estado
+      // pendiente. Es la diferencia entre «mi operación terminó» y «el motor está libre».
+      const sigueVigente = () => secuencia.current.esLaActual(peticion, contexto);
+      const terminar = () => {
+        if (sigueVigente()) setCargando(false);
+      };
+      /**
+       * Suelta lo pendiente **solo si sigue siendo de esta operación**.
+       *
+       * `pedido.current` es compartido, igual que `cargando`. Una operación superada que
+       * limpia a ciegas puede borrar la petición que otra —más reciente— acaba de dejar
+       * pedida, y el usuario ve que su último toque no se aplica. Se compara por identidad:
+       * si el conjunto no es el mismo objeto que puso esta operación, ya no le pertenece.
+       */
+      const soltarPropio = (losQuePuse: Set<number> | null) => {
+        if (pedido.current !== losQuePuse) return;
+        pedido.current = null;
+        setAjustesPendientes(null);
+      };
+      // Una operación **superada** sale sin tocar nada: ni la revisión, ni lo pendiente, ni
+      // `cargando`. El indicador es **compartido** —no pertenece a esta operación— y la
+      // vigente es quien lo apaga cuando termina. Apagarlo desde aquí lo dejaba muerto
+      // mientras la operación en curso seguía trabajando.
 
       // `cambios_para` vive en Rust: aquí solo se dice «quiero estos». El motor decide
       // qué hay que quitar y qué añadir, y devuelve error si no hay forma segura.
@@ -282,20 +328,35 @@ export function usarComando(
         cambios = await api.launchCommandChanges(actual, appid, [...activos], extras);
         resultado = await api.serializeLaunchCommand(actual, appid, cambios, extras);
       } catch (e) {
-        if (secuencia.current.esLaActual(peticion, contexto)) {
+        if (sigueVigente()) {
           // El fallo no descarta la revisión anterior: se sigue viendo el último comando
           // bueno y se explica qué pasó. Dejar la pantalla en blanco perdería el trabajo.
           setFallo({ mensaje: mensajeDeError(e) });
-          setCargando(false);
+          // La operación ha terminado (mal), así que se libera su estado pendiente: si no,
+          // el indicador de carga y las marcas optimistas se quedaban encendidos para
+          // siempre. Se limpia **solo** lo de esta operación, por eso va bajo vigencia.
+          pedido.current = null;
+          setAjustesPendientes(null);
+          terminar();
+        } else {
+          // Superada: el fallo no se publica. Lo pedido se suelta solo si sigue siendo
+          // nuestro; si alguien pidió algo después, eso es lo que vale.
+          soltarPropio(losQuePuse);
         }
         return;
       }
 
       if (!secuencia.current.aceptar(peticion, contexto)) {
-        // Respuesta de una petición superada: no se toca nada.
+        // Respuesta de una petición superada: no se toca la revisión ni el indicador de la
+        // vigente. Pero lo pendiente **sí** lo puso esta operación, y su bucle ya terminó:
+        // si no se suelta aquí, `pedido` y `ajustesPendientes` se quedan puestos para
+        // siempre porque la operación que la superó no los conoce. Se hacía patente al
+        // quitar un segmento mientras una aplicación estaba en vuelo: el toggle seguía
+        // marcado y el ajuste se perdía silenciosamente. Ahora se suelta **solo** si sigue
+        // siendo nuestro: si alguien pidió algo después, esa petición es la que manda.
+        soltarPropio(losQuePuse);
         return;
       }
-      setCargando(false);
 
       if (!resultado.aplicado || resultado.error) {
         // El motor no pudo aplicar. Se conserva lo último confirmado y se explica.
@@ -306,19 +367,42 @@ export function usarComando(
         // Vuelve a mandar lo confirmado: lo optimista ya no vale.
         pedido.current = null;
         setAjustesPendientes(null);
+        terminar();
         return;
       }
 
       // El comando cambió: hay que reanalizarlo para que los estados y los argumentos
       // conservados correspondan al texto nuevo.
-      const siguiente = await analizarYAdoptar(resultado.comando);
-      if (!secuencia.current.esLaActual(peticion, contexto)) return;
+      //
+      // `cargando` **sigue puesto** hasta que el reanálisis termina. Se apagaba justo aquí,
+      // y durante ese tramo la revisión vigente seguía siendo la anterior: cualquier
+      // lectura (una referencia de configuración, la instantánea de un guardado) tomaba un
+      // estado que el motor todavía no había confirmado para el comando nuevo. La operación
+      // no está terminada hasta que hay una revisión que describe el comando actual.
+      const siguiente = await analizarYAdoptar(resultado.comando, {
+        // Un fallo del reanálisis solo se publica si esta operación sigue siendo la actual.
+        sigueVigente,
+      });
+      if (!sigueVigente()) {
+        // Otra operación tomó el mando mientras esta esperaba el reanálisis. Igual que arriba:
+        // lo pendiente era de esta operación, y solo se suelta si sigue siéndolo.
+        soltarPropio(losQuePuse);
+        return;
+      }
       if (siguiente) {
         confirmar(siguiente);
         // Lo confirmado ya refleja lo pedido: la base vuelve a salir de los estados.
         pedido.current = null;
         setAjustesPendientes(null);
+      } else {
+        // El reanálisis falló: la operación vigente ha terminado, pero no hay revisión nueva.
+        // Se conserva la última confirmada y se sueltan los ajustes pedidos, que ya no van a
+        // confirmarse: dejarlos puestos mantenía el toggle en un estado que el motor nunca
+        // aceptó y las marcas optimistas encendidas sin dueño.
+        pedido.current = null;
+        setAjustesPendientes(null);
       }
+      terminar();
     },
     [appid, revision.analisis, contexto, analizarYAdoptar, confirmar, extras],
   );
@@ -397,17 +481,35 @@ export function usarComando(
     async (
       texto: string,
       opciones: { originalImportado?: string | null; procedencia: Procedencia },
-    ) => {
-      if (appid === undefined) return;
+    ): Promise<RevisionComando | null> => {
+      if (appid === undefined) return null;
       const peticion = secuencia.current.abrir({ appid, original: texto });
+      // Una sustitución también mantiene el indicador: es una operación del motor como
+      // cualquier otra. Antes no lo encendía, así que si sustituía a una edición en vuelo
+      // el indicador se apagaba al terminar aquella y la sustitución seguía trabajando a la
+      // vista como si el motor estuviera libre.
+      const esLaActual = () =>
+        secuencia.current.esLaActual(peticion, { appid, original: texto });
+      setCargando(true);
       // Un cambio pedido antes deja de tener sentido: el comando es otro.
       pedido.current = null;
       pendientes.current = null;
       setAjustesPendientes(null);
-      const nuevo = await analizarYAdoptar(texto, opciones);
-      if (!nuevo) return;
-      if (!secuencia.current.esLaActual(peticion, { appid, original: texto })) return;
+      const nuevo = await analizarYAdoptar(texto, { ...opciones, sigueVigente: esLaActual });
+      // Si la superó otra operación, esta no adopta nada **ni** toca el indicador: la
+      // vigente es su dueña y lo apagará al terminar.
+      if (!esLaActual()) return null;
+      if (!nuevo) {
+        // Falló la operación vigente: se suelta el indicador y se conserva la última
+        // revisión confirmada. El error ya lo publicó `analizarYAdoptar`.
+        setCargando(false);
+        return null;
+      }
       confirmar(nuevo);
+      setCargando(false);
+      // Se devuelve **esta** confirmación, no la que hubiera de antes: quien espera sabe
+      // así si su operación fue la que el motor confirmó.
+      return nuevo;
     },
     [appid, analizarYAdoptar, confirmar],
   );
@@ -444,15 +546,21 @@ export function usarComando(
       // `originalImportado` se omite a propósito: `sustituir` conserva el que hubiera.
       // `sustituir` confirma la revisión solo al final, así que si el motor falla aquí no
       // se ha tocado nada y la revisión anterior sigue mandando.
-      await sustituir(recortado, { procedencia: 'perfil' });
-      // Se lee la revisión adoptada, no el texto de entrada: el motor puede normalizar
-      // (por ejemplo, quitar un `%command%` duplicado) y lo que vale es lo que confirmó.
-      const adoptado = ultima.current;
-      if (adoptado === null || adoptado.procedencia !== 'perfil') return null;
+      //
+      // Se usa lo que devolvió **esta** llamada. Antes se leía la última revisión confirmada
+      // del hook y se comprobaba su procedencia: si ya había un perfil confirmado antes —o
+      // si una importación posterior conservaba esa procedencia—, un intento fallido podía
+      // devolver el comando del perfil **anterior** como si su propio perfil se hubiera
+      // cargado, y el llamante creía haber cargado lo que no cargó.
+      const adoptado = await sustituir(recortado, { procedencia: 'perfil' });
+      if (adoptado === null) return null;
+      if (adoptado.procedencia !== 'perfil') return null;
+      // Se lee lo que el motor confirmó, no el texto de entrada: puede normalizar (por
+      // ejemplo, quitar un `%command%` duplicado).
       if (!adoptado.comando.trim()) return null;
       return adoptado.comando;
     },
-    [sustituir, revision.comando],
+    [sustituir],
   );
 
   const restaurarImportado = useCallback(async () => {
@@ -471,10 +579,24 @@ export function usarComando(
     async (indice: number) => {
       const actual = revision.analisis;
       if (!actual) return;
+      // Esta operación también entra en la secuencia: sin petición propia, una respuesta suya
+      // podía llegar tarde y pisar una edición posterior, y su `finally` apagaba el indicador
+      // aunque ya hubiera otra operación en marcha.
+      const peticion = secuencia.current.abrir({ appid: appid ?? 0, original: actual.original });
+      const esLaActual = () =>
+        secuencia.current.esLaActual(peticion, { appid: appid ?? 0, original: actual.original });
       setCargando(true);
       setFallo(null);
+      // Igual que `sustituir`: un cambio pedido antes deja de tener sentido, porque el
+      // comando que se va a confirmar es otro. Cancelarlo **aquí**, al tomar el mando, es lo
+      // que hace que las ramas de operación superada puedan soltar lo pendiente sin pisar
+      // una petición posterior: no hay ninguna viva.
+      pedido.current = null;
+      pendientes.current = null;
+      setAjustesPendientes(null);
       try {
         const resultado = await api.launchCommandRemoveSegment(actual, indice);
+        if (!esLaActual()) return;
         if (!resultado.aplicado) {
           setFallo({
             mensaje: 'Ese argumento no se puede quitar con seguridad.',
@@ -482,64 +604,118 @@ export function usarComando(
           });
           return;
         }
-        await analizarYAdoptar(resultado.comando, { procedencia: 'propuesta' });
-      } catch (e) {
-        setFallo({
-          mensaje: 'No se pudo quitar el argumento.',
-          detalle: describirErrorMotor(e as ErrorMotor),
+        // Se **confirma** lo que devolvió el análisis. Antes se descartaba: el comando no
+        // cambiaba en pantalla aunque el motor sí lo hubiera quitado.
+        const siguiente = await analizarYAdoptar(resultado.comando, {
+          procedencia: 'propuesta',
+          sigueVigente: esLaActual,
         });
+        if (!esLaActual()) return;
+        if (siguiente) confirmar(siguiente);
+      } catch (e) {
+        if (esLaActual()) {
+          setFallo({
+            mensaje: 'No se pudo quitar el argumento.',
+            detalle: describirErrorMotor(e as ErrorMotor),
+          });
+        }
       } finally {
-        setCargando(false);
+        // Solo la vigente apaga el indicador; una superada no puede apagárselo a otra.
+        if (esLaActual()) setCargando(false);
       }
     },
-    [revision.analisis, analizarYAdoptar, extras],
+    [appid, revision.analisis, analizarYAdoptar, confirmar],
   );
+
+  // Al cambiar de juego se borra todo: el estado de un juego no describe a otro.
+  //
+  // Va declarado **antes** de la carga inicial para que, en el mismo commit, se reinicie la
+  // secuencia primero y la carga abra su petición después. Al revés, el reinicio borraba el
+  // contador que la carga acababa de usar y su propia petición nacía superada.
+  useEffect(() => {
+    secuencia.current = new SecuenciaComando();
+    pendientes.current = null;
+    pedido.current = null;
+    bucle.current = null;
+    // También se borra la última revisión confirmada. El efecto de inicialización la usa para
+    // distinguir «arranque de ficha» de «reanálisis de catálogo»: si sobreviviera al cambio
+    // de juego, la ficha nueva se creería en reanálisis y heredaría el comando (y el
+    // `originalImportado`) del juego anterior en vez de analizar el suyo.
+    ultima.current = null;
+    setAjustesPendientes(null);
+    setRevision(VACIA);
+    setFallo(null);
+  }, [appid]);
 
   // Carga inicial y al cambiar de juego o de comando de partida. Las reglas tienen que
   // estar cargadas: analizar con el catálogo vacío marcaría todo como desconocido.
+  //
+  // La petición pasa por la **misma** `SecuenciaComando` que las ediciones. Antes llevaba
+  // su propia bandera `vigente`, independiente de la secuencia: si el usuario tocaba un
+  // ajuste mientras el análisis inicial seguía en vuelo, la respuesta automática llegaba
+  // después y se aplicaba encima de la edición ya adoptada, devolviendo la vista al comando
+  // anterior. Abrir petición aquí la deja superada por cualquier edición posterior.
   useEffect(() => {
     if (!preparado || appid === undefined || comandoInicial === null) return;
-    let vigente = true;
+    // F10: no es lo mismo arrancar la ficha que reanalizar porque el catálogo cambió.
+    //
+    // Antes este efecto confirmaba **siempre** `comandoInicial`. Si llegaba una lista de
+    // recomendaciones nueva (o cambiaba el catálogo) mientras el usuario ya había editado,
+    // el efecto volvía a imponer el comando de partida y su edición desaparecía. Solo la
+    // ficha sin confirmar se arranca desde `comandoInicial`; si ya hay una revisión vigente
+    // de **esta** ficha, lo que se reanaliza es el comando **actual**, conservando su
+    // procedencia y su `originalImportado`.
+    const previa = ultima.current;
+    const esArranque = previa === null;
+    const texto = esArranque ? comandoInicial : previa.comando;
+    const peticion = secuencia.current.abrir({ appid, original: texto });
     setCargando(true);
     setFallo(null);
     (async () => {
       try {
-        const analisis = await api.analyzeLaunchCommand(comandoInicial, appid, extras);
+        const analisis = await api.analyzeLaunchCommand(texto, appid, extras);
         const estados = await api.launchCommandStates(analisis, appid, extras);
-        if (!vigente) return;
-        setRevision({
-          comando: comandoInicial,
-          analisis,
-          estados,
-          originalImportado: null,
-          procedencia: 'inicial',
-        });
+        // Solo se adopta si esta petición sigue siendo la vigente: una edición posterior
+        // ya habría abierto la suya y esta llega tarde.
+        if (!secuencia.current.esLaActual(peticion, { appid, original: texto })) {
+          return;
+        }
+        if (esArranque) {
+          confirmar({
+            comando: comandoInicial,
+            analisis,
+            estados,
+            originalImportado: null,
+            procedencia: 'inicial',
+          });
+        } else {
+          // Reanálisis de catálogo: se actualiza lo necesario para interpretar el catálogo
+          // nuevo (`analisis`, `estados`) y se conserva todo lo que describe al usuario:
+          // el comando vigente, de dónde vino y qué se importó.
+          confirmar({
+            ...previa,
+            analisis,
+            estados,
+          });
+        }
       } catch (e) {
-        if (vigente) setFallo({ mensaje: mensajeDeError(e) });
+        // Un fallo también es asunto de **esta** petición: uno viejo no puede publicar su
+        // error sobre una operación más reciente.
+        if (secuencia.current.esLaActual(peticion, { appid, original: texto })) {
+          setFallo({ mensaje: mensajeDeError(e) });
+        }
       } finally {
-        if (vigente) setCargando(false);
+        if (secuencia.current.esLaActual(peticion, { appid, original: texto })) {
+          setCargando(false);
+        }
       }
     })();
-    return () => {
-      vigente = false;
-    };
     // `params.length` y no `params`: el array se recrea en cada render y volvería a analizar
     // en bucle. Lo único que cambia de verdad es cuántos ajustes hay (otro juego).
     // `extras` entra por contenido (ya memoizado): si cambia la lista de recomendaciones,
     // el catálogo efectivo es otro y hay que reanalizar para que los índices sigan valiendo.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [preparado, appid, comandoInicial, params.length, extras]);
-
-  // Al cambiar de juego se borra todo: el estado de un juego no describe a otro.
-  useEffect(() => {
-    secuencia.current = new SecuenciaComando();
-    pendientes.current = null;
-    pedido.current = null;
-    bucle.current = null;
-    setAjustesPendientes(null);
-    setRevision(VACIA);
-    setFallo(null);
-  }, [appid]);
 
   return {
     revision,

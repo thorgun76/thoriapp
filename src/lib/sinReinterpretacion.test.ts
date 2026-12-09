@@ -7,6 +7,9 @@ import benchmarksView from '../components/BenchmarksView.tsx?raw';
 // [C.1.D.2] La tarjeta de resultado se extrajo para que la compartan las dos superficies de
 // comparación. La guardia sigue a la evaluación allí donde se pinta ahora.
 import comparisonResultCard from '../components/ComparisonResultCard.tsx?raw';
+// [C.2] La lista de comparaciones guardadas se extrajo de `DashboardView` para reutilizarla
+// en más superficies. La guardia sigue a la presentación allí donde se pinta ahora.
+import listaDeComparaciones from '../components/ListaDeComparaciones.tsx?raw';
 
 /**
  * Guardia estructural contra la reinterpretación automática.
@@ -28,6 +31,7 @@ const CONSUMIDORES: Array<[string, string]> = [
   ['DashboardView.tsx', dashboardView],
   ['SavedComparisonDetail.tsx', savedComparisonDetail],
   ['BenchmarksView.tsx', benchmarksView],
+  ['ListaDeComparaciones.tsx', listaDeComparaciones],
 ];
 
 /** Quita comentarios para no confundir la explicación con el uso real. */
@@ -62,7 +66,9 @@ describe('las comparaciones guardadas no se reinterpretan', () => {
   });
 
   it('el listado guardado presenta el modelo compartido', () => {
-    expect(dashboardView).toContain('presentarGuardada(');
+    // [C.2] La presentación del listado vive ahora en `ListaDeComparaciones`, que es la que
+    // consumen las superficies. `DashboardView` solo la compone.
+    expect(listaDeComparaciones).toContain('presentarGuardada(');
   });
 
   it('ninguna de las dos lee el estado con una tabla propia', () => {

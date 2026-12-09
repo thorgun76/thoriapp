@@ -1,6 +1,7 @@
 mod anticheat;
 mod benchmarks;
 mod catalogo_lanzadores;
+mod cobertura;
 mod covers;
 mod cpu_rank;
 mod diagnostico_procesos;
@@ -932,6 +933,8 @@ fn main() {
             benchmarks::load_benchmarks_for_game,
             benchmarks::benchmarks_del_mismo_juego,
             benchmarks::juegos_del_historial,
+            benchmarks::inventario_de_datos,
+            benchmarks::presentacion_de_juego,
             benchmarks::identidades_del_historial,
             benchmarks::is_log_already_saved,
             benchmarks::delete_benchmark,

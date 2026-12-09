@@ -11,6 +11,12 @@ const compareBenchmarkGroups = vi.fn();
 // [C.1.D.2] 1+1 se evalúa por el camino **individual**, no por el de grupos.
 const compareBenchmarksEvaluada = vi.fn();
 const identidadesDelHistorial = vi.fn();
+// [6.5.D.1] La pestaña de comparaciones guardadas lee el inventario y la colección.
+const inventarioDeDatos = vi.fn();
+// [F18-r4] La pertenencia la resuelve Rust: la vista pide la presentación y obedece.
+const presentacionDeJuego = vi.fn();
+const loadComparisons = vi.fn();
+const deleteComparison = vi.fn();
 
 vi.mock('../lib/api', () => ({
   api: {
@@ -21,6 +27,10 @@ vi.mock('../lib/api', () => ({
     compareBenchmarkGroups: (...a: unknown[]) => compareBenchmarkGroups(...a),
     compareBenchmarksEvaluada: (...a: unknown[]) => compareBenchmarksEvaluada(...a),
     identidadesDelHistorial: (...a: unknown[]) => identidadesDelHistorial(...a),
+    inventarioDeDatos: (...a: unknown[]) => inventarioDeDatos(...a),
+    presentacionDeJuego: (...a: unknown[]) => presentacionDeJuego(...a),
+    loadComparisons: (...a: unknown[]) => loadComparisons(...a),
+    deleteComparison: (...a: unknown[]) => deleteComparison(...a),
   },
 }));
 
@@ -122,6 +132,15 @@ beforeEach(() => {
     }
     return mapa;
   });
+  // [6.5.D.1] Por defecto no hay comparaciones guardadas ni inventario que las asocie:
+  // la pestaña nueva funciona, pero vacía. Las pruebas que la ejercitan lo sustituyen.
+  inventarioDeDatos.mockReset().mockResolvedValue([]);
+  // Por defecto Rust no resuelve: el juego no conserva datos.
+  presentacionDeJuego.mockReset().mockResolvedValue({
+    sin_resolucion: { motivo: 'sin_datos' },
+  });
+  loadComparisons.mockReset().mockResolvedValue([]);
+  deleteComparison.mockReset().mockResolvedValue(undefined);
   deleteBenchmark.mockReset().mockResolvedValue(undefined);
   deleteBenchmarksForGame.mockReset().mockResolvedValue(0);
   // El IPC devuelve el sobre `{ metricas, evaluacion }`: el estado global lo decide Rust.
@@ -892,5 +911,409 @@ describe('PruebasJuego · detalle individual (C.1.D.3)', () => {
     );
 
     await waitFor(() => expect(screen.queryByTestId('detalle-grabacion')).toBeNull());
+  });
+});
+
+/**
+ * [6.5.D.1] Pestaña «Comparaciones guardadas».
+ *
+ * Lo que se comprueba aquí es lo que puede romperse en silencio: que el historial sigue
+ * siendo la pestaña inicial, que la pertenencia sale de los ids que resolvió Rust y **no**
+ * del nombre, que un fallo de lectura no se presenta como «no hay ninguna», y que Escape
+ * cierra un solo nivel.
+ */
+describe('PruebasJuego · comparaciones guardadas (6.5.D.1)', () => {
+  /** Registro guardado mínimo, con la forma real de `SavedComparison`. */
+  const guardada = (id: string, gameName = 'Palworld', savedAt = '2026-11-01T10:00:00') => ({
+    id,
+    saved_at: savedAt,
+    game_name: gameName,
+    before_fps: 60,
+    after_fps: 70,
+    fps_change_percent: 16.6,
+    comparison: {
+      baseline: { id: 'a', avg_fps: 60, fps_1_percent_low: 50, fps_0_1_percent_low: 40 },
+      test: { id: 'b', avg_fps: 70, fps_1_percent_low: 70, fps_0_1_percent_low: 40 },
+      deltas: {},
+    },
+    evaluacion: null,
+  });
+
+  /** Entrada de inventario de este juego, con los ids que Rust le asigna. */
+  /**
+   * [F18-r4] Resolución de presentación tal como la devuelve Rust para unos ids.
+   *
+   * Sustituye a `inventarioDeDatos` donde la prueba solo quería decir «este juego
+   * conserva estas comparaciones»: ahora lo que la vista obedece es la resolución.
+   */
+  const resolucionDe = (ids: string[]) => ({
+    resuelta: {
+      clave: 'appid:1623730',
+      pruebas: 0,
+      comparaciones: ids.length,
+      ids_de_pruebas: [],
+      ids_de_comparaciones: ids,
+      por_nombre: false,
+    },
+  });
+
+
+  it('abre en el historial y solo cambia de pestaña al pulsarla', async () => {
+    renderVista();
+    const historial = await screen.findByRole('tab', { name: 'Historial' });
+    expect(historial.getAttribute('aria-selected')).toBe('true');
+
+    const comparaciones = screen.getByRole('tab', { name: /Comparaciones guardadas/ });
+    expect(comparaciones.getAttribute('aria-selected')).toBe('false');
+
+    fireEvent.click(comparaciones);
+    expect(comparaciones.getAttribute('aria-selected')).toBe('true');
+    expect(historial.getAttribute('aria-selected')).toBe('false');
+  });
+
+  it('muestra solo las comparaciones que Rust asocia al juego, no las que coinciden por nombre', async () => {
+    // La comparación `de-otro-juego` se llama igual («Palworld») pero Rust no la asocia a
+    // este juego: el nombre no decide pertenencia.
+    loadComparisons.mockResolvedValue([
+      guardada('cmp_suya'),
+      guardada('cmp_de_otro_juego', 'Palworld'),
+    ]);
+    presentacionDeJuego.mockResolvedValue(resolucionDe(['cmp_suya']));
+    renderVista();
+
+    fireEvent.click(await screen.findByRole('tab', { name: /Comparaciones guardadas/ }));
+
+    // Cada fila expone un único `guardada-<id>`: se identifica por id, no por nombre.
+    expect(await screen.findAllByTestId(/^guardada-cmp_/)).toHaveLength(1);
+    expect(screen.getByTestId('guardada-cmp_suya')).toBeTruthy();
+  });
+
+  it('el contador refleja las filas de este juego', async () => {
+    loadComparisons.mockResolvedValue([guardada('cmp_1'), guardada('cmp_2'), guardada('cmp_3')]);
+    presentacionDeJuego.mockResolvedValue(resolucionDe(['cmp_1', 'cmp_2']));
+    renderVista();
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole('tab', { name: /Comparaciones guardadas/ }).textContent
+      ).toContain('(2)')
+    );
+  });
+
+  it('[F18-r2] un juego identificado sin datos no se anuncia como identidad sin resolver', async () => {
+    // Rust lo identifica (tiene clave y AppID) y no conserva comparaciones: ausencia real.
+    presentacionDeJuego.mockResolvedValue({ sin_resolucion: { motivo: 'sin_datos' } });
+    renderVista({ appid: 1623730, gameName: 'Palworld', claveDeJuego: 'steam:1623730' });
+    fireEvent.click(await screen.findByRole('tab', { name: /Comparaciones guardadas/ }));
+
+    expect(await screen.findByText(/no tiene comparaciones guardadas/)).toBeTruthy();
+    expect(screen.queryByText(/No se puede determinar/)).toBeNull();
+  });
+
+  it('[F18-r2] sin identidad acreditada no se afirma que no haya comparaciones', async () => {
+    presentacionDeJuego.mockResolvedValue({
+      sin_resolucion: { motivo: 'identidad_sin_resolver' },
+    });
+    renderVista({ appid: 0, gameName: 'Juego sin vincular', claveDeJuego: null });
+    fireEvent.click(await screen.findByRole('tab', { name: /Comparaciones guardadas/ }));
+
+    expect(await screen.findByText(/no se puede determinar qué comparaciones/)).toBeTruthy();
+    expect(screen.queryByText(/no tiene comparaciones guardadas/)).toBeNull();
+  });
+
+  // -------------------------------------------------------------------------
+  // [F24] El desplazamiento inicial pertenece a la apertura, no a cada render.
+  // -------------------------------------------------------------------------
+
+  /** El contenedor que desplaza esta ventana es el cuerpo con `overflow-y-auto`. */
+  const cuerpo = () => document.querySelector<HTMLElement>('.overflow-y-auto') as HTMLElement;
+
+  /** Abre la pestaña, la primera comparación y el detalle de su primer participante. */
+  const abrirDetalleDeParticipante = async () => {
+    fireEvent.click(await screen.findByRole('tab', { name: /Comparaciones guardadas/ }));
+    fireEvent.click(await screen.findByTestId('guardada-cmp_1'));
+    const botones = await screen.findAllByTestId(/^abrir-detalle-participante-/);
+    fireEvent.click(botones[0]);
+    return screen.getByTestId('detalle-grabacion');
+  };
+
+  it('[F24] desplegar una sección conserva la posición de lectura', async () => {
+    loadComparisons.mockResolvedValue([guardada('cmp_1')]);
+    presentacionDeJuego.mockResolvedValue(resolucionDe(['cmp_1']));
+    renderVista();
+    const ficha = await abrirDetalleDeParticipante();
+
+    // La ficha se abre arriba.
+    expect(cuerpo().scrollTop).toBe(0);
+
+    // El usuario baja y despliega una sección plegable.
+    cuerpo().scrollTop = 340;
+    const plegables = ficha.querySelectorAll<HTMLElement>('button[aria-expanded]');
+    expect(plegables.length).toBeGreaterThan(0);
+    fireEvent.click(plegables[0]);
+
+    // El contenido se despliega y la lectura NO retrocede al principio.
+    expect(plegables[0].getAttribute('aria-expanded')).toBe('true');
+    expect(cuerpo().scrollTop).toBe(340);
+  });
+
+  it('[F24] varias secciones desplegadas a la vez conservan su estado y la posición', async () => {
+    loadComparisons.mockResolvedValue([guardada('cmp_1')]);
+    presentacionDeJuego.mockResolvedValue(resolucionDe(['cmp_1']));
+    renderVista();
+    const ficha = await abrirDetalleDeParticipante();
+
+    const plegables = Array.from(
+      ficha.querySelectorAll<HTMLElement>('button[aria-expanded="false"]')
+    );
+    expect(plegables.length).toBeGreaterThanOrEqual(2);
+
+    cuerpo().scrollTop = 210;
+    fireEvent.click(plegables[0]);
+    cuerpo().scrollTop = 260;
+    fireEvent.click(plegables[1]);
+
+    // Las dos siguen abiertas y el scroll no se ha reiniciado.
+    expect(plegables[0].getAttribute('aria-expanded')).toBe('true');
+    expect(plegables[1].getAttribute('aria-expanded')).toBe('true');
+    expect(cuerpo().scrollTop).toBe(260);
+  });
+
+  it('[F24] una recarga de la colección no reinicia el desplazamiento de la ficha abierta', async () => {
+    loadComparisons.mockResolvedValue([guardada('cmp_1')]);
+    presentacionDeJuego.mockResolvedValue(resolucionDe(['cmp_1']));
+    const { vista } = renderVista();
+    await abrirDetalleDeParticipante();
+
+    cuerpo().scrollTop = 400;
+
+    // La colección guardada se vuelve a leer (otra pestaña guardó, se borró algo…): el
+    // consumidor se re-renderiza con callbacks nuevos, la ficha es la misma.
+    loadComparisons.mockResolvedValue([guardada('cmp_1'), guardada('cmp_2')]);
+    vista.rerender(
+      <PruebasJuego
+        appid={1623730}
+        gameName="Palworld"
+        onClose={vi.fn()}
+        onMedir={vi.fn()}
+      />
+    );
+
+    // La ficha sigue abierta y la lectura no se ha movido.
+    expect(screen.getByTestId('detalle-grabacion')).toBeTruthy();
+    expect(cuerpo().scrollTop).toBe(400);
+  });
+
+  it('[F24] el detalle abierto desde Historial conserva su comportamiento', async () => {
+    // El Historial no usa `useDetalleDeParticipante`: tiene su propio efecto, ya dependiente
+    // solo de `detalle`. Se fija aquí que sigue abriendo arriba y que un render del padre no
+    // mueve la lectura.
+    loadBenchmarksForGame.mockResolvedValue([bench('d1', 1), bench('d2', 2)]);
+    const { vista } = renderVista();
+    fireEvent.click(await screen.findByTestId('abrir-detalle-d1'));
+    expect(screen.getByTestId('detalle-grabacion')).toBeTruthy();
+    expect(cuerpo().scrollTop).toBe(0);
+
+    cuerpo().scrollTop = 275;
+    const plegables = screen
+      .getByTestId('detalle-grabacion')
+      .querySelectorAll<HTMLElement>('button[aria-expanded]');
+    if (plegables.length > 0) {
+      fireEvent.click(plegables[0]);
+    }
+    vista.rerender(
+      <PruebasJuego appid={1623730} gameName="Palworld" onClose={vi.fn()} onMedir={vi.fn()} />
+    );
+    expect(cuerpo().scrollTop).toBe(275);
+  });
+
+  it('[F18-r5] la clave estructurada viaja al IPC aunque el AppID sea 0', async () => {
+    // [F18-r5] App.tsx transmitía la clave a la vista, pero la vista no la reenviaba. Un
+    // juego de Heroic o Lutris (AppID 0) no se podía encontrar por esa vía.
+    loadComparisons.mockResolvedValue([guardada('cmp_heroic')]);
+    presentacionDeJuego.mockResolvedValue({
+      resuelta: {
+        clave: 'heroic:epic:hades',
+        pruebas: 0,
+        comparaciones: 1,
+        ids_de_pruebas: [],
+        ids_de_comparaciones: ['cmp_heroic'],
+        por_nombre: false,
+      },
+    });
+    renderVista({ appid: 0, gameName: 'Hades', claveDeJuego: 'heroic:epic:hades' });
+    fireEvent.click(await screen.findByRole('tab', { name: /Comparaciones guardadas/ }));
+
+    expect(presentacionDeJuego).toHaveBeenCalledWith(
+      expect.objectContaining({ appid: 0, clave: 'heroic:epic:hades' })
+    );
+    expect(await screen.findByTestId('guardada-cmp_heroic')).toBeTruthy();
+  });
+
+  it('[F18-r5] sin clave ni AppID se envía el contexto real y se obedece el motivo', async () => {
+    presentacionDeJuego.mockResolvedValue({
+      sin_resolucion: { motivo: 'identidad_sin_resolver' },
+    });
+    renderVista({ appid: 0, gameName: 'Desconocido', claveDeJuego: null });
+    fireEvent.click(await screen.findByRole('tab', { name: /Comparaciones guardadas/ }));
+
+    expect(presentacionDeJuego).toHaveBeenCalledWith(
+      expect.objectContaining({ appid: 0, clave: null, nombre: 'Desconocido' })
+    );
+    expect(await screen.findByText(/no se puede determinar qué comparaciones/)).toBeTruthy();
+  });
+
+  it('[F19] presenta comparaciones históricas sin declararlas acreditadas', async () => {
+    // Deskrawl: sin grupo propio, pero ambos participantes conservan la misma identidad
+    // observada. Se consultan, y la vista lo dice como histórico.
+    loadComparisons.mockResolvedValue([guardada('cmp_dk')]);
+    presentacionDeJuego.mockResolvedValue({
+      historica: { appid: 4623570, ids_de_comparaciones: ['cmp_dk'] },
+    });
+    renderVista({ appid: 0, gameName: 'Deskrawl', claveDeJuego: null });
+    fireEvent.click(await screen.findByRole('tab', { name: /Comparaciones guardadas/ }));
+
+    expect(await screen.findByTestId('guardada-cmp_dk')).toBeTruthy();
+    expect(screen.getByText(/no tenía identidad acreditada/)).toBeTruthy();
+  });
+
+  it('[F18-r4] sin AppID vinculado presenta lo que Rust resuelva por nombre, sin inventar', async () => {
+    // [F18-r4] La pertenencia la decide Rust. Antes, un juego con AppID 0 se declaraba
+    // siempre «sin determinar», aunque Rust pudiera resolverlo por nombre. Ahora la vista
+    // obedece la resolución: si Rust resuelve, se presentan sus comparaciones.
+    loadComparisons.mockResolvedValue([guardada('cmp_1')]);
+    presentacionDeJuego.mockResolvedValue({
+      resuelta: {
+        clave: 'name:deskrawl',
+        pruebas: 0,
+        comparaciones: 1,
+        ids_de_pruebas: [],
+        ids_de_comparaciones: ['cmp_1'],
+        por_nombre: true,
+      },
+    });
+    renderVista({ appid: 0 });
+    fireEvent.click(await screen.findByRole('tab', { name: /Comparaciones guardadas/ }));
+
+    expect(await screen.findByTestId('guardada-cmp_1')).toBeTruthy();
+    // El contexto que se envía a Rust es el real del juego abierto.
+    expect(presentacionDeJuego).toHaveBeenCalledWith(
+      expect.objectContaining({ appid: 0, clave: null })
+    );
+  });
+
+  it('[F18-r4] una identidad sin resolver no afirma que no haya comparaciones', async () => {
+    loadComparisons.mockResolvedValue([guardada('cmp_1')]);
+    presentacionDeJuego.mockResolvedValue({
+      sin_resolucion: { motivo: 'identidad_sin_resolver' },
+    });
+    renderVista({ appid: 0 });
+    fireEvent.click(await screen.findByRole('tab', { name: /Comparaciones guardadas/ }));
+
+    expect(
+      await screen.findByText(/no se puede determinar qué comparaciones guardadas son suyas/)
+    ).toBeTruthy();
+    expect(screen.queryByTestId('guardada-cmp_1')).toBeNull();
+  });
+
+  it('un fallo de lectura del inventario se presenta como error, no como ausencia', async () => {
+    presentacionDeJuego.mockRejectedValue('disco ilegible');
+    renderVista();
+    fireEvent.click(await screen.findByRole('tab', { name: /Comparaciones guardadas/ }));
+
+    expect(
+      await screen.findByText(/No se pudieron leer tus comparaciones guardadas/)
+    ).toBeTruthy();
+    expect(screen.queryByText(/no tiene comparaciones guardadas/)).toBeNull();
+  });
+
+  it('un juego sin comparaciones sí dice que no tiene ninguna', async () => {
+    presentacionDeJuego.mockResolvedValue(resolucionDe([]));
+    renderVista();
+    fireEvent.click(await screen.findByRole('tab', { name: /Comparaciones guardadas/ }));
+
+    expect(await screen.findByText(/Este juego no tiene comparaciones guardadas/)).toBeTruthy();
+  });
+
+  it('abre el detalle de una comparación y Escape vuelve al listado sin cerrar la ventana', async () => {
+    loadComparisons.mockResolvedValue([guardada('cmp_1')]);
+    presentacionDeJuego.mockResolvedValue(resolucionDe(['cmp_1']));
+    const { onClose } = renderVista();
+
+    fireEvent.click(await screen.findByRole('tab', { name: /Comparaciones guardadas/ }));
+    fireEvent.click(await screen.findByTestId('guardada-cmp_1'));
+    // La fila desaparece: el listado se sustituyó por el detalle.
+    await waitFor(() => expect(screen.queryByTestId('guardada-cmp_1')).toBeNull());
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    // Vuelve al listado, con la ventana abierta y sin cerrar la pestaña.
+    await waitFor(() => expect(screen.getByTestId('guardada-cmp_1')).toBeTruthy());
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('eliminar pide confirmación y, al aceptar, borra esa comparación', async () => {
+    loadComparisons.mockResolvedValue([guardada('cmp_1')]);
+    presentacionDeJuego.mockResolvedValue(resolucionDe(['cmp_1']));
+    renderVista();
+
+    fireEvent.click(await screen.findByRole('tab', { name: /Comparaciones guardadas/ }));
+    fireEvent.click(
+      await screen.findByRole('button', { name: /Eliminar la comparación de/ })
+    );
+
+    const confirmar = await screen.findByRole('button', { name: 'Eliminar' });
+    fireEvent.click(confirmar);
+
+    await waitFor(() => expect(deleteComparison).toHaveBeenCalledWith('cmp_1'));
+  });
+
+  it('[F18] resuelve el juego por su identidad de lanzador, no solo por AppID', async () => {
+    // Juego de Heroic: sin AppID de Steam, con clave estructurada.
+    loadComparisons.mockResolvedValue([guardada('cmp_heroic', 'Hades')]);
+    presentacionDeJuego.mockResolvedValue({
+      resuelta: {
+        clave: 'gaming:heroic:epic:hades',
+        pruebas: 0,
+        comparaciones: 1,
+        ids_de_pruebas: [],
+        ids_de_comparaciones: ['cmp_heroic'],
+        por_nombre: false,
+      },
+    });
+    renderVista({ appid: 0, gameName: 'Hades', claveDeJuego: 'heroic:epic:hades' });
+
+    fireEvent.click(await screen.findByRole('tab', { name: /Comparaciones guardadas/ }));
+
+    // Se encuentra por identidad estructurada aunque el AppID sea 0.
+    expect(await screen.findByTestId('guardada-cmp_heroic')).toBeTruthy();
+    expect(
+      screen.getByRole('tab', { name: /Comparaciones guardadas/ }).textContent
+    ).toContain('(1)');
+  });
+
+  it('[F18-r2] recoge todas las coincidencias de una misma vía, no solo la primera', async () => {
+    // Dos entradas coinciden con la clave de identidad. Un `find` se habría quedado con una
+    // y habría pintado su lista, escondiendo la ambigüedad.
+    // Identidades distintas para el mismo nombre: Rust no resuelve.
+    presentacionDeJuego.mockResolvedValue({
+      sin_resolucion: { motivo: 'ambigua' },
+    });
+    // Clave estructurada y AppID señalan entradas **distintas**: ambigüedad real.
+    renderVista({ appid: 1623730, gameName: 'Palworld', claveDeJuego: 'gaming:lutris:palworld' });
+    fireEvent.click(await screen.findByRole('tab', { name: /Comparaciones guardadas/ }));
+
+    // No se inventa una elección: se dice que no se puede asignar con certeza.
+    expect(await screen.findByText(/No se puede determinar con certeza/)).toBeTruthy();
+    expect(screen.queryByTestId('guardada-cmp_otro')).toBeNull();
+  });
+
+  it('el historial sigue completo: el texto de orden por 1 % low y sus acciones', async () => {
+    loadBenchmarksForGame.mockResolvedValue([bench('a', 1), bench('b', 2)]);
+    renderVista();
+
+    expect(await screen.findByText(/Ordenado por 1 % low/)).toBeTruthy();
+    expect(screen.getByText(/Medir una prueba nueva/)).toBeTruthy();
+    // La pestaña de comparaciones no sustituye al historial: es otra vista.
+    expect(screen.queryByTestId(/^guardada-cmp_/)).toBeNull();
   });
 });

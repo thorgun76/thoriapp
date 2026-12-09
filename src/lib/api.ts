@@ -102,6 +102,116 @@ export interface SaveProfilePayload {
   command: string | null;
 }
 
+/**
+ * De dónde procede la evidencia de que un juego tiene datos conservados (6.5.B.3).
+ *
+ * Llega en `snake_case` desde Rust (`#[serde(rename_all = "snake_case")]`), a diferencia
+ * de los campos de `JuegoConDatos`, que van en `camelCase`. Es la serialización real, no
+ * una convención supuesta: está comprobada contra el JSON que emite el backend.
+ */
+export type FuenteDeDatos = 'pruebas' | 'comparaciones' | 'perfiles';
+
+/**
+ * Qué se sabe de la relación entre un juego con datos y la biblioteca.
+ *
+ * `no_encontrado` **no** significa desinstalado: los escáneres devuelven una lista vacía
+ * tanto si no hay nada instalado como si el lanzador falta o la lectura falló. `sin_evidencia`
+ * existe para no convertir esa duda en una afirmación.
+ */
+export type EstadoDeInstalacion = 'instalado' | 'no_encontrado' | 'sin_evidencia';
+
+/**
+ * Un juego con datos conservados, con lo que hay de cada fuente.
+ *
+ * Lo resuelve Rust: `clave`, `identidad` e `idsDe*` ya vienen calculados con las reglas de
+ * identidad del backend. El frontend **no** debe reimplementarlas ni agrupar por nombre.
+ */
+export interface JuegoConDatos {
+  /** Clave de agrupación (`appid:<n>`, `name:<normalizado>`, `gaming:<clave>`, …). */
+  clave: string;
+  etiqueta: string;
+  /** AppID **acreditado**. `null` cuando solo hay nombre o la evidencia es insuficiente. */
+  appid: number | null;
+  /** Identidad estructurada (`steam:…`, `heroic:…`, `lutris:…`), si consta. */
+  identidad: string[] | null;
+  /** Fuentes que conservan datos. Nunca vacía. */
+  fuentes: FuenteDeDatos[];
+  pruebas: number;
+  comparaciones: number;
+  perfiles: number;
+  /** Ids de las grabaciones del historial. Longitud `pruebas`. */
+  idsDePruebas: string[];
+  /** Ids de las comparaciones guardadas asignadas. Longitud `comparaciones`. */
+  idsDeComparaciones: string[];
+  /** Ids de los perfiles agrupados. Longitud `perfiles`. */
+  idsDePerfiles: string[];
+  /** `false` cuando alguna fuente no permite afirmar de quién es el dato. */
+  asignacionSegura: boolean;
+  instalacion: EstadoDeInstalacion;
+  /** Aviso ya en español cuando hay algo que el usuario deba saber. Vacío si no hay nada. */
+  aviso: string;
+}
+
+/** Motivo por el que la presentación de un juego no se pudo resolver. */
+export type MotivoSinResolucion =
+  | 'sin_datos'
+  | 'ambigua'
+  | 'contradictoria'
+  | 'identidad_sin_resolver';
+
+/**
+ * Qué datos del inventario se presentan en la ficha de un juego abierto.
+ *
+ * [F18-r4] Lo decide **Rust** (`presentacion_de_juego`): el frontend no compara claves ni
+ * normaliza nombres, porque eso sería un segundo motor de identidad. Esta resolución sirve
+ * solo para **presentar**: no autoriza a comparar ni a borrar nada.
+ */
+export type PresentacionDeJuego =
+  | {
+      resuelta: {
+        clave: string;
+        pruebas: number;
+        comparaciones: number;
+        ids_de_pruebas: string[];
+        ids_de_comparaciones: string[];
+        /** `true` si la asociación es nominal: solo advierte, no autoriza. */
+        por_nombre: boolean;
+      };
+    }
+  /**
+   * [F19] El juego no tiene grupo propio en el inventario, pero algunas comparaciones se
+   * pueden presentar como **históricas**: ambos participantes conservaron la misma identidad
+   * observada. No hay clave de identidad ni acreditación; el frontend debe decirlo así.
+   */
+  | {
+      historica: {
+        appid: number | null;
+        ids_de_comparaciones: string[];
+      };
+    }
+  | { sin_resolucion: { motivo: MotivoSinResolucion } };
+
+/**
+ * Clave de identidad de un juego de la biblioteca, **tal como la calculó Rust**.
+ *
+ * [F18] El modal de pruebas necesita algo más que el AppID: un juego de Heroic o Lutris no
+ * tiene AppID de Steam y aun así puede tener pruebas y comparaciones. Se devuelve la clave
+ * que ya trae el juego (`juego_id`) cuando existe, y `steam:<appid>` cuando es de Steam, cuyo
+ * AppID **es** la identidad.
+ *
+ * Aquí no se normaliza ningún nombre ni se concatena nada nuevo: se elige entre dos formas
+ * que Rust ya emitió. Con AppID 0 y sin `juego_id` no hay identidad que ofrecer y se devuelve
+ * `null`, en vez de fabricar una clave falsa que podría coincidir con la de otro juego.
+ */
+export function claveDeJuegoDeLaBiblioteca(juego: {
+  appid: number;
+  juego_id?: string;
+}): string | null {
+  if (juego.juego_id) return juego.juego_id;
+  if (juego.appid > 0) return `steam:${juego.appid}`;
+  return null;
+}
+
 /** Una comparación guardada, tal como la devuelve Rust. */
 export interface SavedComparison {
   id: string;
@@ -779,6 +889,19 @@ export const api = {
   configurarRecogida: (folder: string, activo: boolean) =>
     invoke<EstadoDeRecogida>('configurar_recogida', { folder, activo }),
   loadComparisons: () => invoke<SavedComparison[]>('load_comparisons'),
+  /**
+   * Juegos con datos conservados, resueltos por Rust (6.5.B.3).
+   *
+   * Reúne historial, comparaciones guardadas y perfiles, e incluye los registros que no se
+   * pudieron asignar (`asignacionSegura: false`), para que ninguno quede inalcanzable.
+   */
+  inventarioDeDatos: () => invoke<JuegoConDatos[]>('inventario_de_datos'),
+  /** [F18-r4] Resolución de presentación del juego abierto. La decide Rust. */
+  presentacionDeJuego: (args: {
+    appid: number;
+    nombre: string;
+    clave: string | null;
+  }) => invoke<PresentacionDeJuego>('presentacion_de_juego', args),
   deleteComparison: (comparisonId: string) =>
     invoke<void>('delete_comparison', { comparisonId }),
   deleteAllComparisons: () => invoke<void>('delete_all_comparisons'),

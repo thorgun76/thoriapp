@@ -16,6 +16,29 @@ export interface ConfirmRequest {
   /** Color del botón principal: rojo para acciones destructivas (por defecto). */
   tone?: 'danger' | 'primary';
   /**
+   * Presentación específica del cuadro.
+   *
+   * Existe para que un cuadro pueda tener su propio diseño **sin** cambiar el de los demás:
+   * solo `cambios` (salir con modificaciones sin guardar) usa icono de advertencia, botones
+   * rojos de contorno en vez de relleno y botón principal morado. El resto sigue igual.
+   */
+  variant?: 'cambios';
+  /**
+   * Omite el botón «Cancelar».
+   *
+   * Solo para cuadros donde otra acción ya significa «no hacer nada» y tenerlas dos sería
+   * ofrecer lo mismo dos veces con distinto nombre. Escape y el clic fuera siguen cerrando
+   * sin ejecutar nada.
+   */
+  sinCancelar?: boolean;
+  /**
+   * Omite el botón principal (`confirmLabel`).
+   *
+   * Cuando el cuadro ofrece tres salidas y una de ellas ya es «no hacer nada», el botón
+   * principal sobra: se queda como una de las acciones y el cierre seguro lo cubre Escape.
+   */
+  sinConfirmar?: boolean;
+  /**
    * Botones adicionales, a la izquierda de «Cancelar».
    *
    * Existe porque descartar trabajo tiene tres salidas razonables, no dos: guardar lo que

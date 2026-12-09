@@ -94,6 +94,16 @@
   --cambio-favorable: #6EE7B7;
   --cambio-desfavorable: #FCA5A5;
 
+  /* Acción «Pruebas del juego» (6.5.D.1). Un turquesa propio para diferenciarla del
+     violeta de las acciones y del turquesa de veredicto (`--compatible`), que está
+     reservado a lo que el motor acreditó: si compartieran token, el botón parecería
+     afirmar una compatibilidad. El texto sobre este fondo se lee con `text-[var(--bg)]`,
+     igual que en los botones sólidos. Contrastes calculados sobre los valores de aquí,
+     no medidos en pantalla: 9,9:1 con el texto de fondo `--bg` (#0B0E15) y 8,2:1 de
+     fondo frente a `--surface`. */
+  --pruebas: #2DD4BF;
+  --pruebas-hover: #5EEAD4;
+
   /* Los mismos colores en tripletes RGB, para Tailwind.
      `bg-[var(--action)]/10` NO funciona: Tailwind no puede aplicar el
      modificador de opacidad a un `var()` (lo descarta sin avisar). Con un
@@ -107,6 +117,8 @@
   --toggle-on-rgb: 139 107 223;
   --toggle-on-observer-rgb: 22 131 109;
   --compatible-rgb: 65 214 176;
+  --pruebas-rgb: 45 212 191;
+  --pruebas-hover-rgb: 94 234 212;
   --caution-rgb: 245 185 100;
   --error-rgb: 248 113 113;
   --border-rgb: 42 51 71;

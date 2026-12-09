@@ -43,12 +43,40 @@ export function ConfirmDialog({
         aria-modal="true"
         aria-labelledby="confirm-title"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-sm p-5 rounded-xl bg-[var(--surface)] border-2 border-[var(--border)] shadow-2xl"
+        className={`w-full ${state.variant === 'cambios' ? 'max-w-[470px]' : 'max-w-sm'} p-5 rounded-xl bg-[var(--surface)] border-2 border-[var(--border)] shadow-2xl`}
       >
-        <h4 id="confirm-title" className="text-base font-bold text-[var(--text)] mb-2">
-          {state.title}
-        </h4>
-        <p className="text-sm text-[var(--text-muted)] mb-5">{state.message}</p>
+        {state.variant === 'cambios' ? (
+          <div className="flex items-start gap-3 mb-3">
+            {/* Triángulo de advertencia en ámbar: el mismo tono que la app usa para lo que
+                conviene mirar dos veces. Es decorativo, el título ya lo dice. */}
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              className="w-5 h-5 shrink-0 mt-0.5 text-amber-400"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z" />
+              <line x1="12" y1="9" x2="12" y2="13" />
+              <line x1="12" y1="17" x2="12.01" y2="17" />
+            </svg>
+            <h4 id="confirm-title" className="text-base font-bold text-[var(--text)]">
+              {state.title}
+            </h4>
+          </div>
+        ) : (
+          <h4 id="confirm-title" className="text-base font-bold text-[var(--text)] mb-2">
+            {state.title}
+          </h4>
+        )}
+        <p
+          className={`text-sm text-[var(--text-muted)] ${state.variant === 'cambios' ? 'mb-5 pl-8' : 'mb-5'}`}
+        >
+          {state.message}
+        </p>
 
         {state.input && (
           <label className="block mb-5">
@@ -69,7 +97,22 @@ export function ConfirmDialog({
           </label>
         )}
 
-        <div className="flex flex-wrap justify-end gap-2">
+        <div
+          className={`flex flex-wrap justify-end gap-2 ${state.variant === 'cambios' ? 'pt-4 border-t border-[var(--border)]' : ''}`}
+        >
+          {/* Cancelar va primero en el cuadro de cambios con perfil (izquierda → derecha:
+              Cancelar, Descartar, Guardar y continuar). En el resto de cuadros se mantiene
+              el orden de siempre: acciones extra y después Cancelar. */}
+          {state.variant === 'cambios' && !state.sinCancelar && (
+            <button
+              type="button"
+              autoFocus={!state.input}
+              onClick={onClose}
+              className="px-4 py-2 rounded-lg text-sm font-semibold bg-transparent text-[var(--text-muted)] border border-transparent hover:text-[var(--text)] hover:bg-[var(--bg)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--action)]"
+            >
+              Cancelar
+            </button>
+          )}
           {/* Acciones de tres vías (guardar / descartar / cancelar). Se cierran igual que
               el resto: la acción se ejecuta después de cerrar, para que un fallo suyo no
               deje el diálogo abierto encima del error. */}
@@ -82,31 +125,39 @@ export function ConfirmDialog({
                 accion.onSelect();
               }}
               className={
-                accion.tone === 'primary'
-                  ? 'px-4 py-2 rounded-lg text-sm font-semibold text-[var(--action-fg)] bg-[var(--action)] hover:bg-[var(--action-hover)] transition-colors'
-                  : accion.tone === 'danger'
-                    ? 'px-4 py-2 rounded-lg text-sm font-semibold text-white bg-[var(--error)] hover:opacity-90 transition-colors'
-                    : 'px-4 py-2 rounded-lg text-sm font-semibold bg-[var(--bg)] text-[var(--text)] border border-[var(--border)] hover:border-action/50 transition-colors'
+                // En el cuadro de cambios, «Descartar» lleva borde y texto rojos sin fondo
+                // sólido: sigue leyéndose como destructivo sin competir con el principal.
+                state.variant === 'cambios' && accion.tone === 'danger'
+                  ? 'px-4 py-2 rounded-lg text-sm font-semibold text-[var(--error)] bg-transparent border border-[var(--error)]/60 hover:bg-[var(--error-bg)] hover:border-[var(--error)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--error)]'
+                  : accion.tone === 'primary'
+                    ? 'px-4 py-2 rounded-lg text-sm font-semibold text-[var(--action-fg)] bg-[var(--action)] hover:bg-[var(--action-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--action)]'
+                    : accion.tone === 'danger'
+                      ? 'px-4 py-2 rounded-lg text-sm font-semibold text-white bg-[var(--error)] hover:opacity-90 transition-colors'
+                      : 'px-4 py-2 rounded-lg text-sm font-semibold bg-[var(--bg)] text-[var(--text)] border border-[var(--border)] hover:border-action/50 transition-colors'
               }
             >
               {accion.label}
             </button>
           ))}
-          <button
-            type="button"
-            autoFocus={!state.input}
-            onClick={onClose}
-            className="px-4 py-2 rounded-lg text-sm font-semibold bg-[var(--bg)] text-[var(--text)] border border-[var(--border)] hover:border-action/50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--action)]"
-          >
-            Cancelar
-          </button>
-          <button
-            type="button"
-            onClick={confirm}
-            className={`px-4 py-2 rounded-lg text-sm font-semibold text-white transition-colors focus-visible:outline-none ${primaryClass}`}
-          >
-            {state.confirmLabel}
-          </button>
+          {!state.sinCancelar && state.variant !== 'cambios' && (
+            <button
+              type="button"
+              autoFocus={!state.input}
+              onClick={onClose}
+              className="px-4 py-2 rounded-lg text-sm font-semibold bg-[var(--bg)] text-[var(--text)] border border-[var(--border)] hover:border-action/50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--action)]"
+            >
+              Cancelar
+            </button>
+          )}
+          {!state.sinConfirmar && (
+            <button
+              type="button"
+              onClick={confirm}
+              className={`px-4 py-2 rounded-lg text-sm font-semibold text-white transition-colors focus-visible:outline-none ${primaryClass}`}
+            >
+              {state.confirmLabel}
+            </button>
+          )}
         </div>
       </div>
     </div>

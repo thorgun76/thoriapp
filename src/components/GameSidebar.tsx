@@ -1,4 +1,3 @@
-import { ListChecks } from 'lucide-react';
 import type { Hardware } from '../lib/types';
 import type { PerfilesDelJuegoProps } from './PerfilesDelJuego';
 import { PerfilesDelJuego } from './PerfilesDelJuego';
@@ -19,7 +18,6 @@ interface GameSidebarProps {
    * Benchmarks: la ventana nueva ya tiene su propio botón para eso, así que dos botones
    * para lo mismo sobraban.
    */
-  onShowGameTests: () => void;
 }
 
 /**
@@ -32,7 +30,6 @@ export function GameSidebar({
   hardware,
   perfiles,
   onMeasurePerformance: _onMeasurePerformance,
-  onShowGameTests,
 }: GameSidebarProps) {
   return (
     <div className="space-y-3">
@@ -76,22 +73,15 @@ export function GameSidebar({
         </aside>
       )}
 
-      {/* Quick Actions */}
-      <aside className="p-4 rounded-xl bg-[var(--surface)] border border-[var(--border)]">
-        <h3 className="text-sm font-bold mb-3 text-[var(--text)]">Acciones rápidas</h3>
-        <div className="space-y-2">
-          {/* Solo queda una acción: «Medir y comparar» se quitó porque la ventana
-              «Pruebas del juego» ya lleva a Benchmarks con el juego abierto, y tener las
-              dos aquí era dos botones para lo mismo. `onMeasurePerformance` sigue
-              aceptándose (la app lo pasa) pero no se pinta. */}
-          <button
-            onClick={onShowGameTests}
-            className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-semibold bg-[var(--surface)] text-[var(--text)] border border-[var(--border)] hover:bg-[var(--card-hover)] transition-colors"
-          >
-            <ListChecks className="w-4 h-4" /> Pruebas del juego
-          </button>
-        </div>
-      </aside>
+      {/*
+        [6.5.D.1] Aquí vivía «Acciones rápidas» con su único botón, «Pruebas del juego».
+        Ese botón subió a la cabecera de la ficha (App.tsx) para estar visible sin
+        desplazarse. Al quedarse sin acciones, el bloque se retira entero: un título sin
+        contenido ocupa espacio y no dice nada.
+
+        `onMeasurePerformance` sigue aceptándose (la app lo pasa) pero no se pinta: su
+        acción ya está dentro de la ventana de pruebas.
+      */}
     </div>
   );
 }

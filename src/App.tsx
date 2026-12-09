@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo, useCallback, useRef, lazy, Suspense } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { ListChecks } from 'lucide-react';
 // Vistas pesadas que solo se montan al cambiar de sección: se cargan bajo
 // demanda para que el arranque no pague por ellas (BenchmarksView sola pesa
 // ~58 KB de código fuente).
@@ -27,7 +28,7 @@ import { PerfilesTab } from './components/PerfilesTab';
 import { Topbar } from './components/Topbar';
 import { CompatTab } from './components/CompatTab';
 import { OptimizeTab } from './components/OptimizeTab';
-import { api } from './lib/api';
+import { api, claveDeJuegoDeLaBiblioteca } from './lib/api';
 
 /**
  * Carpeta vigilada por la recogida automática.
@@ -74,14 +75,23 @@ import { conPedidos, estaEncendido as ajusteEncendido } from './lib/motorComando
 import { matchesSearch } from './lib/format';
 import { viewForOpenedGame } from './lib/navigation';
 import {
+  hayCambiosRespectoA,
   isDirty,
   quickCommandFor,
   recallTab,
   rememberTab,
+  siguienteReferenciaInicial,
   snapshotOf,
   summarizeImpacts,
 } from './lib/gameView';
 import { deniedReason, isDenied } from './lib/anticheat';
+import {
+  CerrojoDeGuardado,
+  contextoVigente,
+  ejecutarEscritura,
+  type ContextoDeOperacion,
+  type ResultadoPersistencia,
+} from './lib/operacionesDeGuardado';
 
 /**
  * Hueco mientras se descarga una vista cargada bajo demanda (`lazy`).
@@ -165,6 +175,14 @@ function App() {
   const [pruebasDeJuego, setPruebasDeJuego] = useState<{
     appid: number;
     gameName: string;
+    /**
+     * [F18] Clave de identidad **ya calculada por Rust** (`steam:<appid>`, `heroic:…`).
+     *
+     * Sin ella el modal solo podía buscar por AppID, y un juego identificado por nombre o
+     * por lanzador no se encontraba. No se construye aquí: se transporta la que trae el
+     * juego de la biblioteca, para no reimplementar la regla de identidad en TypeScript.
+     */
+    claveDeJuego: string | null;
   } | null>(null);
   const [view, setView] = useState<View>('recommendations');
   // Hardware: detectado una sola vez por su propio hook (ver src/hooks/useHardware.ts)
@@ -282,6 +300,39 @@ function App() {
   const [savedSnapshot, setSavedSnapshot] = useState<ReturnType<typeof snapshotOf> | null>(null);
 
   /**
+   * Referencia inicial de la ficha abierta: de dónde partió la configuración.
+   *
+   * Se ata a la **instancia de ficha**, no al comando: el comando cambia con cada edición
+   * confirmada, y si formara parte de la clave la referencia se reemplazaría por el estado
+   * ya editado — bastaría una modificación para que el punto de partida fuera el trabajo
+   * sin guardar y ninguna pérdida se detectara—.
+   *
+   * `null` mientras no hay captura válida. No la mueven ni cargar, ni guardar, ni borrar
+   * perfiles: la configuración guardada vive en `savedSnapshot`, y `inicial` es lo que
+   * impide que borrar un perfil convierta en referencia algo que nadie ha persistido.
+   */
+  const [referenciaInicial, setReferenciaInicial] = useState<{
+    instancia: number;
+    instantanea: ReturnType<typeof snapshotOf>;
+    /**
+     * `true` cuando la captura se hizo con el motor ya confirmado.
+     *
+     * Una captura provisional (primera edición mientras el motor arrancaba) no es el punto
+     * de partida real y se refina en cuanto llega la confirmación; una definitiva no se
+     * vuelve a tocar.
+     */
+    definitiva: boolean;
+  } | null>(null);
+
+  /**
+   * Identidad de la **instancia** de ficha que se está viendo.
+   *
+   * Sigue al juego abierto, no a su identidad: cerrar y volver a abrir el mismo juego es
+   * una instancia nueva. Es lo que permite descartar respuestas de una operación que
+   * empezó en otra ficha aunque sea «el mismo juego».
+   */
+  const [instanciaDeFicha, setInstanciaDeFicha] = useState(0);
+  /**
    * Perfil cargado en el editor, si lo hay.
    *
    * Es **identidad**, no estado de configuración: qué perfil está cargado se guarda aquí;
@@ -293,6 +344,39 @@ function App() {
   const [perfilCargado, setPerfilCargado] = useState<{ id: string; nombre: string } | null>(
     null
   );
+
+  /**
+   * Estado vigente para las respuestas asíncronas.
+   *
+   * Una promesa captura los valores del render que la creó; al volver, esos valores ya no
+   * describen la pantalla. Se lee esta referencia —siempre recién asignada— y no el cierre
+   * léxico, que es lo que hace fiable saber si una respuesta sigue siendo de esta ficha.
+   */
+  /**
+   * Token que cambia con **cada** cambio de perfil cargado.
+   *
+   * Comparar solo instancia y `perfilId` no bastaba: A → B → A en la misma ficha produce un
+   * contexto idéntico al inicial, así que una respuesta de la operación de la primera A se
+   * consideraba vigente y podía fijar una referencia ya caducada. El token distingue «el
+   * mismo perfil de antes» de «el mismo perfil otra vez».
+   */
+  const tokenDePerfil = useRef(0);
+  const perfilAnterior = useRef<string | null>(null);
+  if (perfilAnterior.current !== (perfilCargado?.id ?? null)) {
+    perfilAnterior.current = perfilCargado?.id ?? null;
+    tokenDePerfil.current += 1;
+  }
+
+  const vigenteRef = useRef({
+    instancia: 0,
+    perfilId: null as string | null,
+    tokenPerfil: 0,
+  });
+  vigenteRef.current = {
+    instancia: instanciaDeFicha,
+    perfilId: perfilCargado?.id ?? null,
+    tokenPerfil: tokenDePerfil.current,
+  };
   /**
    * Perfil que hay que cargar en cuanto el juego termine de abrirse.
    *
@@ -400,7 +484,10 @@ function App() {
     const claveActual = current ? claveDeJuego(current) : null;
     const claveNueva = claveDeJuego(g);
     const mismoJuego = claveActual !== null && claveActual === claveNueva;
-    if (!mismoJuego && current && hasUnsavedChanges) {
+    // Se compara contra la referencia de la ficha (`guardada` si la hay, si no `inicial`),
+    // no solo contra el perfil guardado: sin perfil cargado `savedSnapshot` es `null` y
+    // eso hacía que cambiar de juego descartara en silencio lo que había en el editor.
+    if (!mismoJuego && current && hayCambiosRespectoA(instantaneaActual, referencia)) {
       ask({
         title: 'Cambiar de juego',
         message:
@@ -417,8 +504,21 @@ function App() {
                 return;
               }
               void (async () => {
-                const ok = await guardarEnPerfilCargado();
-                if (ok) await abrir(g);
+                // El cerrojo lo toma `guardarEnPerfilCargado`: aquí no se toca. Una excepción
+                // del IPC se informa y el editor se conserva: no se navega, pero tampoco se
+                // pierde nada de lo que había.
+                let resultado: ResultadoPersistencia;
+                try {
+                  resultado = await guardarEnPerfilCargado();
+                } catch (e) {
+                  const detalle = e instanceof Error ? e.message : String(e);
+                  setToast(`No se pudo guardar el perfil: ${detalle}`);
+                  return;
+                }
+                // Solo se navega con `guardado`. Un `obsoleto` se escribió en otra ficha, y
+                // un `desactualizado` dejó ediciones posteriores sin guardar: en ambos casos
+                // cerrar este juego descartaría algo que el usuario no ha decidido perder.
+                if (resultado === 'guardado') await abrir(g);
               })();
             },
           },
@@ -436,12 +536,112 @@ function App() {
     setForceProton(false);
     // Sin perfil guardado todavía: no hay cambios que perder.
     setSavedSnapshot(null);
+    // Instancia nueva: cerrar y reabrir el **mismo** juego no reutiliza la ficha anterior.
+    // Lo que venga de una operación de la instancia previa se descarta al llegar.
+    setInstanciaDeFicha((n) => n + 1);
     // El perfil cargado era del juego anterior: la identidad no viaja entre juegos.
     setPerfilCargado(null);
     // Reabrir un juego en la pestaña donde se quedó, en vez de siempre en
     // «Optimización» (quien revisa el anti-cheat lo agradece).
     setView(recallTab(g.appid ?? 0));
     await loadGameDetails(g);
+  };
+
+  /**
+   * Cierra la ficha invalidando en el acto las operaciones en vuelo.
+   *
+   * `closeGame` del hook limpia el juego, pero no tocaba la instancia: una respuesta de
+   * guardado que llegara justo después se consideraba vigente y podía fijar una referencia
+   * de una ficha ya cerrada. Incrementar la instancia aquí hace que esa respuesta se
+   * descarte aunque no se abra ningún otro juego inmediatamente.
+   */
+  const cerrarFicha = () => {
+    setInstanciaDeFicha((n) => n + 1);
+    setSavedSnapshot(null);
+    setPerfilCargado(null);
+    closeGame();
+  };
+
+  /**
+   * Salir de la ficha sin perder trabajo por accidente.
+   *
+   * Es el único camino de salida que descarta la ficha: si hubiera dos (uno que pregunta y
+   * otro que no), el que no pregunta acabaría usándose. Misma pregunta que abrir un juego o
+   * cargar un perfil, porque las tres cosas descartan la configuración actual.
+   *
+   * Las salidas (`destino`) son las de la interfaz: el sidebar, el breadcrumb y «Gestionar
+   * perfiles». La navegación se hace **dentro** del destino y no antes: con cambios, quien
+   * decide es el diálogo, y cancelar tiene que dejar al usuario donde estaba.
+   */
+  const abandonarFicha = (destino: () => void) => {
+    // Se compara contra la referencia de la ficha (`guardada` si la hay, si no `inicial`):
+    // `savedSnapshot` solo no basta, porque sin perfil cargado es `null` y salir descartaría
+    // en silencio lo que hay en el editor.
+    const hayCambios = current && hayCambiosRespectoA(instantaneaActual, referencia);
+    if (!hayCambios) {
+      destino();
+      return;
+    }
+    ask({
+      title: 'Cambios sin guardar',
+      // Solo cambian los textos y los botones según haya o no un perfil donde guardar: el
+      // criterio de si hay cambios es el de siempre.
+      message: perfilCargado
+        ? 'Has modificado la configuración del juego. ¿Quieres guardar los cambios antes de salir?'
+        : 'Si sales ahora, perderás las modificaciones realizadas en esta configuración.',
+      variant: 'cambios',
+      // Sin perfil no hay nada que guardar, así que «Seguir editando» es la única forma de
+      // no salir: «Cancelar» diría lo mismo con otro nombre y sobra.
+      sinCancelar: !perfilCargado,
+      // Con perfil, «Seguir editando» sobraba: sus tres salidas son Cancelar, Descartar y
+      // Guardar y continuar, y «Cancelar» ya es la forma de no salir. Sin perfil sigue
+      // siendo el botón principal, porque no hay otra acción que conserve los cambios.
+      sinConfirmar: perfilCargado ? true : false,
+      confirmLabel: 'Seguir editando',
+      // «Seguir editando» cierra sin hacer nada: el botón principal del diálogo es ese, para
+      // que el clic por inercia no descarte trabajo. Tampoco se navega, así que el estado de
+      // navegación queda como estaba.
+      tone: 'primary',
+      onConfirm: () => {},
+      accionesExtra: [
+        // Se pintan de izquierda a derecha en este orden: Descartar y después
+        // Guardar y continuar. «Cancelar» va antes, en `ConfirmDialog`.
+        {
+          // Con perfil, el tercer botón ya es «Cancelar» y basta con «Descartar»; sin él,
+          // «Descartar cambios» dice exactamente qué se pierde.
+          label: perfilCargado ? 'Descartar' : 'Descartar cambios',
+          tone: 'danger' as const,
+          onSelect: destino,
+        },
+        ...(perfilCargado
+          ? [
+              {
+                label: 'Guardar y continuar',
+                tone: 'primary' as const,
+                onSelect: () => {
+                  void (async () => {
+                    // El cerrojo lo toma `guardarEnPerfilCargado`: aquí no se toca. Una
+                    // excepción del IPC se informa y la ficha se conserva.
+                    let resultado: ResultadoPersistencia;
+                    try {
+                      resultado = await guardarEnPerfilCargado();
+                    } catch (e) {
+                      const detalle = e instanceof Error ? e.message : String(e);
+                      setToast(`No se pudo guardar el perfil: ${detalle}`);
+                      return;
+                    }
+                    // Solo se navega con `guardado`. Un `obsoleto` se escribió en otra
+                    // ficha y un `desactualizado` dejó ediciones posteriores sin guardar:
+                    // en ambos casos salir descartaría algo que el usuario no ha decidido
+                    // perder, así que se conserva la ficha y las modificaciones.
+                    if (resultado === 'guardado') destino();
+                  })();
+                },
+              },
+            ]
+          : []),
+      ],
+    });
   };
 
   /** Cambia de pestaña y la recuerda para este juego. */
@@ -475,6 +675,9 @@ function App() {
    */
   const toggleRule = (index: number) => {
     if (!rules) return;
+    // Primera edición de la ficha: se asegura la referencia antes de tocar el motor, por
+    // si todavía está arrancando y la captura normal no ha llegado.
+    primeraEdicion(instantaneaActual);
     const param = rules.params[index];
     if (missing(param)) return;
 
@@ -522,6 +725,7 @@ function App() {
       // Sin índice no hay ajuste que tocar. Inventar uno (el `-1` de antes) hacía que el
       // toggle no respondiera sin decir por qué.
       if (indice < 0) return;
+      primeraEdicion(instantaneaActual);
       motor.fijarAjuste(indice, !recomendacionPuesta(texto));
       return;
     }
@@ -541,6 +745,7 @@ function App() {
       // Sin índice no hay ajuste que tocar. Inventar uno (el `-1` de antes) hacía que el
       // toggle no respondiera sin decir por qué.
       if (indice < 0) return;
+      primeraEdicion(instantaneaActual);
       motor.fijarAjuste(indice, !recomendacionPuesta(texto));
       return;
     }
@@ -738,12 +943,128 @@ function App() {
   });
 
   /**
+   * Instantánea **vigente** de la configuración, no la del render que lanzó la operación.
+   *
+   * Una promesa configurada con `instantaneaActual` captura el valor del cierre léxico: al
+   * volver, ya no describe la pantalla. Comparar contra esa captura hacía que una edición
+   * hecha mientras el guardado estaba en vuelo pasara por «sin cambios» y se autorizara a
+   * navegar, descartándola sin preguntar.
+   */
+  const instantaneaVigenteRef = useRef(instantaneaActual);
+  instantaneaVigenteRef.current = instantaneaActual;
+  /**
+   * ¿El motor aún tiene ajustes pedidos sin confirmar?
+   *
+   * Mientras los haya, `motor.revision.estados` describe el estado **anterior**: dar por
+   * buena la instantánea sería autorizar a continuar con un comando que el motor todavía no
+   * ha reconocido. Se consulta al terminar, igual que el resto de la vigencia.
+   */
+  const motorPendienteRef = useRef(false);
+  motorPendienteRef.current =
+    motor.ajustesPendientes !== null && motor.ajustesPendientes.size > 0;
+
+  /**
    * Hay cambios sin guardar respecto a la instantánea del perfil cargado.
    *
    * Se compara **estado contra estado**, no «si se ha pulsado un toggle»: volver a mano al
    * valor guardado hace que el aviso desaparezca, y eso es lo que espera cualquiera.
    */
   const hasUnsavedChanges = isDirty(instantaneaActual, savedSnapshot);
+
+  /**
+   * El motor ya describió esta ficha: hay comando confirmado y nada en vuelo.
+   *
+   * No basta con que `rules` o `info` estén: esos datos no dicen nada del comando. Es la
+   * puerta para **capturar**; no incluye el texto del comando, que es lo que se quiere
+   * medir.
+   */
+  const motorHaConfirmado =
+    !motor.cargando &&
+    motor.ajustesPendientes === null &&
+    motor.revision.analisis !== null &&
+    motor.revision.comando.trim() !== '';
+
+  /**
+   * Captura de la referencia inicial.
+   *
+   * La clave es **solo la instancia de ficha**. Antes incluía el comando, y como toda
+   * edición confirmada cambia el comando, la referencia se sustituía por el estado ya
+   * editado: el punto de partida pasaba a ser el trabajo sin guardar y la pérdida dejaba de
+   * detectarse. Con la instancia como única clave, la primera captura válida es definitiva
+   * para esa ficha y no la mueve nada de lo que haga el usuario después.
+   *
+   * `capturarSiempreRef`: la fuerza aunque la ficha no esté aún capturada de forma estable.
+   * Lo usa la primera edición, para que un toggle pulsado mientras el motor termina de
+   * arrancar no se pierda por llegar antes que la captura.
+   */
+  const capturarSiempreRef = useRef(false);
+
+  useEffect(() => {
+    if (!current) return;
+    const capturar = capturarSiempreRef.current || motorHaConfirmado;
+    if (!capturar) return;
+    // La decisión de capturar, refinar o no tocar nada vive en `siguienteReferenciaInicial`:
+    // es la misma regla que se prueba directamente, sin depender de montar toda la vista.
+    setReferenciaInicial((previa) =>
+      siguienteReferenciaInicial(previa, {
+        instancia: instanciaDeFicha,
+        instantanea: instantaneaActual,
+        capturar,
+        definitiva: motorHaConfirmado,
+      }),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [current, instanciaDeFicha, motorHaConfirmado, instantaneaActual]);
+
+  /**
+   * La primera edición de la ficha asegura que hay referencia antes de que el motor la
+   * confirme.
+   *
+   * `instantaneaActual` todavía es la previa a la edición en el render en que se dispara el
+   * toggle, así que capturarla aquí es correcto: describe lo que había en pantalla.
+   */
+  const primeraEdicion = (estado: ReturnType<typeof snapshotOf>) => {
+    if (!current) return;
+    const hayCaptura =
+      referenciaInicial !== null && referenciaInicial.instancia === instanciaDeFicha;
+    if (hayCaptura) return;
+    setReferenciaInicial((previa) =>
+      siguienteReferenciaInicial(previa, {
+        instancia: instanciaDeFicha,
+        instantanea: estado,
+        capturar: true,
+        // Provisional: el motor todavía puede estar arrancando.
+        definitiva: false,
+      }),
+    );
+  };
+
+  /**
+   * Referencia viva de la comparación de la ficha abierta.
+   *
+   * La configuración guardada es `savedSnapshot`, que ya es la única fuente de verdad de
+   * «lo persistido»: `hasUnsavedChanges` compara contra ella y el observador la usa tal
+   * cual. Aquí solo se le añade el respaldo de la referencia inicial para cuando no hay
+   * nada guardado, que es justo el caso que `savedSnapshot` no cubre.
+   */
+  const referencia =
+    referenciaInicial && current && referenciaInicial.instancia === instanciaDeFicha
+      ? { inicial: referenciaInicial.instantanea, guardada: savedSnapshot }
+      : null;
+
+  /**
+   * ¿Sigue la ficha que empezó la operación siendo la que está en pantalla?
+   *
+   * Se consulta `vigenteRef`, que se reasigna en cada render, y **no** el estado capturado
+   * en el cierre léxico de la promesa: un cierre congela el valor del render que creó la
+   * operación, así que al volver de un `await` comparaba contra el pasado y siempre salía
+   * cierto. La regla vive en `operacionVigente` para poder probarla directamente.
+   */
+  const operacionSigueVigente = (contexto: ContextoDeOperacion): boolean =>
+    // Se usa `contextoVigente`, no `operacionVigente`: esta última compara solo instancia y
+    // perfil, así que A → B → A en la misma ficha pasaba por la misma operación y una
+    // respuesta caducada se daba por vigente. `contextoVigente` incluye el token de perfil.
+    contextoVigente(contexto, vigenteRef.current);
 
   /**
    * La configuración vigente se le manda al observador para que, si hay un juego vivo, la
@@ -1057,7 +1378,8 @@ function App() {
   });
 
   /** Marca el estado actual como «lo guardado». */
-  const fijarComoGuardado = () => setSavedSnapshot(instantaneaActual);
+  const fijarComoGuardado = (instantanea: ReturnType<typeof snapshotOf> = instantaneaActual) =>
+    setSavedSnapshot(instantanea);
 
   /**
    * Actualiza el perfil cargado sin cambiar su identidad.
@@ -1065,57 +1387,124 @@ function App() {
    * Conserva `id` y `created_at` (los pone Rust); solo cambia lo que se ha editado. Si no
    * hay perfil cargado no hace nada y lo dice: crear un perfil es otra acción, y hacerlo
    * aquí sobrescribiría en silencio, que es justo lo que no debe pasar.
+   *
+   * ## Qué se guarda y contra qué se compara
+   *
+   * La instantánea que hace de «lo guardado» se captura **antes** de enviar nada, y es la
+   * misma que viaja en el payload. Antes se volvía a leer al terminar, así que una edición
+   * hecha mientras el guardado estaba en vuelo quedaba marcada como guardada sin haberlo
+   * estado nunca. Esa captura es la que se fija como `guardada` al confirmar.
+   *
+   * ## Concurrencia
+   *
+   * El bloqueo vive aquí y no en cada llamante: es la única forma de que «un guardado a la
+   * vez» valga también para las rutas que aún no lo tienen. Los llamantes que ya lo
+   * tomaban fuera siguen funcionando, porque la comprobación es la misma.
+   *
+   * ## Respuestas obsoletas
+   *
+   * Se anota la instancia de ficha y el perfil al empezar. Si al volver ya no son los
+   * vigentes —cerrar, abrir otro juego, reabrir el mismo, cambiar o eliminar el perfil—,
+   * la respuesta se descarta: no toca `savedSnapshot` ni la referencia, porque describen
+   * una ficha que ya no está en pantalla.
+   *
+   * ## Resultado
+   *
+   * No devuelve un booleano: «se persistió» y «puedes continuar con la intención que
+   * tenías» son cosas distintas. Un guardado que se persistió pero cuya ficha ya no está
+   * en pantalla es un éxito de escritura y a la vez un **no** para navegar: continuar
+   * cerraría un juego que el usuario abrió después. Confundirlos hacía justo eso.
    */
-  const guardarEnPerfilCargado = async (): Promise<boolean> => {
+  const guardarEnPerfilCargado = async (): Promise<ResultadoPersistencia> => {
     const motivo = motivoNoGuardable();
     if (motivo) {
       setToast(motivo);
-      return false;
+      return 'fallido';
     }
     if (!perfilCargado) {
       setToast('No hay un perfil cargado: usa «Guardar perfil» para crear uno nuevo');
-      return false;
+      return 'fallido';
     }
     const original = profiles.find((p) => p.id === perfilCargado.id);
     if (!original) {
       setToast('El perfil cargado ya no existe; guárdalo como uno nuevo');
-      return false;
+      return 'fallido';
     }
-    // La identidad va en el payload: Rust comprueba con ella que el perfil pertenece al
-    // juego abierto antes de tocarlo, así que actualizar sobre el perfil de otro juego se
-    // rechaza en el origen y no por un filtro de la interfaz.
-    const actualizado = await updateProfileInStore(
-      original.id,
-      {
-        juego: identidadDelJuego(current!),
-        name: original.name,
-        enabledParams: rules ? rules.params.map((_, i) => enabled[i] === true) : [],
-        selectedCommunityRecs: Array.from(selectedCommunityRecs),
-        selectedEngineRecs: Array.from(selectedEngineRecs),
-        forceProton,
-        manualCommand: manualCommand || null,
-        useManualCommand,
-        notes: original.notes ?? null,
-        command: motor.revision.comando,
+
+    // Lo que se envía y lo que quedará como referencia son lo **mismo**: si se calcularan
+    // por separado, una edición entre medias los haría discrepar y se creería guardado algo
+    // que nunca se escribió.
+    const instantaneaEnviada = instantaneaActual;
+    const contextoAlGuardar: ContextoDeOperacion = {
+      instancia: instanciaDeFicha,
+      perfilId: perfilCargado.id,
+      tokenPerfil: tokenDePerfil.current,
+    };
+
+    // La adquisición y la liberación viven **aquí**, no en los llamantes. Antes los
+    // llamantes lo tomaban y esta función lo comprobaba al entrar: se rechazaba a sí misma
+    // y `updateProfileInStore` no llegaba a llamarse en ninguna de las tres rutas.
+    const resultadoEscritura = await ejecutarEscritura({
+      cerrojo: cerrojo.current,
+      contextoAlEmpezar: contextoAlGuardar,
+      // Se consulta **al terminar**, no se captura al empezar: es el punto de F03.
+      contextoVigente: () => vigenteRef.current,
+      // Se consulta la instantánea **vigente** al terminar (no la capturada al empezar) y se
+      // exige que el motor no tenga nada pendiente de confirmar.
+      instantaneaSinCambios: () =>
+        !motorPendienteRef.current &&
+        !hayCambiosRespectoA(instantaneaVigenteRef.current, {
+          inicial: instantaneaEnviada,
+          guardada: instantaneaEnviada,
+        }),
+      persistir: async () => {
+        setGuardando(true);
+        try {
+          // La identidad va en el payload: Rust comprueba con ella que el perfil pertenece al
+          // juego abierto antes de tocarlo, así que actualizar sobre el perfil de otro juego se
+          // rechaza en el origen y no por un filtro de la interfaz.
+          return await updateProfileInStore(
+          original.id,
+          {
+            juego: identidadDelJuego(current!),
+            name: original.name,
+            enabledParams: instantaneaEnviada.enabledParams,
+            selectedCommunityRecs: instantaneaEnviada.selectedCommunityRecs,
+            selectedEngineRecs: instantaneaEnviada.selectedEngineRecs,
+            forceProton: instantaneaEnviada.forceProton,
+            manualCommand: instantaneaEnviada.manualCommand || null,
+            useManualCommand: instantaneaEnviada.useManualCommand,
+            notes: original.notes ?? null,
+            command: instantaneaEnviada.comando ?? '',
+          },
+            original.name
+          );
+        } finally {
+          setGuardando(false);
+        }
       },
-      original.name
-    );
-    if (actualizado) {
-      fijarComoGuardado();
-      return true;
-    }
-    return false;
+      // Solo se fija la instantánea **enviada**, no la actual: lo editado después no se ha
+      // guardado. Se aplica únicamente cuando la escritura ocurrió y la ficha es la vigente.
+      alPersistir: () => fijarComoGuardado(instantaneaEnviada),
+    });
+
+    // División explícita de las tres preguntas:
+    //  - `rechazado`: ya había otra escritura en curso; no se persistió nada.
+    //  - `fallido`: la escritura no llegó a producirse.
+    //  - `obsoleto`: se escribió, pero la ficha o el perfil ya son otros; no se toca nada.
+    //  - `desactualizado`: se escribió, pero hay ediciones posteriores sin guardar.
+    //  - `guardado`: se escribió y el editor sigue mostrando justo eso.
+    return resultadoEscritura;
   };
 
   /**
-   * Evita que un mismo gesto produzca dos guardados.
+   * Cerrojo único de escritura de perfiles, compartido por crear y actualizar.
    *
-   * Es una referencia y no estado a propósito: entre que se pulsa y que React vuelve a
-   * pintar hay una ventana en la que dos clics seguidos (o un doble clic) entrarían los dos.
-   * Con la referencia, el segundo se descarta en el acto. No es un temporizador: se libera
-   * al terminar la solicitud, tanto si fue bien como si falló.
+   * Es un objeto con estado, no un `ref` suelto: así la adquisición y la liberación son
+   * las mismas para todas las operaciones y no hay dos cerrojos que puedan discrepar.
+   * Sustituye al antiguo `guardadoEnCurso`, que duplicaba esa responsabilidad.
    */
-  const guardadoEnCurso = useRef(false);
+  const cerrojo = useRef(new CerrojoDeGuardado());
   /** Hay un guardado de verdad en marcha: el diálogo bloquea sus botones. */
   const [guardando, setGuardando] = useState(false);
   /**
@@ -1141,7 +1530,6 @@ function App() {
    * guardado se conserva y se dice, sin incitar a repetirlo.
    */
   const saveProfile = async () => {
-    if (guardadoEnCurso.current) return;
     if (!current || !newProfileName.trim()) return;
     const motivo = motivoNoGuardable();
     if (motivo) {
@@ -1158,27 +1546,83 @@ function App() {
 
     const nombreGuardado = newProfileName;
     const payload = payloadPerfil(nombreGuardado, newProfileNotes || null);
+    // La ficha a la que pertenece este perfil se anota al empezar. Si al volver la ficha es
+    // otra, la respuesta no puede asignar el perfil recién creado a la que está en pantalla.
+    const contextoAlCrear: ContextoDeOperacion = {
+      instancia: instanciaDeFicha,
+      perfilId: perfilCargado?.id ?? null,
+      tokenPerfil: tokenDePerfil.current,
+    };
 
-    guardadoEnCurso.current = true;
-    setGuardando(true);
+    // La instantánea que viaja en el payload, capturada **antes** de persistir: es lo que
+    // se comprobará al volver, no lo que haya entonces en el editor.
+    const instantaneaEnviada = instantaneaActual;
+    const mismoPayload = (enviada: typeof instantaneaEnviada) =>
+      !hayCambiosRespectoA(enviada, {
+        inicial: instantaneaEnviada,
+        guardada: instantaneaEnviada,
+      });
+
     setErrorDelGuardado(null);
-    let resultado;
-    try {
-      resultado = await saveProfileInStore(payload, nombreGuardado);
-    } finally {
-      guardadoEnCurso.current = false;
-      setGuardando(false);
+    // Se reutiliza la **misma** operación compartida que la actualización: mismo cerrojo,
+    // misma consulta de vigencia, mismos cinco resultados. Sin decisiones duplicadas.
+    let resultado: Awaited<ReturnType<typeof saveProfileInStore>> | undefined;
+    const resultadoEscritura = await ejecutarEscritura({
+      cerrojo: cerrojo.current,
+      contextoAlEmpezar: contextoAlCrear,
+      contextoVigente: () => vigenteRef.current,
+      // Una creación no fija referencia guardada, pero sí exige que la configuración siga
+      // siendo la que se envió y que el motor no tenga ajustes sin confirmar.
+      // Se consulta la instantánea **vigente** al terminar, no la capturada al empezar: el
+      // cierre léxico sobre `instantaneaActual` describía el render que lanzó la operación,
+      // así que una edición posterior no invalidaba la respuesta (D02). Es la misma
+      // comprobación que usa la actualización.
+      instantaneaSinCambios: () =>
+        !motorPendienteRef.current && mismoPayload(instantaneaVigenteRef.current),
+      persistir: async () => {
+        setGuardando(true);
+        try {
+          resultado = await saveProfileInStore(payload, nombreGuardado);
+          return resultado;
+        } finally {
+          setGuardando(false);
+        }
+      },
+      alPersistir: () => {},
+    });
+
+    if (resultadoEscritura === 'rechazado') {
+      // Ya había otra escritura en curso: no se ha creado nada y no se toca el diálogo.
+      setToast('Hay otro guardado en curso; inténtalo de nuevo en un momento');
+      return;
     }
 
-    // Fallo real de guardado: el diálogo **no** se cierra y no se limpia ningún campo.
-    //
-    // El error se pinta dentro del diálogo, no solo en una notificación que sale por debajo
-    // del fondo desenfocado. La notificación se mantiene, porque el aviso general también
-    // sirve cuando el diálogo se cierre por otro motivo.
-    if (!resultado.guardado) {
-      const detalle = resultado.error ?? 'error desconocido';
-      setErrorDelGuardado(detalle);
-      setToast(`Error al guardar perfil: ${detalle}`);
+    // El fallo se informa **antes** que la vigencia: un guardado que no se produjo no puede
+    // anunciarse como éxito aunque la ficha haya cambiado de por medio. `persistir` devuelve
+    // un objeto (no `null`) también al fallar, así que el fallo se mira en su campo.
+    // Tras `ejecutarEscritura`, `resultado` solo puede faltar si `persistir` no llegó a
+    // ejecutarse, cosa que ya se ha descartado con `rechazado`.
+    const creado = resultado;
+    if (!creado || !creado.guardado) {
+      const detalle = creado?.error ?? 'error desconocido';
+      // El modal solo se toca si esta operación sigue siendo la de la ficha en pantalla: una
+      // respuesta vieja no puede pintar su error ni limpiar un modal de otra operación.
+      if (operacionSigueVigente(contextoAlCrear)) {
+        setErrorDelGuardado(detalle);
+        setToast(`Error al guardar perfil: ${detalle}`);
+      } else {
+        setToast(`Error al guardar perfil: ${detalle}`);
+      }
+      return;
+    }
+
+    // Se persistió, pero la ficha ya no es la de la operación: no se adopta como perfil
+    // cargado de otra ficha, no se marca nada como guardado ahí y no se cierra su modal.
+    if (!operacionSigueVigente(contextoAlCrear)) {
+      setToast(
+        `Perfil "${nombreGuardado}" creado, pero la ficha abierta ya no es la misma: ` +
+          'ábrelo desde sus perfiles para cargarlo.'
+      );
       return;
     }
 
@@ -1188,7 +1632,7 @@ function App() {
     //
     // Guardar con otro nombre deja de ser el perfil cargado: el que está en el editor ahora
     // es el nuevo. Así «Restaurar perfil cargado» apunta a lo que se ve.
-    setPerfilCargado({ id: resultado.guardado.id, nombre: resultado.guardado.name });
+    setPerfilCargado({ id: creado.guardado.id, nombre: creado.guardado.name });
 
     fijarComoGuardado();
     // Cerrar primero y limpiar los campos en el mismo gesto: el diálogo desaparece antes de
@@ -1201,7 +1645,7 @@ function App() {
     // El éxito se anuncia **después** de cerrar. Antes se emitía desde el hook, antes de
     // recargar: la notificación salía por debajo del fondo desenfocado del diálogo.
     setToast(
-      resultado.recargaFallida
+      creado.recargaFallida
         ? `Perfil "${nombreGuardado}" guardado, pero la lista no se pudo actualizar. ` +
             'Vuelve a abrir la pestaña de perfiles para verlo; no hace falta guardarlo otra vez.'
         : `Perfil "${nombreGuardado}" guardado`
@@ -1283,11 +1727,17 @@ function App() {
   /**
    * Instantánea de un perfil guardado, en el mismo formato que la actual.
    *
-   * El comando literal del perfil se compara **también**: dos configuraciones pueden tener
-   * los mismos toggles y comandos distintos (argumentos que Thoriapp no conoce), y en ese
-   * caso hay cambios. Comparar solo los toggles daba «guardado» a un comando distinto.
+   * El comando se compara **también**: dos configuraciones pueden tener los mismos toggles y
+   * comandos distintos (argumentos que Thoriapp no conoce), y en ese caso hay cambios.
+   * Comparar solo los toggles daba «guardado» a un comando distinto.
+   *
+   * El comando es un argumento **obligatorio** y no `p.command`: los perfiles antiguos no
+   * guardan el comando literal y son válidos, así que `p.command` puede ser `null` aunque el
+   * perfil sí se haya cargado. Comparar contra ese `null` hacía que la ficha naciera «con
+   * cambios» y pidiera confirmación para salir sin haber tocado nada. Lo que hay que recordar
+   * es el comando que el motor confirmó al cargar, que es el que de verdad quedó aplicado.
    */
-  const instantaneaDePerfil = (p: Profile) =>
+  const instantaneaDePerfil = (p: Profile, comandoConfirmado: string) =>
     snapshotOf({
       enabled: p.enabled_params ?? [],
       selectedCommunityRecs: new Set(p.selected_community_recs ?? []),
@@ -1295,7 +1745,7 @@ function App() {
       forceProton: p.force_proton,
       manualCommand: p.manual_command ?? '',
       useManualCommand: p.use_manual_command,
-      comando: p.command ?? undefined,
+      comando: comandoConfirmado,
     });
 
 
@@ -1368,7 +1818,7 @@ function App() {
     setPerfilCargado({ id: perfilValidado.id, nombre: perfilValidado.name });
     // La instantánea de referencia pasa a ser la del perfil: cargarlo no es un cambio sin
     // guardar, es volver a lo guardado.
-    setSavedSnapshot(instantaneaDePerfil(perfilValidado));
+    setSavedSnapshot(instantaneaDePerfil(perfilValidado, confirmado));
     setToast(`Perfil «${perfilValidado.name}» cargado. Steam no se ha modificado.`);
     return true;
   };
@@ -1381,7 +1831,9 @@ function App() {
    */
   const pedirCargarPerfil = (perfil: Profile) => {
     const yaEsElMismo = perfilCargado?.id === perfil.id;
-    const hayCambios = hasUnsavedChanges && !yaEsElMismo;
+    // Misma pregunta que al cambiar de juego: la referencia de la ficha, no solo el perfil
+    // guardado. Sin perfil cargado, cargar otro descartaba en silencio el editor.
+    const hayCambios = hayCambiosRespectoA(instantaneaActual, referencia) && !yaEsElMismo;
     if (!hayCambios) {
       void cargarPerfilEnJuego(perfil);
       return;
@@ -1409,8 +1861,16 @@ function App() {
               return;
             }
             void (async () => {
-              const ok = await guardarEnPerfilCargado();
-              if (ok) void cargarPerfilEnJuego(perfil);
+              // El cerrojo lo toma `guardarEnPerfilCargado`.
+              let resultado: ResultadoPersistencia;
+              try {
+                resultado = await guardarEnPerfilCargado();
+              } catch (e) {
+                const detalle = e instanceof Error ? e.message : String(e);
+                setToast(`No se pudo guardar el perfil: ${detalle}`);
+                return;
+              }
+              if (resultado === 'guardado') void cargarPerfilEnJuego(perfil);
             })();
           },
         },
@@ -1437,11 +1897,18 @@ function App() {
    * existe nada guardado con lo que comparar. **No** se tocan los ajustes del editor: el
    * usuario sigue viendo lo que tenía, no se restauran valores por defecto y no se descarta
    * nada sin que él lo decida. Cargar o borrar un perfil nunca modifica Steam.
+   *
+   * Se retira **solo** `guardada`. `inicial` sigue en pie: la configuración que quedó en el
+   * editor no se ha persistido nunca, así que sigue habiendo trabajo vivo que proteger
+   * (si no hay nada que la distinga, la comparación cae en `inicial` y sigue funcionando).
    */
   const soltarReferenciaAlPerfil = (idsBorrados: string[]) => {
     if (!perfilCargado) return;
     if (!idsBorrados.includes(perfilCargado.id)) return;
     setPerfilCargado(null);
+    // Se retira **solo** lo guardado. `inicial` sigue en pie: la configuración que quedó en
+    // el editor no se ha persistido nunca, así que la comparación vuelve a la referencia
+    // inicial en vez de desaparecer.
     setSavedSnapshot(null);
   };
 
@@ -1531,7 +1998,7 @@ function App() {
         savedTestsCount={savedTestsCount}
         profilesCount={profiles.length}
         distro={hw?.distro}
-        onNavigate={(v) => { setSidebarView(v); closeGame(); }}
+        onNavigate={(v) => { abandonarFicha(() => { setSidebarView(v); cerrarFicha(); }); }}
         observador={estadoObservador}
         onCambiarObservador={cambiarObservador}
       />
@@ -1615,7 +2082,7 @@ function App() {
                   </h3>
                   <p className="text-sm text-[var(--text-muted)] mb-4">{gameError}</p>
                   <button
-                    onClick={closeGame}
+                    onClick={cerrarFicha}
                     className="px-4 py-2 rounded-lg text-sm font-semibold bg-[var(--surface)] text-[var(--text)] border border-[var(--border)] hover:bg-[var(--card-hover)] transition-colors"
                   >
                     Volver a la biblioteca
@@ -1633,10 +2100,10 @@ function App() {
                 <div className="max-w-6xl mx-auto">
                   {/* Breadcrumb navegable: antes era texto plano que parecía un
                       enlace. Volver a la biblioteca es la salida natural de la vista. */}
-                  <div className="flex items-center justify-between gap-3 mb-4">
-                    <p className="text-xs text-[var(--text-muted)]">
+                  <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                    <p className="text-xs text-[var(--text-muted)] min-w-0">
                       <button
-                        onClick={closeGame}
+                        onClick={() => abandonarFicha(cerrarFicha)}
                         className="hover:text-[var(--action)] hover:underline transition-colors"
                       >
                         ← Biblioteca
@@ -1644,15 +2111,39 @@ function App() {
                       <span className="mx-2">/</span>
                       <strong className="text-white">{current.name}</strong>
                     </p>
-                    {hasUnsavedChanges && (
-                      <span
-                        className="flex items-center gap-1.5 text-xs font-semibold text-[var(--caution)]"
-                        title="Has cambiado ajustes desde el último perfil guardado"
+                    {/*
+                      [6.5.D.1] «Pruebas del juego» sube aquí, junto al nombre: antes vivía
+                      al final de «Acciones rápidas», en la columna lateral, y había que bajar
+                      para encontrarlo. Estar en la cabecera no lo hace más importante que los
+                      ajustes: lo deja siempre a la vista, que es lo que se pidió.
+
+                      Turquesa propio (`--pruebas`) y no el de veredicto (`--compatible`): uno
+                      dice «este botón» y el otro «el motor acreditó compatibilidad». Se
+                      conservan icono, texto y comportamiento.
+                    */}
+                    <div className="flex items-center gap-3">
+                      <button
+                        onClick={() =>
+                          setPruebasDeJuego({
+                            appid: current.appid,
+                            gameName: current.name,
+                            claveDeJuego: claveDeJuegoDeLaBiblioteca(current),
+                          })
+                        }
+                        className="flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-semibold bg-[var(--pruebas)] text-[var(--bg)] border border-[var(--pruebas)] hover:bg-[var(--pruebas-hover)] hover:border-[var(--pruebas-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pruebas)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]"
                       >
-                        <span className="w-2 h-2 rounded-full bg-[var(--caution)]" />
-                        Cambios sin guardar
-                      </span>
-                    )}
+                        <ListChecks className="w-4 h-4" aria-hidden="true" /> Pruebas del juego
+                      </button>
+                      {hasUnsavedChanges && (
+                        <span
+                          className="flex items-center gap-1.5 text-xs font-semibold text-[var(--caution)]"
+                          title="Has cambiado ajustes desde el último perfil guardado"
+                        >
+                          <span className="w-2 h-2 rounded-full bg-[var(--caution)]" />
+                          Cambios sin guardar
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   <CommandBox
@@ -1830,20 +2321,16 @@ function App() {
                           if (actual) void cargarPerfilEnJuego(actual);
                         },
                         onGestionar: () => {
-                          setSidebarView('profiles');
-                          closeGame();
+                          abandonarFicha(() => {
+                            setSidebarView('profiles');
+                            cerrarFicha();
+                          });
                         },
                       }}
                       onMeasurePerformance={() => {
                         setSidebarView('benchmarks');
                         setToast('Graba con MangoHud y analiza aquí el resultado');
                       }}
-                      onShowGameTests={() =>
-                        setPruebasDeJuego({
-                          appid: current.appid,
-                          gameName: current.name,
-                        })
-                      }
                     />
                   </div>
                 </div>
@@ -2003,6 +2490,15 @@ function App() {
           <PruebasJuego
             appid={pruebasDeJuego.appid}
             gameName={pruebasDeJuego.gameName}
+            /*
+              [F18-r5] La clave estructurada que calculó Rust viaja hasta el IPC. Sin ella, un
+              juego cuyo grupo está identificado por lanzador (`heroic:…`, `lutris:…`) no se
+              podía encontrar, y un juego nominal como Palworld tampoco: Rust recibía solo el
+              nombre y el AppID, que no bastan cuando el grupo no tiene AppID.
+
+              No se calcula aquí: se transporta la que ya trae el juego de la biblioteca.
+            */
+            claveDeJuego={pruebasDeJuego.claveDeJuego}
             onClose={() => setPruebasDeJuego(null)}
             onMedir={() => {
               setPruebasDeJuego(null);
@@ -2044,18 +2540,49 @@ function App() {
         onUpdate={() => {
           // Actualiza el perfil cargado sin salir del diálogo hasta saber si fue bien.
           void (async () => {
-            if (guardadoEnCurso.current) return;
-            guardadoEnCurso.current = true;
-            setGuardando(true);
+            // El cerrojo y el indicador `guardando` los gestiona la operación compartida.
             setErrorDelGuardado(null);
-            let ok = false;
+            // Contexto de **esta** operación: sus efectos sobre el modal solo se aplican si
+            // la ficha y el perfil siguen siendo los mismos al volver (D01).
+            const contextoAlAbrir: ContextoDeOperacion = {
+              instancia: instanciaDeFicha,
+              perfilId: perfilCargado?.id ?? null,
+              tokenPerfil: tokenDePerfil.current,
+            };
+            let resultado: ResultadoPersistencia;
             try {
-              ok = await guardarEnPerfilCargado();
-            } finally {
-              guardadoEnCurso.current = false;
-              setGuardando(false);
+              resultado = await guardarEnPerfilCargado();
+            } catch (e) {
+              // Una excepción no cierra el diálogo ni descarta los campos: se informa dentro
+              // del propio modal, que es donde el usuario está mirando, y se puede reintentar.
+              // Igual que el resultado, el error solo se pinta si la operación sigue siendo
+              // la vigente: uno antiguo no puede escribir en el modal de otra operación.
+              const detalle = e instanceof Error ? e.message : String(e);
+              if (operacionSigueVigente(contextoAlAbrir)) {
+                setErrorDelGuardado(detalle);
+              }
+              setToast(`Error al actualizar perfil: ${detalle}`);
+              return;
             }
-            if (ok) {
+            // Los efectos sobre el modal pertenecen **solo** a la operación vigente. Una
+            // respuesta obsoleta describe otra ficha u otro perfil: no puede cerrar este
+            // diálogo ni descartar sus campos, aunque la escritura sí se produjera.
+            //
+            // Antes `'obsoleto'` entraba aquí: una respuesta antigua cerraba y limpiaba el
+            // modal de la operación en curso (D01).
+            if (resultado === 'obsoleto') {
+              setToast(
+                'El perfil se actualizó, pero la ficha o el perfil abiertos ya son otros: ' +
+                  'no se toca el diálogo actual.'
+              );
+              return;
+            }
+
+            // Solo se cierra con los resultados de **esta** operación que implican que la
+            // escritura describe lo que hay en pantalla. Un `rechazado` (ya había otra
+            // escritura) o un `fallido` dejan el modal abierto, con sus campos intactos,
+            // para reintentar.
+            if (resultado === 'guardado' || resultado === 'desactualizado') {
               setShowSaveProfileModal(false);
               setNewProfileName('');
               setNewProfileNotes('');

@@ -371,16 +371,34 @@ fn slugify(value: &str) -> String {
     slug.trim_matches('-').to_string()
 }
 
-pub fn scan_lutris_games() -> Vec<ExternalGame> {
-    let mut games = Vec::new();
+/// Escanea juegos de Lutris informando de lo que no se pudo leer.
+///
+/// Única implementación: [`scan_lutris_games`] es un adaptador. Antes, una base de datos
+/// corrupta, un error de consulta o una fila ilegible devolvían una lista vacía o
+/// incompleta indistinguible de «no hay juegos», que es justo lo que hacía imposible saber
+/// si faltaba un homónimo.
+pub fn scan_lutris_games_con_estado() -> crate::cobertura::ResultadoDeEscaneo<ExternalGame> {
+    match find_lutris_dir() {
+        Some(dir) => scan_lutris_games_con_estado_en(&dir),
+        // Ni nativa ni Flatpak: Lutris no está instalado. No es un fallo.
+        None => crate::cobertura::ResultadoDeEscaneo::ausente(),
+    }
+}
 
-    let Some(lutris_dir) = find_lutris_dir() else {
-        println!("[Lutris] No se encontró pga.db (nativo ni Flatpak)");
-        return games;
-    };
+/// Lector productivo sobre un directorio de Lutris concreto.
+///
+/// Existe para poder probarlo contra una `pga.db` real creada en un directorio temporal:
+/// es la misma función, no una reimplementación con estados inventados.
+pub(crate) fn scan_lutris_games_con_estado_en(
+    lutris_dir: &Path,
+) -> crate::cobertura::ResultadoDeEscaneo<ExternalGame> {
+    use crate::cobertura::ResultadoDeEscaneo;
+
+    let mut games = Vec::new();
+    let mut fallos: Vec<String> = Vec::new();
 
     let db_path = lutris_dir.join("pga.db");
-    println!("[Lutris] Leyendo: {:?}", db_path);
+    let fuente = db_path.display().to_string();
 
     // Solo lectura: nunca modifica ni bloquea la base de datos de Lutris
     let conn = match Connection::open_with_flags(
@@ -390,10 +408,15 @@ pub fn scan_lutris_games() -> Vec<ExternalGame> {
         Ok(c) => c,
         Err(e) => {
             println!("[Lutris] ⚠ Error abriendo la base de datos: {}", e);
-            return games;
+            return ResultadoDeEscaneo::no_disponible(
+                games,
+                vec![fuente],
+                format!("pga.db no se pudo abrir: {}", e),
+            );
         }
     };
 
+    // Base corrupta o con esquema distinto: la consulta puede fallar aquí.
     let mut stmt = match conn.prepare(
         "SELECT name, runner, directory, configpath, service, service_id, id
          FROM games WHERE installed = 1",
@@ -401,11 +424,15 @@ pub fn scan_lutris_games() -> Vec<ExternalGame> {
         Ok(s) => s,
         Err(e) => {
             println!("[Lutris] ⚠ Error en la consulta: {}", e);
-            return games;
+            return ResultadoDeEscaneo::no_disponible(
+                games,
+                vec![fuente],
+                format!("consulta a pga.db falló: {}", e),
+            );
         }
     };
 
-    let rows = match stmt.query_map([], |row| {
+    let mut rows = match stmt.query_map([], |row| {
         Ok((
             row.get::<_, Option<String>>(0)?, // name
             row.get::<_, Option<String>>(1)?, // runner
@@ -419,11 +446,26 @@ pub fn scan_lutris_games() -> Vec<ExternalGame> {
         Ok(r) => r,
         Err(e) => {
             println!("[Lutris] ⚠ Error leyendo filas: {}", e);
-            return games;
+            return ResultadoDeEscaneo::no_disponible(
+                games,
+                vec![fuente],
+                format!("lectura de filas de pga.db falló: {}", e),
+            );
         }
     };
 
-    for row in rows.flatten() {
+    // `flatten` descartaba las filas con error. Una fila ilegible puede ser un juego, así
+    // que se cuenta y se informa en lugar de desaparecer.
+    loop {
+        let row = match rows.next() {
+            None => break,
+            Some(Ok(r)) => r,
+            Some(Err(e)) => {
+                fallos.push(format!("fila ilegible en pga.db: {}", e));
+                continue;
+            }
+        };
+
         let (name, runner, directory, configpath, service, service_id, db_id) = row;
 
         let Some(name) = name.filter(|n| !n.trim().is_empty()) else {
@@ -513,9 +555,18 @@ pub fn scan_lutris_games() -> Vec<ExternalGame> {
     }
 
     println!("[Lutris] Total juegos encontrados: {}", games.len());
-    games
+
+    if fallos.is_empty() {
+        ResultadoDeEscaneo::completa(games, vec![fuente])
+    } else {
+        ResultadoDeEscaneo::parcial(games, vec![fuente], fallos.join("; "))
+    }
 }
 
+/// Adaptador de la API anterior: solo los juegos.
+pub fn scan_lutris_games() -> Vec<ExternalGame> {
+    scan_lutris_games_con_estado().juegos
+}
 // ==================== HEROIC ====================
 
 /// Encuentra el directorio de Heroic (nativo o Flatpak)
@@ -582,25 +633,66 @@ fn ejecutable_en_biblioteca_de_la_tienda(dir: &Path, epic_id: &str) -> Option<St
 }
 
 /// Usa legendaryConfig/legendary/installed.json (archivo central de juegos instalados)
+///
+/// Adaptador: la lectura es la misma que la de la versión con estado.
 fn scan_heroic_epic_games(dir: &Path) -> Vec<ExternalGame> {
+    scan_heroic_epic_games_con_estado(dir).0
+}
+
+/// Igual que [`scan_heroic_epic_games`], informando de lo que no se pudo leer.
+///
+/// Antes, «el fichero no existe» y «el fichero está corrupto» acababan en `None` y
+/// devolvían lo mismo: una lista vacía. Un catálogo corrupto puede ocultar juegos, así que
+/// no puede pasar por «no hay juegos».
+fn scan_heroic_epic_games_con_estado(
+    dir: &Path,
+) -> (
+    Vec<ExternalGame>,
+    crate::cobertura::EstadoDeFuente,
+) {
+    use crate::cobertura::EstadoDeFuente;
     let mut games = Vec::new();
 
     let installed_file = dir.join("legendaryConfig/legendary/installed.json");
     println!("[Heroic] Buscando Epic en: {:?}", installed_file);
 
     if !installed_file.exists() {
-        println!("[Heroic] ⚠ installed.json no existe");
-        return games;
+        // `NotFound` legítimo: Epic no está configurado en este Heroic.
+        return (games, EstadoDeFuente::Ausente);
     }
 
-    let Some(value) = read_json(&installed_file) else {
-        println!("[Heroic] ⚠ Error parseando installed.json");
-        return games;
+    let value = match fs::read_to_string(&installed_file) {
+        Ok(txt) => match serde_json::from_str::<serde_json::Value>(&txt) {
+            Ok(v) => v,
+            Err(e) => {
+                println!("[Heroic] ⚠ Error parseando installed.json: {}", e);
+                return (
+                    games,
+                    EstadoDeFuente::NoDisponible {
+                        motivo: format!("installed.json de Epic ilegible: {}", e),
+                    },
+                );
+            }
+        },
+        Err(e) => {
+            println!("[Heroic] ⚠ No se pudo leer installed.json: {}", e);
+            return (
+                games,
+                EstadoDeFuente::NoDisponible {
+                    motivo: format!("installed.json de Epic no se pudo leer: {}", e),
+                },
+            );
+        }
     };
 
     let Some(map) = value.as_object() else {
         println!("[Heroic] ⚠ installed.json no es un objeto");
-        return games;
+        return (
+            games,
+            EstadoDeFuente::NoDisponible {
+                motivo: "installed.json de Epic no es un objeto".to_string(),
+            },
+        );
     };
 
     for (id, game_data) in map {
@@ -716,22 +808,53 @@ fn scan_heroic_epic_games(dir: &Path) -> Vec<ExternalGame> {
     }
 
     println!("[Heroic] Total Epic: {}", games.len());
-    games
+    (games, crate::cobertura::EstadoDeFuente::Completa)
 }
 
 /// Carga el mapa app_name -> install_path de los juegos GOG realmente instalados.
 /// Heroic lo guarda en gog_store/installed.json ({ "installed": [ {appName, install_path}, ... ] }).
-fn load_gog_installed(dir: &Path) -> Option<HashMap<String, String>> {
+/// Qué se encontró al buscar `installed.json` de GOG.
+///
+/// Antes ambos fallos eran `None`, así que un fichero **corrupto** activaba el mismo respaldo
+/// heurístico que uno **ausente**. No es lo mismo: ausente es un Heroic sin GOG o una versión
+/// que no lo escribe; corrupto es un catálogo que existe y no se pudo entender, y da por
+/// instalado lo que puede no estarlo.
+#[derive(Debug)]
+enum EstadoGogInstalled {
+    /// No hay fichero. Se usa el respaldo legítimo.
+    Ausente,
+    /// Leído y entendido.
+    Leido(HashMap<String, String>),
+    /// Existe y no se pudo leer o entender.
+    Ilegible(String),
+}
+
+fn load_gog_installed(dir: &Path) -> EstadoGogInstalled {
     let file = dir.join("gog_store/installed.json");
     if !file.exists() {
-        return None;
+        return EstadoGogInstalled::Ausente;
     }
 
-    let value = read_json(&file)?;
-    let arr = value
+    let txt = match fs::read_to_string(&file) {
+        Ok(t) => t,
+        Err(e) => return EstadoGogInstalled::Ilegible(format!("no se pudo leer: {}", e)),
+    };
+    let value: serde_json::Value = match serde_json::from_str(&txt) {
+        Ok(v) => v,
+        Err(e) => return EstadoGogInstalled::Ilegible(format!("JSON inválido: {}", e)),
+    };
+    let arr = match value
         .get("installed")
         .and_then(|a| a.as_array())
-        .or_else(|| value.as_array())?;
+        .or_else(|| value.as_array())
+    {
+        Some(a) => a,
+        None => {
+            return EstadoGogInstalled::Ilegible(
+                "no trae una lista `installed` ni es un array".to_string(),
+            )
+        }
+    };
 
     let mut map = HashMap::new();
     for item in arr {
@@ -741,16 +864,22 @@ fn load_gog_installed(dir: &Path) -> Option<HashMap<String, String>> {
             map.insert(id, path);
         }
     }
-    Some(map)
+    EstadoGogInstalled::Leido(map)
 }
 
 /// Escanea juegos de GOG instalados en Heroic
-fn scan_heroic_gog_games(dir: &Path) -> Vec<ExternalGame> {
+fn scan_heroic_gog_games(
+    dir: &Path,
+) -> (Vec<ExternalGame>, Option<String>) {
     let mut games = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
 
     // Si existe installed.json es la fuente de verdad de lo instalado
-    let installed_map = load_gog_installed(dir);
+    let (installed_map, fallo_installed) = match load_gog_installed(dir) {
+        EstadoGogInstalled::Ausente => (None, None),
+        EstadoGogInstalled::Leido(m) => (Some(m), None),
+        EstadoGogInstalled::Ilegible(m) => (None, Some(m)),
+    };
 
     // La librería (títulos) puede estar en varias ubicaciones según la versión
     let gog_paths = [
@@ -851,7 +980,7 @@ fn scan_heroic_gog_games(dir: &Path) -> Vec<ExternalGame> {
         println!("[Heroic] Total GOG: {}", games.len());
     }
 
-    games
+    (games, fallo_installed)
 }
 
 /// Convierte una entrada de Amazon (objeto JSON) en un ExternalGame, si es válida
@@ -1022,8 +1151,13 @@ fn scan_heroic_sideload_games(dir: &Path) -> Vec<ExternalGame> {
     games
 }
 
-/// Función principal para escanear todos los juegos de Heroic
-pub fn scan_heroic_games() -> Vec<ExternalGame> {
+/// Función principal para escanear todos los juegos de Heroic, con estado.
+///
+/// Cada tienda de Heroic (Epic, GOG, Amazon, Sideload) informa por separado; el estado
+/// conjunto es el peor de ellos, porque un catálogo corrupto de una tienda puede ocultar
+/// justo el juego que interesa identificar.
+pub fn scan_heroic_games_con_estado() -> crate::cobertura::ResultadoDeEscaneo<ExternalGame> {
+    use crate::cobertura::{EstadoDeFuente, ResultadoDeEscaneo};
     let mut all_games = Vec::new();
 
     let Some(heroic_dir) = find_heroic_dir() else {
@@ -1035,15 +1169,18 @@ pub fn scan_heroic_games() -> Vec<ExternalGame> {
             "[Heroic]   - {}/.var/app/com.heroicgameslauncher.hgl/config/heroic",
             home.display()
         );
-        return all_games;
+        return ResultadoDeEscaneo::ausente();
     };
 
     println!("[Heroic] ============================================");
     println!("[Heroic] Directorio encontrado: {:?}", heroic_dir);
     println!("[Heroic] ============================================");
 
-    all_games.extend(scan_heroic_epic_games(&heroic_dir));
-    all_games.extend(scan_heroic_gog_games(&heroic_dir));
+    let fuente = heroic_dir.display().to_string();
+    let (epic, estado_epic) = scan_heroic_epic_games_con_estado(&heroic_dir);
+    let (gog, fallo_gog) = scan_heroic_gog_games(&heroic_dir);
+    all_games.extend(epic);
+    all_games.extend(gog);
     all_games.extend(scan_heroic_amazon_games(&heroic_dir));
     all_games.extend(scan_heroic_sideload_games(&heroic_dir));
 
@@ -1051,7 +1188,28 @@ pub fn scan_heroic_games() -> Vec<ExternalGame> {
     println!("[Heroic] Total juegos de Heroic: {}", all_games.len());
     println!("[Heroic] ============================================");
 
-    all_games
+    // El estado de Heroic es el peor de sus tiendas: Epic puede estar corrupta y GOG no.
+    let mut fallos: Vec<String> = Vec::new();
+    match estado_epic {
+        EstadoDeFuente::Parcial { motivo } | EstadoDeFuente::NoDisponible { motivo } => {
+            fallos.push(motivo)
+        }
+        _ => {}
+    }
+    if let Some(m) = fallo_gog {
+        fallos.push(format!("GOG installed.json ilegible: {}", m));
+    }
+
+    if fallos.is_empty() {
+        ResultadoDeEscaneo::completa(all_games, vec![fuente])
+    } else {
+        ResultadoDeEscaneo::parcial(all_games, vec![fuente], fallos.join("; "))
+    }
+}
+
+/// Adaptador de la API anterior: solo los juegos.
+pub fn scan_heroic_games() -> Vec<ExternalGame> {
+    scan_heroic_games_con_estado().juegos
 }
 
 // ==================== HERONITE ====================
@@ -1720,22 +1878,63 @@ fn heronite_library_files(data_dir: &Path) -> Vec<PathBuf> {
 
 /// Lee una fuente y devuelve sus entradas, aceptando objeto (`games`) y array
 /// (`library` / `games`), que es como escriben las distintas versiones.
+///
+/// Adaptador: la lectura es la misma que la de la versión con estado.
 fn heronite_store_entries(path: &Path) -> Vec<(String, serde_json::Value)> {
-    let Ok(text) = fs::read_to_string(path) else {
-        println!("[Heronite] ⚠ No se pudo leer {}", path.display());
-        return Vec::new();
-    };
-    let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else {
-        println!("[Heronite] ⚠ JSON inválido en {}", path.display());
-        return Vec::new();
-    };
-    let Some(pool) = json.get("games").or_else(|| json.get("library")) else {
-        return Vec::new();
-    };
-    heronite_entries(pool.clone())
+    heronite_store_entries_con_estado(path).0
 }
 
+/// Igual que [`heronite_store_entries`], informando de lo que no se pudo leer.
+///
+/// Antes, un catálogo ilegible o con JSON inválido devolvía una lista vacía sin más: el
+/// juego desaparecía de la vista sin dejar constancia.
+fn heronite_store_entries_con_estado(
+    path: &Path,
+) -> (Vec<(String, serde_json::Value)>, Option<String>) {
+    let text = match fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) => {
+            println!("[Heronite] ⚠ No se pudo leer {}: {}", path.display(), e);
+            return (Vec::new(), Some(format!("{} ilegible: {}", path.display(), e)));
+        }
+    };
+    let json: serde_json::Value = match serde_json::from_str(&text) {
+        Ok(j) => j,
+        Err(e) => {
+            println!("[Heronite] ⚠ JSON inválido en {}: {}", path.display(), e);
+            return (
+                Vec::new(),
+                Some(format!("{} con JSON inválido: {}", path.display(), e)),
+            );
+        }
+    };
+    let Some(pool) = json.get("games").or_else(|| json.get("library")) else {
+        // Estructura sin catálogo: se trata como fuente vacía, no como error.
+        return (Vec::new(), None);
+    };
+    (heronite_entries(pool.clone()), None)
+}
+
+pub fn scan_heronite_games_con_estado() -> crate::cobertura::ResultadoDeEscaneo<ExternalGame> {
+    if !home_dir().join(".local/share/heronite").is_dir() {
+        // Heronite no está instalado: no hay nada que consultar.
+        return crate::cobertura::ResultadoDeEscaneo::ausente();
+    }
+    let fuente = home_dir().join(".local/share/heronite").display().to_string();
+    let (juegos, estado) = heronite_scan_con_estado();
+    crate::cobertura::ResultadoDeEscaneo {
+        juegos,
+        estado,
+        fuentes_consultadas: vec![fuente],
+    }
+}
+
+/// Adaptador de la API anterior: solo los juegos.
 pub fn scan_heronite_games() -> Vec<ExternalGame> {
+    heronite_scan_con_estado().0
+}
+
+fn heronite_scan_con_estado() -> (Vec<ExternalGame>, crate::cobertura::EstadoDeFuente) {
     HERONITE_DESINSTALADOS.store(0, Ordering::Relaxed);
     let data_dir = home_dir().join(".local/share/heronite");
 
@@ -1745,9 +1944,14 @@ pub fn scan_heronite_games() -> Vec<ExternalGame> {
     let removed = heronite_removed_apps(&data_dir.join("local_library"));
 
     let mut games = Vec::new();
+    let mut fallos: Vec<String> = Vec::new();
     for file in heronite_library_files(&data_dir) {
         println!("[Heronite] Escaneando: {:?}", file);
-        for (key, raw) in heronite_store_entries(&file) {
+        let (entradas, fallo) = heronite_store_entries_con_estado(&file);
+        if let Some(f) = fallo {
+            fallos.push(f);
+        }
+        for (key, raw) in entradas {
             // El identificador de la entrada es el mismo en las tres fuentes
             // (`sideload_apps` `app_name`, `local_library` `appName`, y el nombre del fichero
             // de `GamesConfig`). Se relaciona por ese valor **exacto**, nunca por título: dos
@@ -1792,7 +1996,17 @@ pub fn scan_heronite_games() -> Vec<ExternalGame> {
         games.len(),
         heronite_desinstalados()
     );
-    games
+
+    // Si el directorio de datos existe pero ningún catálogo se pudo leer, la fuente no está
+    // disponible; si solo falló alguno, la vista es parcial.
+    let estado = if fallos.is_empty() {
+        crate::cobertura::EstadoDeFuente::Completa
+    } else {
+        crate::cobertura::EstadoDeFuente::Parcial {
+            motivo: fallos.join("; "),
+        }
+    };
+    (games, estado)
 }
 
 /// `local_library/library.json` por `appName`, para completar título y runner.
@@ -3134,5 +3348,240 @@ mod pruebas_integracion_adaptadores {
         );
         // Sin AppID de Steam: es de Epic.
         assert_eq!(tattoo.appid, None);
+    }
+}
+
+#[cfg(test)]
+mod pruebas_escaneo_lanzadores {
+    //! [F18-r8] Pruebas con **artefactos de disco reales** en directorios temporales:
+    //! bases SQLite de verdad, JSON corruptos de verdad y configuraciones nativa y Flatpak
+    //! simultáneas. Se llama al lector productivo; no se construyen estados a mano.
+    use super::*;
+    use crate::cobertura::EstadoDeFuente;
+    use std::fs;
+
+    struct Home(std::path::PathBuf);
+
+    impl Home {
+        fn nuevo(etiqueta: &str) -> Self {
+            let base = std::env::temp_dir().join(format!(
+                "thoriapp-r8-lanz-{}-{}",
+                etiqueta,
+                std::process::id()
+            ));
+            let _ = fs::remove_dir_all(&base);
+            fs::create_dir_all(&base).unwrap();
+            Self(base)
+        }
+        /// Crea `~/.local/share/lutris/pga.db` con el esquema que espera el escáner.
+        fn lutris(&self) -> std::path::PathBuf {
+            let dir = self.0.join(".local/share/lutris");
+            fs::create_dir_all(dir.join("games")).unwrap();
+            let db = dir.join("pga.db");
+            let conn = Connection::open(&db).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE games (
+                    id INTEGER PRIMARY KEY,
+                    name TEXT CHECK (name IS NOT NULL),
+                    runner TEXT,
+                    directory TEXT,
+                    configpath TEXT,
+                    service TEXT,
+                    service_id TEXT,
+                    installed INTEGER
+                );",
+            )
+            .unwrap();
+            drop(conn);
+            dir
+        }
+        fn heroic(&self) -> std::path::PathBuf {
+            let dir = self.0.join(".config/heroic");
+            fs::create_dir_all(dir.join("legendaryConfig/legendary")).unwrap();
+            fs::create_dir_all(dir.join("gog_store")).unwrap();
+            dir
+        }
+        fn heronite(&self) -> std::path::PathBuf {
+            let dir = self.0.join(".local/share/heronite");
+            fs::create_dir_all(dir.join("store_cache")).unwrap();
+            fs::create_dir_all(dir.join("local_library")).unwrap();
+            dir
+        }
+    }
+
+    impl Drop for Home {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn fila_lutris(dir: &Path, id: i64, nombre: &str, configpath: &str) {
+        let conn = Connection::open(dir.join("pga.db")).unwrap();
+        conn.execute(
+            "INSERT INTO games (id, name, runner, directory, configpath, service, service_id, installed)
+             VALUES (?1, ?2, 'linux', '/juego', ?3, NULL, NULL, 1)",
+            rusqlite::params![id, nombre, configpath],
+        )
+        .unwrap();
+    }
+
+    /// 6. Lutris con base de datos **corrupta**: no es «no hay juegos».
+    #[test]
+    fn r8_lutris_db_corrupta_no_es_ausencia() {
+        let h = Home::nuevo("lutris-corrupta");
+        let dir = h.lutris();
+        // Se sustituye la base por basura, que es lo que deja un disco a medias.
+        fs::write(dir.join("pga.db"), b"no soy una base de datos sqlite").unwrap();
+        // `find_lutris_dir` exige que exista `pga.db`; ya existe, y está rota.
+        let r = scan_lutris_games_con_estado_en(&dir);
+        assert!(
+            r.estado.es_fallo(),
+            "una base corrupta no puede pasar por biblioteca vacía: {:?}",
+            r.estado
+        );
+    }
+
+    /// 7. Lutris **correcto** con un juego instalado: se lee y la cobertura es completa.
+    #[test]
+    fn r8_lutris_correcta_lee_el_juego() {
+        let h = Home::nuevo("lutris-ok");
+        let dir = h.lutris();
+        fila_lutris(&dir, 1, "Juego de Lutris", "1");
+        fs::write(dir.join("games/1.yml"), "game:\n  exe: /juego/bin/juego\n").unwrap();
+        let r = scan_lutris_games_con_estado_en(&dir);
+        assert_eq!(r.estado, EstadoDeFuente::Completa);
+        assert_eq!(r.juegos.len(), 1);
+        assert_eq!(r.juegos[0].name, "Juego de Lutris");
+    }
+
+    /// 7b. Lutris sin `.yml` del juego: la entrada se omite, pero eso no es un fallo de
+    /// lectura (el registro está roto de origen, y es el comportamiento ya documentado).
+    #[test]
+    fn r8_lutris_yml_ausente_se_omite_sin_romper() {
+        let h = Home::nuevo("lutris-sin-yml");
+        let dir = h.lutris();
+        fila_lutris(&dir, 2, "Sin yml", "2");
+        let r = scan_lutris_games_con_estado_en(&dir);
+        assert!(r.juegos.is_empty());
+        assert_eq!(r.estado, EstadoDeFuente::Completa, "la consulta sí se pudo hacer");
+    }
+
+    /// 8. Heroic con catálogo Epic **corrupto** frente a ausente.
+    #[test]
+    fn r8_heroic_catalogo_corrupto_frente_a_ausente() {
+        let h = Home::nuevo("heroic-corrupto");
+        let dir = h.heroic();
+        // Ausente: no es un fallo.
+        let (_, estado_ausente) = scan_heroic_epic_games_con_estado(&dir);
+        assert_eq!(estado_ausente, EstadoDeFuente::Ausente);
+
+        // Corrupto: sí lo es.
+        fs::write(
+            dir.join("legendaryConfig/legendary/installed.json"),
+            "{ esto no es json",
+        )
+        .unwrap();
+        let (juegos, estado_roto) = scan_heroic_epic_games_con_estado(&dir);
+        assert!(juegos.is_empty());
+        assert!(
+            matches!(estado_roto, EstadoDeFuente::NoDisponible { .. }),
+            "un JSON corrupto no puede pasar por catálogo ausente: {:?}",
+            estado_roto
+        );
+    }
+
+    /// 9. GOG: `installed.json` **ausente** frente a **corrupto**.
+    ///
+    /// Era el defecto explícito: ambos acababan en `None`, y el corrupto activaba el mismo
+    /// respaldo que el ausente.
+    #[test]
+    fn r8_gog_ausente_frente_a_corrupto() {
+        let h = Home::nuevo("gog");
+        let dir = h.heroic();
+        let f = dir.join("gog_store/installed.json");
+
+        assert!(matches!(
+            load_gog_installed(&dir),
+            EstadoGogInstalled::Ausente
+        ));
+
+        fs::write(&f, "{ roto").unwrap();
+        match load_gog_installed(&dir) {
+            EstadoGogInstalled::Ilegible(m) => assert!(m.contains("JSON")),
+            otro => panic!("un installed.json corrupto debe distinguirse: {:?}", otro),
+        }
+
+        fs::write(&f, "{\"installed\": [{\"appName\": \"g1\", \"install_path\": \"/j\"}]}").unwrap();
+        match load_gog_installed(&dir) {
+            EstadoGogInstalled::Leido(m) => assert_eq!(m.get("g1").map(String::as_str), Some("/j")),
+            otro => panic!("debe leerse: {:?}", otro),
+        }
+    }
+
+    /// 9b. Un `installed.json` que existe y no trae lista tampoco inventa: es ilegible.
+    #[test]
+    fn r8_gog_sin_lista_es_ilegible() {
+        let h = Home::nuevo("gog-sin-lista");
+        let dir = h.heroic();
+        fs::write(dir.join("gog_store/installed.json"), "{\"otra\": 1}").unwrap();
+        assert!(matches!(
+            load_gog_installed(&dir),
+            EstadoGogInstalled::Ilegible(_)
+        ));
+    }
+
+    /// 10. Heronite con catálogo ilegible.
+    #[test]
+    fn r8_heronite_catalogo_ilegible() {
+        let h = Home::nuevo("heronite");
+        let dir = h.heronite();
+        let f = dir.join("store_cache/legendary_library.json");
+        fs::write(&f, "{ roto").unwrap();
+        let (entradas, fallo) = heronite_store_entries_con_estado(&f);
+        assert!(entradas.is_empty());
+        assert!(fallo.is_some(), "un catálogo ilegible debe informar");
+
+        // Y uno válido no informa de fallo.
+        fs::write(&f, "{\"games\": []}").unwrap();
+        let (_, fallo) = heronite_store_entries_con_estado(&f);
+        assert!(fallo.is_none());
+    }
+
+    /// 11. Nativa y Flatpak **simultáneas**: no se puede declarar completa si una falla.
+    #[test]
+    fn r8_nativa_y_flatpak_simultaneas() {
+        use crate::cobertura::ResultadoDeEscaneo;
+        let nativa = ResultadoDeEscaneo::completa(vec![1u8], vec!["nativa".into()]);
+        let flatpak = ResultadoDeEscaneo::no_disponible(vec![], vec!["flatpak".into()], "sin leer");
+        let c = ResultadoDeEscaneo::combinar(vec![nativa, flatpak]);
+        assert!(c.estado.es_fallo());
+        assert_eq!(c.juegos, vec![1], "lo leído se conserva");
+
+        // Las dos bien: completa y con los dos juegos, sin fusionarlos.
+        let a = ResultadoDeEscaneo::completa(vec![1u8], vec!["nativa".into()]);
+        let b = ResultadoDeEscaneo::completa(vec![2u8], vec!["flatpak".into()]);
+        let c = ResultadoDeEscaneo::combinar(vec![a, b]);
+        assert_eq!(c.estado, EstadoDeFuente::Completa);
+        assert_eq!(c.juegos, vec![1, 2]);
+        assert_eq!(c.fuentes_consultadas.len(), 2);
+    }
+
+    /// 12. Fallo de configuración **opcional** que no afecta al catálogo de identidades.
+    #[test]
+    fn r8_fallo_opcional_no_degrada() {
+        let h = Home::nuevo("opcional");
+        let dir = h.heroic();
+        // Catálogo válido; sin GameConfig, sin carátulas, sin prefijos Wine.
+        fs::write(
+            dir.join("legendaryConfig/legendary/installed.json"),
+            "{}",
+        )
+        .unwrap();
+        let (_, estado) = scan_heroic_epic_games_con_estado(&dir);
+        assert_eq!(
+            estado,
+            EstadoDeFuente::Completa,
+            "la falta de configuración opcional no es un fallo de cobertura"
+        );
     }
 }

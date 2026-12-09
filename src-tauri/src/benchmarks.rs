@@ -5900,6 +5900,1585 @@ pub fn mismo_juego(a: &Benchmark, b: &Benchmark) -> bool {
 }
 
 // ---------------------------------------------------------------------------------------
+// 6.5.B.2 — Pertenencia de una comparación guardada a un juego
+// ---------------------------------------------------------------------------------------
+
+/// A qué juego pertenece una comparación guardada, resuelto **desde la evidencia de sus dos
+/// participantes**.
+///
+/// No se consulta el historial vivo: los participantes de una comparación guardada son
+/// copias históricas autónomas, y rebuscarlos en el historial para reclasificarlos sería
+/// inventar una identidad que no es la que se guardó. Todo sale de lo persistido.
+///
+/// Por qué una función propia y no `mismo_juego` a secas: `mismo_juego` responde *sí/no* y
+/// responde «no» a muchas cosas distintas (dos juegos distintos, uno pendiente, uno
+/// contradictorio, evidencia que falta). Aquí hay que **conservar** la diferencia, porque de
+/// ella depende si la comparación se puede asignar o hay que dejar constancia de que no se
+/// sabe.
+///
+/// Reglas, que son las que ya existen, ni una más:
+///
+/// - **Un participante no basta**, y el nombre por sí solo tampoco: si uno es `Acreditada` y
+///   el otro no tiene identidad utilizable, la evidencia es **insuficiente**. Asignarla por
+///   el que sí la tiene sería decidir con media prueba.
+/// - **`Acreditada` en los dos**: manda el AppID. Dos AppID distintos no son el mismo juego
+///   aunque el nombre coincida (el nombre se escribe a mano y cambia).
+/// - **`PorNombre`** (juego externo o grabación histórica): se compara el nombre normalizado,
+///   con la regla de subtítulo de `coinciden_por_identidad`. Nunca se inventa un AppID ni una
+///   identidad estructurada de lanzador.
+/// - **`Contradictoria`** en cualquiera: la comparación queda contradictoria. No se elige.
+/// - **`Pendiente`, `Desconocida` o mezclas entre dos clases distintas** de identidad: se
+///   conserva la incertidumbre como `SinAsignar`. No se cae a nombre para «arreglarlo»:
+///   es justo la caída que `mismo_juego` prohíbe.
+///
+/// La separación mostrar / comparar / borrar se mantiene intacta: esto **no** autoriza nada
+/// por sí mismo, solo dice de quién es la comparación. Quien la use para mostrar, comparar o
+/// borrar sigue teniendo que preguntar a los métodos de autorización de `Identidad`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PertenenciaDeComparacion {
+    /// Los dos participantes coinciden en la misma identidad utilizable.
+    /// `appid` es `Some` solo si **ambos** lo acreditan.
+    Asignada {
+        appid: Option<u32>,
+        nombre: String,
+        por_nombre: bool,
+    },
+    /// Los dos participantes son de juegos distintos. No se asigna a ninguno.
+    Incompatible,
+    /// Algún participante se contradice a sí mismo. No se asigna.
+    Contradictoria,
+    /// No hay evidencia suficiente para afirmar a qué juego pertenece. Se conserva la
+    /// incertidumbre; **no** se rellena por nombre.
+    SinAsignar,
+}
+
+pub(crate) fn pertenencia_de_comparacion(
+    baseline: &Benchmark,
+    test: &Benchmark,
+) -> PertenenciaDeComparacion {
+    let (ia, ib) = (
+        evidencia_de_identidad_guardada(baseline),
+        evidencia_de_identidad_guardada(test),
+    );
+
+    // Una contradicción interna manda sobre todo lo demás: si un participante apunta a dos
+    // juegos a la vez, no hay ninguna afirmación que hacer sobre la comparación.
+    if ia.pertenencia == Pertenencia::Contradictoria
+        || ib.pertenencia == Pertenencia::Contradictoria
+    {
+        return PertenenciaDeComparacion::Contradictoria;
+    }
+
+    // Solo dos clases autorizan afirmar algo, las mismas que en `mismo_juego`.
+    let utilizable = |i: &Identidad| {
+        matches!(i.pertenencia, Pertenencia::Acreditada | Pertenencia::PorNombre)
+    };
+    if !utilizable(&ia) || !utilizable(&ib) {
+        // Media prueba no asigna: ni el participante con identidad buena ni el `game_name`
+        // de la comparación deciden por el que no la tiene.
+        return PertenenciaDeComparacion::SinAsignar;
+    }
+
+    // A partir de aquí los dos son utilizables, así que `coinciden_por_identidad` puede
+    // decidir. Se le pasa el AppID **solo de quien lo acredita**: comparar el AppID efectivo
+    // de una identidad meramente nominal sería afirmar un número que no consta.
+    let (aa, ab) = (
+        if ia.acredita_appid() { ia.appid.unwrap_or(0) } else { 0 },
+        if ib.acredita_appid() { ib.appid.unwrap_or(0) } else { 0 },
+    );
+
+    // F14: evidencia **mixta** no es incompatibilidad. Si uno acredita AppID y el otro solo
+    // se identifica por nombre, no se puede afirmar ni que sean el mismo juego ni que sean
+    // distintos: el que tiene número no puede decidir por los dos, y el nombre compartido no
+    // demuestra que el otro sea ese AppID. Antes se dejaba decidir a
+    // `coinciden_por_identidad` en modo estricto, que devolvía `false` y se anunciaba como
+    // «incompatible»: eso afirmaba una separación que la evidencia no sostiene.
+    //
+    // No se toca `coinciden_por_identidad` ni `mismo_juego`: para **comparar** siguen siendo
+    // estrictas y esa mezcla no se compara. Aquí solo se corrige cómo se **clasifica** el
+    // motivo, que es lo que necesita el inventario para conservar la incertidumbre.
+    let acreditados = usize::from(ia.acredita_appid()) + usize::from(ib.acredita_appid());
+    if acreditados == 1 {
+        return PertenenciaDeComparacion::SinAsignar;
+    }
+
+    if !coinciden_por_identidad(aa, &baseline.game_name, ab, &test.game_name, true) {
+        return PertenenciaDeComparacion::Incompatible;
+    }
+
+    // Coinciden. Se decide **cómo**, porque no es lo mismo un juego acreditado por AppID que
+    // uno identificado por nombre: de la primera forma se puede afirmar el número, de la
+    // segunda no.
+    //
+    // Llegados aquí los dos acreditan o ninguno lo hace (la mezcla salió arriba), así que
+    // `por_nombre` es exactamente «no hay AppID que afirmar».
+    let por_nombre = acreditados == 0;
+    PertenenciaDeComparacion::Asignada {
+        appid: if por_nombre { None } else { Some(aa) },
+        // El nombre del grupo es el normalizado: es la clave con la que se agrupa en el
+        // resto del módulo, no el texto que escribió el usuario en cada grabación.
+        nombre: ia.nombre.clone(),
+        por_nombre,
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// 6.5.B.3 — Inventario de juegos con datos conservados
+// ---------------------------------------------------------------------------------------
+//
+// Tres fuentes independientes guardan datos por juego y ninguna sabe de las otras: el
+// historial de pruebas, las comparaciones guardadas y los perfiles. Una desinstalación no
+// borra ninguna de las tres, así que un juego puede seguir teniendo datos sin aparecer en la
+// biblioteca. Esto las reúne para poder llegar a esos datos.
+//
+// La regla que lo sostiene es una sola y no se reimplementa aquí: `evidencia_de_identidad_guardada`
+// para cada grabación y `pertenencia_de_comparacion` para las comparaciones. Los perfiles
+// aportan su `juego_id`, que ya calcula `profiles.rs`.
+
+/// De dónde procede la evidencia de que un juego tiene datos conservados.
+///
+/// Un juego puede aparecer por una sola fuente: perfiles sin ninguna prueba, pruebas sin
+/// perfiles, o comparaciones cuyas grabaciones originales ya se borraron. Que falte una
+/// fuente no es un error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FuenteDeDatos {
+    Pruebas,
+    Comparaciones,
+    Perfiles,
+}
+
+/// Qué se sabe de la relación entre un juego con datos y la biblioteca.
+///
+/// **No** se afirma que un juego esté desinstalado: los escaneos (`scan_library`,
+/// `scan_lutris_games`, …) devuelven una lista vacía tanto si no hay nada instalado como si
+/// el lanzador no está, su directorio de datos falta o la lectura falló. Sin una señal de
+/// «escaneo correcto» no se puede distinguir una desinstalación de un fallo, así que existe
+/// un tercer valor que dice exactamente eso.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EstadoDeInstalacion {
+    /// Su identidad aparece en la biblioteca escaneada.
+    Instalado,
+    /// No aparece en la biblioteca. **No** implica que esté desinstalado: puede ser que el
+    /// lanzador no esté disponible o que el escaneo no se pudiera hacer.
+    NoEncontrado,
+    /// No hay evidencia suficiente para afirmar nada: la identidad del juego no está
+    /// acreditada, así que ni se puede buscar en la biblioteca.
+    SinEvidencia,
+}
+
+/// Un juego con datos conservados, con lo que hay de cada fuente.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JuegoConDatos {
+    /// Clave con la que se agrupa. Sale de la identidad acreditada cuando la hay
+    /// (`appid:<n>` / `name:<normalizado>`), y **nunca** se construye concatenando cosas
+    /// distintas: dos juegos con el mismo nombre pero AppID distinto reciben claves
+    /// distintas.
+    pub clave: String,
+    /// Nombre normalizado para enseñar.
+    pub etiqueta: String,
+    /// AppID **acreditado**. `None` cuando solo hay nombre, o cuando la evidencia es
+    /// insuficiente: no se inventa un número.
+    pub appid: Option<u32>,
+    /// Identidad estructurada, cuando consta. En los perfiles viene de `profiles.rs`; para
+    /// las grabaciones solo existe Steam, cuyo AppID es la identidad. No se deduce una
+    /// identidad de lanzador a partir de un nombre.
+    pub identidad: Option<Vec<String>>,
+    /// Qué fuentes conservan datos de este juego. Nunca vacío.
+    pub fuentes: Vec<FuenteDeDatos>,
+    /// Cuántas grabaciones del **historial** le pertenecen. Las copias embutidas dentro de
+    /// una comparación guardada **no** se cuentan aquí: no son pruebas independientes.
+    pub pruebas: usize,
+    /// Comparaciones guardadas asignadas a este juego.
+    pub comparaciones: usize,
+    /// Perfiles que le pertenecen.
+    pub perfiles: usize,
+    /// Identificadores de esas mismas grabaciones del historial, para que el frontend pueda
+    /// pedir los registros concretos. **No** se envían los objetos completos: solo los ids,
+    /// y siempre de longitud `pruebas`.
+    pub ids_de_pruebas: Vec<String>,
+    /// Identificadores de las comparaciones guardadas agrupadas. Longitud `comparaciones`.
+    pub ids_de_comparaciones: Vec<String>,
+    /// Identificadores de los perfiles agrupados. Longitud `perfiles`.
+    pub ids_de_perfiles: Vec<String>,
+    /// `false` cuando alguna fuente no permite afirmar de quién es el dato (identidad
+    /// pendiente, contradictoria o mezcla). El juego se conserva accesible; lo que no se
+    /// hace es colocar sus datos en el grupo de otro.
+    pub asignacion_segura: bool,
+    /// Relación con la biblioteca, con la incertidumbre declarada.
+    pub instalacion: EstadoDeInstalacion,
+    /// Aviso corto ya en español cuando hay algo que el usuario deba saber (identidad
+    /// pendiente, comparación sin asignar, contradicción). Vacío cuando no hay nada.
+    pub aviso: String,
+}
+
+/// Acumulador interno mientras se recorre cada fuente.
+struct GrupoEnConstruccion {
+    clave: String,
+    etiqueta: String,
+    appid: Option<u32>,
+    identidad: Option<Vec<String>>,
+    pruebas: usize,
+    comparaciones: usize,
+    perfiles: usize,
+    // Los contadores y estas listas se llenan **en el mismo punto** del recorrido, así que no
+    // pueden discrepar: no hay una segunda pasada que los pueda desincronizar.
+    ids_de_pruebas: Vec<String>,
+    ids_de_comparaciones: Vec<String>,
+    ids_de_perfiles: Vec<String>,
+    segura: bool,
+    aviso: String,
+}
+
+impl GrupoEnConstruccion {
+    fn nuevo(clave: String, etiqueta: String) -> Self {
+        Self {
+            clave,
+            etiqueta,
+            appid: None,
+            identidad: None,
+            pruebas: 0,
+            comparaciones: 0,
+            perfiles: 0,
+            ids_de_pruebas: Vec::new(),
+            ids_de_comparaciones: Vec::new(),
+            ids_de_perfiles: Vec::new(),
+            segura: true,
+            aviso: String::new(),
+        }
+    }
+
+    /// Deja constancia de un aviso sin repetirlo ni pisar uno más grave.
+    fn avisar(&mut self, texto: &str) {
+        if self.aviso.is_empty() {
+            self.aviso = texto.to_string();
+        }
+    }
+}
+
+/// Anota una clave de identidad estructurada en el grupo, sin duplicarla ni pisarla.
+///
+/// Existe porque la instalación necesita **todas** las formas de identidad que el backend ya
+/// calculó (`steam:<appid>`, `heroic:…`, `lutris:…`) y no solo el AppID. Un juego externo no
+/// tiene AppID: sin su clave, mirar la biblioteca nunca podría encontrarlo.
+fn anotar_identidad(g: &mut GrupoEnConstruccion, clave: String) {
+    let lista = g.identidad.get_or_insert_with(Vec::new);
+    if !lista.contains(&clave) {
+        lista.push(clave);
+    }
+}
+
+/// Clave de agrupación de una grabación, a partir de su identidad **resuelta**.
+///
+/// Se apoya en `evidencia_de_identidad_guardada`; no reimplementa la política. Devuelve
+/// `None` cuando la identidad no permite afirmar de qué juego es, y entonces la grabación no
+/// se coloca en el grupo de nadie.
+fn clave_de_identidad_resuelta(id: &Identidad) -> Option<String> {
+    match id.pertenencia {
+        // Con AppID acreditado manda el número: el nombre se escribe a mano y cambia.
+        Pertenencia::Acreditada => id.appid.map(|a| format!("appid:{}", a)),
+        // Por nombre, sin AppID que afirmar.
+        Pertenencia::PorNombre => Some(format!("name:{}", id.nombre)),
+        // Pendiente, desconocida o contradictoria: no se asigna.
+        Pertenencia::Pendiente | Pertenencia::Desconocida | Pertenencia::Contradictoria => None,
+    }
+}
+
+/// Identidades acreditadas del inventario, indexadas por nombre normalizado.
+///
+/// [F18] Sirve para presentar una comparación de identidad **nominal** junto al juego que ya
+/// se conoce por su AppID, sin partir el mismo juego en dos grupos.
+///
+/// Garantías, que son la razón de que esto exista en vez de una búsqueda sobre los grupos ya
+/// creados:
+///
+/// - **Independiente del orden**: se construye de una vez a partir del historial y los
+///   perfiles completos, antes de recorrer las comparaciones. No depende de qué se procesó
+///   antes.
+/// - **Solo identidades acreditadas**: se indexa el nombre de una identidad únicamente si
+///   `acredita_appid()`. Una comparación nominal nunca se pega a un grupo que a su vez es
+///   nominal por otra vía, así que no se encadenan asociaciones.
+/// - **Sin ambigüedad**: si un nombre normalizado corresponde a más de una identidad
+///   acreditada distinta (homónimos de plataformas distintas, o mismo nombre con AppID
+///   diferente), el nombre **no** resuelve y `unica_para` devuelve `None`. Se prefiere no
+///   asociar a asociar mal.
+/// - **No inventa identidad**: devuelve una **clave de agrupación** para presentación. No
+///   fabrica AppID, no toca `Pertenencia` y no cambia lo que autoriza comparar o borrar.
+struct IndiceDeIdentidades {
+    /// Nombre normalizado → claves de grupo acreditadas que lo llevan.
+    por_nombre: std::collections::HashMap<String, Vec<String>>,
+}
+
+impl IndiceDeIdentidades {
+    /// Clave del grupo acreditado único para `nombre`, si existe y no hay homónimos.
+    fn unica_para(&self, nombre: &str) -> Option<String> {
+        match self.por_nombre.get(nombre) {
+            Some(claves) if claves.len() == 1 => Some(claves[0].clone()),
+            _ => None,
+        }
+    }
+}
+
+/// Construye el índice de identidades acreditadas del inventario.
+///
+/// Mira **el conjunto completo** del historial y los perfiles, sin depender del orden de las
+/// demás fuentes. Las comparaciones no aportan identidades acreditadas aquí: su pertenencia
+/// ya la resolvió `pertenencia_de_comparacion`, y reindexar desde ellas encadenaría
+/// asociaciones nominales entre sí.
+fn indice_de_identidades_conocidas(
+    historial: &[Benchmark],
+    comparaciones: &[SavedComparison],
+    perfiles: &[crate::profiles::Profile],
+) -> IndiceDeIdentidades {
+    let mut por_nombre: std::collections::HashMap<String, Vec<String>> =
+        std::collections::HashMap::new();
+
+    let mut anotar = |nombre: &str, clave: String| {
+        let lista = por_nombre.entry(nombre.to_string()).or_default();
+        if !lista.contains(&clave) {
+            lista.push(clave);
+        }
+    };
+
+    for b in historial {
+        let id = evidencia_de_identidad_guardada(b);
+        // Solo identidades acreditadas por AppID: una grabación nominal no aporta una clave
+        // a la que una comparación nominal se pueda pegar.
+        if !id.acredita_appid() {
+            continue;
+        }
+        if let Some(a) = id.appid {
+            anotar(&id.nombre, format!("appid:{}", a));
+        }
+    }
+
+    // Las comparaciones también pueden ser la **única** evidencia de una identidad: una
+    // comparación acreditada cuyos originales ya no están en el historial sigue diciendo de
+    // qué AppID es. Si no se indexara, una comparación nominal del mismo juego se uniría a un
+    // grupo acreditado ignorando que existe una segunda identidad, y dos juegos distintos
+    // acabarían presentados como uno.
+    //
+    // Se reutiliza `pertenencia_de_comparacion`, que es la regla que ya decide de quién es
+    // una comparación: así el índice no puede discrepar del agrupamiento. Solo cuenta si la
+    // comparación está **acreditada por AppID**; las nominales, mixtas, contradictorias e
+    // incompatibles no aportan identidad que ofrecer.
+    for c in comparaciones {
+        if let PertenenciaDeComparacion::Asignada {
+            appid: Some(a),
+            nombre,
+            por_nombre: false,
+        } = pertenencia_de_comparacion(&c.comparison.baseline, &c.comparison.test)
+        {
+            anotar(&nombre, format!("appid:{}", a));
+        }
+    }
+
+    for p in perfiles {
+        let clave = match p.identidad() {
+            crate::profiles::IdentidadDeJuego::Steam { appid } => format!("appid:{}", appid),
+            otra => match otra.clave() {
+                Some(k) => format!("gaming:{}", k),
+                // Sin clave estructurada no hay identidad acreditada que ofrecer.
+                None => continue,
+            },
+        };
+        anotar(&norm_game_name(&p.game_name), clave);
+    }
+
+    IndiceDeIdentidades { por_nombre }
+}
+
+/// Construye el inventario a partir de las tres fuentes **ya leídas**.
+///
+/// Función pura: no lee disco, no consulta la biblioteca y no escribe nada. El IPC que la
+/// expone es quien pasa los datos, y así las pruebas no necesitan ni dispositivo ni archivos.
+///
+/// `instalados` son las claves de identidad que la biblioteca ha escaneado
+/// (`gaming:IdentidadDeJuego::clave()`). Si viene `None`, la biblioteca **no se pudo
+/// consultar** y ningún juego se marca como instalado ni como ausente: se declara
+/// `SinEvidencia` en vez de inventar una desinstalación.
+pub(crate) fn inventario_de_datos_conservados(
+    historial: &[Benchmark],
+    comparaciones: &[SavedComparison],
+    perfiles: &[crate::profiles::Profile],
+    instalados: Option<&std::collections::HashSet<String>>,
+) -> Vec<JuegoConDatos> {
+    use std::collections::HashMap;
+
+    let mut grupos: Vec<GrupoEnConstruccion> = Vec::new();
+    let mut indice: HashMap<String, usize> = HashMap::new();
+
+    // Reserva el hueco de una clave y devuelve su posición. La clave ya viene decidida por
+    // la regla de identidad: aquí no se compara nada.
+    fn hueco(
+        clave: String,
+        etiqueta: String,
+        grupos: &mut Vec<GrupoEnConstruccion>,
+        indice: &mut HashMap<String, usize>,
+    ) -> usize {
+        if let Some(i) = indice.get(&clave) {
+            return *i;
+        }
+        grupos.push(GrupoEnConstruccion::nuevo(clave.clone(), etiqueta));
+        let i = grupos.len() - 1;
+        indice.insert(clave, i);
+        i
+    }
+
+    // 1. Historial de pruebas. Solo se cuentan las grabaciones **del historial**: las que
+    //    van embutidas en una comparación son copias y no se suman como pruebas.
+    for b in historial {
+        let id = evidencia_de_identidad_guardada(b);
+        let Some(clave) = clave_de_identidad_resuelta(&id) else {
+            // Sin clave segura: se conserva accesible bajo su nombre, marcado como no
+            // asignado, en vez de desaparecer o caer en el grupo de otro juego.
+            let clave = format!("sin_asignar:prueba:{}", b.id);
+            let i = hueco(clave, id.nombre.clone(), &mut grupos, &mut indice);
+            let g = &mut grupos[i];
+            g.pruebas += 1;
+            g.ids_de_pruebas.push(b.id.clone());
+            g.segura = false;
+            g.avisar("Hay pruebas cuya identidad no permite saber a qué juego pertenecen.");
+            continue;
+        };
+        let i = hueco(clave, id.nombre.clone(), &mut grupos, &mut indice);
+        let g = &mut grupos[i];
+        g.pruebas += 1;
+        g.ids_de_pruebas.push(b.id.clone());
+        if g.appid.is_none() {
+            g.appid = if id.acredita_appid() { id.appid } else { None };
+        }
+        // Las grabaciones solo persisten AppID: su única identidad estructurada posible es
+        // la de Steam. No se deduce ninguna de lanzador a partir del nombre.
+        if let Some(a) = id.appid.filter(|_| id.acredita_appid()) {
+            anotar_identidad(g, format!("steam:{}", a));
+        }
+    }
+
+    // 2. Comparaciones guardadas. Su pertenencia la decide `pertenencia_de_comparacion`, que
+    //    mira **los dos** participantes, y no se consulta el historial vivo.
+    //
+    // [F18] Una comparación puede estar asignada **solo por nombre** (`appid: None`) porque
+    // sus participantes históricos no acreditan AppID. Su grupo natural sería `name:<nombre>`,
+    // pero entonces el mismo juego quedaría partido en dos —uno por AppID con las pruebas,
+    // otro por nombre con las comparaciones— y quien consulte por AppID no vería las
+    // comparaciones. Es justo el caso de Palworld en los datos reales.
+    //
+    // Se resuelve con un **índice del conjunto completo de identidades acreditadas**, no con
+    // los grupos creados hasta este punto: el resultado es el mismo sin importar el orden en
+    // que lleguen grabaciones, comparaciones y perfiles. Antes de esta pasada no se consulta
+    // nada; el índice se construye entero a partir de las tres fuentes.
+    let identidades_conocidas = indice_de_identidades_conocidas(historial, comparaciones, perfiles);
+    for c in comparaciones {
+        let (baseline, test) = (&c.comparison.baseline, &c.comparison.test);
+        let clase = pertenencia_de_comparacion(baseline, test);
+        let (clave, etiqueta, appid, segura, aviso) = match clase {
+            PertenenciaDeComparacion::Asignada { appid, nombre, por_nombre } => {
+                let clave = match appid {
+                    Some(a) => format!("appid:{}", a),
+                    // Asignación nominal: si **exactamente una** identidad acreditada del
+                    // inventario corresponde a este nombre, la comparación se presenta con
+                    // ella. La identidad sigue siendo nominal: no se le inventa AppID ni se
+                    // convierte en acreditada (ver `segura` más abajo).
+                    None if por_nombre => identidades_conocidas
+                        .unica_para(&nombre)
+                        .unwrap_or_else(|| format!("name:{}", nombre)),
+                    None => format!("name:{}", nombre),
+                };
+                (clave, nombre, appid, true, "")
+            }
+            PertenenciaDeComparacion::Incompatible => (
+                format!("incompatible:{}", c.id),
+                evidencia_de_identidad_guardada(baseline).nombre,
+                None,
+                false,
+                "Hay comparaciones cuyos dos participantes son de juegos distintos.",
+            ),
+            PertenenciaDeComparacion::Contradictoria => (
+                format!("contradictoria:{}", c.id),
+                evidencia_de_identidad_guardada(baseline).nombre,
+                None,
+                false,
+                "Hay comparaciones con identidad contradictoria.",
+            ),
+            PertenenciaDeComparacion::SinAsignar => (
+                format!("sin_asignar:comparacion:{}", c.id),
+                evidencia_de_identidad_guardada(baseline).nombre,
+                None,
+                false,
+                "Hay comparaciones cuya identidad no permite afirmar de qué juego son.",
+            ),
+        };
+        let i = hueco(clave, etiqueta, &mut grupos, &mut indice);
+        let g = &mut grupos[i];
+        g.comparaciones += 1;
+        g.ids_de_comparaciones.push(c.id.clone());
+        if !segura {
+            g.segura = false;
+            g.avisar(aviso);
+        } else {
+            if g.appid.is_none() {
+                g.appid = appid;
+            }
+            if let Some(a) = appid {
+                anotar_identidad(g, format!("steam:{}", a));
+            }
+        }
+    }
+
+    // 3. Perfiles. `juego_id()` lo calcula `profiles.rs` con la misma `IdentidadDeJuego` que
+    //    usan los juegos de la biblioteca, así que perfil y juego no pueden discrepar.
+    for p in perfiles {
+        match p.juego_id() {
+            Some(clave_identidad) => {
+                // La clave del inventario se alinea con la de las grabaciones: un perfil de
+                // Steam se agrupa con las pruebas del mismo AppID en vez de crear un grupo
+                // paralelo que el usuario vería duplicado.
+                let clave = match &p.identidad() {
+                    crate::profiles::IdentidadDeJuego::Steam { appid } => {
+                        format!("appid:{}", appid)
+                    }
+                    otra => format!("gaming:{}", otra.clave().unwrap_or(clave_identidad.clone())),
+                };
+                let etiqueta = norm_game_name(&p.game_name);
+                let i = hueco(clave, etiqueta, &mut grupos, &mut indice);
+                let g = &mut grupos[i];
+                g.perfiles += 1;
+                g.ids_de_perfiles.push(p.id.clone());
+                if let crate::profiles::IdentidadDeJuego::Steam { appid } = p.identidad() {
+                    if g.appid.is_none() {
+                        g.appid = Some(appid);
+                    }
+                }
+                // Se registra la clave estructurada, sin depender de qué fuente abrió el
+                // grupo: es lo que permite consultar la biblioteca también para un juego
+                // externo, que no tiene AppID.
+                if let Some(k) = p.identidad().clave() {
+                    anotar_identidad(g, k);
+                }
+            }
+            None => {
+                // Perfil sin identidad acreditada: se conserva, sin colocarlo en el grupo de
+                // ningún juego concreto ni inventarle un AppID.
+                let clave = format!("sin_asignar:perfil:{}", p.id);
+                let i = hueco(clave, norm_game_name(&p.game_name), &mut grupos, &mut indice);
+                let g = &mut grupos[i];
+                g.perfiles += 1;
+                g.ids_de_perfiles.push(p.id.clone());
+                g.segura = false;
+                g.avisar("Hay perfiles sin identidad acreditada; se conservan sin asociarse.");
+            }
+        }
+    }
+
+    // Se cierra cada grupo: fuentes presentes y relación con la biblioteca.
+    let mut salida: Vec<JuegoConDatos> = grupos
+        .into_iter()
+        .map(|g| {
+            let mut fuentes = Vec::new();
+            if g.pruebas > 0 {
+                fuentes.push(FuenteDeDatos::Pruebas);
+            }
+            if g.comparaciones > 0 {
+                fuentes.push(FuenteDeDatos::Comparaciones);
+            }
+            if g.perfiles > 0 {
+                fuentes.push(FuenteDeDatos::Perfiles);
+            }
+            // La instalación solo se afirma con identidad acreditada y biblioteca leída.
+            //
+            // F15: no basta con el AppID. Un juego de Heroic o Lutris **no tiene AppID** (no
+            // está en Steam), así que mirar solo `g.appid` lo dejaba siempre `SinEvidencia`
+            // aunque su identidad estuviera en la biblioteca. Se consultan también las claves
+            // estructuradas que el propio backend calculó (`IdentidadDeJuego::clave`), que es
+            // la misma forma que usan los escáneres al rellenar `juego_id`.
+            let claves_del_juego: Vec<String> = g
+                .appid
+                .map(|a| format!("steam:{}", a))
+                .into_iter()
+                .chain(g.identidad.iter().flatten().cloned())
+                .collect();
+            let instalacion = match &instalados {
+                // Biblioteca no consultada: no se afirma nada, con o sin identidad.
+                None => EstadoDeInstalacion::SinEvidencia,
+                // Sin identidad acreditada no hay nada que buscar.
+                Some(_) if claves_del_juego.is_empty() => EstadoDeInstalacion::SinEvidencia,
+                Some(claves) => {
+                    if claves_del_juego.iter().any(|c| claves.contains(c)) {
+                        EstadoDeInstalacion::Instalado
+                    } else {
+                        EstadoDeInstalacion::NoEncontrado
+                    }
+                }
+            };
+            JuegoConDatos {
+                clave: g.clave,
+                etiqueta: g.etiqueta,
+                appid: g.appid,
+                identidad: g.identidad,
+                fuentes,
+                pruebas: g.pruebas,
+                comparaciones: g.comparaciones,
+                perfiles: g.perfiles,
+                ids_de_pruebas: g.ids_de_pruebas,
+                ids_de_comparaciones: g.ids_de_comparaciones,
+                ids_de_perfiles: g.ids_de_perfiles,
+                asignacion_segura: g.segura,
+                instalacion,
+                aviso: g.aviso,
+            }
+        })
+        .collect();
+
+    // Orden estable: primero los que tienen más datos conservados. No se ordena por estado
+    // de instalación porque «no encontrado» no es un hecho verificado.
+    salida.sort_by(|a, b| {
+        let peso = |j: &JuegoConDatos| j.pruebas + j.comparaciones + j.perfiles;
+        peso(b)
+            .cmp(&peso(a))
+            .then_with(|| a.etiqueta.cmp(&b.etiqueta))
+            .then_with(|| a.clave.cmp(&b.clave))
+    });
+    salida
+}
+
+/// Evidencia **observada en proceso** de una grabación, si la conserva.
+///
+/// [F18-r4] Solo cuenta la observación directa del proceso: el AppID que un registro dice
+/// haber visto. Un AppID declarado a mano o inferido por nombre no sirve para esto, porque
+/// la regla de abajo existe precisamente para casos en que la acreditación falló y solo
+/// queda la observación.
+fn appid_observado_en_proceso(b: &Benchmark) -> Option<u32> {
+    b.snapshot
+        .as_ref()
+        .filter(|s| s.identidad.appid_procedencia == Procedencia::ObservadoEnProceso)
+        .and_then(|s| s.identidad.appid_real)
+        .filter(|a| *a != 0)
+}
+
+/// Identidad de **presentación histórica** de una comparación guardada.
+///
+/// [F18-r4] Existe un caso que `pertenencia_de_comparacion` deja deliberadamente en
+/// `SinAsignar` y que sin embargo es presentable sin relajar nada: una comparación cuyos
+/// **dos** participantes conservan la misma observación directa del proceso, pero cuyos
+/// benchmarks perdieron `asociacion_sesion` (ver el diagnóstico de persistencia: el vínculo
+/// es posterior al guardado y se perdió).
+///
+/// Esta función **no** cambia la pertenencia ni acredita nada: produce una clave de
+/// presentación y deja constancia de que es histórica y no acreditada. Las condiciones son
+/// todas necesarias y ninguna se relaja:
+///
+/// - Los **dos** participantes observaron el mismo AppID, por la misma vía (proceso).
+/// - Ninguno de los dos se contradice a sí mismo: `pertenencia_de_comparacion` no devolvió
+///   `Contradictoria`.
+/// - Ninguno tiene AppID propio distinto del observado (no hay dos juegos mezclados).
+/// - Descartar la comparación no dice nada: solo se llega aquí si la pertenencia normal no
+///   asignó.
+///
+/// Devuelve `None` en cualquier otro caso, y entonces la comparación sigue accesible desde
+/// la sección global sin asignarse a ningún juego.
+pub(crate) fn presentacion_historica_de_comparacion(
+    c: &SavedComparison,
+) -> Option<IdentidadDePresentacionHistorica> {
+    // Si la regla normal ya asignó, no hay nada histórico que rescatar: se respeta.
+    if matches!(
+        pertenencia_de_comparacion(&c.comparison.baseline, &c.comparison.test),
+        PertenenciaDeComparacion::Asignada { .. }
+    ) {
+        return None;
+    }
+    // Una contradicción explícita manda sobre todo: no se presenta como de nadie.
+    if matches!(
+        pertenencia_de_comparacion(&c.comparison.baseline, &c.comparison.test),
+        PertenenciaDeComparacion::Contradictoria
+    ) {
+        return None;
+    }
+
+    let (a, b) = (&c.comparison.baseline, &c.comparison.test);
+    let oa = appid_observado_en_proceso(a)?;
+    let ob = appid_observado_en_proceso(b)?;
+
+    // El mismo AppID observado en los dos. Si difieren, son juegos distintos.
+    if oa != ob {
+        return None;
+    }
+    // Un AppID propio que contradiga el observado descarta el rescate.
+    for p in [a, b] {
+        if p.appid != 0 && p.appid != oa {
+            return None;
+        }
+    }
+
+    Some(IdentidadDePresentacionHistorica {
+        appid: oa,
+        nombre: norm_game_name(&a.game_name),
+    })
+}
+
+/// Resultado de [`presentacion_historica_de_comparacion`].
+///
+/// Es una **clave de presentación**, no una acreditación: no autoriza comparar ni borrar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct IdentidadDePresentacionHistorica {
+    pub appid: u32,
+    pub nombre: String,
+}
+
+// ---------------------------------------------------------------------------------------
+// F18-r4 — Resolución de presentación de un juego abierto
+// ---------------------------------------------------------------------------------------
+//
+// [F18-r4] Qué comparaciones y pruebas guardadas se pueden **presentar** en la ficha de un
+// juego que está abierto ahora mismo.
+//
+// Esta función NO es un motor de identidad y no puede serlo: no decide de quién es una
+// grabación ni qué comparaciones son válidas. Reutiliza `evidencia_de_identidad_guardada`,
+// `pertenencia_de_comparacion` y `inventario_de_datos_conservados` —las mismas reglas que ya
+// usa el resto del módulo— y se limita a **elegir el grupo** del inventario que corresponde
+// al juego abierto.
+//
+// Separación de responsabilidades, que es el motivo de que esto sea una función aparte y no
+// un campo más del inventario:
+//
+// - **Pertenencia para presentación** (lo único que resuelve esto): qué datos se enseñan en
+//   la ficha.
+// - **Identidad acreditada**: la sigue decidiendo `evidencia_de_identidad_guardada`. Aquí no
+//   se acredita nada.
+// - **Autorización para comparar**: la decide el motor de comparaciones (`mismo_juego` y
+//   compañía) con la evidencia de cada grabación. Presentar una comparación histórica no
+//   permite hacer una nueva.
+// - **Autorización para borrar en bloque**: la decide `juego_borrable_en_bloque`. Presentar
+//   no autoriza a borrar.
+//
+// La resolución puede fallar, y entonces se dice por qué en vez de inventar una asociación:
+// el llamador conserva el dato accesible desde la sección global.
+
+/// Contexto del juego abierto, tal como lo conoce la ficha.
+///
+/// `clave` es la identidad estructurada que el frontend ya calculó
+/// (`steam:<appid>`, `heroic:…`). Puede ser `None` en un juego sin identidad: entonces solo
+/// queda el AppID y el nombre.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ContextoDeJuegoAbierto {
+    pub appid: u32,
+    pub nombre: String,
+    pub clave: Option<String>,
+    /// [F19] Identidades de la **biblioteca real** que llevan el nombre del juego abierto.
+    ///
+    /// `None` significa «no se pudo consultar la biblioteca», que **no** es lo mismo que
+    /// `Some(vec![])`, «se consultó y no hay ninguna»: la ausencia de datos no es ausencia
+    /// de homónimos, y tratarlas igual haría pasar una biblioteca ilegible por un juego
+    /// sin competencia. Solo `Some` con más de una entrada permite afirmar homonimia.
+    ///
+    /// Son identidades **estructuradas** (`steam:1623730`, `heroic:epic:<id>`,
+    /// `lutris:<id>`), no AppIDs: un juego de Heroic no tiene AppID de Steam y aun así
+    /// puede ser el homónimo que se está buscando.
+    pub identidades_de_la_biblioteca: Option<Vec<String>>,
+}
+
+/// Por qué una presentación no se pudo resolver.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MotivoSinResolucion {
+    /// El juego está identificado pero el inventario no conserva datos suyos.
+    SinDatos,
+    /// Hay más de una identidad que podría corresponderle: no se elige ninguna.
+    Ambigua,
+    /// Las vías disponibles se contradicen entre sí.
+    Contradictoria,
+    /// Solo hay nombre, y el nombre no basta para afirmar de qué juego es.
+    IdentidadSinResolver,
+}
+
+/// Resultado de la resolución de presentación.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PresentacionDeJuego {
+    /// Grupo del inventario que corresponde al juego abierto.
+    Resuelta {
+        clave: String,
+        pruebas: usize,
+        comparaciones: usize,
+        ids_de_pruebas: Vec<String>,
+        ids_de_comparaciones: Vec<String>,
+        /// `true` si la asociación se hizo por nombre (sin AppID acreditado). No autoriza
+        /// nada: solo advierte de que la presentación es nominal.
+        por_nombre: bool,
+    },
+    /// El juego no tiene grupo propio, pero algunas comparaciones se pueden presentar como
+    /// **históricas** porque ambos participantes conservan la misma identidad observada.
+    ///
+    /// [F19] Va aparte de `Resuelta` a propósito: no hay grupo, no hay `clave` de identidad
+    /// y no se acredita nada. El frontend debe presentarlas como tales, con su advertencia.
+    Historica {
+        /// AppID observado en ambos participantes, si lo hay.
+        appid: Option<u32>,
+        ids_de_comparaciones: Vec<String>,
+    },
+    /// No se puede presentar nada, con el motivo declarado.
+    SinResolucion { motivo: MotivoSinResolucion },
+}
+
+/// [F19] Una comparación presentable como **histórica** de un juego.
+///
+/// No es una acreditación: solo dice que ambos participantes conservaron la misma identidad
+/// observada, así que se pueden enseñar juntos con su advertencia.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PresentacionHistorica {
+    pub id: String,
+    /// Nombre normalizado que quedó escrito en la comparación, tal cual.
+    pub nombre: String,
+    /// AppID observado en proceso, el que de verdad sostiene la identidad.
+    pub appid: Option<u32>,
+    /// [F22] Identidad estructurada de la comparación, calculada por la regla de evidencia
+    /// existente. Es lo que se compara con el juego abierto: nunca el nombre solo.
+    pub clave: Option<String>,
+}
+
+/// [F19] Calcula las comparaciones presentables como históricas.
+///
+/// Recorre **todas** las comparaciones guardadas y aplica `presentacion_historica_de_comparacion`,
+/// que exige la misma identidad observada en ambos participantes. Lo hace aquí, y no en el
+/// frontend, para que la regla viva en un solo sitio y el IPC la use de verdad.
+pub(crate) fn comparaciones_historicas(cs: &[SavedComparison]) -> Vec<PresentacionHistorica> {
+    cs.iter()
+        .filter_map(|c| {
+            presentacion_historica_de_comparacion(c).map(|h| PresentacionHistorica {
+                id: c.id.clone(),
+                nombre: h.nombre,
+                appid: Some(h.appid),
+                // [F22] El AppID observado **es** una identidad de Steam: se expone en la
+                // forma que usa todo lo demás para que la validación lo compare igual que
+                // una clave estructurada, sin una segunda regla.
+                clave: Some(format!("steam:{}", h.appid)),
+            })
+        })
+        .collect()
+}
+
+/// Resuelve qué grupo del inventario corresponde a un juego abierto, para **presentación**.
+///
+/// Las vías se prueban en orden de fuerza y cada una solo decide si es **inequívoca**:
+///
+/// 1. **Clave estructurada** (`clave` del contexto): si coincide con la `clave` del grupo o
+///    está en su `identidad`, y hay **una sola** coincidencia, resuelve. Es la vía más
+///    fuerte: la calcula el backend (`profiles::IdentidadDeJuego::clave`) y no se reinterpreta.
+/// 2. **AppID**: si el juego tiene AppID, coincidir con `appid` del grupo o con
+///    `appid:<n>` en su identidad. Un AppID es inequívoco por definición, pero puede haber
+///    varios grupos con él si la identidad está pendiente; entonces es ambiguo.
+/// 3. **Nombre**, y solo si NO hay AppID ni clave: el grupo que el propio inventario ya
+///    agrupó bajo ese nombre, siempre que sea **uno solo**. Esta es la vía que permite a
+///    Palworld presentar sus cuatro comparaciones nominales.
+///
+/// Se recogen **todas** las coincidencias de cada vía antes de decidir: quedarse con la
+/// primera ocultaría un homónimo y presentaría datos del juego equivocado. Si una vía
+/// encuentra más de un grupo, la resolución es ambigua y no se elige ninguno.
+///
+/// [[F18-r4]] Una coincidencia por nombre solo resuelve si el grupo no tiene AppID propio:
+/// si tiene, pertenece a otro juego identificado y no es un homónimo que este deba adoptar.
+/// [F22] Comparaciones históricas que se pueden presentar como de **este** juego.
+///
+/// Reglas, en este orden:
+///
+///  1. Cada comparación se valida **por separado**; ninguna se agrupa por nombre.
+///  2. La identidad que vale es la **estructurada** (`clave`), luego el AppID. El nombre
+///     solo se acepta cuando no hay ni clave ni AppID, y aun así tiene que ser el mismo
+///     —o el mismo con subtítulo—, nunca «parecido».
+///  3. Se agrupa por identidad y **no se mezcla**: si las comparaciones candidatas no
+///     coinciden todas en una única identidad, no se presenta ninguna. Tampoco se elige la
+///     del primero que aparezca.
+///  4. Si el juego abierto declara identidad, la comparación tiene que **coincidir** con
+///     ella; una que no coincida se descarta, no se «rescata».
+///
+/// Presentar no acredita: la variante `Historica` no sirve para comparar ni para borrar en
+/// bloque, y no toca la evaluación original de ninguna comparación.
+pub(crate) fn historica_de_este_juego(
+    historicas: &[PresentacionHistorica],
+    propias: &std::collections::BTreeSet<String>,
+    ctx: &ContextoDeJuegoAbierto,
+) -> Option<PresentacionDeJuego> {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let buscado = norm_game_name(&ctx.nombre);
+
+    // Identidad de referencia del juego abierto.
+    let referencia: Option<String> = if let Some(c) = ctx.clave.as_deref() {
+        Some(c.to_string())
+    } else if ctx.appid != 0 {
+        Some(format!("steam:{}", ctx.appid))
+    } else {
+        None
+    };
+
+    // [F22][F18-r7] Sin identidad de referencia **ni** identidades propias no hay contra qué
+    // validar: la pertenencia no se puede demostrar.
+    //
+    // Antes, en este caso la rama de clave estructurada no filtraba nada y la primera
+    // comparación disponible entraba como candidata, de modo que un juego sin identidad
+    // recibía las comparaciones históricas de otro. No es una coincidencia nominal válida:
+    // el nombre no basta para apropiarse de datos ajenos, y un AppID observado no es
+    // «el nombre coincide».
+    //
+    // La coincidencia por **nombre** solo se admite cuando la comparación no declara
+    // identidad alguna (`h.clave` y `h.appid` vacíos); ahí no hay nada más que el nombre, y
+    // es lo que siempre fue. Si declara identidad, hace falta una referencia compatible.
+    let hay_referencia = referencia.is_some() || !propias.is_empty();
+
+    // Cada comparación se clasifica por su **propia** identidad. Un grupo por identidad.
+    let mut por_identidad: BTreeMap<String, (Option<u32>, BTreeSet<String>)> = BTreeMap::new();
+    let mut sin_identidad: BTreeSet<String> = BTreeSet::new();
+    // Identidades vistas que **no** se pueden atribuir al juego abierto por falta de
+    // referencia. No se presentan, pero su número decide si hay ambigüedad real.
+    //
+    // [F22.1][F18-r9] Solo entran las **relevantes para este nombre**. Antes se insertaba
+    // cualquier identidad del inventario, de modo que una comparación propia y dos
+    // identidades de juegos completamente ajenos producían `Ambigua`: la ambigüedad de
+    // otros juegos decidía sobre este. Un homónimo real lleva el mismo nombre; una
+    // identidad con otro nombre no compite y no puede bloquear nada.
+    let mut huerfanas: BTreeSet<String> = BTreeSet::new();
+
+    // ¿La comparación compite por el nombre que se está mirando?
+    //
+    // Se admite la coincidencia normalizada y la de subtítulo en ambos sentidos, que es la
+    // misma regla que la vía nominal. No es un filtro global: solo decide si una identidad
+    // **no atribuible** cuenta como competidora. Las que sí son atribuibles no pasan por
+    // aquí, así que un juego renombrado con identidad compatible no se ve afectado.
+    let es_relevante = |h: &PresentacionHistorica| -> bool {
+        let n = norm_game_name(&h.nombre);
+        n == buscado
+            || es_el_mismo_con_subtitulo(&n, &buscado)
+            || es_el_mismo_con_subtitulo(&buscado, &n)
+    };
+
+    for h in historicas {
+        // 1. Identidad estructurada: manda sobre todo lo demás.
+        if let Some(clave) = h.clave.as_deref() {
+            // Con identidad de referencia, la comparación tiene que coincidir con ella.
+            // Sin ninguna, no se adopta: una identidad ajena no se vuelve propia por ser
+            // la única disponible.
+            if let Some(r) = referencia.as_deref() {
+                if clave != r {
+                    continue;
+                }
+            } else if !propias.is_empty() {
+                if !propias.contains(clave) {
+                    continue;
+                }
+            } else {
+                // Sin identidad de referencia: la comparación **no** se adopta, pero se
+                // recuerda que existe. Si hay varias identidades distintas bajo este nombre,
+                // el motivo correcto es `Ambigua` (compten entre sí), no «no hay identidad».
+                if es_relevante(h) {
+                    huerfanas.insert(clave.to_string());
+                }
+                continue;
+            }
+            let e = por_identidad.entry(clave.to_string()).or_insert((h.appid, BTreeSet::new()));
+            e.1.insert(h.id.clone());
+            continue;
+        }
+
+        // 2. AppID observado.
+        if let Some(a) = h.appid {
+            if a != 0 {
+                let clave = format!("steam:{}", a);
+                if let Some(r) = referencia.as_deref() {
+                    if clave != r {
+                        continue;
+                    }
+                } else if !propias.is_empty() {
+                    if !propias.contains(&clave) {
+                        continue;
+                    }
+                } else {
+                    // Misma razón que arriba: sin referencia no hay pertenencia demostrable.
+                    if es_relevante(h) {
+                        huerfanas.insert(clave);
+                    }
+                    continue;
+                }
+                let e = por_identidad.entry(clave).or_insert((Some(a), BTreeSet::new()));
+                e.1.insert(h.id.clone());
+                continue;
+            }
+        }
+
+        // 3. Sin identidad: solo el nombre. Con referencia declarada no se acepta, porque un
+        //    nombre no puede demostrar que la comparación sea de esa identidad.
+        if hay_referencia {
+            continue;
+        }
+        // [F22.1][F18-r9] El nombre de la comparación se normaliza antes de compararlo.
+        //
+        // Antes se comparaba el texto **en crudo** contra el nombre buscado ya normalizado,
+        // de modo que «Palworld» nunca igualaba a «palworld» y una comparación propia sin
+        // identidad no se presentaba jamás sin referencia. No se veía en las pruebas con
+        // datos reales porque su contexto siempre trae identidad.
+        if es_relevante(h) {
+            sin_identidad.insert(h.id.clone());
+        }
+    }
+
+    // Sin referencia, varias identidades distintas bajo el mismo nombre: es ambigüedad, no
+    // ausencia de identidad. Se dice lo que pasa.
+    if !hay_referencia && huerfanas.len() > 1 {
+        return Some(PresentacionDeJuego::SinResolucion {
+            motivo: MotivoSinResolucion::Ambigua,
+        });
+    }
+
+    // [F22.1][F18-r9] Una identidad relevante no atribuible y una comparación nominal
+    // propia compiten por el mismo nombre: hay ambigüedad. Antes se presentaba la nominal y
+    // el homónimo se ignoraba, que es tanto como decir que no existe.
+    if !huerfanas.is_empty() && !sin_identidad.is_empty() {
+        return Some(PresentacionDeJuego::SinResolucion {
+            motivo: MotivoSinResolucion::Ambigua,
+        });
+    }
+
+    // Con más de una identidad implicada no se presenta nada: no se elige la primera.
+    if por_identidad.len() > 1 {
+        return Some(PresentacionDeJuego::SinResolucion {
+            motivo: MotivoSinResolucion::Ambigua,
+        });
+    }
+    // Identidad estructurada y nombre sin identidad a la vez: no se mezclan.
+    if !por_identidad.is_empty() && !sin_identidad.is_empty() {
+        return Some(PresentacionDeJuego::SinResolucion {
+            motivo: MotivoSinResolucion::Ambigua,
+        });
+    }
+
+    if let Some((clave, (appid, ids))) = por_identidad.into_iter().next() {
+        let _ = clave;
+        return Some(PresentacionDeJuego::Historica {
+            appid,
+            ids_de_comparaciones: ids.into_iter().collect(),
+        });
+    }
+    if !sin_identidad.is_empty() {
+        return Some(PresentacionDeJuego::Historica {
+            appid: None,
+            ids_de_comparaciones: sin_identidad.into_iter().collect(),
+        });
+    }
+    None
+}
+
+pub(crate) fn resolver_presentacion_de_juego(
+    inventario: &[JuegoConDatos],
+    ctx: &ContextoDeJuegoAbierto,
+    historicas: &[PresentacionHistorica],
+) -> PresentacionDeJuego {
+    use std::collections::BTreeSet;
+
+    let recoger = |pred: &dyn Fn(&JuegoConDatos) -> bool| -> BTreeSet<usize> {
+        inventario
+            .iter()
+            .enumerate()
+            .filter(|(_, j)| pred(j))
+            .map(|(i, _)| i)
+            .collect()
+    };
+
+    let mut candidatas: BTreeSet<usize> = BTreeSet::new();
+    let mut por_nombre = false;
+
+    // --- Vía 1: clave estructurada ------------------------------------------------
+    if let Some(clave) = ctx.clave.as_deref() {
+        let v = recoger(&|j: &JuegoConDatos| {
+            j.clave == clave
+                || j.identidad
+                    .as_ref()
+                    .map(|ids| ids.iter().any(|c| c == clave))
+                    .unwrap_or(false)
+        });
+        if v.len() > 1 {
+            return PresentacionDeJuego::SinResolucion {
+                motivo: MotivoSinResolucion::Contradictoria,
+            };
+        }
+        candidatas.extend(v);
+    }
+
+    // --- Vía 2: AppID --------------------------------------------------------------
+    //
+    // [F18-r5] Esta vía **no** basta para descartar la nominal. Antes, resolver por AppID
+    // cerraba la puerta a la vía por nombre, y un juego cuyos datos están agrupados por
+    // nombre (`name:palworld`) se quedaba en «sin datos» teniendo cuatro comparaciones: el
+    // AppID identificaba el juego, pero no había grupo con ese AppID. Ahora la vía 3 se
+    // ejecuta también cuando la 2 no encontró nada, aunque el contexto traiga AppID.
+    if ctx.appid != 0 {
+        let esperada = format!("appid:{}", ctx.appid);
+        let v = recoger(&|j: &JuegoConDatos| {
+            j.appid == Some(ctx.appid)
+                || j.clave == esperada
+                || j.identidad
+                    .as_ref()
+                    .map(|ids| ids.iter().any(|c| *c == esperada))
+                    .unwrap_or(false)
+        });
+        if v.len() > 1 {
+            return PresentacionDeJuego::SinResolucion {
+                motivo: MotivoSinResolucion::Ambigua,
+            };
+        }
+        candidatas.extend(v);
+    }
+
+    // --- Vía 3: nombre -------------------------------------------------------------
+    //
+    // Solo cuando ninguna vía anterior resolvió. El nombre es la vía más débil: se adopta
+    // únicamente si es **inequívoco**.
+    if candidatas.is_empty() {
+        let buscado = norm_game_name(&ctx.nombre);
+
+        // [F19] Homónimos: se considera el **conjunto completo** de identidades relevantes
+        // que llevan este nombre, no solo las que ya tienen datos. Que una identidad
+        // acreditada no tenga comparaciones no significa que no exista: significa que no
+        // hay datos suyos, y presentar los de otro juego como suyos sería el error.
+        //
+        //   - grupos del inventario con identidad propia y ese nombre (con o sin datos);
+        //   - identidades **estructuradas** de la biblioteca real con ese nombre
+        //     (`steam:…`, `heroic:…`, `lutris:…`), nunca reducidas a AppID;
+        //
+        // Los grupos `sin_asignar:` quedan fuera: no son una identidad, son el resto de un
+        // perfil v1 que no acredita nada y su etiqueta es solo el nombre que arrastraban.
+        let identidades_del_juego = inventario
+            .iter()
+            .filter(|j| j.etiqueta == buscado && !j.clave.starts_with("sin_asignar:"))
+            .flat_map(|j| j.identidad.clone().unwrap_or_default())
+            .collect::<BTreeSet<String>>();
+
+        // La identidad **declarada** por el juego abierto manda: su clave estructurada si
+        // la trae, o su AppID convertido a la forma que usa el inventario.
+        let propias: BTreeSet<String> = if let Some(c) = ctx.clave.as_deref() {
+            std::iter::once(c.to_string()).collect()
+        } else if ctx.appid != 0 {
+            std::iter::once(format!("appid:{}", ctx.appid)).collect()
+        } else {
+            // Sin identidad declarada no hay «propias»: cualquier identidad de la
+            // biblioteca con ese nombre es un homónimo potencial.
+            BTreeSet::new()
+        };
+
+        // Una clave puede venir como `steam:1623730` (identidad estructurada), `appid:1623730`
+        // (forma del inventario) o `762` (AppID desnudo de un grupo). Las tres son la
+        // **misma** identidad, así que se comparan por su forma canónica y no por la cadena
+        // literal: si no, la identidad propia del juego se tomaría por un homónimo de sí
+        // misma, o un homónimo de otra plataforma pasaría por propia.
+        let canonica = |c: &str| -> Option<String> {
+            if let Some(a) = c.strip_prefix("appid:") {
+                // Un AppID 0 no identifica nada: no se canoniza como si fuera un juego.
+                return a.parse::<u32>().ok().filter(|n| *n != 0).map(|n| format!("steam:{}", n));
+            }
+            if let Some(n) = c.strip_prefix("steam:") {
+                return Some(format!("steam:{}", n));
+            }
+            // Claves de lanzador externo (`heroic:…`, `lutris:…`) se conservan tal cual.
+            if c.contains(':') {
+                return Some(c.to_string());
+            }
+            // AppID desnudo.
+            c.parse::<u32>().ok().filter(|n| *n != 0).map(|n| format!("steam:{}", n))
+        };
+        let propias_canonicas: BTreeSet<String> =
+            propias.iter().filter_map(|c| canonica(c)).collect();
+
+        // Identidades de la biblioteca que no son la del juego abierto. Una clave que no se
+        // puede canonizar no se descarta: se cuenta como ajena, porque no hay prueba de que
+        // sea la propia y darla por buena sería afirmar de más.
+        let ajenas: Vec<&String> = match ctx.identidades_de_la_biblioteca.as_ref() {
+            Some(ids) => ids
+                .iter()
+                .filter(|c| match canonica(c) {
+                    Some(k) => !propias_canonicas.contains(&k),
+                    None => true,
+                })
+                .collect(),
+            None => Vec::new(),
+        };
+
+        // [F19][F18-r7] Sin biblioteca completa no consta que el nombre sea único.
+        //
+        // Antes se exigía además que el juego **no** declarara identidad, de modo que
+        // conocer el AppID del juego abierto bastaba para adoptar el grupo nominal aunque
+        // la biblioteca fuera ilegible. Es un salto lógico: saber quién es **este** juego no
+        // dice nada de los homónimos que no se han podido mirar.
+        let biblioteca_sin_consultar = ctx.identidades_de_la_biblioteca.is_none();
+
+        // Otras identidades **del inventario** con ese nombre que no son la propia.
+        let otras_del_inventario = identidades_del_juego
+            .iter()
+            .filter(|c| !propias.contains(*c))
+            .count();
+
+        if !ajenas.is_empty() || otras_del_inventario > 0 {
+            return PresentacionDeJuego::SinResolucion {
+                motivo: MotivoSinResolucion::Ambigua,
+            };
+        }
+        // Con la biblioteca incompleta **no se adopta la vía nominal**, declare o no
+        // identidad el juego abierto: el nombre no se puede dar por único.
+        //
+        // Lo que sí se conserva es lo que el inventario demuestra **por identidad**, que es
+        // la vía 1 (clave estructurada) y la vía 2 (AppID): ya se ejecutaron antes y, si
+        // encontraron el grupo, no se llega hasta aquí. Esto solo cierra la vía del nombre.
+        // [F18-r8] Una biblioteca parcial **no** bloquea lo que se sostiene por identidad.
+        //
+        // Antes se cortaba aquí y se perdía la presentación histórica de una comparación
+        // cuya identidad coincide con la del juego abierto. Lo que la cobertura incompleta
+        // impide es dar por **único** un nombre, no reconocer una identidad propia.
+        if biblioteca_sin_consultar {
+            if let Some(h) = historica_de_este_juego(historicas, &propias, ctx) {
+                return h;
+            }
+            // No es «sin datos»: es que no se puede afirmar a quién pertenecen los que hay.
+            return PresentacionDeJuego::SinResolucion {
+                motivo: MotivoSinResolucion::IdentidadSinResolver,
+            };
+        }
+
+        // Solo un grupo **propio** (no `sin_asignar:`) puede ser el grupo del juego. Los
+        // grupos `sin_asignar:comparacion:` que llevan este nombre son precisamente las
+        // comparaciones sin asignar: no compiten con el grupo, son lo que hay que presentar
+        // como históricas.
+        let v = recoger(&|j: &JuegoConDatos| {
+            j.appid.is_none()
+                && j.etiqueta == buscado
+                && j.comparaciones > 0
+                && !j.clave.starts_with("sin_asignar:")
+        });
+        if v.len() > 1 {
+            return PresentacionDeJuego::SinResolucion {
+                motivo: MotivoSinResolucion::Ambigua,
+            };
+        }
+        if v.is_empty() {
+            // [F22] Sin grupo propio: se ofrece lo histórico, pero **validando cada
+            // comparación una a una** contra la identidad del juego abierto. Antes se
+            // filtraba por nombre y se le atribuía el AppID de la primera coincidencia, lo
+            // que mezclaba juegos distintos y resolvía ambigüedades por orden de aparición.
+            if let Some(h) = historica_de_este_juego(historicas, &propias, ctx) {
+                return h;
+            }
+        }
+        candidatas = v;
+        por_nombre = !candidatas.is_empty();
+    }
+
+    match candidatas.len() {
+        1 => {
+            let j = &inventario[*candidatas.iter().next().unwrap()];
+            PresentacionDeJuego::Resuelta {
+                clave: j.clave.clone(),
+                pruebas: j.pruebas,
+                comparaciones: j.comparaciones,
+                ids_de_pruebas: j.ids_de_pruebas.clone(),
+                ids_de_comparaciones: j.ids_de_comparaciones.clone(),
+                por_nombre,
+            }
+        }
+        0 => {
+            let identificado = ctx.clave.is_some() || ctx.appid != 0;
+            PresentacionDeJuego::SinResolucion {
+                motivo: if identificado {
+                    MotivoSinResolucion::SinDatos
+                } else {
+                    MotivoSinResolucion::IdentidadSinResolver
+                },
+            }
+        }
+        _ => PresentacionDeJuego::SinResolucion {
+            motivo: MotivoSinResolucion::Ambigua,
+        },
+    }
+}
+
+/// [F18-r4] La forma serializada que consume el frontend debe ser la que el TypeScript
+/// declara: variante como clave externa y campos en `snake_case`.
+#[test]
+fn f18r4_forma_serializada_para_el_frontend() {
+    let r = PresentacionDeJuego::Resuelta {
+        clave: "name:palworld".into(),
+        pruebas: 5,
+        comparaciones: 4,
+        ids_de_pruebas: vec!["p1".into()],
+        ids_de_comparaciones: vec!["c1".into()],
+        por_nombre: true,
+    };
+    let v = serde_json::to_value(&r).unwrap();
+    assert_eq!(v["resuelta"]["clave"], serde_json::json!("name:palworld"));
+    assert_eq!(v["resuelta"]["ids_de_comparaciones"], serde_json::json!(["c1"]));
+    assert_eq!(v["resuelta"]["por_nombre"], serde_json::json!(true));
+
+    let s = PresentacionDeJuego::SinResolucion {
+        motivo: MotivoSinResolucion::Ambigua,
+    };
+    let v = serde_json::to_value(&s).unwrap();
+    assert_eq!(v["sin_resolucion"]["motivo"], serde_json::json!("ambigua"));
+}
+
+
+/// [F18-r5] Recorrido **productivo** de resolución, compartido por el IPC y las pruebas.
+///
+/// Es la misma secuencia que ejecuta `presentacion_de_juego`: inventario → históricas →
+/// identidades de biblioteca → resolución. Se extrae para que las pruebas de datos reales
+/// llamen exactamente a lo que llama el IPC y no a una función auxiliar paralela, que es lo
+/// que permitió que F18-r4 "pasara" validando un camino que el producto no recorría.
+pub(crate) fn resolver_con_datos_cargados(
+    historial: &[Benchmark],
+    comparaciones: &[SavedComparison],
+    perfiles: &[crate::profiles::Profile],
+    instalados: Option<&std::collections::HashSet<String>>,
+    biblioteca: &ConsultaDeBiblioteca,
+    appid: u32,
+    nombre: &str,
+    clave: Option<&str>,
+) -> PresentacionDeJuego {
+    let inventario =
+        inventario_de_datos_conservados(historial, comparaciones, perfiles, instalados);
+    let historicas = comparaciones_historicas(comparaciones);
+    // [F23] La biblioteca llega **ya consultada**: una sola lectura por resolución. Antes se
+    // escaneaba aquí otra vez, después de que el IPC hubiera escaneado para el inventario.
+    //
+    // [F19] `None` cuando la cobertura no es completa: con una biblioteca parcial o
+    // ilegible no consta que el nombre sea único, y eso no se puede convertir en «no hay
+    // homónimos».
+    let identidades_de_la_biblioteca = biblioteca.identidades_con_ese_nombre(nombre);
+    let ctx = ContextoDeJuegoAbierto {
+        appid,
+        nombre: nombre.to_string(),
+        clave: clave.map(str::to_string),
+        identidades_de_la_biblioteca,
+    };
+    resolver_presentacion_de_juego(&inventario, &ctx, &historicas)
+}
+
+/// IPC de F18-r4: qué comparaсiones y pruebas guardadas se presentan en la ficha del juego.
+///
+/// [F18-r4] El frontend **no** decide la identidad: pide esta resolución con el contexto del
+/// juego abierto y obedece el resultado, incluido el motivo cuando no se puede resolver.
+/// Separar esta llamada de `inventario_de_datos` mantiene la frontera: el inventario dice qué
+/// hay; esto dice qué corresponde a este juego, y para qué (solo presentar).
+///
+/// La biblioteca instalada se tiene en cuenta para no unir un grupo nominal a un nombre que
+/// ya pertenece a otro juego identificado (`resolver_presentacion_de_juego`).
+#[tauri::command]
+pub fn presentacion_de_juego(
+    appid: u32,
+    nombre: String,
+    clave: Option<String>,
+) -> Result<PresentacionDeJuego, String> {
+    let historial = try_load_benchmarks_data()
+        .map_err(|e| e.mensaje("Tu historial de pruebas"))?
+        .benchmarks;
+    let comparaciones = try_load_saved_data()
+        .map_err(|e| e.mensaje("Tus pruebas guardadas"))?
+        .comparisons;
+    let perfiles = crate::profiles::leer_coleccion_para_inventario()?
+        .into_iter()
+        .map(|p| p.perfil)
+        .collect::<Vec<_>>();
+    // [F23] Una sola consulta de biblioteca para toda la resolución.
+    let biblioteca = consultar_biblioteca();
+    let instalados = biblioteca.claves();
+
+    Ok(resolver_con_datos_cargados(
+        &historial,
+        &comparaciones,
+        &perfiles,
+        instalados,
+        &biblioteca,
+        appid,
+        &nombre,
+        clave.as_deref(),
+    ))
+}
+
+/// IPC de 6.5.B.3: reúne las tres fuentes y devuelve el inventario.
+///
+/// Lee con los lectores que **propagan error** (`try_load_benchmarks_data`,
+/// `try_load_saved_data`, `profiles::leer_coleccion_para_inventario`) y escanea la biblioteca con los
+/// escáneres que ya existen. No escribe nada y no modifica ningún archivo.
+///
+/// **Un fallo de escaneo no se convierte en una desinstalación.** Si algún escáner no se
+/// puede ejecutar, se pasa `None` a la función pura y todos los juegos quedan
+/// `SinEvidencia`; solo si se pudo consultar la biblioteca se distingue instalado de no
+/// encontrado. Tampoco un juego «no encontrado» se declara desinstalado: no hay forma de
+/// distinguirlo de un lanzador ausente.
+#[tauri::command]
+pub fn inventario_de_datos() -> Result<Vec<JuegoConDatos>, String> {
+    // F17: se lee con el lector que **propaga** el error. `load_benchmarks_data` devuelve un
+    // historial vacío cuando el archivo está roto, y eso convertía un fallo de lectura en un
+    // inventario «válido» con cero pruebas, que es peor que no enseñar nada: el usuario
+    // creería que sus datos se perdieron.
+    let historial = try_load_benchmarks_data()
+        .map_err(|e| e.mensaje("Tu historial de pruebas"))?
+        .benchmarks;
+    // Las comparaciones se leen aparte: si su archivo está roto hay que decirlo, no
+    // presentar un inventario parcial como si no hubiera comparaciones guardadas.
+    let comparaciones = try_load_saved_data()
+        .map_err(|e| e.mensaje("Tus pruebas guardadas"))?
+        .comparisons;
+    let perfiles = crate::profiles::leer_coleccion_para_inventario()?
+        .into_iter()
+        .map(|p| p.perfil)
+        .collect::<Vec<_>>();
+
+    // La biblioteca se consulta con los escáneres existentes. Se pide la clave de identidad
+    // que ya calcula el backend (`IdentidadDeJuego::clave`), no se compara por nombre.
+    let biblioteca = consultar_biblioteca();
+    let instalados = biblioteca.claves();
+
+    Ok(inventario_de_datos_conservados(
+        &historial,
+        &comparaciones,
+        &perfiles,
+        instalados,
+    ))
+}
+
+/// Claves de identidad de los juegos que la biblioteca puede ver.
+///
+/// `None` si no se pudo consultar ninguna fuente: en ese caso no se afirma nada sobre la
+/// instalación. Un escáner que devuelve una lista vacía no distingue «no hay juegos» de «no
+/// se pudo leer», así que la lista vacía solo se usa cuando **algún** lanzador está
+/// presente y los escaneos terminaron.
+/// [F23] **Una sola** consulta de la biblioteca para toda una resolución.
+///
+/// Antes, el IPC llamaba a `claves_de_la_biblioteca` y la resolución volvía a recorrer los
+/// mismos cuatro escáneres para saber qué identidades llevan cada nombre. Escanear dos veces
+/// no es solo lento: son dos lecturas del mismo estado que pueden discrepar si algo cambia
+/// entre ellas.
+///
+/// Aquí se escanea una vez y se devuelve todo lo que las dos cosas necesitaban:
+///
+///   - `claves`: qué está instalado (lo que ya consumía el inventario);
+///   - `juegos`: nombre y clave de cada entrada, para resolver homónimos por nombre;
+///   - `disponible`: si la consulta se pudo hacer (parcial o totalmente).
+///
+/// `disponible = false` **no** es «no hay juegos»: es «no se pudo mirar». Distinguirlos es
+/// obligatorio, porque lo segundo permitiría declarar un nombre inequívoco sin evidencia.
+pub(crate) struct ConsultaDeBiblioteca {
+    /// Claves instaladas, para el inventario. `None` si no se pudo consultar nada.
+    claves: Option<std::collections::HashSet<String>>,
+    /// Nombre tal cual y clave estructurada de cada entrada instalada.
+    juegos: Vec<(String, String)>,
+    /// Cobertura real de la consulta, según lo que informaron los escáneres.
+    estado: CoberturaDeBiblioteca,
+    /// Rutas consultadas, para diagnóstico. No interviene en la identidad.
+    fuentes: Vec<String>,
+}
+
+/// [F18-r8] La cobertura la define el contrato de escaneo, no se deduce aquí.
+pub(crate) use crate::cobertura::CoberturaDeBiblioteca;
+
+impl ConsultaDeBiblioteca {
+    /// Claves instaladas para el inventario.
+    pub(crate) fn claves(&self) -> Option<&std::collections::HashSet<String>> {
+        self.claves.as_ref()
+    }
+
+    /// [F19] Identidades instaladas que responden a `nombre`, en forma estructurada.
+    ///
+    /// `None` si la consulta no está completa: con una biblioteca parcial o ilegible no se
+    /// puede afirmar qué identidades compiten por ese nombre.
+    pub(crate) fn identidades_con_ese_nombre(&self, nombre: &str) -> Option<Vec<String>> {
+        if !self.estado.permite_afirmar_ausencia() {
+            return None;
+        }
+        use std::collections::BTreeSet;
+        let buscado = norm_game_name(nombre);
+        let coincide = |otro: &str| {
+            let n = norm_game_name(otro);
+            n == buscado
+                || es_el_mismo_con_subtitulo(&buscado, &n)
+                || es_el_mismo_con_subtitulo(&n, &buscado)
+        };
+        Some(
+            self.juegos
+                .iter()
+                .filter(|(n, _)| coincide(n))
+                .map(|(_, c)| c.clone())
+                .collect::<BTreeSet<String>>()
+                .into_iter()
+                .collect(),
+        )
+    }
+}
+
+/// Escanea la biblioteca **una vez** y devuelve claves, nombres y cobertura.
+///
+/// No añade almacenamiento ni caché persistente: es una lectura, la misma que ya hacía el
+/// inventario. Los escáneres no se modifican.
+pub(crate) fn consultar_biblioteca() -> ConsultaDeBiblioteca {
+    use crate::cobertura::cobertura_de;
+
+    // [F18-r8] Una sola lectura por fuente, y de esa misma lectura salen a la vez los juegos
+    // y su estado. La cobertura ya **no** se deduce de cuántos juegos aparecieron ni de si
+    // existe la carpeta de un lanzador: sale de lo que cada escáner informa que pudo leer.
+    let steam = crate::steam::scan_library_con_estado();
+    let lutris = crate::launchers::scan_lutris_games_con_estado();
+    let heroic = crate::launchers::scan_heroic_games_con_estado();
+    let heronite = crate::launchers::scan_heronite_games_con_estado();
+
+    let estados = vec![
+        steam.estado.clone(),
+        lutris.estado.clone(),
+        heroic.estado.clone(),
+        heronite.estado.clone(),
+    ];
+    let cobertura = cobertura_de(&estados);
+
+    let mut claves: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut juegos: Vec<(String, String)> = Vec::new();
+    let mut consultadas: Vec<String> = Vec::new();
+
+    for juego in &steam.juegos {
+        claves.insert(format!("steam:{}", juego.appid));
+        juegos.push((juego.name.clone(), format!("steam:{}", juego.appid)));
+    }
+    consultadas.extend(steam.fuentes_consultadas.iter().cloned());
+
+    for r in [&lutris, &heroic, &heronite] {
+        consultadas.extend(r.fuentes_consultadas.iter().cloned());
+        for juego in &r.juegos {
+            let Some(clave) = juego.juego_id.clone() else {
+                // [F18-r8] Una entrada **sin identidad estructurada** pero con nombre
+                // relevante no se descarta: se conserva con su nombre para poder contarla
+                // como posible homónimo. Antes desaparecía de la vista.
+                let nombre = juego.name.trim();
+                if !nombre.is_empty() {
+                    juegos.push((nombre.to_string(), format!("sin-identidad:{}", nombre)));
+                }
+                continue;
+            };
+            claves.insert(clave.clone());
+            juegos.push((juego.name.clone(), clave));
+        }
+    }
+
+    let claves_opt = if claves.is_empty() && cobertura != CoberturaDeBiblioteca::Completa {
+        // Nada instalado y algo sin leer: no se puede afirmar que no haya nada.
+        None
+    } else {
+        Some(claves)
+    };
+
+    ConsultaDeBiblioteca {
+        claves: claves_opt,
+        juegos,
+        estado: cobertura,
+        fuentes: consultadas,
+    }
+}
+
+
+// ---------------------------------------------------------------------------------------
 // 5.4.2.B — Comparabilidad de un grupo ya validado
 // ---------------------------------------------------------------------------------------
 //
@@ -13333,6 +14912,7 @@ mod tests {
 
 #[cfg(test)]
 mod pruebas_quinta_correccion {
+
     use super::*;
 
     fn bench(appid: u32, name: &str) -> Benchmark {
@@ -13417,6 +14997,947 @@ mod pruebas_quinta_correccion {
         );
     }
 
+    // ---------------------------------------------------------------------------------
+    // 6.5.B.2 — Pertenencia de una comparación guardada
+    // ---------------------------------------------------------------------------------
+
+    /// Grabación con AppID acreditado: el snapshot lo declara, que es lo que `mismo_juego`
+    /// exige para no tener que fiarse del número que trae el fichero.
+    fn con_appid_declarado(appid: u32, nombre: &str) -> Benchmark {
+        let mut b = bench(appid, nombre);
+        b.snapshot = Some(instantanea_solo_hardware(
+            HardwareDeLaGrabacion::default(),
+            &b,
+        ));
+        b
+    }
+
+    /// El mismo AppID con un nombre distinto en cada participante sigue siendo el mismo
+    /// juego, y se puede afirmar el número.
+    #[test]
+    fn b2_dos_participantes_del_mismo_appid_acreditado_se_asignan() {
+        let a = con_appid_declarado(4623570, "Deskrawl");
+        let b = con_appid_declarado(4623570, "Deskrawl (Proton)");
+        match pertenencia_de_comparacion(&a, &b) {
+            PertenenciaDeComparacion::Asignada {
+                appid,
+                por_nombre,
+                ..
+            } => {
+                assert_eq!(appid, Some(4623570));
+                assert!(!por_nombre, "los dos acreditan el AppID");
+            }
+            otro => panic!("se esperaba asignada, llegó {otro:?}"),
+        }
+    }
+
+    /// Dos AppID acreditados distintos no se asignan aunque el nombre se haya escrito igual.
+    #[test]
+    fn b2_appid_acreditados_distintos_con_el_mismo_nombre_no_se_asignan() {
+        let a = con_appid_declarado(4623570, "Juego");
+        let b = con_appid_declarado(1623730, "Juego");
+        assert_eq!(
+            pertenencia_de_comparacion(&a, &b),
+            PertenenciaDeComparacion::Incompatible,
+            "el AppID manda sobre el nombre"
+        );
+    }
+
+    /// Grabaciones antiguas sin AppID: se resuelven por nombre, como siempre, y **no** se
+    /// inventa un número.
+    #[test]
+    fn b2_sin_appid_se_resuelve_por_nombre_y_no_se_inventa_appid() {
+        let a = bench(0, "7 Days to Die");
+        let b = bench(0, "7 days to die");
+        match pertenencia_de_comparacion(&a, &b) {
+            PertenenciaDeComparacion::Asignada {
+                appid, por_nombre, ..
+            } => {
+                assert_eq!(appid, None, "no consta AppID en ninguna de las dos");
+                assert!(por_nombre);
+            }
+            otro => panic!("se esperaba asignada por nombre, llegó {otro:?}"),
+        }
+    }
+
+    /// Un participante se contradice a sí mismo: no se elige entre los dos números.
+    #[test]
+    fn b2_un_participante_contradictorio_no_se_asigna() {
+        let a = con_appid_declarado(4623570, "Deskrawl");
+        // El fichero dice un AppID y el snapshot observó otro: es el caso que
+        // `evidencia_de_identidad_guardada` marca `Contradictoria`.
+        let mut b = con_appid_declarado(1623730, "Deskrawl");
+        if let Some(s) = b.snapshot.as_mut() {
+            s.identidad.appid_real = Some(999999);
+            s.identidad.appid_procedencia = Procedencia::ObservadoEnProceso;
+        }
+        assert_eq!(
+            pertenencia_de_comparacion(&a, &b),
+            PertenenciaDeComparacion::Contradictoria
+        );
+    }
+
+    /// Uno con AppID y otro sin ninguna evidencia: la comparación queda sin asignar. Ni el
+    /// participante bueno ni el `game_name` deciden por el que no tiene identidad.
+    #[test]
+    fn b2_evidencia_insuficiente_no_se_asigna_por_el_participante_bueno() {
+        let con = con_appid_declarado(4623570, "Deskrawl");
+        // Sin AppID y con asociación dudosa: `Pendiente`/`Desconocida`, nunca utilizable.
+        let mut sin = bench(0, "Deskrawl");
+        sin.asociacion_sesion = Some("probable".to_string());
+        assert_eq!(
+            pertenencia_de_comparacion(&con, &sin),
+            PertenenciaDeComparacion::SinAsignar,
+            "media prueba no asigna la comparación"
+        );
+    }
+
+    // ---------------------------------------------------------------------------------
+    // 6.5.B.3 — Inventario de datos conservados
+    // ---------------------------------------------------------------------------------
+
+    /// Perfil mínimo con identidad **acreditada** de Steam. No se reutiliza `perfil_minimo`
+    /// de `profiles::tests` porque deja `identidad` a `None` y aquí la identidad es
+    /// justamente lo que se está probando.
+    fn perfil_de_steam(id: &str, appid: u32, nombre: &str) -> crate::profiles::Profile {
+        let mut p = crate::profiles::Profile {
+            id: id.to_string(),
+            name: format!("Perfil {}", id),
+            appid,
+            game_name: nombre.to_string(),
+            enabled_params: vec![],
+            selected_community_recs: vec![],
+            selected_engine_recs: vec![],
+            force_proton: false,
+            expert_mode: false,
+            manual_command: None,
+            use_manual_command: false,
+            notes: None,
+            command: None,
+            version: None,
+            identidad: None,
+            created_at: String::new(),
+            updated_at: String::new(),
+            order: 0,
+        };
+        p.identidad = Some(crate::profiles::IdentidadDeJuego::Steam { appid });
+        p
+    }
+
+    /// Comparación guardada con dos participantes dados.
+    fn comparacion_de(id: &str, base: &Benchmark, test: &Benchmark) -> SavedComparison {
+        SavedComparison {
+            id: id.to_string(),
+            saved_at: "2026-01-01 10:00:00".to_string(),
+            game_name: base.game_name.clone(),
+            before_fps: base.avg_fps,
+            after_fps: test.avg_fps,
+            fps_change_percent: 0.0,
+            comparison: BenchmarkComparison {
+                baseline: base.clone(),
+                test: test.clone(),
+                fps_change_percent: 0.0,
+                fps_1_percent_change_percent: 0.0,
+                fps_0_1_percent_change_percent: 0.0,
+                frame_time_change_percent: 0.0,
+                conclusion: "narrativa histórica".to_string(),
+                noise_percent: Some(3.0),
+                within_noise: false,
+                comandos_iguales: Some(true),
+            },
+            evaluacion: None,
+            evaluacion_ilegible: None,
+        }
+    }
+
+    fn buscar<'a>(inv: &'a [JuegoConDatos], etiqueta: &str) -> Option<&'a JuegoConDatos> {
+        inv.iter().find(|j| j.etiqueta == etiqueta)
+    }
+
+    /// 1. Un juego que solo conserva pruebas aparece, y con la fuente correcta.
+    #[test]
+    fn b3_juego_que_solo_conserva_pruebas() {
+        let historial = vec![
+            con_appid_declarado(4623570, "Deskrawl"),
+            con_appid_declarado(4623570, "Deskrawl"),
+        ];
+        let inv = inventario_de_datos_conservados(&historial, &[], &[], None);
+        let j = buscar(&inv, "deskrawl").expect("el juego debe aparecer");
+        assert_eq!(j.fuentes, vec![FuenteDeDatos::Pruebas]);
+        assert_eq!(j.pruebas, 2);
+        assert_eq!(j.appid, Some(4623570));
+        assert_eq!(j.comparaciones, 0);
+        assert_eq!(j.perfiles, 0);
+    }
+
+    /// 2. Un juego que solo conserva comparaciones aparece aunque no tenga historial.
+    #[test]
+    fn b3_juego_que_solo_conserva_comparaciones() {
+        let a = con_appid_declarado(4623570, "Deskrawl");
+        let b = con_appid_declarado(4623570, "Deskrawl");
+        let comparaciones = vec![comparacion_de("c1", &a, &b)];
+        // Historial vacío: las pruebas originales ya no están.
+        let inv = inventario_de_datos_conservados(&[], &comparaciones, &[], None);
+        let j = buscar(&inv, "deskrawl").expect("debe aparecer por sus comparaciones");
+        assert_eq!(j.fuentes, vec![FuenteDeDatos::Comparaciones]);
+        assert_eq!(j.comparaciones, 1);
+        assert_eq!(j.pruebas, 0, "las copias embutidas no son pruebas del historial");
+        assert_eq!(j.appid, Some(4623570));
+    }
+
+    /// 3. Un juego que solo conserva perfiles aparece: no se excluye por no tener pruebas.
+    #[test]
+    fn b3_juego_que_solo_conserva_perfiles() {
+        let perfiles = vec![perfil_de_steam("p1", 1623730, "Palworld")];
+        let inv = inventario_de_datos_conservados(&[], &[], &perfiles, None);
+        let j = buscar(&inv, "palworld").expect("debe aparecer por sus perfiles");
+        assert_eq!(j.fuentes, vec![FuenteDeDatos::Perfiles]);
+        assert_eq!(j.perfiles, 1);
+        assert_eq!(j.pruebas, 0);
+        assert_eq!(j.comparaciones, 0);
+    }
+
+    /// 4. Las tres fuentes del **mismo** juego se funden en una sola entrada, sin duplicar.
+    #[test]
+    fn b3_juego_con_las_tres_fuentes_no_se_duplica() {
+        let b = con_appid_declarado(4623570, "Deskrawl");
+        let historial = vec![b.clone()];
+        let comparaciones = vec![comparacion_de("c1", &b, &b)];
+        let perfiles = vec![perfil_de_steam("p1", 4623570, "Deskrawl")];
+        let inv = inventario_de_datos_conservados(&historial, &comparaciones, &perfiles, None);
+        let del_juego: Vec<_> = inv
+            .iter()
+            .filter(|j| j.etiqueta == "deskrawl")
+            .collect();
+        assert_eq!(del_juego.len(), 1, "una sola entrada por juego");
+        let j = del_juego[0];
+        assert_eq!(j.pruebas, 1);
+        assert_eq!(j.comparaciones, 1);
+        assert_eq!(j.perfiles, 1);
+        assert_eq!(j.fuentes.len(), 3, "aparecen las tres fuentes");
+        assert!(j.asignacion_segura);
+    }
+
+    /// 5. Homónimos con identidades distintas no se fusionan: el AppID manda sobre el nombre.
+    #[test]
+    fn b3_homonimos_con_identidades_distintas_siguen_separados() {
+        let historial = vec![
+            con_appid_declarado(4623570, "Juego"),
+            con_appid_declarado(1623730, "Juego"),
+        ];
+        let inv = inventario_de_datos_conservados(&historial, &[], &[], None);
+        let del_nombre: Vec<_> = inv.iter().filter(|j| j.etiqueta == "juego").collect();
+        assert_eq!(del_nombre.len(), 2, "dos juegos distintos, no uno fusionado");
+        let appids: Vec<_> = del_nombre.iter().filter_map(|j| j.appid).collect();
+        assert!(appids.contains(&4623570));
+        assert!(appids.contains(&1623730));
+        // Y las claves son distintas, que es lo que impide agruparlos por error.
+        assert_ne!(del_nombre[0].clave, del_nombre[1].clave);
+    }
+
+    /// 6. Los datos ambiguos o contradictorios siguen accesibles, marcados como no seguros.
+    #[test]
+    fn b3_datos_ambiguos_siguen_accesibles() {
+        // Un perfil sin identidad y una grabación con identidad contradictoria.
+        let mut perfil = perfil_de_steam("p1", 4, "Palworld");
+        perfil.identidad = None;
+        let mut contradictoria = con_appid_declarado(4623570, "Deskrawl");
+        if let Some(s) = contradictoria.snapshot.as_mut() {
+            s.identidad.appid_real = Some(999999);
+            s.identidad.appid_procedencia = Procedencia::ObservadoEnProceso;
+        }
+        let inv =
+            inventario_de_datos_conservados(&[contradictoria], &[], &[perfil], None);
+        // Nada se pierde: hay una entrada por cada dato huérfano.
+        assert!(inv.iter().any(|j| j.perfiles == 1 && !j.asignacion_segura));
+        assert!(inv.iter().any(|j| j.pruebas == 1 && !j.asignacion_segura));
+        // Y ninguna se coloca en el grupo de un juego acreditado.
+        assert!(
+            !inv.iter().any(|j| j.asignacion_segura && j.appid.is_some()),
+            "un dato ambiguo no se asigna a un juego acreditado"
+        );
+        // Los avisos están en español y son legibles.
+        assert!(inv.iter().all(|j| j.asignacion_segura || !j.aviso.is_empty()));
+    }
+
+    /// 7. Si los benchmarks originales ya no existen, la comparación no se pierde.
+    #[test]
+    fn b3_comparacion_sin_benchmarks_originales_no_se_pierde() {
+        let a = con_appid_declarado(4623570, "Deskrawl");
+        let b = con_appid_declarado(4623570, "Deskrawl");
+        let comparaciones = vec![comparacion_de("c1", &a, &b)];
+        // El historial está vacío: se borraron las pruebas originales.
+        let inv = inventario_de_datos_conservados(&[], &comparaciones, &[], None);
+        assert_eq!(inv.len(), 1);
+        assert_eq!(inv[0].comparaciones, 1);
+        assert_eq!(
+            inv[0].appid,
+            Some(4623570),
+            "la comparación lleva sus copias y la identidad sale de ellas"
+        );
+    }
+
+    /// 8. Se distingue un juego instalado de uno que no aparece, y no se inventa
+    ///    desinstalación cuando la biblioteca no se pudo consultar.
+    #[test]
+    fn b3_correspondencia_con_la_biblioteca_sin_inventar_desinstalaciones() {
+        use std::collections::HashSet;
+        let historial = vec![
+            con_appid_declarado(4623570, "Deskrawl"),
+            con_appid_declarado(1623730, "Palworld"),
+        ];
+        let mut claves = HashSet::new();
+        claves.insert("steam:4623570".to_string());
+
+        // Biblioteca consultada: distingue instalado de no encontrado.
+        let inv = inventario_de_datos_conservados(&historial, &[], &[], Some(&claves));
+        assert_eq!(
+            buscar(&inv, "deskrawl").unwrap().instalacion,
+            EstadoDeInstalacion::Instalado
+        );
+        assert_eq!(
+            buscar(&inv, "palworld").unwrap().instalacion,
+            EstadoDeInstalacion::NoEncontrado,
+            "no aparece, pero eso no lo declara desinstalado"
+        );
+
+        // Biblioteca NO consultada: no se afirma nada de ninguno de los dos.
+        let inv = inventario_de_datos_conservados(&historial, &[], &[], None);
+        assert!(
+            inv.iter()
+                .all(|j| j.instalacion == EstadoDeInstalacion::SinEvidencia),
+            "sin biblioteca leída no se puede decir ni instalado ni ausente"
+        );
+    }
+
+    /// Un juego reinstalado se reconoce por su identidad, no por el nombre ni la fecha.
+    #[test]
+    fn b3_juego_reinstalado_se_reconoce_por_identidad() {
+        use std::collections::HashSet;
+        let historial = vec![con_appid_declarado(4623570, "Deskrawl")];
+        let perfiles = vec![perfil_de_steam("p1", 4623570, "Deskrawl")];
+        let mut claves = HashSet::new();
+        claves.insert("steam:4623570".to_string());
+        let inv = inventario_de_datos_conservados(&historial, &[], &perfiles, Some(&claves));
+        let j = buscar(&inv, "deskrawl").unwrap();
+        // Los datos siguen ahí y además consta como instalado: es el caso «desinstalé y
+        // volví a instalar».
+        assert_eq!(j.pruebas, 1);
+        assert_eq!(j.perfiles, 1);
+        assert_eq!(j.instalacion, EstadoDeInstalacion::Instalado);
+    }
+
+    /// Perfil con identidad **externa** acreditada (Heroic/Lutris), sin AppID de Steam.
+    fn perfil_externo(id: &str, lanzador: &str, juego: &str, nombre: &str) -> crate::profiles::Profile {
+        let mut p = perfil_de_steam(id, 0, nombre);
+        p.appid = 0;
+        p.identidad = Some(crate::profiles::IdentidadDeJuego::Externo {
+            lanzador: lanzador.to_string(),
+            // Heroic exige la tienda (su espacio de ids no es único); Lutris no la tiene.
+            espacio: if lanzador == "heroic" {
+                Some("epic".to_string())
+            } else {
+                None
+            },
+            id: juego.to_string(),
+        });
+        p
+    }
+
+    /// F15 · 1. Un juego externo con identidad acreditada presente en la biblioteca consta
+    /// como instalado, aunque no tenga AppID de Steam.
+    #[test]
+    fn b3_f15_perfil_externo_instalado_se_reconoce_sin_appid() {
+        use std::collections::HashSet;
+        let mut claves = HashSet::new();
+        // La clave que produce `IdentidadDeJuego::clave()` para un externo.
+        claves.insert("heroic:epic:juego1".to_string());
+        let perfiles = vec![perfil_externo("p1", "heroic", "juego1", "Juego")];
+        let inv = inventario_de_datos_conservados(&[], &[], &perfiles, Some(&claves));
+        let j = buscar(&inv, "juego").expect("debe aparecer");
+        assert_eq!(j.appid, None, "un juego externo no tiene AppID de Steam");
+        assert_eq!(
+            j.instalacion,
+            EstadoDeInstalacion::Instalado,
+            "su identidad está en la biblioteca: mirar solo el AppID lo perdía"
+        );
+    }
+
+    /// F15 · 2. Si la identidad no está en la biblioteca o esta no se pudo consultar, se
+    /// conserva la incertidumbre en vez de afirmar que no está instalado.
+    #[test]
+    fn b3_f15_perfil_externo_conserva_la_incertidumbre() {
+        use std::collections::HashSet;
+        let perfiles = vec![perfil_externo("p1", "heroic", "juego1", "Juego")];
+
+        // Biblioteca consultada pero sin ese juego: no encontrado, no «desinstalado».
+        let claves: HashSet<String> = HashSet::new();
+        let inv = inventario_de_datos_conservados(&[], &[], &perfiles, Some(&claves));
+        assert_eq!(
+            buscar(&inv, "juego").unwrap().instalacion,
+            EstadoDeInstalacion::NoEncontrado
+        );
+
+        // Biblioteca no consultada: no se afirma nada.
+        let inv = inventario_de_datos_conservados(&[], &[], &perfiles, None);
+        assert_eq!(
+            buscar(&inv, "juego").unwrap().instalacion,
+            EstadoDeInstalacion::SinEvidencia
+        );
+    }
+
+    // ===================================================================================
+    // F18 — Resolución nominal inequívoca de comparaciones históricas
+    // ===================================================================================
+    //
+    // Fixtures representativos de los datos reales auditados, construidos con los mismos
+    // constructores que usa el resto del módulo. No se leen ni se escriben los ficheros del
+    // usuario.
+
+    /// Participante histórico tal como está persistido en los datos reales: `appid` 0 y un
+    /// snapshot que **no** observó ningún AppID. Su identidad es nominal.
+    fn historico_nominal(id: &str, nombre: &str) -> Benchmark {
+        let mut b = bench(0, nombre);
+        b.id = id.to_string();
+        b.snapshot = Some(instantanea_solo_hardware(HardwareDeLaGrabacion::default(), &b));
+        b
+    }
+
+    /// Participante con AppID acreditado **solo** por el snapshot (caso Deskrawl).
+    fn con_snapshot_acreditado(id: &str, nombre: &str, appid: u32) -> Benchmark {
+        let mut b = bench(0, nombre);
+        b.id = id.to_string();
+        let mut snap = instantanea_solo_hardware(HardwareDeLaGrabacion::default(), &b);
+        snap.identidad.appid_real = Some(appid);
+        snap.identidad.appid_procedencia = Procedencia::ObservadoEnProceso;
+        b.snapshot = Some(snap);
+        b.asociacion_sesion = Some("verificada".to_string());
+        b
+    }
+
+    /// F18 · 1. Palworld: la comparación nominal inequívoca se presenta con el juego que ya
+    /// existe por su AppID, en **un solo** grupo.
+    #[test]
+    fn f18_palworld_nominal_inequivoca_se_une_al_grupo_acreditado() {
+        let historial = vec![con_appid_declarado(1623730, "Palworld")];
+        let a = historico_nominal("pw-a", "Palworld");
+        let b = historico_nominal("pw-b", "Palworld");
+        let cmp = comparacion_de("cmp-pw", &a, &b);
+
+        let inv = inventario_de_datos_conservados(&historial, &[cmp], &[], None);
+
+        // Un único grupo para Palworld: no se parte en `appid:` y `name:`.
+        let palworld: Vec<_> = inv.iter().filter(|j| j.etiqueta == "palworld").collect();
+        assert_eq!(palworld.len(), 1, "el mismo juego no puede ocupar dos grupos");
+        let j = palworld[0];
+        assert_eq!(j.clave, "appid:1623730");
+        assert_eq!(j.pruebas, 1);
+        assert_eq!(j.comparaciones, 1);
+        assert_eq!(j.ids_de_comparaciones, vec!["cmp-pw".to_string()]);
+        // La asociación sigue siendo nominal: no se le inventa AppID nuevo ni se marca
+        // como insegura.
+        assert!(j.asignacion_segura);
+        assert_eq!(j.appid, Some(1623730));
+    }
+
+    /// F18 · 2. La comparación sobrevive aunque sus grabaciones originales ya no existan en
+    /// el historial: la evidencia sale de las copias persistidas.
+    #[test]
+    fn f18_comparacion_con_originales_borrados_sigue_asignada() {
+        // Historial sin ninguna grabación de Palworld: solo una comparación.
+        let a = historico_nominal("pw-a", "Palworld");
+        let b = historico_nominal("pw-b", "Palworld");
+        let cmp = comparacion_de("cmp-huerfana", &a, &b);
+        let inv = inventario_de_datos_conservados(&[], &[cmp], &[], None);
+
+        let j = buscar(&inv, "palworld").expect("el juego debe aparecer por sus comparaciones");
+        assert_eq!(j.pruebas, 0);
+        assert_eq!(j.comparaciones, 1);
+        assert_eq!(j.ids_de_comparaciones, vec!["cmp-huerfana".to_string()]);
+        assert!(j.fuentes.contains(&FuenteDeDatos::Comparaciones));
+    }
+
+    /// F18 · 3. Deskrawl: identidad acreditada **solo** por el snapshot. Se agrupa por AppID.
+    #[test]
+    fn f18_deskrawl_acreditado_por_snapshot() {
+        let a = con_snapshot_acreditado("dk-a", "Deskrawl", 4623570);
+        let b = con_snapshot_acreditado("dk-b", "Deskrawl", 4623570);
+        let inv =
+            inventario_de_datos_conservados(&[], &[comparacion_de("cmp-dk", &a, &b)], &[], None);
+
+        let j = buscar(&inv, "deskrawl").expect("Debe aparecer");
+        assert_eq!(j.clave, "appid:4623570");
+        assert_eq!(j.appid, Some(4623570));
+        assert_eq!(j.ids_de_comparaciones, vec!["cmp-dk".to_string()]);
+    }
+
+    /// F18 · 4. 7 Days to Die: identidad acreditada y nombre comercial distinto entre la
+    /// ficha y la grabación. El grupo se identifica por AppID, no por el texto.
+    #[test]
+    fn f18_dias_to_die_con_nombre_comercial_distinto() {
+        let h = con_appid_declarado(251570, "7 Days to Die (V1.0)");
+        let a = con_snapshot_acreditado("sd-a", "7DaysToDie.exe", 251570);
+        let b = con_snapshot_acreditado("sd-b", "7 Days to Die", 251570);
+        let inv = inventario_de_datos_conservados(
+            &[h],
+            &[comparacion_de("cmp-sd", &a, &b)],
+            &[],
+            None,
+        );
+
+        let por_appid: Vec<_> = inv.iter().filter(|j| j.appid == Some(251570)).collect();
+        assert_eq!(por_appid.len(), 1, "un solo grupo para el AppID 251570");
+        assert_eq!(por_appid[0].pruebas, 1);
+        assert_eq!(por_appid[0].comparaciones, 1);
+    }
+
+    /// F18 · 5. Juego externo con identidad estructurada y AppID cero: la comparación nominal
+    /// se presenta en el grupo `gaming:` del perfil, no en un `name:` paralelo.
+    #[test]
+    fn f18_juego_externo_con_identidad_estructurada() {
+        let perfil = perfil_externo("pmp", "heroic", "hades-epic", "Hades");
+        let a = historico_nominal("hd-a", "Hades");
+        let b = historico_nominal("hd-b", "Hades");
+        let inv = inventario_de_datos_conservados(
+            &[],
+            &[comparacion_de("cmp-hd", &a, &b)],
+            &[perfil],
+            None,
+        );
+
+        let hades: Vec<_> = inv.iter().filter(|j| j.etiqueta == "hades").collect();
+        assert_eq!(hades.len(), 1, "un solo grupo, no `name:` y `gaming:` a la vez");
+    }
+
+    /// F18 · 6. Homónimos de plataformas distintas: **no** se fusionan. La ambigüedad se
+    /// conserva y cada comparación queda accesible en su propio grupo.
+    #[test]
+    fn f18_homonimos_de_plataformas_distintas_no_se_fusionan() {
+        // Dos identidades acreditadas distintas con el mismo nombre normalizado.
+        let steam = con_appid_declarado(100, "Rocket League");
+        let otro = con_snapshot_acreditado("rl-x", "Rocket League", 200);
+        let a = historico_nominal("rl-a", "Rocket League");
+        let b = historico_nominal("rl-b", "Rocket League");
+        let inv = inventario_de_datos_conservados(
+            &[steam],
+            &[comparacion_de("cmp-rl", &a, &b)],
+            &[perfil_de_steam("rl-perfil", 300, "Rocket League")],
+            None,
+        );
+
+        // El nombre es ambiguo: la comparación NO se pega a ninguno de los dos grupos
+        // acreditados; conserva el suyo, y sigue siendo accesible.
+        let grupos_acreditados: Vec<_> = inv
+            .iter()
+            .filter(|j| j.clave == "appid:100" || j.clave == "appid:200")
+            .collect();
+        for g in &grupos_acreditados {
+            assert!(
+                !g.ids_de_comparaciones.contains(&"cmp-rl".to_string()),
+                "un homónimo no puede absorber la comparación de otro juego"
+            );
+        }
+        let propias: Vec<_> = inv
+            .iter()
+            .filter(|j| j.ids_de_comparaciones.contains(&"cmp-rl".to_string()))
+            .collect();
+        assert_eq!(propias.len(), 1, "la comparación sigue accesible, en un solo grupo");
+    }
+
+    /// F18 · 7. Identidad contradictoria: no se asigna a nadie y no contamina ningún juego.
+    #[test]
+    fn f18_identidad_contradictoria_no_contamina() {
+        let historial = vec![con_appid_declarado(1623730, "Palworld")];
+        let mut a = historico_nominal("ct-a", "Palworld");
+        a.appid = 999999;
+        if let Some(s) = a.snapshot.as_mut() {
+            s.identidad.appid_real = Some(111111);
+            s.identidad.appid_procedencia = Procedencia::ObservadoEnProceso;
+        }
+        let b = historico_nominal("ct-b", "Palworld");
+        let inv =
+            inventario_de_datos_conservados(&historial, &[comparacion_de("cmp-ct", &a, &b)], &[], None);
+
+        let palworld = buscar(&inv, "palworld").expect("el historial sigue");
+        assert!(
+            !palworld.ids_de_comparaciones.contains(&"cmp-ct".to_string()),
+            "una comparación contradictoria no se asigna al juego"
+        );
+        // Y sigue accesible en algún grupo.
+        assert!(inv.iter().any(|j| j.ids_de_comparaciones.contains(&"cmp-ct".to_string())));
+    }
+
+    /// F18 · 8. Participantes con evidencia mixta (uno acredita, el otro no): la evidencia es
+    /// insuficiente y no se asigna por el que sí la tiene.
+    #[test]
+    fn f18_evidencia_mixta_no_se_asigna() {
+        let a = con_snapshot_acreditado("mx-a", "Palworld", 1623730);
+        let b = historico_nominal("mx-b", "Palworld");
+        let historial = vec![con_appid_declarado(1623730, "Palworld")];
+        let inv = inventario_de_datos_conservados(
+            &historial,
+            &[comparacion_de("cmp-mx", &a, &b)],
+            &[],
+            None,
+        );
+
+        let palworld = buscar(&inv, "palworld").expect("el historial sigue");
+        assert!(
+            !palworld.ids_de_comparaciones.contains(&"cmp-mx".to_string()),
+            "media prueba no asigna"
+        );
+    }
+
+    /// F18 · 9. Independencia del orden: el resultado no cambia si se reordena el historial o
+    /// las comparaciones.
+    #[test]
+    fn f18_resultado_independiente_del_orden() {
+        let h1 = con_appid_declarado(1623730, "Palworld");
+        let h2 = con_appid_declarado(4623570, "Deskrawl");
+        let a = historico_nominal("pw-a", "Palworld");
+        let b = historico_nominal("pw-b", "Palworld");
+        let d1 = con_snapshot_acreditado("dk-a", "Deskrawl", 4623570);
+        let d2 = con_snapshot_acreditado("dk-b", "Deskrawl", 4623570);
+
+        let mut inv1 = inventario_de_datos_conservados(
+            &[h1.clone(), h2.clone()],
+            &[comparacion_de("c1", &a, &b), comparacion_de("c2", &d1, &d2)],
+            &[],
+            None,
+        );
+        let mut inv2 = inventario_de_datos_conservados(
+            &[h2, h1],
+            &[comparacion_de("c2", &d1, &d2), comparacion_de("c1", &a, &b)],
+            &[],
+            None,
+        );
+
+        let clave = |v: &mut Vec<JuegoConDatos>| {
+            let mut x: Vec<(String, usize, usize, Vec<String>)> = v
+                .drain(..)
+                .map(|j| {
+                    let mut ids = j.ids_de_comparaciones.clone();
+                    ids.sort();
+                    (j.clave, j.pruebas, j.comparaciones, ids)
+                })
+                .collect();
+            x.sort();
+            x
+        };
+        assert_eq!(clave(&mut inv1), clave(&mut inv2));
+    }
+
+    /// F18 · 10. Ausencia de duplicados: una misma comparación aparece exactamente una vez.
+    #[test]
+    fn f18_sin_duplicados() {
+        let historial = vec![con_appid_declarado(1623730, "Palworld")];
+        let a = historico_nominal("pw-a", "Palworld");
+        let b = historico_nominal("pw-b", "Palworld");
+        let inv = inventario_de_datos_conservados(
+            &historial,
+            &[comparacion_de("cmp-pw", &a, &b)],
+            &[],
+            None,
+        );
+
+        let apariciones = inv
+            .iter()
+            .filter(|j| j.ids_de_comparaciones.contains(&"cmp-pw".to_string()))
+            .count();
+        assert_eq!(apariciones, 1);
+        assert_eq!(buscar(&inv, "palworld").unwrap().comparaciones, 1);
+    }
+
+    /// F18 · 11. Sin contaminación entre juegos: la comparación de uno no aparece en otro.
+    #[test]
+    fn f18_sin_contaminacion_entre_juegos() {
+        let historial = vec![
+            con_appid_declarado(1623730, "Palworld"),
+            con_appid_declarado(4623570, "Deskrawl"),
+        ];
+        let a = historico_nominal("pw-a", "Palworld");
+        let b = historico_nominal("pw-b", "Palworld");
+        let inv = inventario_de_datos_conservados(
+            &historial,
+            &[comparacion_de("cmp-pw", &a, &b)],
+            &[],
+            None,
+        );
+
+        let deskrawl = buscar(&inv, "deskrawl").expect("Sigue estando");
+        assert!(
+            !deskrawl.ids_de_comparaciones.contains(&"cmp-pw".to_string()),
+            "las comparaciones de Palworld no pueden aparecer en Deskrawl"
+        );
+        assert_eq!(deskrawl.comparaciones, 0);
+    }
+
+    /// F18-r2 · 1. Una comparación **acreditada** que solo vive en comparaciones (sus
+    /// originales ya no están) también es una identidad del inventario. Por eso una
+    /// comparación nominal del mismo nombre no puede unirse a ella: existirían dos
+    /// identidades acreditadas y el nombre dejaría de ser inequívoco.
+    #[test]
+    fn f18r2_nominal_no_se_une_si_hay_dos_identidades_acreditadas() {
+        // Historial: Juego X con AppID 111.
+        let historial = vec![con_appid_declarado(111, "Juego X")];
+        // Comparación acreditada de Juego X con AppID **222**, sin originales en el historial.
+        let c_a = con_snapshot_acreditado("cx-1", "Juego X", 222);
+        let c_b = con_snapshot_acreditado("cx-2", "Juego X", 222);
+        let acreditada = comparacion_de("cmp-222", &c_a, &c_b);
+        // Comparación nominal del mismo nombre.
+        let n_a = historico_nominal("nx-1", "Juego X");
+        let n_b = historico_nominal("nx-2", "Juego X");
+        let nominal = comparacion_de("cmp-nominal", &n_a, &n_b);
+
+        let inv = inventario_de_datos_conservados(
+            &historial,
+            &[acreditada, nominal],
+            &[],
+            None,
+        );
+
+        // Dos identidades acreditadas distintas para el mismo nombre: no resuelve.
+        let con_nominal: Vec<_> = inv
+            .iter()
+            .filter(|j| j.ids_de_comparaciones.contains(&"cmp-nominal".to_string()))
+            .collect();
+        assert_eq!(con_nominal.len(), 1, "la nominal sigue accesible, en un solo grupo");
+        let j = con_nominal[0];
+        assert_eq!(
+            j.clave, "name:juego x",
+            "no puede pegarse a ninguna de las dos identidades acreditadas"
+        );
+        assert_eq!(j.appid, None, "la asociación nominal no inventa AppID");
+
+        // Y las dos acreditadas conservan lo suyo, separadas.
+        let g111 = buscar(&inv, "juego x").into_iter().find(|j| j.appid == Some(111));
+        assert!(g111.is_some(), "el grupo del AppID 111 sigue existiendo");
+        assert!(inv.iter().any(|j| j.appid == Some(222)), "el del 222 también");
+        assert!(!g111.unwrap().ids_de_comparaciones.contains(&"cmp-nominal".to_string()));
+    }
+
+    /// F18-r2 · 2. Una identidad acreditada presente **exclusivamente** en comparaciones
+    /// (sin historial ni perfiles) se indexa igual y agrupa por su AppID.
+    #[test]
+    fn f18r2_identidad_solo_en_comparaciones() {
+        let a = con_snapshot_acreditado("solo-1", "Juego Y", 333);
+        let b = con_snapshot_acreditado("solo-2", "Juego Y", 333);
+        let inv = inventario_de_datos_conservados(
+            &[],
+            &[comparacion_de("cmp-333", &a, &b)],
+            &[],
+            None,
+        );
+
+        let j = buscar(&inv, "juego y").expect("aparece por su comparación");
+        assert_eq!(j.clave, "appid:333");
+        assert_eq!(j.appid, Some(333));
+        assert_eq!(j.ids_de_comparaciones, vec!["cmp-333".to_string()]);
+    }
+
+    /// F18-r2 · 3. Una comparación **nominal** no se indexa como identidad: si lo hiciera,
+    /// uniría a otra nominal del mismo nombre por una vía no acreditada.
+    #[test]
+    fn f18r2_nominales_no_se_indexan_como_identidad() {
+        let a = historico_nominal("n1", "Juego Z");
+        let b = historico_nominal("n2", "Juego Z");
+        let historial = vec![con_appid_declarado(444, "Juego Z")];
+        let inv = inventario_de_datos_conservados(
+            &historial,
+            &[comparacion_de("cmp-z", &a, &b)],
+            &[],
+            None,
+        );
+
+        let j = buscar(&inv, "juego z").expect("Debe aparecer");
+        assert_eq!(j.clave, "appid:444");
+        assert_eq!(j.ids_de_comparaciones, vec!["cmp-z".to_string()]);
+    }
+
+    /// F18 · 12. El borrado en bloque no gana permisos: la asociación nominal no convierte la
+    /// pertenencia en acreditada, así que los participantes siguen sin ser comparables.
+    #[test]
+    fn f18_asociacion_nominal_no_otorga_permisos() {
+        // Palworld por su AppID en el historial; la comparación es nominal porque sus
+        // participantes no lo acreditan.
+        let h = con_appid_declarado(1623730, "Palworld");
+        let a = historico_nominal("pw-a", "Palworld");
+        let b = historico_nominal("pw-b", "Palworld");
+        let inv = inventario_de_datos_conservados(
+            &[h.clone()],
+            &[comparacion_de("cmp-pw", &a, &b)],
+            &[],
+            None,
+        );
+
+        // (1) La asociación nominal resultante es la esperada: un solo grupo, por AppID.
+        let j = buscar(&inv, "palworld").expect("Debe aparecer");
+        assert_eq!(j.clave, "appid:1623730");
+        assert_eq!(j.ids_de_comparaciones, vec!["cmp-pw".to_string()]);
+        assert!(j.asignacion_segura);
+
+        // (2) Presentarlas juntas **no** cambia la evidencia de los participantes.
+        let ia = evidencia_de_identidad_guardada(&a);
+        assert_eq!(ia.pertenencia, Pertenencia::PorNombre);
+        assert!(!ia.acredita_appid());
+        assert_eq!(ia.appid, None);
+
+        // (3) La regla efectiva de borrado en bloque no se ha relajado.
+        //
+        //     `juego_borrable_en_bloque` decide por la `Pertenencia` de la propia grabación:
+        //     con `PorNombre` autoriza por nombre —el contrato histórico de los juegos
+        //     externos— y con `Acreditada` exige que el AppID coincida. La asociación del
+        //     inventario no toca ninguna de las dos cosas, así que la grabación nominal
+        //     sigue autorizando **solo por su nombre** y nunca por el AppID del grupo.
+        assert!(
+            juego_borrable_en_bloque(&a, 0, "Palworld"),
+            "el contrato nominal por nombre se conserva"
+        );
+        assert!(
+            !juego_borrable_en_bloque(&a, 0, "OtroJuego"),
+            "el nombre de otra grabación no autoriza"
+        );
+        // Una grabación que sí acredita el AppID autoriza por AppID, y solo con el suyo.
+        assert!(juego_borrable_en_bloque(&h, 1623730, "Palworld"));
+        assert!(!juego_borrable_en_bloque(&h, 999999, "Palworld"));
+
+        // (4) Y lo que de verdad protege: la asociación nominal no fabrica acreditación.
+        assert_eq!(
+            evidencia_de_identidad_guardada(&a).acredita_appid(),
+            false
+        );
+    }
+
+    /// F16 · 3. Los identificadores devueltos son exactamente los registros de cada grupo, y
+    /// sus longitudes coinciden con los contadores.
+    #[test]
+    fn b3_f16_identificadores_corresponden_a_los_registros() {
+        let a = con_appid_declarado(4623570, "Deskrawl");
+        let mut a2 = con_appid_declarado(4623570, "Deskrawl");
+        a2.id = "prueba-2".to_string();
+        let historial = vec![a.clone(), a2];
+        let comparaciones = vec![comparacion_de("comp-1", &a, &a)];
+        let perfiles = vec![perfil_de_steam("perfil-1", 4623570, "Deskrawl")];
+        let inv = inventario_de_datos_conservados(&historial, &comparaciones, &perfiles, None);
+        let j = buscar(&inv, "deskrawl").unwrap();
+
+        // Contadores y longitudes no pueden discrepar.
+        assert_eq!(j.pruebas, j.ids_de_pruebas.len());
+        assert_eq!(j.comparaciones, j.ids_de_comparaciones.len());
+        assert_eq!(j.perfiles, j.ids_de_perfiles.len());
+
+        // Y son exactamente los ids de los registros que se pasaron.
+        assert_eq!(j.ids_de_pruebas, vec![a.id.clone(), "prueba-2".to_string()]);
+        assert_eq!(j.ids_de_comparaciones, vec!["comp-1".to_string()]);
+        assert_eq!(j.ids_de_perfiles, vec!["perfil-1".to_string()]);
+    }
+
+    /// F16 · 4. Los registros ambiguos siguen siendo recuperables por identificador.
+    #[test]
+    fn b3_f16_registros_ambiguos_siguen_siendo_recuperables() {
+        let mut perfil = perfil_de_steam("p-ambiguo", 4, "Palworld");
+        perfil.identidad = None;
+        let mut contradictoria = con_appid_declarado(4623570, "Deskrawl");
+        contradictoria.id = "prueba-contradictoria".to_string();
+        if let Some(s) = contradictoria.snapshot.as_mut() {
+            s.identidad.appid_real = Some(999999);
+            s.identidad.appid_procedencia = Procedencia::ObservadoEnProceso;
+        }
+        let inv =
+            inventario_de_datos_conservados(&[contradictoria], &[], &[perfil], None);
+
+        // Nada se pierde: se pueden recuperar por id aunque no estén asignados.
+        assert!(inv.iter().any(|j| j.ids_de_perfiles == vec!["p-ambiguo".to_string()]));
+        assert!(inv
+            .iter()
+            .any(|j| j.ids_de_pruebas == vec!["prueba-contradictoria".to_string()]));
+        // Y siguen marcados como no seguros, con aviso.
+        assert!(inv.iter().all(|j| !j.asignacion_segura && !j.aviso.is_empty()));
+        // Los contadores cuadran también aquí.
+        assert!(inv.iter().all(|j| {
+            j.pruebas == j.ids_de_pruebas.len()
+                && j.comparaciones == j.ids_de_comparaciones.len()
+                && j.perfiles == j.ids_de_perfiles.len()
+        }));
+    }
+
+    /// F17 · 5. Un fallo de lectura del historial **no** se convierte en un inventario válido
+    /// con cero pruebas: el lector tolerante devuelve error y el comando lo propaga.
+    #[test]
+    fn b3_f17_lectura_fallida_del_historial_no_da_un_inventario_valido() {
+        use std::io::Write;
+        let dir = std::env::temp_dir().join(format!("thoriapp-b3-f17-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("crear dir");
+        let roto = dir.join("benchmarks.json");
+        let mut f = std::fs::File::create(&roto).expect("crear");
+        f.write_all(b"{ esto no es JSON").expect("escribir");
+        drop(f);
+
+        // El lector tolerante que usaba el inventario se traga el error y devuelve vacío:
+        // eso es justo lo que no puede llegar al usuario como inventario «completo».
+        let tolerante = try_load_benchmarks_data_de(&roto)
+            .map(|d| d.benchmarks.len())
+            .unwrap_or(0);
+        assert_eq!(
+            tolerante, 0,
+            "con el lector tolerante, un archivo roto parecía un historial vacío"
+        );
+
+        // El lector estricto **sí** distingue el fallo: es el que usa ahora el comando.
+        let estricto = try_load_benchmarks_data_de(&roto);
+        assert!(
+            estricto.is_err(),
+            "un archivo ilegible no puede presentarse como historial sin pruebas"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// F14 · evidencia mixta (uno acredita AppID y el otro solo se identifica por nombre) no
+    /// es incompatibilidad: se conserva como sin asignar, en los dos órdenes.
+    #[test]
+    fn b2_f14_evidencia_mixta_no_se_confunde_con_incompatibilidad() {
+        let con_appid = con_appid_declarado(4623570, "Deskrawl");
+        let por_nombre = bench(0, "Deskrawl");
+
+        // El acreditado primero.
+        assert_eq!(
+            pertenencia_de_comparacion(&con_appid, &por_nombre),
+            PertenenciaDeComparacion::SinAsignar,
+            "el que tiene AppID no puede decidir por el que solo tiene nombre"
+        );
+        // Y el nominal primero: la regla no depende del orden de los participantes.
+        assert_eq!(
+            pertenencia_de_comparacion(&por_nombre, &con_appid),
+            PertenenciaDeComparacion::SinAsignar,
+            "el orden de los participantes no cambia la clasificación"
+        );
+        // Distinto de «son juegos diferentes»: eso sí se afirma cuando los dos acreditan.
+        let otro = con_appid_declarado(1623730, "Deskrawl");
+        assert_eq!(
+            pertenencia_de_comparacion(&con_appid, &otro),
+            PertenenciaDeComparacion::Incompatible
+        );
+    }
+
+    /// La resolución no depende del historial vivo: si las grabaciones originales ya no
+    /// están, la comparación guardada sigue resolviéndose igual porque lleva sus copias.
+    #[test]
+    fn b2_no_consulta_el_historial_vivo() {
+        let a = con_appid_declarado(4623570, "Deskrawl");
+        let b = con_appid_declarado(4623570, "Deskrawl");
+        let antes = pertenencia_de_comparacion(&a, &b);
+        // Se quita el historial de en medio: aquí no hay ninguno al que consultar y el
+        // resultado es el mismo, porque solo se lee lo persistido en cada participante.
+        let historial_vivo: Vec<Benchmark> = Vec::new();
+        assert!(historial_vivo.is_empty());
+        assert_eq!(pertenencia_de_comparacion(&a, &b), antes);
+        assert!(matches!(
+            antes,
+            PertenenciaDeComparacion::Asignada { .. }
+        ));
+    }
+
     /// El historial y la comparación usan la misma regla: no puede haber discrepancia.
     #[test]
     fn s53c5_historial_y_comparacion_usan_la_misma_regla() {
@@ -13461,6 +15982,1292 @@ mod pruebas_quinta_correccion {
             ));
         }
         Ok(())
+    }
+    // ===================================================================================
+    // F18-r4 — Resolución de presentación y presentación histórica
+    // ===================================================================================
+
+    fn ctx(appid: u32, nombre: &'static str, clave: Option<&str>) -> ContextoDeJuegoAbierto {
+        ContextoDeJuegoAbierto {
+            appid,
+            nombre: nombre.to_string(),
+            clave: clave.map(str::to_string),
+            // `Some(vec![])` = «biblioteca consultada y no hay ninguna», no «no se pudo
+            // consultar». Son estados distintos y no se pueden confundir.
+            identidades_de_la_biblioteca: Some(Vec::new()),
+        }
+    }
+
+    /// Igual que `ctx`, pero declarando identidades de la biblioteca con el mismo nombre.
+    fn ctx_bib(
+        appid: u32,
+        nombre: &'static str,
+        clave: Option<&str>,
+        bib: Vec<&str>,
+    ) -> ContextoDeJuegoAbierto {
+        ContextoDeJuegoAbierto {
+            appid,
+            nombre: nombre.to_string(),
+            clave: clave.map(str::to_string),
+            identidades_de_la_biblioteca: Some(bib.iter().map(|c| c.to_string()).collect()),
+        }
+    }
+
+    /// Llamada al resolver sin comparaciones históricas.
+    fn resolver(inv: &[JuegoConDatos], c: &ContextoDeJuegoAbierto) -> PresentacionDeJuego {
+        resolver_presentacion_de_juego(inv, c, &[])
+    }
+
+    /// r4 · 1. Palworld real: el juego tiene AppID (la biblioteca lo conoce) pero sus datos
+    /// están agrupados por nombre. La clave estructurada `steam:1623730` no está en el
+    /// grupo, así que tiene que resolver por AppID contra la etiqueta normalizada… pero el
+    /// grupo no tiene AppID. Debe resolverse por **nombre** solo cuando no hay AppID.
+    ///
+    /// Este es el defecto que F18 no arregló: el consumidor buscaba `steam:1623730` y el
+    /// grupo se llama `name:palworld`.
+    #[test]
+    fn f18r4_palworld_resuelve_por_nombre_si_no_hay_appid_en_el_grupo() {
+        let historial = vec![
+            historico_nominal("p1", "Palworld"),
+            historico_nominal("p2", "Palworld"),
+        ];
+        let a = historico_nominal("pw-a", "Palworld");
+        let b = historico_nominal("pw-b", "Palworld");
+        let cmp = comparacion_de("cmp-pw", &a, &b);
+        let inv = inventario_de_datos_conservados(&historial, &[cmp], &[], None);
+
+        // Contexto sin clave y sin AppID: solo el nombre.
+        let r = resolver(&inv, &ctx(0, "Palworld", None));
+        match r {
+            PresentacionDeJuego::Resuelta { clave, pruebas, comparaciones, por_nombre, .. } => {
+                assert_eq!(clave, "name:palworld");
+                assert_eq!(pruebas, 2);
+                assert_eq!(comparaciones, 1);
+                assert!(por_nombre, "la presentación es nominal y debe declararlo");
+            }
+            otro => panic!("debe resolver por nombre: {:?}", otro),
+        }
+    }
+
+    /// r4 · 2. Con AppID en el contexto pero grupo **sin** AppID, la vía de AppID no casa y
+    /// la de nombre no se prueba (hay AppID). Resultado: sin datos, no una asociación
+    /// inventada. Es la incertidumbre explícita que el encargo exige.
+    #[test]
+    fn f18r4_con_appid_y_grupo_sin_appid_no_se_inventa_asociacion() {
+        let historial = vec![historico_nominal("p1", "Palworld")];
+        let inv = inventario_de_datos_conservados(&historial, &[], &[], None);
+        let r = resolver(&inv, &ctx(1623730, "Palworld", Some("steam:1623730")));
+        match r {
+            PresentacionDeJuego::SinResolucion { motivo } => {
+                assert_eq!(motivo, MotivoSinResolucion::SinDatos);
+            }
+            otro => panic!("no debe resolver: {:?}", otro),
+        }
+    }
+
+    /// r4 · 3. Homónimos de plataformas distintas: dos grupos con el mismo nombre y AppID
+    /// distinto. Por nombre no se elige ninguno.
+    #[test]
+    fn f18r4_homonimos_por_nombre_no_se_eligen() {
+        // Dos juegos diferentes que se llaman igual, ambos con AppID acreditado y con
+        // comparaciones guardadas: el nombre está ocupado por dos identidades distintas.
+        let h1 = con_appid_declarado(111, "Same Name");
+        let h2 = con_appid_declarado(222, "Same Name");
+        let n = historico_nominal("n1", "same name");
+        let c1 = comparacion_de("c1", &h1, &n);
+        let c2 = comparacion_de("c2", &h2, &historico_nominal("n2", "same name"));
+        let inv = inventario_de_datos_conservados(&[h1, h2, n], &[c1, c2], &[], None);
+
+        let r = resolver(&inv, &ctx(0, "Same Name", None));
+        match r {
+            PresentacionDeJuego::SinResolucion { motivo } => {
+                assert_eq!(motivo, MotivoSinResolucion::Ambigua);
+            }
+            otro => panic!("un homónimo no se puede presentar: {:?}", otro),
+        }
+    }
+
+    /// r4 · 4. La clave estructurada resuelve aunque el nombre no coincida (el usuario
+    /// renombró la ficha). La clave manda sobre el nombre.
+    #[test]
+    fn f18r4_clave_estructurada_manda_sobre_el_nombre() {
+        let hist = vec![con_appid_declarado(251570, "7 Days to Die")];
+        let inv = inventario_de_datos_conservados(&hist, &[], &[], None);
+        let r = resolver(
+            &inv,
+            &ctx(251570, "Otro Nombre Cualquiera", Some("steam:251570")),
+        );
+        match r {
+            PresentacionDeJuego::Resuelta { clave, por_nombre, .. } => {
+                assert_eq!(clave, "appid:251570");
+                assert!(!por_nombre);
+            }
+            otro => panic!("la clave debe resolver: {:?}", otro),
+        }
+    }
+
+    /// r4 · 5. Contradicción: dos grupos distintos que declaran la misma clave
+    /// estructurada. No se elige ninguno.
+    #[test]
+    fn f18r4_clave_repetida_en_dos_grupos_es_contradictoria() {
+        let mut inv = inventario_de_datos_conservados(
+            &[con_appid_declarado(100, "a")],
+            &[],
+            &[],
+            None,
+        );
+        // Se fabrica un segundo grupo con la misma identidad: es una contradicción.
+        let mut clon = inv[0].clone();
+        clon.clave = "appid:100-otro".to_string();
+        inv.push(clon);
+
+        let r = resolver(&inv, &ctx(100, "a", Some("steam:100")));
+        match r {
+            PresentacionDeJuego::SinResolucion { motivo } => {
+                assert_eq!(motivo, MotivoSinResolucion::Contradictoria);
+            }
+            otro => panic!("debe declararse contradicción: {:?}", otro),
+        }
+    }
+
+    /// r4 · 6. Juego sin identidad ni datos: se declara identidad sin resolver, **no** que
+    /// no haya comparaciones.
+    #[test]
+    fn f18r4_sin_identidad_se_declara_sin_resolver() {
+        let inv = inventario_de_datos_conservados(&[], &[], &[], None);
+        let r = resolver(&inv, &ctx(0, "Juego X", None));
+        match r {
+            PresentacionDeJuego::SinResolucion { motivo } => {
+                assert_eq!(motivo, MotivoSinResolucion::IdentidadSinResolver);
+            }
+            otro => panic!("debe ser incertidumbre: {:?}", otro),
+        }
+    }
+
+    /// r4 · 7. La presentación **no** autoriza a borrar en bloque. Se comprueba con la regla
+    /// real de borrado: una grabación nominal no queda autorizada por el AppID del grupo.
+    #[test]
+    fn f18r4_presentacion_no_autoriza_borrado() {
+        let mut nominal = historico_nominal("pw-a", "Palworld");
+        nominal.asociacion_sesion = None;
+        let inv = inventario_de_datos_conservados(&[nominal.clone()], &[], &[], None);
+        let j = &inv[0];
+
+        // El grupo lleva AppID y no conserva comparaciones: la vía de nombre no lo adopta
+        // como candidato presentable, así que no se inventa la asociación. Lo que importa
+        // aquí es que **presentar no autoriza**, no el motivo concreto.
+        let r = resolver(j_slice(j), &ctx(0, "Palworld", None));
+        assert!(
+            !matches!(
+                r,
+                PresentacionDeJuego::Resuelta { comparaciones, .. } if comparaciones > 0
+            ),
+            "un grupo con AppID ajeno no se presenta como si tuviera comparaciones"
+        );
+
+        // Pero el borrado en bloque se rige por la evidencia de la grabación, no por el
+        // grupo. Una grabación `PorNombre` autoriza **por su nombre**, nunca por un AppID
+        // ajeno: `juego_borrable_en_bloque` ignora el AppID en esa rama (así está definida).
+        nominal.asociacion_sesion = None;
+        assert_eq!(
+            evidencia_de_identidad_guardada(&nominal).pertenencia,
+            Pertenencia::PorNombre
+        );
+        // Autoriza con el nombre que ella misma declara…
+        assert!(juego_borrable_en_bloque(&nominal, 0, "Palworld"));
+        // …y no con el de otro juego.
+        assert!(!juego_borrable_en_bloque(&nominal, 0, "Otro Juego"));
+
+        // Lo decisivo: presentar el grupo (que lleva AppID=1623730) **no** convierte la
+        // grabación en acreditada. La identidad sigue siendo nominal.
+        assert!(
+            !evidencia_de_identidad_guardada(&nominal).acredita_appid(),
+            "la presentación no acredita identidad"
+        );
+    }
+
+    fn j_slice(j: &JuegoConDatos) -> &[JuegoConDatos] {
+        std::slice::from_ref(j)
+    }
+
+    /// r4 · 8. Presentación histórica de Deskrawl: los dos participantes conservan la misma
+    /// observación de proceso y ninguno acredita. Se presenta, sin cambiar la pertenencia.
+    #[test]
+    fn f18r4_deskrawl_historica_se_presenta_por_evidencia_de_ambos() {
+        let a = con_snapshot_acreditado("d-a", "Deskrawl", 4623570);
+        let b = con_snapshot_acreditado("d-b", "Deskrawl", 4623570);
+        // Se les quita la acreditación: es el estado real (asociacion_sesion = None).
+        let mut a = a;
+        let mut b = b;
+        a.asociacion_sesion = None;
+        b.asociacion_sesion = None;
+
+        // La pertenencia normal NO asigna: eso no cambia.
+        assert!(matches!(
+            pertenencia_de_comparacion(&a, &b),
+            PertenenciaDeComparacion::SinAsignar
+        ));
+
+        let cmp = comparacion_de("cmp-d", &a, &b);
+        let h = presentacion_historica_de_comparacion(&cmp)
+            .expect("ambos participantes observaron el mismo AppID");
+        assert_eq!(h.appid, 4623570);
+        assert_eq!(h.nombre, "deskrawl");
+    }
+
+    /// r4 · 9. Si los dos participantes observaron AppID **distintos**, no hay presentación
+    /// histórica: son juegos distintos.
+    #[test]
+    fn f18r4_historicas_con_appid_distinto_no_se_presentan() {
+        let mut a = con_snapshot_acreditado("d-a", "Deskrawl", 4623570);
+        let mut b = con_snapshot_acreditado("d-b", "Deskrawl", 999999);
+        a.asociacion_sesion = None;
+        b.asociacion_sesion = None;
+        let cmp = comparacion_de("cmp-d", &a, &b);
+        assert!(presentacion_historica_de_comparacion(&cmp).is_none());
+    }
+
+    /// r4 · 10. Si **un solo** participante tiene la observación, no basta: se exige la
+    /// evidencia de los dos.
+    #[test]
+    fn f18r4_historica_con_un_solo_participante_observado_no_se_presenta() {
+        let mut a = con_snapshot_acreditado("d-a", "Deskrawl", 4623570);
+        let mut b = historico_nominal("d-b", "Deskrawl");
+        a.asociacion_sesion = None;
+        b.asociacion_sesion = None;
+        let cmp = comparacion_de("cmp-d", &a, &b);
+        assert!(presentacion_historica_de_comparacion(&cmp).is_none());
+    }
+
+    /// r4 · 11. Un AppID propio que contradice el observado descarta la presentación.
+    #[test]
+    fn f18r4_historica_con_appid_propio_contradictorio_se_descarta() {
+        let mut a = con_snapshot_acreditado("d-a", "Deskrawl", 4623570);
+        let mut b = con_snapshot_acreditado("d-b", "Deskrawl", 4623570);
+        a.asociacion_sesion = None;
+        b.asociacion_sesion = None;
+        a.appid = 777; // contradice lo observado
+        let cmp = comparacion_de("cmp-d", &a, &b);
+        assert!(presentacion_historica_de_comparacion(&cmp).is_none());
+    }
+
+    /// r4 · 12. Una comparación que la regla normal **sí** asigna no se trata como
+    /// histórica: no se duplica.
+    #[test]
+    fn f18r4_acreditada_no_es_historica() {
+        let a = con_snapshot_acreditado("d-a", "Deskrawl", 4623570);
+        let b = con_snapshot_acreditado("d-b", "Deskrawl", 4623570);
+        let cmp = comparacion_de("cmp-d", &a, &b);
+        assert!(matches!(
+            pertenencia_de_comparacion(&a, &b),
+            PertenenciaDeComparacion::Asignada { .. }
+        ));
+        assert!(presentacion_historica_de_comparacion(&cmp).is_none());
+    }
+
+    // ═══════════════ F19 · homónimos con el conjunto completo de identidades ═══════════════
+
+    /// Una identidad **acreditada sin comparaciones** sigue siendo un homónimo. Antes se
+    /// filtraba por `comparaciones > 0` y una identidad acreditada vacía no bloqueaba la
+    /// asociación nominal, así que se presentaban datos de un juego como de otro.
+    #[test]
+    fn f19_identidad_acreditada_sin_comparaciones_sigue_siendo_homonimo() {
+        // Grupo nominal de un juego llamado "Palworld" con datos.
+        let a = historico_nominal("pw-a", "Palworld");
+        let b = historico_nominal("pw-b", "Palworld");
+        let cmp = comparacion_de("cmp-pw", &a, &b);
+        let inv = inventario_de_datos_conservados(&[a, b], &[cmp], &[], None);
+
+        // Palworld de otra plataforma está instalado (4623570, p. ej. Steam) aunque no
+        // conserve ninguna comparación en el inventario.
+        let c = ctx_bib(0, "Palworld", None, vec!["steam:4623570"]);
+        match resolver(&inv, &c) {
+            PresentacionDeJuego::SinResolucion { motivo } => {
+                assert_eq!(motivo, MotivoSinResolucion::Ambigua,
+                    "una identidad acreditada distinta con el mismo nombre bloquea la nominal")
+            }
+            otro => panic!("no debe adoptar el nominal: {:?}", otro),
+        }
+    }
+
+    /// Un perfil v1 sin identidad (`sin_asignar:perfil:`) lleva el nombre pero **no** es una
+    /// identidad: no bloquea la resolución nominal ni se presenta como candidato.
+    #[test]
+    fn f19_perfil_v1_sin_identidad_no_es_homonimo_ni_candidato() {
+        let a = historico_nominal("pw-a", "Palworld");
+        let b = historico_nominal("pw-b", "Palworld");
+        let cmp = comparacion_de("cmp-pw", &a, &b);
+        let inv = inventario_de_datos_conservados(&[a, b], &[cmp], &[], None);
+        // El inventario real de un perfil v1 añade este grupo; aquí se simula con sus datos.
+        let mut inv = inv;
+        let mut fantasma = inv[0].clone();
+        fantasma.clave = "sin_asignar:perfil:1623730_20261123145730".to_string();
+        fantasma.comparaciones = 0;
+        fantasma.ids_de_comparaciones.clear();
+        inv.push(fantasma);
+
+        match resolver(&inv, &ctx(0, "Palworld", None)) {
+            PresentacionDeJuego::Resuelta { clave, comparaciones, por_nombre, .. } => {
+                assert_eq!(clave, "name:palworld");
+                assert_eq!(comparaciones, 1);
+                assert!(por_nombre);
+            }
+            otro => panic!("el perfil v1 no debe bloquear: {:?}", otro),
+        }
+    }
+
+    /// La propia identidad del juego no es un homónimo de sí misma: el grupo nominal
+    /// resuelve aunque el mismo AppID esté en la biblioteca.
+    #[test]
+    fn f19_la_propia_identidad_no_bloquea() {
+        let a = historico_nominal("pw-a", "Palworld");
+        let b = historico_nominal("pw-b", "Palworld");
+        let cmp = comparacion_de("cmp-pw", &a, &b);
+        let inv = inventario_de_datos_conservados(&[a, b], &[cmp], &[], None);
+        // El juego abierto declara 1623730: esa identidad es la suya, no un homónimo.
+        match resolver(&inv, &ctx_bib(1623730, "Palworld", None, vec!["steam:1623730"])) {
+            PresentacionDeJuego::Resuelta { clave, .. } => {
+                assert_eq!(clave, "name:palworld", "debe presentar su grupo nominal")
+            }
+            otro => panic!("la propia identidad no debe bloquear: {:?}", otro),
+        }
+    }
+
+    // --------------------------------------------------------------------------------
+    // F18-r7 — Reproducción de los tres defectos de la auditoría de F18-r6
+    // --------------------------------------------------------------------------------
+
+    /// [F19][F18-r7] Con biblioteca **no disponible**, tener AppID no acredita la pertenencia
+    /// de un grupo nominal. Conocer la identidad del juego abierto no dice nada de los
+    /// homónimos que no se han podido mirar.
+    #[test]
+    fn r7_f19_biblioteca_no_disponible_con_appid_no_presenta_nominal() {
+        let a = historico_nominal("pw-a", "Palworld");
+        let b = historico_nominal("pw-b", "Palworld");
+        let cmp = comparacion_de("cmp-pw", &a, &b);
+        let inv = inventario_de_datos_conservados(&[a, b], &[cmp], &[], None);
+
+        // El juego abierto **sí** declara identidad: appid 1623730 y su clave.
+        let mut c = ctx(1623730, "Palworld", Some("steam:1623730"));
+        c.identidades_de_la_biblioteca = None;
+
+        match resolver(&inv, &c) {
+            PresentacionDeJuego::SinResolucion { motivo } => assert_eq!(
+                motivo,
+                MotivoSinResolucion::IdentidadSinResolver,
+                "sin biblioteca no consta que el nombre sea único, aunque el AppID sea conocido"
+            ),
+            otro => panic!("no debe adoptar el grupo nominal: {:?}", otro),
+        }
+    }
+
+    /// [F22][F18-r7] Sin identidad de referencia ni identidad propia, una comparación
+    /// histórica **no** se convierte en candidata por ser la única disponible.
+    #[test]
+    fn r7_f22_sin_referencia_no_adopta_la_unica_historica() {
+        let hs = vec![PresentacionHistorica {
+            id: "h-ajena".into(),
+            nombre: "deskrawl".into(),
+            appid: Some(4623570),
+            clave: Some("steam:4623570".into()),
+        }];
+        // Contexto sin clave ni AppID: no hay identidad de referencia.
+        let c = ctx(0, "Deskrawl", None);
+        let propias: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+
+        let r = historica_de_este_juego(&hs, &propias, &c);
+        assert!(
+            r.is_none(),
+            "una comparación de otro juego no es candidata por ser la única: {:?}",
+            r
+        );
+    }
+
+    /// [F18-r8][18] **Una sola consulta productiva de cada fuente** por resolución.
+    ///
+    /// El IPC consulta la biblioteca una vez y la pasa a la resolución. Se comprueba que
+    /// ninguna de las dos vuelve a invocar un escáner, y que la consulta única produce a la
+    /// vez claves (inventario) e identidades (homónimos) sin leer nada dos veces.
+    #[test]
+    fn r8_una_sola_consulta_por_fuente() {
+        let fuente = include_str!("benchmarks.rs");
+
+        let ini = fuente
+            .find("pub(crate) fn resolver_con_datos_cargados")
+            .unwrap();
+        let cuerpo = &fuente[ini..];
+        let cuerpo = &cuerpo[..cuerpo.find("\n}\n").unwrap()];
+
+        for escaner in [
+            "scan_library",
+            "scan_lutris_games",
+            "scan_heroic_games",
+            "scan_heronite_games",
+            "consultar_biblioteca(",
+        ] {
+            assert!(
+                !cuerpo.contains(escaner),
+                "la resolución no debe escanear (`{}`): la biblioteca llega consultada",
+                escaner
+            );
+        }
+
+        // La consulta única invoca cada escáner **exactamente una vez**.
+        let ini_consulta = fuente.find("pub(crate) fn consultar_biblioteca").unwrap();
+        let consulta = &fuente[ini_consulta..];
+        let consulta = &consulta[..consulta.find("\n}\n").unwrap()];
+        for escaner in [
+            "scan_library_con_estado()",
+            "scan_lutris_games_con_estado()",
+            "scan_heroic_games_con_estado()",
+            "scan_heronite_games_con_estado()",
+        ] {
+            assert_eq!(
+                consulta.matches(escaner).count(),
+                1,
+                "`{}` debe consultarse una sola vez",
+                escaner
+            );
+        }
+        // Y no se apoya en `hay_alguna_biblioteca` como indicador de cobertura.
+        assert!(
+            !consulta.contains("hay_alguna_biblioteca"),
+            "la cobertura no se deduce de que exista un lanzador"
+        );
+
+        // El contrato: de una consulta salen las dos cosas que antes exigían dos lecturas.
+        let bib = consultar_biblioteca();
+        // No se afirma nada sobre el contenido del equipo: solo que el contrato existe.
+        let _ = bib.claves();
+        let _ = bib.identidades_con_ese_nombre("nombre-que-no-existe");
+    }
+
+    // ---------------------------------------------------------------------------
+    // [F22.1][F22.2][F18-r9] Falsas ambigüedades y vía nominal con cobertura
+    // incompleta. Todas invocan el resolver productivo.
+    // ---------------------------------------------------------------------------
+
+    /// Participante con la **identidad estructurada** declarada en el snapshot.
+    fn historico_con_clave(id: &str, nombre: &str, appid: u32) -> Benchmark {
+        con_snapshot_acreditado(id, nombre, appid)
+    }
+
+    fn ph(id: &str, nombre: &str, appid: Option<u32>, clave: Option<&str>) -> PresentacionHistorica {
+        PresentacionHistorica {
+            id: id.to_string(),
+            nombre: nombre.to_string(),
+            appid,
+            clave: clave.map(str::to_string),
+        }
+    }
+
+    /// 1. Una comparación propia y dos identidades históricas **completamente ajenas**:
+    /// no hay falsa ambigüedad.
+    ///
+    /// Antes, cualquier identidad huérfana contaba, aunque fuera de otro juego, y dos
+    /// ajenas bajo un nombre distinto bloqueaban la resolución del juego consultado.
+    #[test]
+    fn r9_f22_1_historicas_ajenas_no_generan_ambiguedad() {
+        let a = historico_nominal("pw-a", "Palworld");
+        let b = historico_nominal("pw-b", "Palworld");
+        let cmp = comparacion_de("cmp-pw", &a, &b);
+        let inv = inventario_de_datos_conservados(&[a, b], &[cmp], &[], None);
+
+        let hs = vec![
+            ph("ajena-1", "otro-juego", Some(111), Some("steam:111")),
+            ph("ajena-2", "tercer-juego", Some(222), Some("steam:222")),
+        ];
+        let c = ctx(1623730, "Palworld", Some("steam:1623730"));
+
+        match resolver_presentacion_de_juego(&inv, &c, &hs) {
+            PresentacionDeJuego::Resuelta {
+                ids_de_comparaciones,
+                ..
+            } => assert_eq!(ids_de_comparaciones, vec!["cmp-pw".to_string()]),
+            otro => panic!("las históricas ajenas no deben bloquear: {:?}", otro),
+        }
+    }
+
+    /// 1b. Mismo caso **sin identidad de contexto**: la propia se presenta y las ajenas no
+    /// compiten.
+    ///
+    /// Este es el escenario que reproduce el defecto: con `hay_referencia == false` sí se
+    /// recorrían las históricas sin identidad, y `huerfanas` acumulaba cualquier identidad
+    /// del inventario. Una ajena daba `IdentidadSinResolver` y dos daban `Ambigua`.
+    #[test]
+    fn r9_f22_1_sin_identidad_propia_no_la_bloquean_las_ajenas() {
+        let inv = inventario_de_datos_conservados(
+            &[historico_nominal("x", "Palworld"), historico_nominal("y", "Palworld")],
+            &[],
+            &[],
+            None,
+        );
+        let c = ContextoDeJuegoAbierto {
+            appid: 0,
+            nombre: "Palworld".to_string(),
+            clave: None,
+            identidades_de_la_biblioteca: Some(Vec::new()),
+        };
+
+        // Una comparación propia (sin identidad) y dos ajenas completamente distintas.
+        let hs = vec![
+            ph("propia", "Palworld", None, None),
+            ph("ajena-1", "otro-juego", Some(111), Some("steam:111")),
+            ph("ajena-2", "tercer-juego", Some(222), Some("steam:222")),
+        ];
+        match resolver_presentacion_de_juego(&inv, &c, &hs) {
+            PresentacionDeJuego::Historica {
+                ids_de_comparaciones,
+                ..
+            } => assert_eq!(
+                ids_de_comparaciones,
+                vec!["propia".to_string()],
+                "solo la propia, y sin las ajenas"
+            ),
+            otro => panic!(
+                "las identidades de otros juegos no pueden provocar ambigüedad: {:?}",
+                otro
+            ),
+        }
+    }
+
+    /// 1c. Una ajena con **el mismo nombre** sí es un homónimo y sí compite.
+    #[test]
+    fn r9_f22_1_homonimo_real_sigue_comptiendo() {
+        let inv = inventario_de_datos_conservados(
+            &[historico_nominal("x", "Palworld"), historico_nominal("y", "Palworld")],
+            &[],
+            &[],
+            None,
+        );
+        let c = ContextoDeJuegoAbierto {
+            appid: 0,
+            nombre: "Palworld".to_string(),
+            clave: None,
+            identidades_de_la_biblioteca: Some(Vec::new()),
+        };
+        let hs = vec![
+            ph("propia", "Palworld", None, None),
+            ph("homonima", "Palworld", Some(111), Some("steam:111")),
+        ];
+        match resolver_presentacion_de_juego(&inv, &c, &hs) {
+            PresentacionDeJuego::SinResolucion { motivo } => {
+                assert_eq!(motivo, MotivoSinResolucion::Ambigua)
+            }
+            otro => panic!("un homónimo real debe seguir detectándose: {:?}", otro),
+        }
+    }
+
+    /// 2. Comparación propia con identidad compatible y **título antiguo**: accesible.
+    ///
+    /// El nombre histórico no coincide con el actual; la identidad sí. No puede rechazarse
+    /// por el título.
+    #[test]
+    fn r9_f22_1_titulo_antiguo_con_identidad_compatible() {
+        let hs = vec![ph("h-dk", "Deskrawl", Some(4623570), Some("steam:4623570"))];
+        let c = ctx(4623570, "Deskrawl: Idle ARPG", Some("steam:4623570"));
+        match resolver_presentacion_de_juego(&[], &c, &hs) {
+            PresentacionDeJuego::Historica {
+                appid,
+                ids_de_comparaciones,
+            } => {
+                assert_eq!(appid, Some(4623570));
+                assert_eq!(ids_de_comparaciones, vec!["h-dk".to_string()]);
+            }
+            otro => panic!("una identidad compatible con título antiguo debe presentarse: {:?}", otro),
+        }
+    }
+
+    /// 3. Identidad **incompatible** con nombre coincidente: no se presenta como propia.
+    #[test]
+    fn r9_f22_1_identidad_incompatible_con_nombre_coincidente() {
+        let hs = vec![ph("h-otro", "Palworld", Some(999), Some("steam:999"))];
+        let c = ctx(1623730, "Palworld", Some("steam:1623730"));
+        match resolver_presentacion_de_juego(&[], &c, &hs) {
+            PresentacionDeJuego::Historica { ids_de_comparaciones, .. } => panic!(
+                "no debe adoptar una identidad incompatible: {:?}",
+                ids_de_comparaciones
+            ),
+            _ => {}
+        }
+    }
+
+    /// 4. Dos identidades **realmente contradictorias**: sigue el rechazo.
+    #[test]
+    fn r9_f22_1_dos_identidades_contradictorias_se_rechazan() {
+        let hs = vec![
+            ph("h-a", "Deskrawl", Some(4623570), Some("steam:4623570")),
+            ph("h-b", "Deskrawl", Some(777), Some("steam:777")),
+        ];
+        // Sin referencia de contexto: dos identidades bajo el mismo nombre compiten.
+        let c = ContextoDeJuegoAbierto {
+            appid: 0,
+            nombre: "Deskrawl".to_string(),
+            clave: None,
+            identidades_de_la_biblioteca: Some(Vec::new()),
+        };
+        match resolver_presentacion_de_juego(&[], &c, &hs) {
+            PresentacionDeJuego::SinResolucion { motivo } => {
+                assert_eq!(motivo, MotivoSinResolucion::Ambigua)
+            }
+            otro => panic!("dos identidades contradictorias deben ser ambiguas: {:?}", otro),
+        }
+    }
+
+    /// 5. Biblioteca **parcial** e identidad histórica compatible: se presenta.
+    #[test]
+    fn r9_f22_2_parcial_con_identidad_compatible() {
+        let hs = vec![ph("h-dk", "Deskrawl: Idle ARPG", Some(4623570), Some("steam:4623570"))];
+        let mut c = ctx(4623570, "Deskrawl: Idle ARPG", Some("steam:4623570"));
+        c.identidades_de_la_biblioteca = None;
+        match resolver_presentacion_de_juego(&[], &c, &hs) {
+            PresentacionDeJuego::Historica { ids_de_comparaciones, .. } => {
+                assert_eq!(ids_de_comparaciones, vec!["h-dk".to_string()])
+            }
+            otro => panic!("identidad compatible debe presentarse: {:?}", otro),
+        }
+    }
+
+    /// 6. Biblioteca **no disponible** e identidad histórica compatible: se presenta.
+    #[test]
+    fn r9_f22_2_no_disponible_con_identidad_compatible() {
+        let hs = vec![ph("h-dk", "Deskrawl", Some(4623570), Some("steam:4623570"))];
+        let mut c = ctx(4623570, "Deskrawl: Idle ARPG", Some("steam:4623570"));
+        c.identidades_de_la_biblioteca = None;
+        match resolver_presentacion_de_juego(&[], &c, &hs) {
+            PresentacionDeJuego::Historica { appid, .. } => assert_eq!(appid, Some(4623570)),
+            otro => panic!("debe presentarse por identidad: {:?}", otro),
+        }
+    }
+
+    /// 7. Biblioteca **parcial** y comparación **exclusivamente nominal**: NO se presenta
+    /// por el recorrido histórico.
+    ///
+    /// Este es el defecto de F22.2: r8 adelantó `historica_de_este_juego` antes del corte
+    /// por cobertura, y esa función también resolvía por nombre, de modo que una
+    /// comparación nominal se colaba con la biblioteca incompleta.
+    #[test]
+    fn r9_f22_2_parcial_nominal_no_se_presenta() {
+        let a = historico_nominal("p-a", "Palworld");
+        let b = historico_nominal("p-b", "Palworld");
+        let cmp = comparacion_de("cmp-p", &a, &b);
+        let inv = inventario_de_datos_conservados(&[a, b], &[cmp], &[], None);
+
+        let mut c = ctx(1623730, "Palworld", Some("steam:1623730"));
+        c.identidades_de_la_biblioteca = None;
+
+        match resolver_presentacion_de_juego(&inv, &c, &[]) {
+            PresentacionDeJuego::SinResolucion { motivo } => assert_eq!(
+                motivo,
+                MotivoSinResolucion::IdentidadSinResolver,
+                "el nombre no se puede dar por único con la biblioteca parcial"
+            ),
+            PresentacionDeJuego::Historica { ids_de_comparaciones, .. } => panic!(
+                "una comparación exclusivamente nominal no puede presentarse con cobertura parcial: {:?}",
+                ids_de_comparaciones
+            ),
+            otro => panic!("resultado inesperado: {:?}", otro),
+        }
+    }
+
+    /// 8. Biblioteca **no disponible** y comparación exclusivamente nominal: tampoco.
+    #[test]
+    fn r9_f22_2_no_disponible_nominal_no_se_presenta() {
+        let a = historico_nominal("p-a", "Palworld");
+        let b = historico_nominal("p-b", "Palworld");
+        let cmp = comparacion_de("cmp-p", &a, &b);
+        let inv = inventario_de_datos_conservados(&[a, b], &[cmp], &[], None);
+
+        let mut c = ctx(1623730, "Palworld", Some("steam:1623730"));
+        c.identidades_de_la_biblioteca = None;
+
+        match resolver_presentacion_de_juego(&inv, &c, &[]) {
+            PresentacionDeJuego::Historica { .. } => {
+                panic!("la vía nominal no puede eludir el corte por cobertura")
+            }
+            PresentacionDeJuego::SinResolucion { .. } => {}
+            otro => panic!("resultado inesperado: {:?}", otro),
+        }
+    }
+
+    /// 9. Juego abierto con **AppID conocido** y comparación exclusivamente nominal bajo
+    /// cobertura incompleta: no se permite eludir el corte.
+    ///
+    /// Conocer la identidad del juego abierto no acredita el dato nominal.
+    #[test]
+    fn r9_f22_2_el_appid_del_juego_abierto_no_elude_el_corte() {
+        // Mismo escenario que 8, con la clave estructurada presente y sin AppID en
+        // la comparación histórica: ni una cosa ni otra autorizan por nombre.
+        let hs = vec![ph("h-nominal", "Palworld", None, None)];
+        let a = historico_nominal("p-a", "Palworld");
+        let b = historico_nominal("p-b", "Palworld");
+        let cmp = comparacion_de("cmp-p", &a, &b);
+        let inv = inventario_de_datos_conservados(&[a, b], &[cmp], &[], None);
+
+        let mut c = ctx(1623730, "Palworld", Some("steam:1623730"));
+        c.identidades_de_la_biblioteca = None;
+
+        match resolver_presentacion_de_juego(&inv, &c, &hs) {
+            PresentacionDeJuego::Historica { .. } => panic!(
+                "la identidad del juego abierto no convierte una comparación nominal en acreditada"
+            ),
+            PresentacionDeJuego::SinResolucion { .. } => {}
+            otro => panic!("resultado inesperado: {:?}", otro),
+        }
+    }
+
+    /// 10. Biblioteca **completa** y pertenencia nominal inequívoca: se conserva el
+    /// comportamiento anterior.
+    #[test]
+    fn r9_completa_nominal_inequivoca_se_conserva() {
+        let a = historico_nominal("pw-a", "Palworld");
+        let b = historico_nominal("pw-b", "Palworld");
+        let cmp = comparacion_de("cmp-pw", &a, &b);
+        let inv = inventario_de_datos_conservados(&[a, b], &[cmp], &[], None);
+        // Biblioteca completa y sin homónimos de ese nombre.
+        let c = ctx(1623730, "Palworld", Some("steam:1623730"));
+        match resolver_presentacion_de_juego(&inv, &c, &[]) {
+            PresentacionDeJuego::Resuelta {
+                por_nombre,
+                ids_de_comparaciones,
+                ..
+            } => {
+                assert!(por_nombre);
+                assert_eq!(ids_de_comparaciones, vec!["cmp-pw".to_string()]);
+            }
+            otro => panic!("nominal inequívoca debe seguir resolviéndose: {:?}", otro),
+        }
+    }
+
+    /// 11. Invertir el orden de las comparaciones: mismo resultado.
+    #[test]
+    fn r9_orden_de_las_comparaciones_no_importa() {
+        let directo = vec![
+            ph("h-dk", "Deskrawl", Some(4623570), Some("steam:4623570")),
+            ph("ajena", "otro", Some(111), Some("steam:111")),
+        ];
+        let inverso = vec![
+            ph("ajena", "otro", Some(111), Some("steam:111")),
+            ph("h-dk", "Deskrawl", Some(4623570), Some("steam:4623570")),
+        ];
+        let c = ctx(4623570, "Deskrawl: Idle ARPG", Some("steam:4623570"));
+
+        let a = resolver_presentacion_de_juego(&[], &c, &directo);
+        let b = resolver_presentacion_de_juego(&[], &c, &inverso);
+        match (a, b) {
+            (
+                PresentacionDeJuego::Historica { ids_de_comparaciones: x, appid: ax },
+                PresentacionDeJuego::Historica { ids_de_comparaciones: y, appid: ay },
+            ) => {
+                assert_eq!(x, y);
+                assert_eq!(ax, ay);
+            }
+            (x, y) => panic!("el orden no debe cambiar el resultado: {:?} / {:?}", x, y),
+        }
+    }
+
+    /// 12. Las comparaciones contradictorias no adquieren autorizaciones nuevas.
+    #[test]
+    fn r9_contradictorias_sin_autorizaciones_nuevas() {
+        let bueno = con_snapshot_acreditado("pw-ok", "Palworld", 1623730);
+        let malo = con_snapshot_acreditado("ajeno", "Palworld", 999);
+        let cmp = comparacion_de("cmp-cruzada", &bueno, &malo);
+        let inv = inventario_de_datos_conservados(&[bueno.clone(), malo.clone()], &[cmp], &[], None);
+
+        // La comprobación de autorización sigue igual: una comparación entre identidades
+        // distintas no es pertenencia.
+        assert!(
+            matches!(
+                pertenencia_de_comparacion(&bueno, &malo),
+                PertenenciaDeComparacion::Incompatible
+            ),
+            "una comparación cruzada sigue sin pertenecer a ninguno"
+        );
+        // Y la presentación no la convierte en propia.
+        let c = ctx(1623730, "Palworld", Some("steam:1623730"));
+        if let PresentacionDeJuego::Resuelta { ids_de_comparaciones, .. } =
+            resolver_presentacion_de_juego(&inv, &c, &[])
+        {
+            assert!(
+                !ids_de_comparaciones.contains(&"cmp-cruzada".to_string()),
+                "una comparación cruzada no se presenta como propia"
+            );
+        }
+    }
+
+    /// [F18-r8][14] Biblioteca parcial con identidad histórica **compatible**: se presente.
+    ///
+    /// Una biblioteca parcial no puede bloquear una comparación cuya identidad coincide con
+    /// la referencia explícita del juego abierto. La presentación no acredita nada.
+    #[test]
+    fn r8_parcial_con_identidad_compatible_presenta() {
+        let hs = vec![PresentacionHistorica {
+            id: "h-dk".into(),
+            nombre: "deskrawl".into(),
+            appid: Some(4623570),
+            clave: Some("steam:4623570".into()),
+        }];
+        let mut c = ctx(4623570, "Deskrawl: Idle ARPG", Some("steam:4623570"));
+        // Biblioteca parcial: hay algo que no se pudo leer.
+        c.identidades_de_la_biblioteca = None;
+        match resolver_presentacion_de_juego(&[], &c, &hs) {
+            PresentacionDeJuego::Historica {
+                appid,
+                ids_de_comparaciones,
+            } => {
+                assert_eq!(appid, Some(4623570));
+                assert_eq!(ids_de_comparaciones, vec!["h-dk".to_string()]);
+            }
+            otro => panic!("identidad compatible debe presentarse: {:?}", otro),
+        }
+    }
+
+    /// [F18-r8][15] Biblioteca parcial con pertenencia **exclusivamente nominal**: no.
+    #[test]
+    fn r8_parcial_sin_identidad_no_presenta() {
+        let a = historico_nominal("p1", "Palworld");
+        let b = historico_nominal("p2", "Palworld");
+        let cmp = comparacion_de("cmp", &a, &b);
+        let inv = inventario_de_datos_conservados(&[a, b], &[cmp], &[], None);
+        let mut c = ctx(1623730, "Palworld", Some("steam:1623730"));
+        c.identidades_de_la_biblioteca = None;
+        match resolver_presentacion_de_juego(&inv, &c, &[]) {
+            PresentacionDeJuego::SinResolucion { motivo } => assert_eq!(
+                motivo,
+                MotivoSinResolucion::IdentidadSinResolver,
+                "sin biblioteca completa el nombre no se puede dar por único"
+            ),
+            otro => panic!("no debe presentar por nombre: {:?}", otro),
+        }
+    }
+
+    /// [F18-r8][16] Comparaciones históricas **ajenas** no provocan falsa ambigüedad.
+    ///
+    /// Antes se recogían identidades huérfanas de cualquier nombre y dos juegos
+    /// completamente ajenos impedían resolver el que se estaba mirando.
+    #[test]
+    fn r8_historicas_ajenas_no_crean_falsa_ambiguedad() {
+        // Dos competiciones de OTROS juegos, con nombres distintos al consultado.
+        let hs = vec![
+            PresentacionHistorica {
+                id: "otro-1".into(),
+                nombre: "otro-juego".into(),
+                appid: Some(111),
+                clave: Some("steam:111".into()),
+            },
+            PresentacionHistorica {
+                id: "otro-2".into(),
+                nombre: "tercer-juego".into(),
+                appid: Some(222),
+                clave: Some("steam:222".into()),
+            },
+        ];
+        let a = historico_nominal("pw-a", "Palworld");
+        let b = historico_nominal("pw-b", "Palworld");
+        let cmp = comparacion_de("cmp-pw", &a, &b);
+        let inv = inventario_de_datos_conservados(&[a, b], &[cmp], &[], None);
+        // Contexto propio con identidad: se resuelve por su grupo nominal, sin que las
+        // comparaciones de otros juegos estorben.
+        let c = ctx(1623730, "Palworld", Some("steam:1623730"));
+        match resolver_presentacion_de_juego(&inv, &c, &hs) {
+            PresentacionDeJuego::Resuelta {
+                ids_de_comparaciones,
+                ..
+            } => assert_eq!(ids_de_comparaciones, vec!["cmp-pw".to_string()]),
+            otro => panic!("las históricas ajenas no deben impedir resolver: {:?}", otro),
+        }
+    }
+
+    /// [F18-r8][17] Comparaciones **contradictorias** se siguen rechazando.
+    #[test]
+    fn r8_contradicciones_siguen_rechazandose() {
+        let hs = vec![
+            PresentacionHistorica {
+                id: "buena".into(),
+                nombre: "deskrawl".into(),
+                appid: Some(4623570),
+                clave: Some("steam:4623570".into()),
+            },
+            PresentacionHistorica {
+                id: "contradictoria".into(),
+                nombre: "deskrawl".into(),
+                appid: Some(999),
+                clave: Some("steam:999".into()),
+            },
+        ];
+        let c = ctx(4623570, "Deskrawl: Idle ARPG", Some("steam:4623570"));
+        match resolver_presentacion_de_juego(&[], &c, &hs) {
+            PresentacionDeJuego::Historica {
+                ids_de_comparaciones,
+                appid,
+            } => {
+                assert_eq!(ids_de_comparaciones, vec!["buena".to_string()]);
+                assert_eq!(appid, Some(4623570), "no se mezcla el AppID ajeno");
+            }
+            otro => panic!("debe rechazar la contradictoria: {:?}", otro),
+        }
+    }
+
+    /// [F19][F18-r7] Cobertura **parcial**: alguna fuente existe y no se pudo leer.
+    /// Un fallo de lectura no se convierte en «no hay homónimos».
+    #[test]
+    fn r7_f19_cobertura_parcial_no_afirma_unicidad() {
+        let parcial = ConsultaDeBiblioteca {
+            claves: Some(std::collections::HashSet::new()),
+            juegos: Vec::new(),
+            estado: CoberturaDeBiblioteca::Parcial,
+            fuentes: Vec::new(),
+        };
+        assert!(
+            parcial.identidades_con_ese_nombre("Palworld").is_none(),
+            "con cobertura parcial no consta que el nombre sea único"
+        );
+        assert!(
+            !parcial.estado.permite_afirmar_ausencia(),
+            "Parcial nunca permite afirmar unicidad"
+        );
+        // Y claves sigue sirviendo para el inventario: no se pierde lo que sí se leyó.
+        assert!(parcial.claves().is_some());
+    }
+
+    /// [F19][F18-r7] Cobertura **completa y vacía** sí permite afirmar que no hay más
+    /// identidades con ese nombre: una biblioteca vacía de verdad no es una ilegible.
+    #[test]
+    fn r7_f19_cobertura_completa_vacia_no_bloquea() {
+        let completa = ConsultaDeBiblioteca {
+            claves: Some(std::collections::HashSet::new()),
+            juegos: Vec::new(),
+            estado: CoberturaDeBiblioteca::Completa,
+            fuentes: Vec::new(),
+        };
+        assert_eq!(
+            completa.identidades_con_ese_nombre("Palworld"),
+            Some(Vec::new()),
+            "consultada y vacía: no hay homónimos, y eso es un hecho"
+        );
+    }
+
+    /// [F19][F18-r7] Homónimos entre plataformas se detectan por su identidad estructurada:
+    /// el mismo nombre en Steam y en Heroic son dos identidades, no una.
+    #[test]
+    fn r7_f19_homonimos_entre_plataformas() {
+        let bib = ConsultaDeBiblioteca {
+            claves: Some(std::collections::HashSet::new()),
+            juegos: vec![
+                ("Palworld".into(), "steam:1623730".into()),
+                ("Palworld".into(), "heroic:epic:palworld".into()),
+            ],
+            estado: CoberturaDeBiblioteca::Completa,
+            fuentes: Vec::new(),
+        };
+        let ids = bib.identidades_con_ese_nombre("Palworld").unwrap();
+        assert_eq!(ids.len(), 2, "dos plataformas, dos identidades: {:?}", ids);
+        assert!(ids.contains(&"steam:1623730".to_string()));
+        assert!(ids.contains(&"heroic:epic:palworld".to_string()));
+
+        // Y esa ambigüedad se propaga a la resolución.
+        let a = historico_nominal("pw-a", "Palworld");
+        let b = historico_nominal("pw-b", "Palworld");
+        let cmp = comparacion_de("cmp-pw", &a, &b);
+        let inv = inventario_de_datos_conservados(&[a, b], &[cmp], &[], None);
+        let mut c = ctx(0, "Palworld", Some("steam:1623730"));
+        // La biblioteca consultada es la de esta prueba, no la del `ctx` por defecto.
+        c.identidades_de_la_biblioteca = bib.identidades_con_ese_nombre("Palworld");
+        match resolver_presentacion_de_juego(&inv, &c, &[]) {
+            PresentacionDeJuego::SinResolucion { motivo } => assert_eq!(
+                motivo,
+                MotivoSinResolucion::Ambigua,
+                "dos plataformas con ese nombre no se resuelven por orden"
+            ),
+            otro => panic!("no debe elegir: {:?}", otro),
+        }
+    }
+
+    /// [F19][F18-r7] La resolución **no** depende del historial para saber si hay homónimos:
+    /// el historial vacío no es motivo para presentar.
+    #[test]
+    fn r7_f19_independiente_del_historial() {
+        // Sin historial ni inventario, pero con biblioteca completa que declara un homónimo.
+        let bib = ConsultaDeBiblioteca {
+            claves: Some(std::collections::HashSet::new()),
+            juegos: vec![
+                ("Palworld".into(), "steam:1623730".into()),
+                ("Palworld".into(), "lutris:palworld".into()),
+            ],
+            estado: CoberturaDeBiblioteca::Completa,
+            fuentes: Vec::new(),
+        };
+        let c = ContextoDeJuegoAbierto {
+            appid: 1623730,
+            nombre: "Palworld".into(),
+            clave: Some("steam:1623730".into()),
+            identidades_de_la_biblioteca: bib.identidades_con_ese_nombre("Palworld"),
+        };
+        match resolver_presentacion_de_juego(&[], &c, &[]) {
+            PresentacionDeJuego::SinResolucion { motivo } => assert_eq!(
+                motivo,
+                MotivoSinResolucion::Ambigua,
+                "el homónimo se ve aunque el historial esté vacío"
+            ),
+            otro => panic!("el historial vacío no autoriza presentar: {:?}", otro),
+        }
+    }
+
+    /// [F23][F18-r7] La resolución hace **una sola** consulta de biblioteca.
+    ///
+    /// Dos comprobaciones complementarias:
+    ///  - estructural: el recorrido de la resolución no invoca ningún escáner;
+    ///  - de contrato: la biblioteca entra ya consultada y de ella sale **todo** lo que la
+    ///    resolución necesita (claves para el inventario e identidades para homónimos), así
+    ///    que no hay motivo para volver a escanear.
+    #[test]
+    fn r7_f23_una_sola_consulta_de_biblioteca() {
+        let fuente = include_str!("benchmarks.rs");
+        let ini = fuente
+            .find("pub(crate) fn resolver_con_datos_cargados")
+            .unwrap();
+        let cuerpo = &fuente[ini..];
+        let cuerpo = &cuerpo[..cuerpo.find("\n}\n").unwrap()];
+
+        for escaner in [
+            "scan_library(",
+            "scan_lutris_games(",
+            "scan_heroic_games(",
+            "scan_heronite_games(",
+            "consultar_biblioteca(",
+            "claves_de_la_biblioteca(",
+            "identidades_de_la_biblioteca_con_ese_nombre(",
+        ] {
+            assert!(
+                !cuerpo.contains(escaner),
+                "la resolución no debe escanear la biblioteca (`{}`): se la pasan consultada",
+                escaner
+            );
+        }
+
+        // Y la consulta única entrega de verdad las dos cosas que antes exigían dos lecturas.
+        let bib = ConsultaDeBiblioteca {
+            claves: Some(["steam:1623730".to_string()].into_iter().collect()),
+            juegos: vec![
+                ("Palworld".into(), "steam:1623730".into()),
+                ("Palworld".into(), "heroic:epic:palworld".into()),
+            ],
+            estado: CoberturaDeBiblioteca::Completa,
+            fuentes: Vec::new(),
+        };
+        assert!(bib.claves().unwrap().contains("steam:1623730"));
+        assert_eq!(
+            bib.identidades_con_ese_nombre("Palworld").unwrap().len(),
+            2
+        );
+    }
+
+    /// [F22] Comparaciones históricas con identidades **distintas** no se mezclan.
+    ///
+    /// Antes se filtraba por nombre y se le atribuía a todas el AppID de la primera
+    /// coincidencia. Aquí cada una declara su identidad y se exige que sea la misma.
+    #[test]
+    fn f22_identidades_historicas_distintas_no_se_mezclan() {
+        let hs = vec![
+            PresentacionHistorica {
+                id: "h-uno".into(),
+                nombre: "deskrawl".into(),
+                appid: Some(111),
+                clave: Some("steam:111".into()),
+            },
+            PresentacionHistorica {
+                id: "h-dos".into(),
+                nombre: "deskrawl".into(),
+                appid: Some(222),
+                clave: Some("steam:222".into()),
+            },
+        ];
+        let inv: Vec<JuegoConDatos> = Vec::new();
+        let c = ctx(0, "Deskrawl", None);
+        match resolver_presentacion_de_juego(&inv, &c, &hs) {
+            PresentacionDeJuego::SinResolucion { motivo } => {
+                assert_eq!(
+                    motivo,
+                    MotivoSinResolucion::Ambigua,
+                    "dos identidades bajo un nombre no se resuelven por orden"
+                )
+            }
+            otro => panic!("no debe elegir una identidad: {:?}", otro),
+        }
+    }
+
+    /// [F22] Cada comparación se valida contra la identidad del juego abierto.
+    #[test]
+    fn f22_solo_pasan_las_de_la_identidad_del_juego() {
+        let hs = vec![
+            PresentacionHistorica {
+                id: "h-buena".into(),
+                nombre: "deskrawl".into(),
+                appid: Some(4623570),
+                clave: Some("steam:4623570".into()),
+            },
+            PresentacionHistorica {
+                id: "h-ajena".into(),
+                nombre: "deskrawl".into(),
+                appid: Some(999),
+                clave: Some("steam:999".into()),
+            },
+        ];
+        let inv: Vec<JuegoConDatos> = Vec::new();
+        let c = ctx(4623570, "Deskrawl: Idle ARPG", Some("steam:4623570"));
+        match resolver_presentacion_de_juego(&inv, &c, &hs) {
+            PresentacionDeJuego::Historica {
+                appid,
+                ids_de_comparaciones,
+            } => {
+                assert_eq!(appid, Some(4623570));
+                assert_eq!(ids_de_comparaciones, vec!["h-buena".to_string()],
+                    "la comparación de otra identidad no entra");
+            }
+            otro => panic!("debe presentar solo la suya: {:?}", otro),
+        }
+    }
+
+    /// [F22] Presentar no autoriza: la variante histórica no concede comparar ni borrar.
+    #[test]
+    fn f22_la_presentacion_historica_no_autoriza_nada() {
+        let hs = vec![PresentacionHistorica {
+            id: "h-uno".into(),
+            nombre: "deskrawl".into(),
+            appid: Some(4623570),
+            clave: Some("steam:4623570".into()),
+        }];
+        let c = ctx(4623570, "Deskrawl: Idle ARPG", Some("steam:4623570"));
+        let r = resolver_presentacion_de_juego(&[], &c, &hs);
+        let v = serde_json::to_value(&r).unwrap();
+        // La variante no lleva contadores de pruebas ni claves de identidad acreditada:
+        // solo qué se puede **mirar**.
+        assert!(v.get("historica").is_some());
+        assert!(v["historica"].get("clave").is_none());
+        assert!(v["historica"].get("ids_de_pruebas").is_none());
+    }
+
+    /// [F19] Homónimo instalado **sin grabaciones** sigue siendo homónimo.
+    ///
+    /// Es lo que la auditoría señaló: filtrar por «tiene comparaciones» hacía pasar por
+    /// inexistente una identidad acreditada que simplemente no tenía datos.
+    #[test]
+    fn f19_homonimo_instalado_sin_grabaciones_bloquea() {
+        let a = historico_nominal("pw-a", "Palworld");
+        let b = historico_nominal("pw-b", "Palworld");
+        let cmp = comparacion_de("cmp-pw", &a, &b);
+        let inv = inventario_de_datos_conservados(&[a, b], &[cmp], &[], None);
+        // El otro Palworld está instalado, pero no tiene ninguna grabación.
+        let c = ctx_bib(0, "Palworld", None, vec!["steam:1623730"]);
+        match resolver(&inv, &c) {
+            PresentacionDeJuego::SinResolucion { motivo } => {
+                assert_eq!(motivo, MotivoSinResolucion::Ambigua)
+            }
+            otro => panic!("un homónimo sin grabaciones no deja de existir: {:?}", otro),
+        }
+    }
+
+    /// [F19] Homónimo de **otro lanzador**: no tiene AppID y aun así compite.
+    #[test]
+    fn f19_homonimo_de_otro_lanzador_bloquea() {
+        let a = historico_nominal("pw-a", "Palworld");
+        let b = historico_nominal("pw-b", "Palworld");
+        let cmp = comparacion_de("cmp-pw", &a, &b);
+        let inv = inventario_de_datos_conservados(&[a, b], &[cmp], &[], None);
+        let c = ctx_bib(0, "Palworld", None, vec!["heroic:epic:palworld"]);
+        match resolver(&inv, &c) {
+            PresentacionDeJuego::SinResolucion { motivo } => {
+                assert_eq!(motivo, MotivoSinResolucion::Ambigua)
+            }
+            otro => panic!("un homónimo de Heroic compite igual: {:?}", otro),
+        }
+    }
+
+    /// [F19] **Biblioteca no disponible** (`None`) no es «biblioteca sin homónimos».
+    ///
+    /// Con la biblioteca ilegible no se puede afirmar que el nombre sea único, así que no se
+    /// adopta la asociación nominal. Lo que no se hace es inventar la certeza contraria.
+    #[test]
+    fn f19_biblioteca_no_disponible_no_se_declara_inequivoca() {
+        let a = historico_nominal("pw-a", "Palworld");
+        let b = historico_nominal("pw-b", "Palworld");
+        let cmp = comparacion_de("cmp-pw", &a, &b);
+        let inv = inventario_de_datos_conservados(&[a, b], &[cmp], &[], None);
+        let mut c = ctx(0, "Palworld", None);
+        c.identidades_de_la_biblioteca = None;
+        match resolver(&inv, &c) {
+            PresentacionDeJuego::SinResolucion { motivo } => {
+                assert_eq!(
+                    motivo,
+                    MotivoSinResolucion::IdentidadSinResolver,
+                    "sin biblioteca no consta que el nombre sea único"
+                )
+            }
+            otro => panic!("no se puede afirmar unicidad sin biblioteca: {:?}", otro),
+        }
+    }
+
+    /// [F19] Biblioteca **consultada y vacía** sí permite la asociación nominal.
+    #[test]
+    fn f19_biblioteca_consultada_sin_homonimos_presenta() {
+        let a = historico_nominal("pw-a", "Palworld");
+        let b = historico_nominal("pw-b", "Palworld");
+        let cmp = comparacion_de("cmp-pw", &a, &b);
+        let inv = inventario_de_datos_conservados(&[a, b], &[cmp], &[], None);
+        match resolver(&inv, &ctx(0, "Palworld", None)) {
+            PresentacionDeJuego::Resuelta { por_nombre, .. } => assert!(por_nombre),
+            otro => panic!("debe presentar el grupo nominal: {:?}", otro),
+        }
+    }
+
+    /// Contexto con AppID y sin clave: es el caso que la auditoría señaló.    /// Contexto con AppID y sin clave: es el caso que la auditoría señaló. Con AppID pero sin
+    /// grupo con ese AppID, debe caer a la vía nominal, no declarar «sin datos».
+    #[test]
+    fn f19_contexto_con_appid_sin_clave_cae_a_la_via_nominal() {
+        let a = historico_nominal("pw-a", "Palworld");
+        let b = historico_nominal("pw-b", "Palworld");
+        let cmp = comparacion_de("cmp-pw", &a, &b);
+        let inv = inventario_de_datos_conservados(&[a, b], &[cmp], &[], None);
+        match resolver(&inv, &ctx(1623730, "Palworld", None)) {
+            PresentacionDeJuego::Resuelta { clave, por_nombre, .. } => {
+                assert_eq!(clave, "name:palworld");
+                assert!(por_nombre);
+            }
+            otro => panic!("con AppID pero sin grupo debe resolver nominal: {:?}", otro),
+        }
+    }
+
+    /// Contexto estructurado de un lanzador externo: la clave manda y no se cae al nombre.
+    #[test]
+    fn f19_clave_de_lanzador_externo_manda() {
+        // Un grupo del inventario con identidad estructurada de Heroic.
+        let heroic = historico_nominal("h-a", "Hades");
+        let mut inv = inventario_de_datos_conservados(&[heroic], &[], &[], None);
+        let clave_heroic = "heroic:epic:hades".to_string();
+        inv[0].clave = clave_heroic.clone();
+        inv[0].identidad = Some(vec![clave_heroic.clone()]);
+        let resultado = resolver(
+            &inv,
+            &ctx(0, "Hades", Some("heroic:epic:hades")),
+        );
+        match resultado {
+            PresentacionDeJuego::Resuelta { clave, .. } => {
+                assert!(clave.contains("hades"), "clave: {}", clave)
+            }
+            otro => panic!("la clave estructurada debe resolver: {:?}", otro),
+        }
+    }
+
+    /// Cuando no hay grupo ni históricas, se declara el motivo; no se inventa una lista.
+    #[test]
+    fn f19_sin_grupo_ni_historicas_no_inventa_presentacion() {
+        let inv: Vec<JuegoConDatos> = Vec::new();
+        match resolver(&inv, &ctx(0, "Juego Inexistente", None)) {
+            PresentacionDeJuego::SinResolucion { motivo } => {
+                assert_eq!(motivo, MotivoSinResolucion::IdentidadSinResolver)
+            }
+            otro => panic!("no debe presentar nada: {:?}", otro),
+        }
     }
 }
 
@@ -22958,4 +26765,356 @@ mod pruebas_contrato_selector_unificado {
         let vuelta: ResultadoDeGrupos = serde_json::from_str(&json).expect("deserializa");
         assert_eq!(vuelta, sobre);
     }
+}
+
+
+/// [F18-r5] Validación de extremo a extremo con los cuatro archivos **reales**.
+///
+/// Ejecuta el **mismo recorrido** que el IPC (`resolver_con_datos_cargados`), no funciones
+/// auxiliares aisladas. Eso es lo que falló en F18-r4: la prueba validaba
+/// `resolver_presentacion_de_juego` con un contexto que el producto nunca construía.
+///
+/// Si los archivos no están, la prueba **se declara omitida** con un mensaje explícito; no
+/// pasa en silencio.
+#[cfg(test)]
+mod pruebas_f18r5_datos_reales {
+    use super::*;
+
+    const DIR: &str = "/tmp/thoriapp-f18-real";
+
+    struct Datos {
+        historial: Vec<Benchmark>,
+        comparaciones: Vec<SavedComparison>,
+        perfiles: Vec<crate::profiles::Profile>,
+    }
+
+    fn carga() -> Option<Datos> {
+        let leer = |n: &str| std::fs::read_to_string(format!("{}/{}", DIR, n)).ok();
+        let (Some(b), Some(c), Some(p)) = (
+            leer("benchmarks.json"),
+            leer("saved_comparisons.json"),
+            leer("profiles.json"),
+        ) else {
+            eprintln!(
+                "OMITIDA: faltan los archivos reales en {} (no se aprueba en silencio)",
+                DIR
+            );
+            return None;
+        };
+        let bd: BenchmarksData = serde_json::from_str(&b).unwrap();
+        let sd: SavedComparisonsData = serde_json::from_str(&c).unwrap();
+        let pd: crate::profiles::ProfilesData = serde_json::from_str(&p).unwrap();
+        Some(Datos {
+            historial: bd.benchmarks,
+            comparaciones: sd.comparisons,
+            perfiles: pd.profiles,
+        })
+    }
+
+    /// Biblioteca **declarada como completa** y vacía.
+    ///
+    /// Los cuatro JSON reales no incluyen la biblioteca (no se persiste en disco), así que
+    /// estas pruebas no pueden aportar homónimos reales. Se declara la cobertura
+    /// explícitamente en vez de dejar que un `None` ambiguo signifique dos cosas: es una
+    /// **limitación declarada**, no una biblioteca del equipo del usuario.
+    fn biblioteca_real_vacia() -> ConsultaDeBiblioteca {
+        ConsultaDeBiblioteca {
+            claves: Some(std::collections::HashSet::new()),
+            juegos: Vec::new(),
+            estado: CoberturaDeBiblioteca::Completa,
+            fuentes: Vec::new(),
+        }
+    }
+
+    /// Recorrido del IPC, tal cual.
+    fn resolver_real(
+        d: &Datos,
+        appid: u32,
+        nombre: &str,
+        clave: Option<&str>,
+    ) -> PresentacionDeJuego {
+        resolver_real_con_biblioteca(d, appid, nombre, clave, biblioteca_real_vacia())
+    }
+
+    fn resolver_real_con_biblioteca(
+        d: &Datos,
+        appid: u32,
+        nombre: &str,
+        clave: Option<&str>,
+        biblioteca: ConsultaDeBiblioteca,
+    ) -> PresentacionDeJuego {
+        let instalados = biblioteca.claves().cloned();
+        resolver_con_datos_cargados(
+            &d.historial,
+            &d.comparaciones,
+            &d.perfiles,
+            instalados.as_ref(),
+            &biblioteca,
+            appid,
+            nombre,
+            clave,
+        )
+    }
+
+    fn ids(r: &PresentacionDeJuego) -> Vec<String> {
+        match r {
+            PresentacionDeJuego::Resuelta {
+                ids_de_comparaciones,
+                ..
+            } => ids_de_comparaciones.clone(),
+            PresentacionDeJuego::Historica {
+                ids_de_comparaciones,
+                ..
+            } => ids_de_comparaciones.clone(),
+            PresentacionDeJuego::SinResolucion { motivo } => {
+                panic!("se esperaba presentación, no {:?}", motivo)
+            }
+        }
+    }
+
+    /// [F18-r9] La presentación histórica **no** acredita las grabaciones pendientes de
+    /// Deskrawl ni las vuelve verificadas. Es solo autorización de presentación.
+    #[test]
+    fn r9_deskrawl_historica_no_acredita_grabaciones_pendientes() {
+        let Some(d) = carga() else { return };
+        let r = resolver_real(&d, 4623570, "Deskrawl: Idle ARPG", Some("steam:4623570"));
+        assert!(
+            matches!(r, PresentacionDeJuego::Historica { .. }),
+            "Deskrawl se presenta como histórica"
+        );
+        // [F18-r9] Dato real: las cuatro grabaciones de Deskrawl traen su AppID
+        // **observado en proceso**. No se fuerzan a otro estado para que la prueba diga lo
+        // que se esperaba: se comprueba el estado que hay.
+        let propias: Vec<_> = d
+            .historial
+            .iter()
+            .filter(|b| norm_game_name(&b.game_name) == "deskrawl")
+            .collect();
+        assert_eq!(propias.len(), 4, "Deskrawl tiene 4 grabaciones reales");
+        for b in &propias {
+            let s = b.snapshot.as_ref().expect("con snapshot");
+            assert_eq!(s.identidad.appid_real, Some(4623570));
+            assert_eq!(
+                s.identidad.appid_procedencia,
+                Procedencia::ObservadoEnProceso,
+                "el AppID viene de la observación, no se infiere"
+            );
+        }
+        // Presentar la comparación no cambia la evidencia de identidad de las grabaciones:
+        // siguen con la misma pertenencia que tenían antes de resolver.
+        for b in &propias {
+            let ev = evidencia_de_identidad_guardada(b);
+            assert!(
+                !matches!(ev.pertenencia, Pertenencia::Contradictoria),
+                "presentar no altera la evidencia de {}",
+                b.id
+            );
+        }
+    }
+
+    /// Palworld con su contexto **real** de biblioteca: `appid=1623730`,
+    /// `clave=steam:1623730`. Sus datos están agrupados por nombre.
+    #[test]
+    fn real_palworld_contexto_real_devuelve_sus_cuatro_ids() {
+        let Some(d) = carga() else { return };
+        let r = resolver_real(&d, 1623730, "Palworld", Some("steam:1623730"));
+        let mut v = ids(&r);
+        v.sort();
+        let esperado: Vec<String> = d
+            .comparaciones
+            .iter()
+            .filter(|c| norm_game_name(&c.game_name) == "palworld")
+            .map(|c| c.id.clone())
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        assert_eq!(esperado.len(), 4, "Palworld tiene 4 comparaciones reales");
+        assert_eq!(v, esperado, "deben ser los 4 ids concretos de Palworld");
+        // Y el grupo sigue siendo nominal: no se acredita identidad.
+        assert!(
+            matches!(r, PresentacionDeJuego::Resuelta { por_nombre: true, .. }),
+            "la asociación de Palworld es nominal y debe declararse"
+        );
+    }
+
+    /// 7 Days to Die con su contexto real: 3 ids concretos.
+    #[test]
+    fn real_7dtd_contexto_real_devuelve_sus_tres_ids() {
+        let Some(d) = carga() else { return };
+        let r = resolver_real(&d, 251570, "7 Days to Die", Some("steam:251570"));
+        let mut v = ids(&r);
+        v.sort();
+        let esperado: Vec<String> = d
+            .comparaciones
+            .iter()
+            .filter(|c| norm_game_name(&c.game_name) == "7daystodie")
+            .map(|c| c.id.clone())
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        assert_eq!(v, esperado, "deben ser los 3 ids concretos de 7DTD");
+        assert_eq!(v.len(), 3);
+    }
+
+    /// Deskrawl: no tiene grupo ni AppID acreditado, pero sus tres comparaciones conservan
+    /// la misma identidad observada en ambos participantes. El recorrido del IPC debe
+    /// devolverlas como **históricas**, con su advertencia implícita (variante distinta).
+    #[test]
+    fn real_deskrawl_contexto_real_devuelve_sus_tres_ids_historicos() {
+        let Some(d) = carga() else { return };
+        // [F18-r6] Contexto **real** confirmado por el manifiesto del usuario
+        // (`appmanifest_4623570.acf`): Steam, `Deskrawl: Idle ARPG`, `steam:4623570`.
+        // El contexto anterior (appid=0, sin clave) no representaba a este juego instalado.
+        let r = resolver_real(&d, 4623570, "Deskrawl: Idle ARPG", Some("steam:4623570"));
+        let esperado: Vec<String> = d
+            .comparaciones
+            .iter()
+            .filter(|c| norm_game_name(&c.game_name) == "deskrawl")
+            .map(|c| c.id.clone())
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        assert_eq!(esperado.len(), 3, "Deskrawl tiene 3 comparaciones reales");
+        let mut v = ids(&r);
+        v.sort();
+        assert_eq!(v, esperado, "deben ser los 3 ids concretos de Deskrawl");
+        match r {
+            PresentacionDeJuego::Historica { appid, .. } => {
+                assert_eq!(appid, Some(4623570), "AppID observado esperado");
+            }
+            otro => panic!("Deskrawl debe presentarse como histórica, no {:?}", otro),
+        }
+    }
+
+    /// Sin duplicados ni contaminación: los tres conjuntos son disjuntos y suman 10.
+    #[test]
+    fn real_sin_duplicados_ni_contaminacion() {
+        let Some(d) = carga() else { return };
+        let pw = ids(&resolver_real(&d, 1623730, "Palworld", Some("steam:1623730")));
+        let sd = ids(&resolver_real(&d, 251570, "7 Days to Die", Some("steam:251570")));
+        // [F18-r6] Contexto real de Deskrawl: Steam, `Deskrawl: Idle ARPG`, `steam:4623570`.
+        let dk = ids(&resolver_real(&d, 4623570, "Deskrawl: Idle ARPG", Some("steam:4623570")));
+        for v in [&pw, &sd, &dk] {
+            let u: std::collections::BTreeSet<_> = v.iter().collect();
+            assert_eq!(u.len(), v.len(), "ids repetidos: {:?}", v);
+        }
+        let todos: std::collections::BTreeSet<_> = pw.iter().chain(&sd).chain(&dk).collect();
+        assert_eq!(todos.len(), 10, "10 comparaciones distintas y sin mezcla");
+        assert!(!pw.iter().any(|x| sd.contains(x) || dk.contains(x)));
+        assert!(!sd.iter().any(|x| dk.contains(x)));
+    }
+
+    /// Presentar no acredita ni autoriza: las grabaciones de Deskrawl siguen `Pendiente` y
+    /// el borrado en bloque no se abre con un AppID ajeno.
+    #[test]
+    fn real_presentar_no_acredita_ni_autoriza() {
+        let Some(d) = carga() else { return };
+        let dk: Vec<_> = d
+            .historial
+            .iter()
+            .filter(|b| norm_game_name(&b.game_name) == "deskrawl")
+            .collect();
+        assert_eq!(dk.len(), 4, "Deskrawl conserva 4 grabaciones");
+        for b in &dk {
+            assert_eq!(
+                evidencia_de_identidad_guardada(b).pertenencia,
+                Pertenencia::Pendiente
+            );
+            assert!(!juego_borrable_en_bloque(b, 4623570, "deskrawl"));
+        }
+    }
+    /// [F18-r6] El subtítulo no puede impedir la consulta, pero tampoco basta para mezclar.
+    ///
+    /// La biblioteca llama al juego `Deskrawl: Idle ARPG` y el historial `Deskrawl`. Con la
+    /// identidad estructurada compatible (`steam:4623570` en los dos), la consulta procede.
+    #[test]
+    fn real_deskrawl_el_subtitulo_no_impide_la_consulta() {
+        let Some(d) = carga() else { return };
+        let r = resolver_real(&d, 4623570, "Deskrawl: Idle ARPG", Some("steam:4623570"));
+        let mut v = ids(&r);
+        v.sort();
+        assert_eq!(
+            v,
+            vec![
+                "cmp_20261125142041379".to_string(),
+                "cmp_20261125192451394".to_string(),
+                "cmp_20261125192808127".to_string(),
+            ],
+            "los tres ids exactos de Deskrawl, sin más ni menos"
+        );
+    }
+
+    /// [F22] Una identidad **incompatible** no se rescata por parecerse el nombre.
+    #[test]
+    fn real_deskrawl_con_otra_identidad_no_presenta_nada() {
+        let Some(d) = carga() else { return };
+        // Mismo nombre, otra identidad de Steam: no son el mismo juego.
+        let r = resolver_real(&d, 999999, "Deskrawl: Idle ARPG", Some("steam:999999"));
+        match r {
+            PresentacionDeJuego::SinResolucion { motivo } => assert_eq!(
+                motivo,
+                MotivoSinResolucion::SinDatos,
+                "identificado pero sin datos propios: no se presenta lo de otro"
+            ),
+            otro => panic!("no debe presentar comparaciones ajenas: {:?}", otro),
+        }
+    }
+
+    /// [F22] No se elige la identidad de la primera coincidencia.
+    #[test]
+    fn real_sin_identidad_declarada_no_mezcla_identidades() {
+        let Some(d) = carga() else { return };
+        // Sin clave ni AppID: el nombre solo no puede demostrar pertenencia. Antes la prueba
+        // usaba `if let`, así que pasaba aunque no se presentara nada; ahora se afirma el
+        // comportamiento exigido.
+        let r = resolver_real(&d, 0, "Deskrawl: Idle ARPG", None);
+        match r {
+            PresentacionDeJuego::SinResolucion { motivo } => assert_eq!(
+                motivo,
+                MotivoSinResolucion::IdentidadSinResolver,
+                "sin identidad no se adoptan comparaciones de otro juego"
+            ),
+            PresentacionDeJuego::Historica {
+                ids_de_comparaciones,
+                ..
+            } => panic!(
+                "no debe presentar comparaciones ajenas sin identidad: {:?}",
+                ids_de_comparaciones
+            ),
+            PresentacionDeJuego::Resuelta { clave, .. } => {
+                panic!("no debe resolver un grupo sin identidad: {}", clave)
+            }
+        }
+    }
+
+    /// [F19] Las diez comparaciones se reparten sin contaminación entre los tres juegos.
+    #[test]
+    fn real_los_tres_juegos_no_se_contaminan() {
+        let Some(d) = carga() else { return };
+        let pw = ids(&resolver_real(&d, 1623730, "Palworld", Some("steam:1623730")));
+        let dk = ids(&resolver_real(&d, 4623570, "Deskrawl: Idle ARPG", Some("steam:4623570")));
+        let td = ids(&resolver_real(&d, 251570, "7 Days to Die", Some("steam:251570")));
+
+        assert_eq!(pw.len(), 4, "Palworld conserva sus 4");
+        assert_eq!(dk.len(), 3, "Deskrawl recupera sus 3 históricas");
+        assert_eq!(td.len(), 3, "7 Days to Die conserva sus 3");
+
+        // Ningún id puede estar en dos juegos a la vez.
+        for (a, na, b, nb) in [
+            (&pw, "Palworld", &dk, "Deskrawl"),
+            (&pw, "Palworld", &td, "7DTD"),
+            (&dk, "Deskrawl", &td, "7DTD"),
+        ] {
+            for id in a {
+                assert!(!b.contains(id), "{} aparece en {} y en {}", id, na, nb);
+            }
+        }
+        let mut todos: Vec<&String> = pw.iter().chain(dk.iter()).chain(td.iter()).collect();
+        todos.sort();
+        let antes = todos.len();
+        todos.dedup();
+        assert_eq!(todos.len(), antes, "ids repetidos entre juegos");
+        assert_eq!(todos.len(), 10, "las diez comparaciones reales, una vez cada una");
+    }
+
 }

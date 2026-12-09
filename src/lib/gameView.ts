@@ -206,12 +206,45 @@ export function snapshotOf(input: {
 export function isDirty(current: ProfileSnapshot, saved: ProfileSnapshot | null): boolean {
   // Sin perfil guardado no hay nada que perder todavía: no se avisa.
   if (!saved) return false;
-  return signature(current) !== signature(saved);
+  return (
+    !mismosAjustesActivados(current.enabledParams, saved.enabledParams) ||
+    signatureSinParams(current) !== signatureSinParams(saved)
+  );
 }
 
-const signature = (s: ProfileSnapshot) =>
+/**
+ * ¿Los dos vectores de ajustes representan la misma configuración activa?
+ *
+ * `enabledParams` es **posicional**: el índice es el del parámetro en el catálogo. Un vector
+ * corto no es «otro catálogo», es un perfil guardado antes de que existieran esos ajustes, y
+ * el estado actual lo rellena con `false` hasta la longitud del catálogo. Por eso los `false`
+ * **finales** y las posiciones ausentes son la misma cosa: ajustes desactivados al final.
+ *
+ * Se compara posición a posición y **no** el número de activos: `[true, false]` y
+ * `[false, true]` tienen uno cada uno y son configuraciones distintas. Tampoco se eliminan
+ * los `false` intermedios, porque ahí la posición sí distingue ajustes: con `[true, false,
+ * true]` el hueco del medio es un parámetro real.
+ */
+function mismosAjustesActivados(a: boolean[], b: boolean[]): boolean {
+  // Hasta la longitud **mayor**, no la menor: recortar por abajo dejaba fuera los ajustes
+  // activos que solo tiene uno de los dos vectores y `[]` contra `[true]` salía sin cambios.
+  // Más allá de su longitud, un vector vale `false` (posición ausente = desactivado).
+  const fin = Math.max(largoEfectivo(a), largoEfectivo(b));
+  for (let i = 0; i < fin; i++) {
+    if ((a[i] === true) !== (b[i] === true)) return false;
+  }
+  return true;
+}
+
+/** Longitud sin los `false` finales: lo que queda es la parte que distingue configuraciones. */
+function largoEfectivo(v: boolean[]): number {
+  let fin = v.length;
+  while (fin > 0 && v[fin - 1] === false) fin--;
+  return fin;
+}
+
+const signatureSinParams = (s: ProfileSnapshot) =>
   JSON.stringify([
-    s.enabledParams,
     s.selectedCommunityRecs,
     s.selectedEngineRecs,
     s.forceProton,
@@ -221,6 +254,132 @@ const signature = (s: ProfileSnapshot) =>
     // que no se puede demostrar.
     s.comando ?? null,
   ]);
+
+/**
+ * La configuración contra la que se mide si abandonar la ficha perdería trabajo.
+ *
+ * No es lo mismo que `savedSnapshot`. Aquel responde a «¿difiere del perfil guardado?»,
+ * que es la pregunta del indicador «Cambios sin guardar»; este responde a «¿el editor
+ * tiene algo distinto de aquello con lo que empezó a contar?», que es la pregunta de la
+ * navegación y del guardado.
+ *
+ * Se guardan **las dos** referencias a propósito: cargar un perfil mueve `guardada`
+ * (volver a lo guardado no es un cambio), pero no mueve `inicial`, porque borrar ese
+ * perfil después no convierte en persistida la configuración que quedó en el editor.
+ */
+export interface ConfiguracionDeReferencia {
+  /** Cómo estaba la ficha al quedar lista. Sobrevive a cargar, guardar y borrar perfiles. */
+  inicial: ProfileSnapshot;
+  /** Instantánea del perfil cargado o guardado con éxito, si lo hay. */
+  guardada: ProfileSnapshot | null;
+}
+
+/**
+ * ¿Abandonar la configuración actual perdería trabajo?
+ *
+ * Es la pregunta de la navegación, no la del aviso. Se apoya en `isDirty` sin cambiar su
+ * semántica ni sus consumidores: lo único que cambia es **contra qué** se compara, que
+ * aquí puede ser también el estado inicial de la ficha.
+ *
+ * Nunca devuelve `true` sin referencia: sin saber de dónde se partió no se puede
+ * demostrar que se pierde algo, y bloquear por no saberlo sería peor que no bloquear.
+ */
+export function hayCambiosRespectoA(
+  actual: ProfileSnapshot,
+  referencia: ConfiguracionDeReferencia | null,
+): boolean {
+  if (!referencia) return false;
+  return isDirty(actual, referencia.guardada ?? referencia.inicial);
+}
+
+/**
+ * Captura de la referencia inicial de **una** ficha.
+ *
+ * La clave es la instancia de ficha y **no** el comando. Antes la clave incluía el comando
+ * confirmado, y como toda edición confirmada lo cambia, la segunda captura se hacía ya
+ * sobre el estado editado: el punto de partida pasaba a ser el trabajo sin guardar y la
+ * pérdida dejaba de detectarse justo cuando había algo que perder.
+ *
+ * `definitiva` distingue la captura del motor ya confirmado de la provisional que se toma
+ * en la primera edición, cuando el motor todavía puede estar arrancando. Una provisional se
+ * refina con la confirmación **conservando la instantánea que ya capturó**: la confirmación
+ * solo dice «el motor terminó», no «el punto de partida es lo que hay ahora». Si se tomara
+ * la instantánea del momento de confirmar, una edición hecha mientras el motor arrancaba
+ * quedaría absorbida en la referencia y dejaría de detectarse como modificación. Una
+ * definitiva no se vuelve a tocar nunca.
+ */
+export interface ReferenciaInicial {
+  instancia: number;
+  instantanea: ProfileSnapshot;
+  definitiva: boolean;
+}
+
+/**
+ * Calcula la referencia inicial que corresponde a este render.
+ *
+ * Devuelve la **misma** referencia cuando la ficha ya está capturada de forma definitiva y
+ * solo la instancia cambia lo que se hereda: otra ficha nunca hereda la de la anterior.
+ */
+export function siguienteReferenciaInicial(
+  previa: ReferenciaInicial | null,
+  estado: {
+    instancia: number;
+    instantanea: ProfileSnapshot;
+    /** Hay que capturar: el motor confirmó, o se fuerza por una primera edición. */
+    capturar: boolean;
+    /** La captura procede de un motor ya confirmado. */
+    definitiva: boolean;
+  },
+): ReferenciaInicial | null {
+  if (!estado.capturar) return previa;
+  // Otra instancia: no se hereda nada de la ficha anterior.
+  if (!previa || previa.instancia !== estado.instancia) {
+    return {
+      instancia: estado.instancia,
+      instantanea: estado.instantanea,
+      definitiva: estado.definitiva,
+    };
+  }
+  // Captura ya definitiva: no la mueve ninguna edición posterior.
+  if (previa.definitiva) return previa;
+  // Provisional que el motor confirma: se marca como definitiva, pero **conserva** la
+  // instantánea que capturó la primera edición. Lo que llega con la confirmación describe
+  // el estado *después* de esa edición, y usarlo como punto de partida absorbería el cambio
+  // del usuario: `hayCambiosRespectoA` dejaría de ver una modificación real.
+  if (!estado.definitiva) return previa;
+  return {
+    instancia: estado.instancia,
+    instantanea: previa.instantanea,
+    definitiva: true,
+  };
+}
+
+/**
+ * Contexto de la ficha que había cuando empezó una operación asíncrona.
+ *
+ * Es lo que se compara al volver: si la ficha o el perfil cargado han cambiado, la respuesta
+ * describe un contexto que ya no está en pantalla y no debe tocar nada.
+ */
+export interface ContextoDeFicha {
+  /** Instancia de ficha: cerrar y reabrir el mismo juego crea una nueva. */
+  instancia: number;
+  /** Perfil cargado al empezar, o `null` si no había ninguno. */
+  perfilId: string | null;
+}
+
+/**
+ * ¿La operación que empezó en `origen` sigue siendo válida en `actual`?
+ *
+ * Se compara contra el contexto **vigente**, no contra el que se capturó en el cierre de la
+ * promesa: un cierre congela el valor del render que la creó, así que al volver de un
+ * `await` comparaba contra el pasado y siempre daba por buena la respuesta.
+ *
+ * Además de la instancia se exige el mismo perfil: cambiar o eliminar el perfil cargado a
+ * mitad de un guardado también invalida sus respuestas.
+ */
+export function operacionVigente(origen: ContextoDeFicha, actual: ContextoDeFicha): boolean {
+  return origen.instancia === actual.instancia && origen.perfilId === actual.perfilId;
+}
 
 // ==================== COMANDO RÁPIDO DESDE LA BIBLIOTECA ====================
 

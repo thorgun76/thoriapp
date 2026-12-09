@@ -1,6 +1,12 @@
 # Estado del proyecto
 
-Última actualización: **C.1.D.5 — consolidación documental y cierre funcional de la fase 5**
+Última actualización: **6.5.D.1 — cierre funcional y consolidación en Git de las fases
+6.5.A–D.1** (partiendo de `c6b9baa`).
+
+> **Cierre de 6.5.D.1.** Las fases **6.5.A, 6.5.B, 6.5.C y 6.5.D.1 quedan cerradas**: implementación,
+auditoría, validación manual del usuario y consolidación en Git, con la deuda de escáneres
+registrada en **§6.5.E.0**. La documentación anterior de las fases 5 y 6.1–6.4.D se conserva
+íntegra más abajo; lo que sigue describe el estado a partir de 6.5.
 (partiendo de `5071755`). Los bloques **C.1.A, C.1.B, C.1.C, C.1.D.1.A–C, C.1.D.2, C.1.D.3 y
 C.1.D.4 están cerrados**: implementación, auditoría/validación acreditada y commit con CI
 verde.
@@ -37,7 +43,7 @@ separado, sin dar por hecha la siguiente:
 | **5.2 — Instantáneas de configuración** | **Cerrada** (incluye metadatos de MangoHud) |
 | **5.3 — Captura temprana y evidencias de ejecución** | **Cerrada con limitación conocida.** El observador es **experimental y opcional, apagado por defecto**. Compatibilidad **individual validada en el equipo** en Steam, Heroic, Heronite y Lutris (Wine); simultaneidad validada en **Steam + Steam** (Palworld + Deskrawl) y **Lutris + Steam** (Starsector + Deskrawl). **Heroic + Heronite no garantizada** (ver «Limitación conocida»). |
 | 5.4 — Calidad de comparación | **Funcional y técnicamente completada; pendiente de aceptación final y CI del commit de consolidación (C.1.D.5).** 5.4.0 (auditoría estadística) **cerrada**. 5.4.1 dividida en A/B/C; **bloque A cerrado**, **bloque B cerrado** (persistencia de evaluaciones); **C.1 cerrado** (motor puro desconectado de producción); **C.2 cerrado** (integración y persistencia atómica); **C.3 cerrada** (presentación y activación) dentro del alcance acordado, validada en el equipo con datos sintéticos. **5.4.2 (fiabilidad de la comparación de grupos) cerrada en A–E**, con validación visual en cuatro rondas sobre fixtures sintéticos. **5.4.3**: A (auditoría estadística), B.1 (infraestructura experimental), **B.2 (experimentación masiva)**, **B.3 (experimentación definitiva)** y **B.4 (consolidación)** cerradas; **C.1.A (identidad y atribución)**, **C.1.B (configuración registrada y trazabilidad)** y **C.1.C (gate de hardware)** cerradas con validación real; **C.1.D.1.A–C, C.1.D.2, C.1.D.3 y C.1.D.4 cerradas** con commit y CI verde. **La validación empírica de la metodología estadística (C–F) está aplazada por decisión expresa**: no bloquea este cierre, **no se declara ejecutada ni validada** y debe resolverse antes de la distribución pública (fase 10) o antes si afecta a contratos funcionales o interpretativos de otras fases. La metodología **no está validada con juegos reales**. |
-| 6 — Rediseño visual | **En curso.** 6.1, 6.2, **6.3 (layout y navegación)**, **6.4.A (Biblioteca y ficha de juego)** y **6.4.B (identidad de perfiles e integridad, HEAD de cierre `21c07a5`)** cerradas, con CI verde y repositorio limpio. **6.4.C (Benchmarks: UX/UI)**: implementación auditada y validación real del rediseño superada, **pendiente de commit, publicación y CI verde** — no se declara cerrada. **6.4.D (Benchmarks: datos, terminología y jerarquía)**: implementación, validación real y auditoría **aceptadas** técnica, funcional y visualmente; **pendiente de commit, push y CI final** — no se declara cerrada. Ver §6.3, §6.4.A, §6.4.B, §6.4.C y §6.4.D. |
+| 6 — Rediseño visual | **En curso (6.5.D.1).** 6.1, 6.2, 6.3, 6.4.A–D y **6.5.A, 6.5.B, 6.5.C y 6.5.D.1** cerradas (véase §6.5). A continuación: **6.5.D.2**, **6.5.D.3** y, con obligación previa, **6.5.E.0**. Detalle histórico:  6.1, 6.2, **6.3 (layout y navegación)**, **6.4.A (Biblioteca y ficha de juego)** y **6.4.B (identidad de perfiles e integridad, HEAD de cierre `21c07a5`)** cerradas, con CI verde y repositorio limpio. **6.4.C (Benchmarks: UX/UI)**: implementación auditada y validación real del rediseño superada, **pendiente de commit, publicación y CI verde** — no se declara cerrada. **6.4.D (Benchmarks: datos, terminología y jerarquía)**: implementación, validación real y auditoría **aceptadas** técnica, funcional y visualmente; **pendiente de commit, push y CI final** — no se declara cerrada. Ver §6.3, §6.4.A, §6.4.B, §6.4.C y §6.4.D. |
 | 7 — (reservada) | Pendiente |
 | **8 — Internacionalización (i18n)** | **Pendiente, no empezada.** Registrada en `docs/planificacion-fases.md`. |
 | **9 — Seguridad y hardening** | **Pendiente, no empezada.** Auditoría avanzada; **no** autoriza a posponer vulnerabilidades conocidas. |
@@ -4983,6 +4989,111 @@ tipada (C; C.2 implementado, C.3 pendiente).
   con el frontend (mismo criterio ya aplicado en `save_profile`).
 - `cargo audit` sobre `src-tauri/Cargo.lock`: sin vulnerabilidades. Quedan tres avisos
   informativos de la base de RustSec, visibles y no bloqueantes (ver `CHANGELOG.md`).
+
+## 6.5 — Rediseño de Pruebas del juego y comparaciones por juego
+
+### Hoja de ruta
+
+| Fase | Estado |
+|---|---|
+| **6.5.A** | **Cerrada.** |
+| **6.5.B** | **Cerrada.** |
+| **6.5.C** | **Cerrada.** |
+| **6.5.D.1** | **Cerrada.** Pruebas del juego: comparaciones guardadas por juego. |
+| 6.5.D.2 | Guardar comparaciones desde las pruebas del juego. **Pendiente, no empezada.** |
+| 6.5.D.3 | Sustituir el modal de pruebas por una vista completa integrada. **Pendiente, no empezada.** |
+| **6.5.E.0** | **Auditoría y corrección de escáneres.** Deuda obligatoria (véase §6.5.E.0). |
+| 6.5.E | Juegos no instalados y datos conservados. **Pendiente.** |
+| 6.5.F | Limpieza UX/UI. **Pendiente.** |
+| 6.5.G | Validación integral. **Pendiente.** |
+
+### 6.5.D.1 — Comparaciones guardadas en las pruebas del juego (**CERRADA**)
+
+Alcance entregado y aprobado: acceso turquesa **«Pruebas del juego»** en la cabecera de la
+ficha, retirada de la tarjeta vacía de «Acciones rápidas», modal ampliado (`max-w-4xl`),
+pestañas **Historial** (inicial) + **Comparaciones guardadas**, conservación del historial y
+reutilización de los componentes existentes, con **un único listener de Escape** y orden de
+niveles explícito.
+
+**Autoridad de Rust.** La pertenencia de una comparación a un juego no la decide el frontend:
+la resuelve el backend (`benchmarks::inventario_de_datos` / `presentacion_de_juego`) y la vista
+la consume. El frontend no reinterpreta evaluaciones ni reclasifica participantes.
+
+Símbolos nuevos relevantes: `cobertura.rs` (`EstadoDeFuente`, `ResultadoDeEscaneo<T>`,
+`CoberturaDeBiblioteca`), `inventario_de_datos_conservados`, `resolver_presentacion_de_juego`,
+`presentacion_de_juego`, `inventario_de_datos`; en frontend `useDetalleDeParticipante`,
+`ListaDeComparaciones`, `operacionesDeGuardado`.
+
+#### Correcciones de auditoría y su validación manual
+
+| Referencia | Objeto | Resultado |
+|---|---|---|
+| **F18-r7** | Cobertura de biblioteca: un fallo de lectura no acredita ausencia de homónimos. | Validación manual **5/5**. |
+| **F18-r8** | Escaneo único por fuente con contrato de cobertura (`cobertura.rs`), estados Ausente/Completa/Parcial/NoDisponible, adaptadores con firmas intactas. | Validación manual **7/7**. |
+| **F18-r9** | Ambigüedades falsas por identidades ajenas. | Validación manual **5/5**. |
+| **F22.1** | Falsas ambigüedades en `historica_de_este_juego`: las identidades de juegos ajenos no pueden decidir la ambigüedad del juego consultado. | **Corregido.** |
+| **F22.2** | Supuesta elusión del corte por cobertura de una comparación solo nominal. | **Descartado como defecto productivo.** El camino nominal está cerrado por `if hay_referencia { continue; }`: con el juego abierto declarando identidad, una comparación exclusivamente nominal no entra por esa ruta. No se modificó esa rama. |
+| **F23** | Defecto de presentación en la resolución de comparaciones. | **Corregido.** |
+| **F24** | Salto de scroll al desplegar una sección en el detalle de una grabación. | **Corregido y validado** — validación manual **8/8**. |
+
+**F24 — causa demostrada.** El efecto de apertura de `useDetalleDeParticipante` dependía de
+`scroller` y `origenDelFoco`, que los consumidores pasan **inline**: cada render los recreaba,
+el efecto se re-ejecutaba y repetía `desplazar(..., 0)`. El render de fondo no lo provocaba el
+desplegable, sino el `setInterval` de 5 s de `App.tsx` (estado del observador), ya que
+`PruebasJuego` es hijo directo de `App`. `DetalleGrabacion` no contribuía (`Bloque` usa estado
+local). Corrección mínima: referencias estables (`scrollerRef`/`origenDelFocoRef`) y efecto
+dependiente solo de `abierto`, ligado a la transición de apertura. `DashboardView` compartía el
+patrón y quedó corregido por el mismo cambio, sin modificar su fichero. El Historial no estaba
+afectado (estado propio, efecto ya dependiente de `[detalle]`).
+
+#### Limitaciones vigentes
+
+- **Detección simultánea incompleta** de Eslabong (Heronite) y Tattoo Tycoon (Heroic) en ambos
+  órdenes. La causa **no está demostrada** y la incidencia sigue **aplazada**: no bloquea la
+  fase siguiente, y no se declara resuelta ni se reabre sin una captura nueva del diagnóstico.
+- La validación de **F24 se hizo con pruebas de renderizado de React (JSDOM) y validación
+  manual del usuario**. JSDOM no calcula layout: las pruebas comprueban qué valor se escribe en
+  `scrollTop`, no el resultado visual del WebView.
+- Las pruebas de este bloque se ejecutaron en el contenedor: **no demuestran** detección real de
+  juegos en el equipo del usuario.
+
+### 6.5.E.0 — Auditoría de escáneres (**DEUDA OBLIGATORIA, PENDIENTE**)
+
+Sección creada al cerrar 6.5.D.1. **Ninguno de estos puntos se ha corregido.**
+
+**Los defectos F19.1–F19.4 son de resolución obligatoria antes de implementar 6.5.E y antes de
+publicar la versión.** No son opcionales ni se aplazan a 6.5.F.
+
+#### Defectos confirmados
+
+- **F19.1 — Heroic y Lutris: instalaciones simultáneas.** No consultan adecuadamente las
+  instalaciones **nativas y Flatpak** al mismo tiempo. Una instalación presente en una ruta no
+  garantiza que la otra se esté leyendo.
+- **F19.2 — Amazon y Sideload: propagación de errores.** No propagan **todos** los errores
+  relevantes de cobertura; un fallo de lectura puede no llegar al estado de la fuente y
+  confundirse con ausencia.
+- **F19.3 — Steam: acceso frente a ausencia.** Puede confundir determinados **errores de acceso**
+  con ausencia de biblioteca y **no valida suficientemente** la estructura de
+  `libraryfolders.vdf`.
+- **F19.4 — Heronite: estados.** No distingue correctamente todos los estados de **ausencia,
+  lectura parcial y fallo total**.
+
+#### Incidencias pendientes de diagnóstico
+
+**No se presentan como defectos confirmados** hasta demostrar su causa:
+
+- **F19.5** — Seis advertencias del compilador relativas a **siete elementos sin utilizar**.
+  Pendiente de identificar su procedencia y decidir si son limpieza o síntoma.
+- **F19.6** — Posibles **escaneos simultáneos o redundantes** entre consumidores. Sin causa
+  demostrada: no se afirma ni se descarta.
+- **F19.7** — **Contador inconsistente** de juegos desinstalados de Heronite durante escaneos
+  concurrentes. Sin causa demostrada; no se declara resuelta ni reproducida de forma estable.
+
+#### Pruebas reales pendientes con plataformas externas a Steam
+
+Pendientes de ejecutar en el equipo del usuario, con instalaciones reales: **Heroic** (Epic,
+GOG, Amazon y Sideload), **Lutris** y **Heronite**, en **instalación nativa y Flatpak**. Las
+pruebas con fixtures del contenedor **no sustituyen** esta validación.
 
 ## Deuda técnica registrada
 

@@ -4,6 +4,7 @@ import {
   quickCommandFor,
   impactsPresent,
   isDirty,
+  hayCambiosRespectoA,
   recallTab,
   rememberTab,
   snapshotOf,
@@ -12,7 +13,10 @@ import {
   lanzadorDeIdentidad,
   resumenDeGrupo,
   textosDeBorradoDeGrupo,
+  siguienteReferenciaInicial,
+  operacionVigente,
 } from './gameView';
+import type { ReferenciaInicial } from './gameView';
 import type { Param } from './types';
 
 const param = (overrides: Partial<Param> = {}): Param => ({
@@ -223,10 +227,111 @@ describe('isDirty', () => {
     expect(isDirty(current, saved)).toBe(false);
   });
 
+  describe('los `false` finales no son un cambio', () => {
+    // `enabledParams` es posicional sobre el catálogo. Un perfil guardado antes de que
+    // existieran los últimos ajustes tiene el vector corto, y el estado actual lo rellena
+    // con `false`. Relleno al final no es configuración distinta; sin esta equivalencia,
+    // abrir una ficha así «tenía cambios» sin que el usuario tocara nada.
+    const con = (enabled: boolean[]) => snapshotOf({ ...base, enabled });
+
+    it('`[]` frente a `[false]` no son cambios', () => {
+      expect(isDirty(con([false]), con([]))).toBe(false);
+      expect(isDirty(con([]), con([false]))).toBe(false);
+    });
+
+    it('`[true]` frente a `[true, false]` no son cambios', () => {
+      expect(isDirty(con([true, false]), con([true]))).toBe(false);
+      expect(isDirty(con([true]), con([true, false]))).toBe(false);
+    });
+
+    it('`[]` frente a `[true]` sí son cambios', () => {
+      expect(isDirty(con([true]), con([]))).toBe(true);
+      expect(isDirty(con([]), con([true]))).toBe(true);
+    });
+
+    it('`[true, false]` frente a `[false, true]` sí son cambios', () => {
+      // Tienen un ajuste activo cada uno: comparar solo el número de activos los daría por
+      // iguales, y son parámetros distintos.
+      expect(isDirty(con([false, true]), con([true, false]))).toBe(true);
+      expect(isDirty(con([true, false]), con([false, true]))).toBe(true);
+    });
+
+    it('un `false` intermedio sí distingue', () => {
+      expect(isDirty(con([true, false, true]), con([true, true]))).toBe(true);
+      expect(isDirty(con([true, true]), con([true, false, true]))).toBe(true);
+    });
+  });
+
   it('cambiar el modo experto no cuenta como cambio del perfil', () => {
     // `expertMode` solo afecta a lo que se ve, no al comando generado.
     const saved = snapshotOf(base);
     expect(isDirty(snapshotOf({ ...base }), saved)).toBe(false);
+  });
+});
+
+describe('hayCambiosRespectoA', () => {
+  const base = {
+    enabled: [false, true],
+    selectedCommunityRecs: new Set<number>(),
+    selectedEngineRecs: new Set<number>(),
+    forceProton: false,
+    manualCommand: '',
+    useManualCommand: false,
+  };
+
+  it('sin referencia no se puede demostrar que se pierda nada', () => {
+    // Antes de que el motor describa la ficha no hay punto de partida. Bloquear por no
+    // saberlo impediría salir de una ficha que aún no ha dado nada que configurar.
+    expect(hayCambiosRespectoA(snapshotOf(base), null)).toBe(false);
+  });
+
+  it('un estado inicial no vacío sin tocar nada no son cambios', () => {
+    // El caso que `estaVacio` no sabía distinguir: el juego arranca con ajustes activos y
+    // el usuario no ha tocado nada. Comparar contra «vacío» diría que hay trabajo.
+    const inicial = snapshotOf({ ...base, enabled: [true, true], forceProton: true });
+    expect(hayCambiosRespectoA(inicial, { inicial, guardada: null })).toBe(false);
+  });
+
+  it('activar y revertir exactamente no son cambios', () => {
+    const inicial = snapshotOf(base);
+    const referencia = { inicial, guardada: null };
+    const cambiado = snapshotOf({ ...base, enabled: [true, true] });
+    expect(hayCambiosRespectoA(cambiado, referencia)).toBe(true);
+    // Vuelta exacta al estado de partida.
+    expect(hayCambiosRespectoA(snapshotOf(base), referencia)).toBe(false);
+  });
+
+  it('sin perfil guardado, editar sí son cambios', () => {
+    // El caso que `hasUnsavedChanges` no detecta: `savedSnapshot` es `null` y calla.
+    // La referencia inicial existe, así que la pérdida se puede demostrar.
+    const inicial = snapshotOf(base);
+    const cambiado = snapshotOf({ ...base, enabled: [true, true] });
+    expect(hayCambiosRespectoA(cambiado, { inicial, guardada: null })).toBe(true);
+  });
+
+  it('con perfil cargado manda la instantánea guardada, no la inicial', () => {
+    // Cargar un perfil no es un cambio: se compara contra lo cargado aunque difiera de
+    // cómo estaba la ficha al abrirse.
+    const inicial = snapshotOf(base);
+    const guardada = snapshotOf({ ...base, enabled: [true, true] });
+    expect(hayCambiosRespectoA(snapshotOf({ ...base, enabled: [true, true] }), {
+      inicial,
+      guardada,
+    })).toBe(false);
+  });
+
+  it('al desaparecer la referencia guardada se vuelve a comparar con la inicial', () => {
+    // Borrar el perfil cargado no convierte en persistida la configuración del editor: la
+    // comparación sigue en pie contra el punto de partida de la ficha.
+    const inicial = snapshotOf(base);
+    const editado = snapshotOf({ ...base, enabled: [true, true] });
+    expect(hayCambiosRespectoA(editado, { inicial, guardada: null })).toBe(true);
+  });
+
+  it('un comando distinto con los mismos ajustes son cambios', () => {
+    const inicial = snapshotOf({ ...base, comando: 'AMD_VULKAN_ICD=RADV %command%' });
+    const cambiado = snapshotOf({ ...base, comando: 'AMD_VULKAN_ICD=RADV --mi-flag %command%' });
+    expect(hayCambiosRespectoA(cambiado, { inicial, guardada: null })).toBe(true);
   });
 });
 
@@ -391,5 +496,330 @@ describe('presentación de un grupo de perfiles', () => {
     );
     expect(grupos[0].lanzador).toBe('Lutris');
     expect(grupos[0].sinAsociacion).toBe(true);
+  });
+});
+
+/**
+ * Ciclo de vida de la referencia inicial de una ficha (F01).
+ *
+ * Estas pruebas existen porque la primera versión incluía el comando confirmado en la clave
+ * de la referencia. Como toda edición confirmada cambia el comando, la segunda captura se
+ * hacía ya sobre el estado editado: el punto de partida pasaba a ser el trabajo sin guardar
+ * y ningún cambio se detectaba. Con la instancia como única clave, una captura definitiva
+ * es inmutable durante toda la vida de la ficha.
+ */
+describe('siguienteReferenciaInicial', () => {
+  const base = snapshotOf({
+    enabled: [false, false],
+    selectedCommunityRecs: new Set<number>(),
+    selectedEngineRecs: new Set<number>(),
+    forceProton: false,
+    manualCommand: '',
+    useManualCommand: false,
+    comando: '%command%',
+  });
+
+  /** El estado tras activar el primer ajuste, con su comando ya reescrito. */
+  const editada = snapshotOf({
+    enabled: [true, false],
+    selectedCommunityRecs: new Set<number>(),
+    selectedEngineRecs: new Set<number>(),
+    forceProton: false,
+    manualCommand: '',
+    useManualCommand: false,
+    comando: 'DXVK_HUD=1 %command%',
+  });
+
+  it('sin captura previa, la primera confirmación del motor fija la referencia', () => {
+    const r = siguienteReferenciaInicial(null, {
+      instancia: 1,
+      instantanea: base,
+      capturar: true,
+      definitiva: true,
+    });
+    expect(r).toEqual({ instancia: 1, instantanea: base, definitiva: true });
+  });
+
+  it('una edición confirmada NO sustituye la referencia de la misma ficha', () => {
+    // Es el defecto F01 exacto: antes, el comando formaba parte de la clave y esta segunda
+    // captura reemplazaba la referencia por el estado ya editado.
+    const primera = siguienteReferenciaInicial(null, {
+      instancia: 1,
+      instantanea: base,
+      capturar: true,
+      definitiva: true,
+    });
+    const segunda = siguienteReferenciaInicial(primera, {
+      instancia: 1,
+      instantanea: editada,
+      capturar: true,
+      definitiva: true,
+    });
+    expect(segunda).toBe(primera);
+    expect(segunda!.instantanea).toEqual(base);
+    // Y por tanto el cambio sí se detecta.
+    expect(
+      hayCambiosRespectoA(editada, { inicial: segunda!.instantanea, guardada: null })
+    ).toBe(true);
+  });
+
+  it('un cambio de instancia no hereda la referencia anterior', () => {
+    const anterior = siguienteReferenciaInicial(null, {
+      instancia: 1,
+      instantanea: editada,
+      capturar: true,
+      definitiva: true,
+    });
+    // Cerrar y reabrir el mismo juego: instancia nueva, configuración de partida nueva.
+    const nueva = siguienteReferenciaInicial(anterior, {
+      instancia: 2,
+      instantanea: base,
+      capturar: true,
+      definitiva: true,
+    });
+    expect(nueva).toEqual({ instancia: 2, instantanea: base, definitiva: true });
+  });
+
+  it('una captura provisional se refina cuando el motor confirma', () => {
+    const provisional = siguienteReferenciaInicial(null, {
+      instancia: 1,
+      instantanea: base,
+      capturar: true,
+      definitiva: false,
+    });
+    expect(provisional!.definitiva).toBe(false);
+    const confirmada = siguienteReferenciaInicial(provisional, {
+      instancia: 1,
+      instantanea: base,
+      capturar: true,
+      definitiva: true,
+    });
+    expect(confirmada!.definitiva).toBe(true);
+    expect(confirmada!.instantanea).toEqual(base);
+  });
+
+  it('una provisional no se degrada por una captura no definitiva posterior', () => {
+    const provisional = siguienteReferenciaInicial(null, {
+      instancia: 1,
+      instantanea: base,
+      capturar: true,
+      definitiva: false,
+    });
+    const otra = siguienteReferenciaInicial(provisional, {
+      instancia: 1,
+      instantanea: editada,
+      capturar: true,
+      definitiva: false,
+    });
+    expect(otra).toBe(provisional);
+  });
+
+  it('con capturar=false no se toca nada, aunque no hubiera referencia', () => {
+    // Es el caso de abrir un juego y recibir recomendaciones tardías: mientras el motor no
+    // confirma, no se fija nada y no puede aparecer un falso positivo.
+    expect(
+      siguienteReferenciaInicial(null, {
+        instancia: 1,
+        instantanea: base,
+        capturar: false,
+        definitiva: false,
+      })
+    ).toBeNull();
+  });
+
+  it('abrir sin editar y recibir una confirmación con el mismo estado no crea cambios', () => {
+    const fijada = siguienteReferenciaInicial(null, {
+      instancia: 1,
+      instantanea: base,
+      capturar: true,
+      definitiva: true,
+    });
+    // Al llegar la recomendación tardía el comando se reanaliza pero la configuración que
+    // ve el usuario es la misma: seguir con `base` no produce falso positivo.
+    expect(hayCambiosRespectoA(base, { inicial: fijada!.instantanea, guardada: null })).toBe(
+      false
+    );
+  });
+
+  it('el tipo ReferenciaInicial expone instancia, instantánea y definitiva', () => {
+    const r: ReferenciaInicial = { instancia: 3, instantanea: base, definitiva: true };
+    expect(r.instancia).toBe(3);
+    expect(r.definitiva).toBe(true);
+  });
+});
+
+/**
+ * Vigencia de una respuesta asíncrona (F03).
+ *
+ * Se compara contra el contexto **actual**, no contra el que la promesa capturó en su
+ * cierre: un cierre congela el valor del render que la creó y al volver de un `await`
+ * comparaba contra el pasado, así que toda respuesta obsoleta se daba por buena.
+ */
+describe('operacionVigente', () => {
+  it('la misma ficha y el mismo perfil: la respuesta sigue siendo válida', () => {
+    expect(operacionVigente({ instancia: 1, perfilId: 'p1' }, { instancia: 1, perfilId: 'p1' }))
+      .toBe(true);
+  });
+
+  it('sin perfil cargado, la misma ficha sigue siendo válida', () => {
+    expect(operacionVigente({ instancia: 2, perfilId: null }, { instancia: 2, perfilId: null }))
+      .toBe(true);
+  });
+
+  it('cerrar la ficha invalida la respuesta', () => {
+    expect(operacionVigente({ instancia: 1, perfilId: 'p1' }, { instancia: 2, perfilId: null }))
+      .toBe(false);
+  });
+
+  it('abrir otro juego invalida la respuesta', () => {
+    expect(operacionVigente({ instancia: 1, perfilId: 'p1' }, { instancia: 9, perfilId: 'p9' }))
+      .toBe(false);
+  });
+
+  it('cerrar y reabrir el mismo juego invalida la operación anterior', () => {
+    // Mismo juego, mismo perfil: lo único que cambia es la instancia. Sin este criterio, una
+    // respuesta de la ficha anterior se aplicaría sobre la nueva.
+    expect(operacionVigente({ instancia: 3, perfilId: 'p1' }, { instancia: 4, perfilId: 'p1' }))
+      .toBe(false);
+  });
+
+  it('cambiar o eliminar el perfil cargado invalida la respuesta', () => {
+    expect(operacionVigente({ instancia: 1, perfilId: 'p1' }, { instancia: 1, perfilId: 'p2' }))
+      .toBe(false);
+    // Perfil eliminado: `soltarReferenciaAlPerfil` deja `perfilCargado` en null.
+    expect(operacionVigente({ instancia: 1, perfilId: 'p1' }, { instancia: 1, perfilId: null }))
+      .toBe(false);
+  });
+});
+
+describe('F01 · la referencia inicial no absorbe ediciones', () => {
+  const base = snapshotOf({
+    enabled: [false, false],
+    selectedCommunityRecs: new Set<number>(),
+    selectedEngineRecs: new Set<number>(),
+    forceProton: false,
+    manualCommand: '',
+    useManualCommand: false,
+    comando: '%command%',
+  });
+  const editada = snapshotOf({
+    enabled: [true, false],
+    selectedCommunityRecs: new Set<number>(),
+    selectedEngineRecs: new Set<number>(),
+    forceProton: false,
+    manualCommand: '',
+    useManualCommand: false,
+    comando: 'DXVK_HUD=1 %command%',
+  });
+
+  it('abrir una ficha sin editar no deja cambios pendientes', () => {
+    // Motor confirmado: captura definitiva del estado de partida.
+    const ref = siguienteReferenciaInicial(null, {
+      instancia: 1,
+      instantanea: base,
+      capturar: true,
+      definitiva: true,
+    });
+    expect(hayCambiosRespectoA(base, { inicial: ref!.instantanea, guardada: null })).toBe(false);
+  });
+
+  it('una edición durante la inicialización no se absorbe en la referencia', () => {
+    // La primera edición captura provisionalmente el estado **previo**; el motor confirma
+    // después, cuando el estado ya incluye la edición. Si el refinamiento tomara la
+    // instantánea del momento de confirmar, la edición quedaría absorbida.
+    const provisional = siguienteReferenciaInicial(null, {
+      instancia: 1,
+      instantanea: base,
+      capturar: true,
+      definitiva: false,
+    });
+    const confirmada = siguienteReferenciaInicial(provisional, {
+      instancia: 1,
+      instantanea: editada,
+      capturar: true,
+      definitiva: true,
+    });
+    expect(confirmada!.definitiva).toBe(true);
+    // El punto de partida sigue siendo el de antes de la edición.
+    expect(confirmada!.instantanea.comando).toBe('%command%');
+    // Y por tanto la modificación se detecta.
+    expect(
+      hayCambiosRespectoA(editada, { inicial: confirmada!.instantanea, guardada: null })
+    ).toBe(true);
+  });
+
+  it('una actualización tardía de recomendaciones no borra la edición ni su referencia', () => {
+    // Cascada real: provisional (edición) → confirmación (todavía editada) → otra
+    // confirmación posterior con el estado recalculado por el catálogo.
+    const provisional = siguienteReferenciaInicial(null, {
+      instancia: 1,
+      instantanea: base,
+      capturar: true,
+      definitiva: false,
+    });
+    const primera = siguienteReferenciaInicial(provisional, {
+      instancia: 1,
+      instantanea: editada,
+      capturar: true,
+      definitiva: true,
+    });
+    const tardia = siguienteReferenciaInicial(primera, {
+      instancia: 1,
+      instantanea: editada,
+      capturar: true,
+      definitiva: true,
+    });
+    // Misma referencia: no se duplica ni se sustituye.
+    expect(tardia).toBe(primera);
+    expect(hayCambiosRespectoA(editada, { inicial: tardia!.instantanea, guardada: null })).toBe(
+      true
+    );
+  });
+
+  it('guardar establece la referencia guardada y deja de haber cambios', () => {
+    const inicial = siguienteReferenciaInicial(null, {
+      instancia: 1,
+      instantanea: base,
+      capturar: true,
+      definitiva: true,
+    })!;
+    // Guardar el estado editado: `savedSnapshot` pasa a ser lo editado.
+    expect(hayCambiosRespectoA(editada, { inicial: inicial.instantanea, guardada: editada })).toBe(
+      false
+    );
+  });
+
+  it('eliminar el perfil cargado vuelve a comparar con la referencia inicial', () => {
+    const inicial = siguienteReferenciaInicial(null, {
+      instancia: 1,
+      instantanea: base,
+      capturar: true,
+      definitiva: true,
+    })!;
+    // Antes de borrar: el perfil guardado es el estado editado y coincide.
+    expect(hayCambiosRespectoA(editada, { inicial: inicial.instantanea, guardada: editada })).toBe(
+      false
+    );
+    // Al borrar el perfil, `savedSnapshot` se retira y manda `inicial`: la configuración
+    // modificada **no** se convierte en guardada, y el cambio se vuelve a detectar.
+    expect(
+      hayCambiosRespectoA(editada, { inicial: inicial.instantanea, guardada: null })
+    ).toBe(true);
+  });
+
+  it('la referencia de otra instancia no se hereda', () => {
+    const deOtra = siguienteReferenciaInicial(null, {
+      instancia: 2,
+      instantanea: editada,
+      capturar: true,
+      definitiva: true,
+    })!;
+    const propia = siguienteReferenciaInicial(deOtra, {
+      instancia: 3,
+      instantanea: base,
+      capturar: true,
+      definitiva: true,
+    })!;
+    expect(propia.instantanea).toEqual(base);
   });
 });

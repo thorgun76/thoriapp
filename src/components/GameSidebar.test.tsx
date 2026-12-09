@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import { GameSidebar } from './GameSidebar';
 import type { Hardware } from '../lib/types';
 
@@ -42,7 +42,6 @@ describe('GameSidebar', () => {
         perfiles={perfilesVacios}
         hardware={hardware}
         onMeasurePerformance={vi.fn()}
-        onShowGameTests={vi.fn()}
       />
     );
 
@@ -56,7 +55,6 @@ describe('GameSidebar', () => {
         perfiles={perfilesVacios}
         hardware={hardware}
         onMeasurePerformance={vi.fn()}
-        onShowGameTests={vi.fn()}
       />
     );
 
@@ -69,7 +67,6 @@ describe('GameSidebar', () => {
         perfiles={perfilesVacios}
         hardware={hardware}
         onMeasurePerformance={vi.fn()}
-        onShowGameTests={vi.fn()}
       />
     );
 
@@ -84,44 +81,26 @@ describe('GameSidebar', () => {
         perfiles={perfilesVacios}
         hardware={hardware}
         onMeasurePerformance={vi.fn()}
-        onShowGameTests={vi.fn()}
       />
     );
 
     expect(screen.queryByText(/Medir y comparar/)).toBeNull();
   });
 
-  // «Pruebas del juego» abre el historial filtrado a este juego. Vive aquí, en las
-  // acciones rápidas de la ficha, y no en el ranking global de la barra lateral, que
-  // mezclaba grabaciones de juegos distintos.
-  it('ofrece «Pruebas del juego» como acción rápida', () => {
-    const onShowGameTests = vi.fn();
+  // [6.5.D.1] «Pruebas del juego» ya no vive aquí: subió a la cabecera de la ficha
+  // (App.tsx) para estar visible sin desplazarse. Al quedarse sin acciones, el bloque
+  // «Acciones rápidas» se retiró entero, no se dejó vacío. La navegación del botón se
+  // comprueba en `App.test.tsx`, que es donde se monta de verdad.
+  it('ya no pinta «Pruebas del juego» ni el bloque de acciones rápidas', () => {
     render(
       <GameSidebar
         perfiles={perfilesVacios}
         hardware={hardware}
         onMeasurePerformance={vi.fn()}
-        onShowGameTests={onShowGameTests}
       />
     );
 
-    fireEvent.click(screen.getByText(/Pruebas del juego/));
-
-    expect(onShowGameTests).toHaveBeenCalledTimes(1);
-  });
-
-  it('«Pruebas del juego» es la única acción rápida', () => {
-    render(
-      <GameSidebar
-        perfiles={perfilesVacios}
-        hardware={hardware}
-        onMeasurePerformance={vi.fn()}
-        onShowGameTests={vi.fn()}
-      />
-    );
-
-    // Un solo botón dentro del bloque de acciones rápidas.
-    const acciones = screen.getByText('Acciones rápidas').parentElement!;
-    expect(acciones.querySelectorAll('button')).toHaveLength(1);
+    expect(screen.queryByText(/Pruebas del juego/)).toBeNull();
+    expect(screen.queryByText('Acciones rápidas')).toBeNull();
   });
 });
