@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ArrowRight, Info, X } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Check, Info, Save, X } from 'lucide-react';
 import type { Benchmark } from '../lib/types';
 import { useBenchmarks } from '../hooks/useBenchmarks';
 import { useConfirm, useToast } from '../hooks/useConfirm';
@@ -7,6 +7,7 @@ import { ConfirmDialog } from './ConfirmDialog';
 import { GroupComparisonCard } from './GroupComparisonCard';
 import { SelectorDeGrupos } from './SelectorDeGrupos';
 import { useComparacionUnificada } from '../hooks/useComparacionUnificada';
+import { puedeGuardar, useComparison } from '../hooks/useComparison';
 import { ComparisonResultCard } from './ComparisonResultCard';
 import { RankingCard } from './RankingCard';
 import { DetalleGrabacion } from './DetalleGrabacion';
@@ -152,14 +153,96 @@ export function PruebasJuego({
       Boolean(x.id) && !x.id!.comparable,
     );
 
-  // El coordinador **único**, el mismo que usa Benchmarks (C.1.D.2). Aquí no se guarda
-  // nada: una pareja 1+1 se evalúa en modo lectura y el resultado se presenta sin botón de
-  // guardar. La orquestación por cardinalidad no se reimplementa en esta superficie.
+  // El coordinador **único**, el mismo que usa Benchmarks (C.1.D.2): la orquestación por
+  // cardinalidad no se reimplementa en esta superficie. Desde 6.5.D.2 una pareja 1+1 sí se
+  // puede guardar, pero la evaluación sigue siendo de este coordinador y la persistencia la
+  // aporta `useComparison` en variante de confirmación externa: aquí no se duplica ninguna
+  // regla de guardado.
+  const [guardadoEnVuelo, setGuardadoEnVuelo] = useState(false);
+  const guardadoEnVueloRef = useRef(false);
+
   const comparacionUnificada = useComparacionUnificada({
     benchmarks,
     identidades,
     consulta: consultaIdentidad,
+    // [6.5.D.2] Con un guardado en vuelo no se inicia ninguna evaluación nueva: cambiar de
+    // composición mientras se escribe dejaría la ventana pidiendo algo que ya no presenta.
+    guardadoEnVuelo,
   });
+
+  /**
+   * Guardado de la pareja desde esta ventana (6.5.D.2).
+   *
+   * [D.2.1] La comparación 1+1 se evalúa aquí con la **misma autoridad** que en Benchmarks
+   * (`useSeleccionDeGrupos` llama a `compare_benchmarks_evaluada`), así que la ventana ya
+   * tenía el dato exacto que el guardado necesita: no se evalúa nada nuevo ni se pide nada
+   * a Rust para abrir el gesto.
+   *
+   * El hook se monta en su variante de **confirmación externa**, igual que
+   * `BenchmarksView`: no evalúa, solo guarda. Con eso se hereda íntegro el ciclo de
+   * `useComparison` —cerrojo síncrono, prevención de duplicados, dudas por par,
+   * reconciliación tras una respuesta perdida— sin duplicar una sola regla de persistencia.
+   */
+  const confirmacionIndividual =
+    comparacionUnificada.seleccion.estado.tipo === 'individual'
+      ? comparacionUnificada.seleccion.estado.confirmacion
+      : null;
+
+  /**
+   * ¿Lo que se va a guardar es exactamente lo que se está presentando?
+   *
+   * Las tres condiciones juntas: la composición sigue siendo de pareja, el resultado es el
+   * vigente del coordinador y existe confirmación evaluada. Un resultado de grupos o uno ya
+   * descartado no ofrecen guardado —no hay nada que guardar—, y no se amplía la clase de
+   * comparaciones que se pueden persistir.
+   */
+  /**
+   * [D.2.2-r2 · F26] Además de todo lo anterior, la selección tiene que estar
+   * **acreditada ahora**.
+   *
+   * `hayResultadoVigente` compara la composición con la que se evaluó: dice que el
+   * resultado corresponde a esta pareja, no que su identidad siga acreditada. Durante una
+   * recarga de identidad el mapa se vacía antes de pedir, así que el resultado sigue a la
+   * vista —lo válido no se destruye— pero no consta que pueda persistirse.
+   *
+   * Se usa `seleccion.puedeComparar`, que es la acreditación de la selección, y **no**
+   * `comparacionUnificada.puedeComparar`, que además incorpora el bloqueo del guardado en
+   * vuelo: con esa condición la confirmación se anularía justo mientras se escribe y el
+   * propio guardado se invalidaría a sí mismo.
+   */
+  const acreditadaAhora = comparacionUnificada.seleccion.puedeComparar;
+
+  const confirmacionVigenteParaElPar =
+    comparacionUnificada.operacion === 'individual' &&
+    comparacionUnificada.seleccion.hayResultadoVigente &&
+    acreditadaAhora &&
+    confirmacionIndividual != null;
+
+  const {
+    confirmacion: confirmacionDelGuardado,
+    isSaved: isParejaGuardada,
+    saving: guardandoComparacion,
+    save: saveCurrentComparison,
+    guardadoPerdido: guardadoPerdidoComparacion,
+  } = useComparison(
+    comparacionUnificada.parIndividual?.antesId,
+    comparacionUnificada.parIndividual?.despuesId,
+    notify,
+    null,
+    {
+      confirmacion: confirmacionVigenteParaElPar ? confirmacionIndividual : null,
+      vigente: confirmacionVigenteParaElPar,
+    }
+  );
+
+  /**
+   * Cerrojo del gesto, además del de `useComparison`.
+   *
+   * [C.1.D.2 · U1/U3] Es el mismo patrón que `BenchmarksView`: se escribe **en el mismo
+   * tick del clic**, así que dos pulsaciones no abren dos operaciones ni un «Comparar»
+   * inmediato encuentra la puerta abierta. Además se entrega a `useComparacionUnificada`
+   * como `guardadoEnVuelo`, que impide iniciar una evaluación nueva mientras se guarda.
+   */
 
   /**
    * Copia el comando de una grabación para poder volver a ponerlo en Steam.
@@ -511,6 +594,134 @@ export function PruebasJuego({
   });
 
   /**
+   * Durante un guardado pendiente no se navega.
+   *
+   * Si la ventana se desmonta a mitad, la escritura puede ocurrir sin que el usuario llegue
+   * a saberlo: cerrar, salir por Escape o clicar fuera dejarían una comparación guardada que
+   * la pantalla ya no puede confirmar. Es una protección **temporal**, del gesto, no un
+   * cambio de la navegación global: al terminar se restablece sola.
+   *
+   * No confunde una operación en curso con una duda ya resuelta: `guardadoEnVuelo` es solo
+   * el tiempo que dura la llamada; la incertidumbre persistente vive en `guardadoPerdido` y
+   * no bloquea la navegación.
+   */
+  const navegacionBloqueada = guardadoEnVuelo;
+
+  /**
+   * [F28] Las demás salidas y las mutaciones de contexto, protegidas igual que «Cerrar».
+   *
+   * Bloquear solo el botón de cerrar dejaba tres caminos abiertos para perder el contexto
+   * de una escritura en curso: «Medir una prueba nueva» desmonta la ventana, cambiar de
+   * pestaña la saca de la vista y cambiar los participantes invalida el resultado que se
+   * está guardando. Se protege el **manejador**, no la apariencia: un botón deshabilitado
+   * es una pista, no un contrato.
+   */
+  const avisarBloqueado = useCallback(() => {
+    notify('Espera a que termine el guardado.');
+  }, [notify]);
+
+  const medirSiSePuede = useCallback(() => {
+    if (guardadoEnVueloRef.current) {
+      avisarBloqueado();
+      return;
+    }
+    onMedir();
+  }, [avisarBloqueado, onMedir]);
+
+  /**
+   * [F28] La selección que ve el selector, con sus mutaciones pasando por el cerrojo.
+   *
+   * Se envuelven las cuatro acciones que alteran la composición —marcar, quitar, limpiar y
+   * comparar— en vez de bloquear la apariencia de cada botón: cambiar los participantes
+   * durante la escritura invalidaría la confirmación que se está guardando. No se modifica
+   * `SelectorDeGrupos`: recibe un objeto con la misma forma.
+   */
+  const seleccionProtegida = useMemo(() => {
+    const permitir = (accion: () => void) => () => {
+      if (guardadoEnVueloRef.current) {
+        avisarBloqueado();
+        return;
+      }
+      accion();
+    };
+    const permitirConId = (accion: (id: string) => void) => (id: string) => {
+      if (guardadoEnVueloRef.current) {
+        avisarBloqueado();
+        return;
+      }
+      accion(id);
+    };
+    return {
+      ...comparacionUnificada.seleccion,
+      alternar: (
+        id: string,
+        lado: Parameters<typeof comparacionUnificada.seleccion.alternar>[1]
+      ) => {
+        if (guardadoEnVueloRef.current) {
+          avisarBloqueado();
+          return;
+        }
+        comparacionUnificada.seleccion.alternar(id, lado);
+      },
+      quitar: permitirConId(comparacionUnificada.seleccion.quitar),
+      limpiar: permitir(comparacionUnificada.seleccion.limpiar),
+      // `ejecutar` devuelve si la evaluación llegó a pedirse: bloqueado, no se pidió.
+      ejecutar: (): boolean => {
+        if (guardadoEnVueloRef.current) {
+          avisarBloqueado();
+          return false;
+        }
+        return comparacionUnificada.seleccion.ejecutar();
+      },
+    };
+  }, [comparacionUnificada.seleccion, avisarBloqueado]);
+
+  /**
+   * [F28] Borrados durante un guardado pendiente.
+   *
+   * Borrar la grabación que se está persistiendo —o todas— invalidaría la operación a
+   * mitad: el origen podría estar escribiendo una comparación de pruebas que ya no existen.
+   */
+  const borrarGrabacionSiSePuede = useCallback(
+    (b: Benchmark) => {
+      if (guardadoEnVueloRef.current) {
+        avisarBloqueado();
+        return;
+      }
+      confirmarBorrado(b);
+    },
+    // `confirmarBorrado` se define en el componente y no es estable; se incluye para que el
+    // envoltorio cierre sobre la versión vigente.
+    [avisarBloqueado, confirmarBorrado]
+  );
+
+  const borrarTodoSiSePuede = useCallback(() => {
+    if (guardadoEnVueloRef.current) {
+      avisarBloqueado();
+      return;
+    }
+    confirmarBorradoTotal();
+  }, [avisarBloqueado, confirmarBorradoTotal]);
+
+  const cambiarPestana = useCallback(
+    (nueva: 'historial' | 'comparaciones') => {
+      if (guardadoEnVueloRef.current) {
+        avisarBloqueado();
+        return;
+      }
+      setPestana(nueva);
+    },
+    [avisarBloqueado]
+  );
+  const cerrarSiSePuede = useCallback(() => {
+    if (guardadoEnVueloRef.current) {
+      notify('Espera a que termine el guardado para cerrar.');
+      return;
+    }
+    onClose();
+  }, [notify, onClose]);
+
+  /**
    * Escape, con la prioridad **en el contenedor** (C.1.D.3 · §9).
    *
    * `useConfirm` y esta ventana registran listeners en `window`, y `stopPropagation` no evita
@@ -552,11 +763,61 @@ export function PruebasJuego({
         setDetalle(null);
         return;
       }
-      onClose();
+      // [6.5.D.2] Con un guardado pendiente, Escape no cierra la ventana: la operación
+      // puede estar escribiendo. Se avisa y se conserva todo lo demás. Al terminar, esta
+      // rama vuelve a comportarse como siempre.
+      cerrarSiSePuede();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose, detalle, confirmState, detalleGuardada, pestana, seleccionada]);
+  }, [
+    cerrarSiSePuede,
+    detalle,
+    confirmState,
+    detalleGuardada,
+    pestana,
+    seleccionada,
+  ]);
+
+  /**
+   * ¿Se puede ofrecer el guardado de la pareja presentada?
+   *
+   * Reutiliza `puedeGuardar` de `useComparison`, que es la regla única: hay confirmación, no
+   * está guardada ya, no hay guardado en curso y no hay duda pendiente sobre este par.
+   */
+  const sePuedeGuardarPareja =
+    confirmacionVigenteParaElPar &&
+    confirmacionDelGuardado === confirmacionIndividual &&
+    puedeGuardar({
+      confirmacion: confirmacionDelGuardado,
+      isSaved: isParejaGuardada,
+      saving: guardandoComparacion,
+      guardadoPerdido: guardadoPerdidoComparacion,
+    });
+
+  /**
+   * Guardado desde esta ventana.
+   *
+   * [C.1.D.2 · D4] Las guardas se comprueban **también aquí**, no solo deshabilitando el
+   * botón: un botón deshabilitado es una pista visual, no un contrato. No se invoca el IPC
+   * directamente: se delega en `save` de `useComparison`, que conserva todas las
+   * protecciones (cerrojo, duplicados, dudas por par, reconciliación).
+   */
+  const guardarDesdeAqui = useCallback(() => {
+    if (!sePuedeGuardarPareja) return;
+    // [F26] La acreditación se comprueba **también aquí**: si dejó de constar entre el
+    // render y el clic, no se inicia el IPC.
+    if (!acreditadaAhora) return;
+    // Cerrojo síncrono del gesto completo: se toma en el mismo tick del clic.
+    if (guardadoEnVueloRef.current) return;
+    guardadoEnVueloRef.current = true;
+    setGuardadoEnVuelo(true);
+    // `finally` libera el ref síncrono; el estado de `useComparison` se libera por su lado.
+    void saveCurrentComparison().finally(() => {
+      guardadoEnVueloRef.current = false;
+      setGuardadoEnVuelo(false);
+    });
+  }, [sePuedeGuardarPareja, acreditadaAhora, saveCurrentComparison]);
 
   const askEliminarComparacion = (c: SavedComparison) =>
     ask({
@@ -579,7 +840,7 @@ export function PruebasJuego({
       aria-labelledby="titulo-pruebas-juego"
     >
       {/* Cierra al pulsar fuera: el overlay no es accionable, solo un atajo. */}
-      <div className="absolute inset-0" onClick={onClose} aria-hidden="true" />
+      <div className="absolute inset-0" onClick={cerrarSiSePuede} aria-hidden="true" />
 
       {/* [6.5.D.1] De `3xl` a `4xl`: la lista de comparaciones y su detalle necesitan algo más
             de ancho. Sigue siendo `w-full` con `p-4` en el overlay, así que en ventanas
@@ -602,8 +863,9 @@ export function PruebasJuego({
           </div>
           <button
             type="button"
-            onClick={onClose}
-            className="shrink-0 p-2 rounded-lg text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--bg)] transition-colors"
+            onClick={cerrarSiSePuede}
+            disabled={navegacionBloqueada}
+            className="shrink-0 p-2 rounded-lg text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--bg)] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             aria-label="Cerrar"
           >
             <X className="w-5 h-5" />
@@ -627,7 +889,7 @@ export function PruebasJuego({
             id="pestana-historial"
             aria-selected={pestana === 'historial'}
             aria-controls="panel-historial"
-            onClick={() => setPestana('historial')}
+            onClick={() => cambiarPestana('historial')}
             className={`px-3 py-2 text-sm font-semibold rounded-t-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--action)] ${
               pestana === 'historial'
                 ? 'text-[var(--text)] border-b-2 border-[var(--action)]'
@@ -642,7 +904,7 @@ export function PruebasJuego({
             id="pestana-comparaciones"
             aria-selected={pestana === 'comparaciones'}
             aria-controls="panel-comparaciones"
-            onClick={() => setPestana('comparaciones')}
+            onClick={() => cambiarPestana('comparaciones')}
             className={`px-3 py-2 text-sm font-semibold rounded-t-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--action)] ${
               pestana === 'comparaciones'
                 ? 'text-[var(--text)] border-b-2 border-[var(--action)]'
@@ -793,8 +1055,8 @@ export function PruebasJuego({
               <RankingCard
                 rows={benchmarks}
                 identidades={identidades}
-                onDelete={confirmarBorrado}
-                onDeleteAll={confirmarBorradoTotal}
+                onDelete={borrarGrabacionSiSePuede}
+                onDeleteAll={borrarTodoSiSePuede}
                 onCopy={copiarComando}
                 onOpenDetalle={abrirDetalle}
               />
@@ -825,7 +1087,7 @@ export function PruebasJuego({
                 <SelectorDeGrupos
                   benchmarks={benchmarks}
                   identidades={identidades}
-                  resultado={comparacionUnificada.seleccion}
+                  resultado={seleccionProtegida}
                   onComparar={comparacionUnificada.comparar}
                   puedeCompararAhora={comparacionUnificada.puedeComparar}
                   descripcion={
@@ -854,9 +1116,9 @@ export function PruebasJuego({
                   />
                 )}
 
-              {/* Resultado de la **pareja** en modo lectura. Sin botón de guardar: esta
-                  superficie no persiste comparaciones (C.1.D.2), y por eso tampoco tiene
-                  que ofrecer el gesto. */}
+              {/* Resultado de la **pareja**. Desde 6.5.D.2 se puede guardar aquí mismo,
+                  reutilizando el mecanismo existente: la evaluación que se persiste es
+                  exactamente la que se está presentando, calculada por Rust. */}
               {comparacionUnificada.operacion === 'individual' &&
                 comparacionUnificada.seleccion.hayResultadoVigente &&
                 comparacionUnificada.seleccion.estado.tipo === 'individual' && (
@@ -864,7 +1126,50 @@ export function PruebasJuego({
                     evaluacion={comparacionUnificada.seleccion.estado.confirmacion.evaluacion}
                     comparison={comparacionUnificada.seleccion.estado.confirmacion.comparacion}
                     title="Resultado de la comparación"
-                  />
+                  >
+                    {/* La duda sobre un intento anterior se dice antes que el botón: con el
+                        resultado en duda no se ofrece repetir, porque podría chocar con el
+                        duplicado y el usuario no sabría cuál de los dos estados es el real.
+                        Son los mismos textos y el mismo criterio que en Benchmarks. */}
+                    {guardadoPerdidoComparacion?.tipo === 'desconocido' && (
+                      <p className="w-full mt-4 p-3 rounded-lg text-xs font-semibold bg-[var(--caution-bg)] border border-caution/50 text-[var(--caution)] flex items-start gap-2">
+                        <AlertTriangle className="w-4 h-4 shrink-0" />
+                        No se pudo confirmar si esta comparación se guardó. Abre
+                        «Comparaciones guardadas» antes de intentarlo otra vez: si está, ya no
+                        hace falta.
+                      </p>
+                    )}
+                    {guardadoPerdidoComparacion?.tipo === 'par_existente' && (
+                      <p className="w-full mt-4 p-3 rounded-lg text-xs font-semibold bg-[var(--caution-bg)] border border-caution/50 text-[var(--caution)] flex items-start gap-2">
+                        <AlertTriangle className="w-4 h-4 shrink-0" />
+                        Ya hay una comparación guardada de estas dos pruebas, pero no se pudo
+                        confirmar si es la de este intento. Ábrela en «Comparaciones
+                        guardadas» para ver qué quedó registrado.
+                      </p>
+                    )}
+                    <button
+                      type="button"
+                      onClick={guardarDesdeAqui}
+                      disabled={!sePuedeGuardarPareja || isParejaGuardada}
+                      className={`w-full sm:w-auto sm:min-w-[260px] sm:max-w-[300px] mx-auto mt-4 px-4 py-3 rounded-lg text-sm font-semibold transition-all duration-200 flex items-center justify-center gap-2 ${
+                        isParejaGuardada
+                          ? 'bg-compatible/10 text-[var(--compatible)] border border-compatible/40 cursor-default'
+                          : 'bg-[var(--action)] text-[var(--action-fg)] hover:bg-[var(--action-hover)] disabled:opacity-50 disabled:cursor-not-allowed'
+                      }`}
+                    >
+                      {isParejaGuardada ? (
+                        <>
+                          <Check className="w-4 h-4" />
+                          Guardada en Comparaciones
+                        </>
+                      ) : (
+                        <>
+                          <Save className="w-4 h-4" />
+                          {guardandoComparacion ? 'Guardando…' : 'Guardar comparación'}
+                        </>
+                      )}
+                    </button>
+                  </ComparisonResultCard>
                 )}
             </>
           )}
@@ -879,8 +1184,9 @@ export function PruebasJuego({
           </p>
           <button
             type="button"
-            onClick={onMedir}
-            className="shrink-0 flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold bg-[var(--action)] text-[var(--action-fg)] hover:bg-[var(--action-hover)] transition-colors"
+            onClick={medirSiSePuede}
+            disabled={navegacionBloqueada}
+            className="shrink-0 flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold bg-[var(--action)] text-[var(--action-fg)] hover:bg-[var(--action-hover)] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {vacio ? 'Medir la primera' : 'Medir una prueba nueva'}
             <ArrowRight className="w-4 h-4" />

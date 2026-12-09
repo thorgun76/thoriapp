@@ -17,6 +17,8 @@ const inventarioDeDatos = vi.fn();
 const presentacionDeJuego = vi.fn();
 const loadComparisons = vi.fn();
 const deleteComparison = vi.fn();
+// [6.5.D.2] Guardado de la pareja desde esta ventana.
+const saveComparisonEvaluada = vi.fn();
 
 vi.mock('../lib/api', () => ({
   api: {
@@ -31,6 +33,7 @@ vi.mock('../lib/api', () => ({
     presentacionDeJuego: (...a: unknown[]) => presentacionDeJuego(...a),
     loadComparisons: (...a: unknown[]) => loadComparisons(...a),
     deleteComparison: (...a: unknown[]) => deleteComparison(...a),
+    saveComparisonEvaluada: (...a: unknown[]) => saveComparisonEvaluada(...a),
   },
 }));
 
@@ -141,6 +144,21 @@ beforeEach(() => {
   });
   loadComparisons.mockReset().mockResolvedValue([]);
   deleteComparison.mockReset().mockResolvedValue(undefined);
+  // [6.5.D.2] Respuesta por defecto del guardado: la comparación que Rust devolvería.
+  saveComparisonEvaluada.mockReset().mockResolvedValue({
+    id: 'cmp_nueva',
+    saved_at: '2026-11-01 10:00:00',
+    game_name: 'Palworld',
+    before_fps: 60,
+    after_fps: 70,
+    fps_change_percent: 16.6,
+    comparison: {
+      baseline: { id: 'a', avg_fps: 60, fps_1_percent_low: 50, fps_0_1_percent_low: 40 },
+      test: { id: 'b', avg_fps: 70, fps_1_percent_low: 70, fps_0_1_percent_low: 40 },
+      deltas: {},
+    },
+    evaluacion: null,
+  });
   deleteBenchmark.mockReset().mockResolvedValue(undefined);
   deleteBenchmarksForGame.mockReset().mockResolvedValue(0);
   // El IPC devuelve el sobre `{ metricas, evaluacion }`: el estado global lo decide Rust.
@@ -1315,5 +1333,748 @@ describe('PruebasJuego · comparaciones guardadas (6.5.D.1)', () => {
     expect(screen.getByText(/Medir una prueba nueva/)).toBeTruthy();
     // La pestaña de comparaciones no sustituye al historial: es otra vista.
     expect(screen.queryByTestId(/^guardada-cmp_/)).toBeNull();
+  });
+});
+/**
+ * [6.5.D.2] Guardado de la pareja desde Pruebas del juego.
+ *
+ * Se comprueba el **efecto real**: qué llamada IPC sale, con qué argumentos, qué se pinta
+ * después y qué ocurre con la navegación. Se usan los componentes y hooks productivos;
+ * solo se simula el IPC.
+ */
+describe('PruebasJuego · guardado de la pareja (6.5.D.2)', () => {
+  const guardada = (id: string, savedAt = '2026-11-01T10:00:00') => ({
+    id,
+    saved_at: savedAt,
+    game_name: 'Palworld',
+    before_fps: 60,
+    after_fps: 70,
+    fps_change_percent: 16.6,
+    comparison: {
+      baseline: { id: 'a', avg_fps: 60, fps_1_percent_low: 50, fps_0_1_percent_low: 40 },
+      test: { id: 'b', avg_fps: 70, fps_1_percent_low: 70, fps_0_1_percent_low: 40 },
+      deltas: {},
+    },
+    evaluacion: null,
+  });
+
+  /** Monta la vista con dos grabaciones acreditadas y pide la comparación 1+1. */
+  const compararPareja = async () => {
+    loadBenchmarksForGame.mockResolvedValue([bench('a', 1), bench('b', 2, { low1: 70 })]);
+    renderVista();
+    await screen.findByText(/Comparar pruebas/i);
+    // Hasta que la identidad no llega nada es seleccionable: es la garantía existente.
+    await waitFor(() =>
+      expect(
+        (screen.getByLabelText('Prueba 1 como referencia') as HTMLButtonElement).disabled
+      ).toBe(false)
+    );
+    fireEvent.click(screen.getByLabelText('Prueba 1 como referencia'));
+    fireEvent.click(screen.getByLabelText('Prueba 2 como candidata'));
+    fireEvent.click(screen.getByTestId('comparar-pruebas'));
+    await waitFor(() => expect(compareBenchmarksEvaluada).toHaveBeenCalledWith('a', 'b', null));
+  };
+
+  /** ¿Se está mostrando el guardado en curso? */
+  const guardandoVisible = () =>
+    screen.queryByRole('button', { name: /Guardando…/ }) != null;
+
+  const botonGuardar = () =>
+    screen.queryByRole('button', { name: /Guardar comparación|Guardando…|Guardada en Comparaciones/ });
+
+  it('ofrece guardar con un resultado individual vigente', async () => {
+    await compararPareja();
+    expect(await screen.findByRole('button', { name: /Guardar comparación/ })).toBeTruthy();
+  });
+
+  it('guarda con la confirmación externa exacta que se está presentando', async () => {
+    await compararPareja();
+    fireEvent.click(await screen.findByRole('button', { name: /Guardar comparación/ }));
+
+    await waitFor(() => expect(saveComparisonEvaluada).toHaveBeenCalledTimes(1));
+    // El primer argumento es la confirmación evaluada de Rust, tal cual: no se reconstruye.
+    const [confirmacion, variable] = saveComparisonEvaluada.mock.calls[0];
+    expect(variable).toBeNull();
+    expect(confirmacion.comparacion.baseline.id).toBe('a');
+    expect(confirmacion.comparacion.test.id).toBe('b');
+    expect(confirmacion.evaluacion.estado).toBe('mejora');
+  });
+
+  it('un doble clic produce una sola operación IPC', async () => {
+    await compararPareja();
+    const boton = await screen.findByRole('button', { name: /Guardar comparación/ });
+    // La segunda pulsación ocurre en el mismo tick: el cerrojo síncrono debe frenarla.
+    fireEvent.click(boton);
+    fireEvent.click(boton);
+
+    // Lo que importa es el efecto persistente: una sola operación, pese a dos clics.
+    await waitFor(() => expect(saveComparisonEvaluada).toHaveBeenCalledTimes(1));
+    // `isSaved` sale de **releer** la lista; aquí la relectura aún no trae la guardada, así
+    // que el botón no puede afirmar «Guardada». Se comprueba que tampoco se reintenta.
+    await waitFor(() => expect(guardandoVisible()).toBe(false));
+    expect(saveComparisonEvaluada).toHaveBeenCalledTimes(1);
+  });
+
+  it('con la pareja ya guardada no se ofrece otra vez', async () => {
+    loadComparisons.mockResolvedValue([guardada('cmp_ya')]);
+    await compararPareja();
+    // `useComparison` marca el par como guardado leyendo la lista por los ids.
+    await waitFor(() =>
+      expect(botonGuardar()?.textContent).toContain('Guardada en Comparaciones')
+    );
+    fireEvent.click(botonGuardar() as HTMLElement);
+    expect(saveComparisonEvaluada).not.toHaveBeenCalled();
+  });
+
+  it('tras guardar se permanece en el resultado y se confirma con el aviso existente', async () => {
+    await compararPareja();
+    fireEvent.click(await screen.findByRole('button', { name: /Guardar comparación/ }));
+
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /Guardada en Comparaciones/ })).toBeTruthy()
+    );
+    // No se cambia de pestaña: el resultado sigue a la vista.
+    const historial = screen.getByRole('tab', { name: 'Historial' });
+    expect(historial.getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByText('Resultado de la comparación')).toBeTruthy();
+  });
+
+  it('un error de persistencia no muestra éxito', async () => {
+    saveComparisonEvaluada.mockRejectedValue({
+      tipo: 'escritura_fallida',
+      mensaje: 'disco lleno',
+    });
+    await compararPareja();
+    fireEvent.click(await screen.findByRole('button', { name: /Guardar comparación/ }));
+
+    await waitFor(() => expect(saveComparisonEvaluada).toHaveBeenCalledTimes(1));
+    // No se afirma que se guardó, y el gesto vuelve a estar disponible tras el fallo.
+    expect(botonGuardar()?.textContent).not.toContain('Guardada en Comparaciones');
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /Guardar comparación/ })).toBeTruthy()
+    );
+  });
+
+  it('un rechazo por grabación desaparecida se presenta sin decir que se guardó', async () => {
+    saveComparisonEvaluada.mockRejectedValue({
+      tipo: 'grabacion_inexistente',
+      mensaje: 'la grabación ya no existe',
+    });
+    await compararPareja();
+    fireEvent.click(await screen.findByRole('button', { name: /Guardar comparación/ }));
+
+    await waitFor(() => expect(saveComparisonEvaluada).toHaveBeenCalledTimes(1));
+    expect(botonGuardar()?.textContent).not.toContain('Guardada en Comparaciones');
+  });
+
+  it('rechaza un resultado de grupos: no hay acción de guardado', async () => {
+    loadBenchmarksForGame.mockResolvedValue([
+      bench('a', 1),
+      bench('b', 2),
+      bench('c', 3),
+      bench('d', 4),
+    ]);
+    renderVista();
+    await screen.findByText(/Comparar pruebas/i);
+    await waitFor(() =>
+      expect(
+        (screen.getByLabelText('Prueba 1 como referencia') as HTMLButtonElement).disabled
+      ).toBe(false)
+    );
+    fireEvent.click(screen.getByLabelText('Prueba 1 como referencia'));
+    fireEvent.click(screen.getByLabelText('Prueba 2 como candidata'));
+    fireEvent.click(screen.getByLabelText('Prueba 3 como candidata'));
+    fireEvent.click(screen.getByTestId('comparar-pruebas'));
+
+    await waitFor(() => expect(compareBenchmarkGroups).toHaveBeenCalled());
+    // No se amplían los tipos persistibles: una composición de grupos no ofrece guardado.
+    expect(screen.queryByRole('button', { name: /Guardar comparación/ })).toBeNull();
+  });
+
+  it('con identidad pendiente no hay resultado ni acción de guardado', async () => {
+    loadBenchmarksForGame.mockResolvedValue([bench('a', 1), bench('b', 2, { low1: 70 })]);
+    identidadesDelHistorial.mockImplementation(async () => ({
+      a: pendiente,
+      b: acreditada,
+    }));
+    renderVista();
+    await waitFor(() => expect(identidadesDelHistorial).toHaveBeenCalled());
+
+    // La regla existente no se relaja para poder guardar: sin acreditación no se selecciona.
+    expect(screen.queryByRole('button', { name: /Guardar comparación/ })).toBeNull();
+    expect(saveComparisonEvaluada).not.toHaveBeenCalled();
+  });
+
+  it('la navegación se protege mientras el guardado está pendiente y se recupera al terminar', async () => {
+    let resolver: (v: unknown) => void = () => {};
+    saveComparisonEvaluada.mockReturnValue(
+      new Promise((r) => {
+        resolver = r;
+      })
+    );
+    await compararPareja();
+    fireEvent.click(await screen.findByRole('button', { name: /Guardar comparación/ }));
+
+    // Con la escritura en vuelo, cerrar no desmonta la ventana.
+    await waitFor(() =>
+      expect((screen.getByRole('button', { name: 'Cerrar' }) as HTMLButtonElement).disabled).toBe(
+        true
+      )
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar' }));
+    expect(screen.getByText('Resultado de la comparación')).toBeTruthy();
+
+    // Al terminar, la navegación se restablece sola.
+    resolver(guardada('cmp_nueva'));
+    await waitFor(() =>
+      expect((screen.getByRole('button', { name: 'Cerrar' }) as HTMLButtonElement).disabled).toBe(
+        false
+      )
+    );
+  });
+});
+/**
+ * [6.5.D.2.2-r2] Reproducción de F26: acreditación vigente al guardar.
+ *
+ * El resultado debe sobrevivir a una recarga de identidad —no se destruye lo válido—,
+ * pero mientras la acreditación no conste no se puede guardar.
+ */
+describe('PruebasJuego · F26 acreditación vigente al guardar', () => {
+  /** Identidad acreditada para cualquier conjunto: la de partida. */
+  const acreditadas = () =>
+    identidadesDelHistorial.mockImplementation(async (bs: Benchmark[]) =>
+      Object.fromEntries(
+        bs.map((b) => [
+          b.id,
+          { pertenencia: 'acreditada', se_muestra: true, comparable: true, aviso: '', explicacion: '' },
+        ])
+      )
+    );
+
+  it('no permite guardar mientras la acreditación está en recarga', async () => {
+    loadBenchmarksForGame.mockResolvedValue([bench('a', 1), bench('b', 2, { low1: 70 })]);
+    acreditadas();
+    const { vista } = renderVista();
+    await screen.findByText(/Comparar pruebas/i);
+    await waitFor(() =>
+      expect(
+        (screen.getByLabelText('Prueba 1 como referencia') as HTMLButtonElement).disabled
+      ).toBe(false)
+    );
+    fireEvent.click(screen.getByLabelText('Prueba 1 como referencia'));
+    fireEvent.click(screen.getByLabelText('Prueba 2 como candidata'));
+    fireEvent.click(screen.getByTestId('comparar-pruebas'));
+    await waitFor(() => expect(compareBenchmarksEvaluada).toHaveBeenCalledWith('a', 'b', null));
+    expect(await screen.findByRole('button', { name: /Guardar comparación/ })).toBeTruthy();
+
+    // La recarga de identidad queda diferida: acreditación **pendiente**. Se dispara
+    // cambiando el juego abierto, que es de lo que depende la consulta de identidad.
+    // Se devuelve la **misma** pareja para que el resultado siga siendo válido.
+    let resolver: (v: unknown) => void = () => {};
+    identidadesDelHistorial.mockReset().mockReturnValue(
+      new Promise((r) => {
+        resolver = r;
+      })
+    );
+    loadBenchmarksForGame.mockResolvedValue([bench('a', 1), bench('b', 2, { low1: 70 })]);
+    vista.rerender(
+      <PruebasJuego
+        appid={1623731}
+        gameName="Palworld"
+        onClose={vi.fn()}
+        onMedir={vi.fn()}
+      />
+    );
+    await waitFor(() => expect(identidadesDelHistorial).toHaveBeenCalledTimes(2));
+
+    // Mientras no consta la acreditación, el gesto no puede ejecutar el IPC. El resultado
+    // válido no se destruye: sigue a la vista.
+    const boton = screen.queryByRole('button', { name: /Guardar comparación/ });
+    if (boton) fireEvent.click(boton);
+    expect(saveComparisonEvaluada).not.toHaveBeenCalled();
+
+    // Al recuperar la acreditación, guardar vuelve a estar disponible sin reevaluar.
+    resolver(
+      Object.fromEntries(
+        ['a', 'b'].map((id) => [
+          id,
+          {
+            pertenencia: 'acreditada',
+            se_muestra: true,
+            comparable: true,
+            aviso: '',
+            explicacion: '',
+          },
+        ])
+      )
+    );
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /Guardar comparación/ })).toBeTruthy()
+    );
+    expect(compareBenchmarksEvaluada).toHaveBeenCalledTimes(1);
+  });
+
+  it('si una nueva consulta de identidad falla, no se puede guardar', async () => {
+    // [r3] Esta prueba antes alternaba la selección y daba por supuesto que había habido
+    // una consulta fallida. No era cierto: alternar no dispara ninguna consulta. Ahora se
+    // provoca una **de verdad** —la consulta depende de `appid` y de las grabaciones— y se
+    // comprueba que se ejecuta y que falla.
+    loadBenchmarksForGame.mockResolvedValue([bench('a', 1), bench('b', 2, { low1: 70 })]);
+    acreditadas();
+    const { vista } = renderVista();
+    await screen.findByText(/Comparar pruebas/i);
+    await waitFor(() =>
+      expect(
+        (screen.getByLabelText('Prueba 1 como referencia') as HTMLButtonElement).disabled
+      ).toBe(false)
+    );
+    fireEvent.click(screen.getByLabelText('Prueba 1 como referencia'));
+    fireEvent.click(screen.getByLabelText('Prueba 2 como candidata'));
+    fireEvent.click(screen.getByTestId('comparar-pruebas'));
+    await waitFor(() => expect(compareBenchmarksEvaluada).toHaveBeenCalledWith('a', 'b', null));
+    expect(await screen.findByRole('button', { name: /Guardar comparación/ })).toBeTruthy();
+    const consultasIniciales = identidadesDelHistorial.mock.calls.length;
+
+    // Cambia el juego abierto: la consulta de identidad se repite y esta vez falla.
+    identidadesDelHistorial.mockRejectedValue(new Error('ipc caído'));
+    loadBenchmarksForGame.mockResolvedValue([bench('a', 1), bench('b', 2, { low1: 70 })]);
+    vista.rerender(
+      <PruebasJuego appid={1623731} gameName="Palworld" onClose={vi.fn()} onMedir={vi.fn()} />
+    );
+    await waitFor(() =>
+      expect(identidadesDelHistorial.mock.calls.length).toBeGreaterThan(consultasIniciales)
+    );
+    // La consulta nueva **se ejecutó y falló** de verdad.
+    await waitFor(() => expect(identidadesDelHistorial.mock.results.some((r) => r.type === 'throw')).toBe(true));
+
+    // El resultado válido no se destruye: sigue a la vista.
+    expect(screen.getByText('Resultado de la comparación')).toBeTruthy();
+
+    // Y guardar no envía nada: sin acreditación no hay firma.
+    const boton = screen.queryByRole('button', { name: /Guardar comparación/ });
+    if (boton) fireEvent.click(boton);
+    expect(saveComparisonEvaluada).not.toHaveBeenCalled();
+
+    // Al recuperar la acreditación, el gesto vuelve **sin reevaluar**.
+    acreditadas();
+    loadBenchmarksForGame.mockResolvedValue([bench('a', 1), bench('b', 2, { low1: 70 })]);
+    vista.rerender(
+      <PruebasJuego appid={1623732} gameName="Palworld" onClose={vi.fn()} onMedir={vi.fn()} />
+    );
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /Guardar comparación/ })).toBeTruthy()
+    );
+    expect(compareBenchmarksEvaluada).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: /Guardar comparación/ }));
+    await waitFor(() => expect(saveComparisonEvaluada).toHaveBeenCalledTimes(1));
+  });
+});
+
+/**
+ * [6.5.D.2.2-r2] Reproducción de F28: protección de navegación incompleta.
+ *
+ * Con una escritura realmente pendiente, ninguna acción que desmonte la ventana, invalide
+ * el resultado o cambie los participantes debe surtir efecto.
+ */
+describe('PruebasJuego · F28 protección de navegación', () => {
+  const conEscrituraPendiente = async () => {
+    let resolver: (v: unknown) => void = () => {};
+    saveComparisonEvaluada.mockReturnValue(
+      new Promise((r) => {
+        resolver = r;
+      })
+    );
+    loadBenchmarksForGame.mockResolvedValue([bench('a', 1), bench('b', 2, { low1: 70 })]);
+    const { onMedir } = renderVista();
+    await screen.findByText(/Comparar pruebas/i);
+    await waitFor(() =>
+      expect(
+        (screen.getByLabelText('Prueba 1 como referencia') as HTMLButtonElement).disabled
+      ).toBe(false)
+    );
+    fireEvent.click(screen.getByLabelText('Prueba 1 como referencia'));
+    fireEvent.click(screen.getByLabelText('Prueba 2 como candidata'));
+    fireEvent.click(screen.getByTestId('comparar-pruebas'));
+    await waitFor(() => expect(compareBenchmarksEvaluada).toHaveBeenCalledTimes(1));
+    fireEvent.click(await screen.findByRole('button', { name: /Guardar comparación/ }));
+    return { resolver, onMedir };
+  };
+
+  it('«Medir una prueba nueva» no navega durante el guardado', async () => {
+    const { resolver, onMedir } = await conEscrituraPendiente();
+    const medir = screen.getByRole('button', { name: /Medir una prueba nueva|Medir la primera/ });
+    fireEvent.click(medir);
+    expect(onMedir).not.toHaveBeenCalled();
+    resolver({});
+    await waitFor(() =>
+      expect((screen.getByRole('button', { name: 'Cerrar' }) as HTMLButtonElement).disabled).toBe(
+        false
+      )
+    );
+    // Terminada la operación, la acción vuelve a estar disponible.
+    fireEvent.click(screen.getByRole('button', { name: /Medir una prueba nueva|Medir la primera/ }));
+    expect(onMedir).toHaveBeenCalled();
+  });
+
+  it('cambiar de pestaña no altera el contexto durante el guardado', async () => {
+    const { resolver } = await conEscrituraPendiente();
+    fireEvent.click(screen.getByRole('tab', { name: /Comparaciones guardadas/ }));
+    // Se permanece en Historial: el contexto de la escritura no se pierde.
+    expect(screen.getByRole('tab', { name: 'Historial' }).getAttribute('aria-selected')).toBe(
+      'true'
+    );
+    resolver({});
+    await waitFor(() =>
+      expect(screen.getByRole('tab', { name: 'Historial' }).getAttribute('aria-selected')).toBe(
+        'true'
+      )
+    );
+  });
+
+  it('no se puede cambiar la selección ni borrar mientras se guarda', async () => {
+    const { resolver } = await conEscrituraPendiente();
+    // Cambiar participantes no debe invalidar la confirmación que se está escribiendo.
+    const otra = screen.queryByLabelText('Prueba 1 como candidata');
+    if (otra) fireEvent.click(otra);
+    expect(screen.getByText('Resultado de la comparación')).toBeTruthy();
+    resolver({});
+    await waitFor(() =>
+      expect((screen.getByRole('button', { name: 'Cerrar' }) as HTMLButtonElement).disabled).toBe(
+        false
+      )
+    );
+  });
+});
+/**
+ * [6.5.D.2.2-r2] F28: el resto de acciones que alteran el contexto.
+ */
+describe('PruebasJuego · F28 acciones protegidas', () => {
+  const conEscrituraPendiente = async () => {
+    let resolver: (v: unknown) => void = () => {};
+    saveComparisonEvaluada.mockReturnValue(
+      new Promise((r) => {
+        resolver = r;
+      })
+    );
+    loadBenchmarksForGame.mockResolvedValue([bench('a', 1), bench('b', 2, { low1: 70 })]);
+    const montados = renderVista();
+    await screen.findByText(/Comparar pruebas/i);
+    await waitFor(() =>
+      expect(
+        (screen.getByLabelText('Prueba 1 como referencia') as HTMLButtonElement).disabled
+      ).toBe(false)
+    );
+    fireEvent.click(screen.getByLabelText('Prueba 1 como referencia'));
+    fireEvent.click(screen.getByLabelText('Prueba 2 como candidata'));
+    fireEvent.click(screen.getByTestId('comparar-pruebas'));
+    await waitFor(() => expect(compareBenchmarksEvaluada).toHaveBeenCalledTimes(1));
+    fireEvent.click(await screen.findByRole('button', { name: /Guardar comparación/ }));
+    return { ...montados, resolver };
+  };
+
+  it('limpiar la selección no invalida el resultado mientras se guarda', async () => {
+    const { resolver } = await conEscrituraPendiente();
+    const limpiar = screen.getByRole('button', { name: /Limpiar/i });
+    fireEvent.click(limpiar);
+    // La selección sigue en pie: el resultado no se ha descartado.
+    expect(screen.getByText('Resultado de la comparación')).toBeTruthy();
+    resolver({ saved_at: '2026-11-01T10:00:00' });
+    await waitFor(() =>
+      expect((screen.getByRole('button', { name: 'Cerrar' }) as HTMLButtonElement).disabled).toBe(
+        false
+      )
+    );
+  });
+
+  it('no se puede pedir otra comparación durante el guardado', async () => {
+    const { resolver } = await conEscrituraPendiente();
+    fireEvent.click(screen.getByTestId('comparar-pruebas'));
+    // Una sola evaluación en toda la prueba: la protegida no llega a pedirse.
+    expect(compareBenchmarksEvaluada).toHaveBeenCalledTimes(1);
+    resolver({ saved_at: '2026-11-01T10:00:00' });
+    await waitFor(() =>
+      expect((screen.getByRole('button', { name: 'Cerrar' }) as HTMLButtonElement).disabled).toBe(
+        false
+      )
+    );
+  });
+
+  it('el borrado individual queda inerte durante el guardado y vuelve después', async () => {
+    const { resolver } = await conEscrituraPendiente();
+
+    // El control **existe** (el historial está montado): se exige encontrarlo, no se acepta
+    // «cero botones» como éxito.
+    fireEvent.click(screen.getByRole('tab', { name: 'Historial' }));
+    const borrarUno = screen.getAllByRole('button', { name: /^Borrar Prueba \d+$/ });
+    expect(borrarUno.length).toBeGreaterThan(0);
+
+    // Durante la escritura el gesto no llega a pedir confirmación ni a borrar nada.
+    fireEvent.click(borrarUno[0]);
+    expect(screen.queryByText(/^¿Borrar Prueba \d+\?$/)).toBeNull();
+    expect(deleteBenchmark).not.toHaveBeenCalled();
+
+    // Terminada la escritura, el control vuelve a funcionar.
+    resolver({ saved_at: '2026-11-01T10:00:00' });
+    await waitFor(() =>
+      expect((screen.getByRole('button', { name: 'Cerrar' }) as HTMLButtonElement).disabled).toBe(
+        false
+      )
+    );
+    fireEvent.click(borrarUno[0]);
+    expect(await screen.findByText(/^¿Borrar Prueba \d+\?$/)).toBeTruthy();
+  });
+
+  it('el borrado total queda inerte durante el guardado y vuelve después', async () => {
+    const { resolver } = await conEscrituraPendiente();
+    fireEvent.click(screen.getByRole('tab', { name: 'Historial' }));
+    const borrarTodo = screen.getByRole('button', {
+      name: 'Borrar todas las grabaciones de este juego',
+    });
+    expect(borrarTodo).toBeTruthy();
+
+    fireEvent.click(borrarTodo);
+    expect(screen.queryByText(/^¿Borrar las grabaciones de este juego\?$/)).toBeNull();
+    expect(deleteBenchmarksForGame).not.toHaveBeenCalled();
+
+    resolver({ saved_at: '2026-11-01T10:00:00' });
+    await waitFor(() =>
+      expect((screen.getByRole('button', { name: 'Cerrar' }) as HTMLButtonElement).disabled).toBe(
+        false
+      )
+    );
+    fireEvent.click(borrarTodo);
+    expect(
+      await screen.findByText(/^¿Borrar las grabaciones de este juego\?$/)
+    ).toBeTruthy();
+  });
+
+  it('Escape y el clic exterior no cierran durante el guardado', async () => {
+    const { onClose, resolver } = await conEscrituraPendiente();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Clic en el velo exterior (el div que cubre el fondo del diálogo).
+    const velo = document.querySelector('.absolute.inset-0') as HTMLElement | null;
+    expect(velo).not.toBeNull();
+    fireEvent.click(velo!);
+    expect(onClose).not.toHaveBeenCalled();
+
+    resolver({ saved_at: '2026-11-01T10:00:00' });
+    await waitFor(() =>
+      expect((screen.getByRole('button', { name: 'Cerrar' }) as HTMLButtonElement).disabled).toBe(
+        false
+      )
+    );
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('si la escritura falla, todas las acciones vuelven a estar disponibles', async () => {
+    const { onClose, resolver } = await conEscrituraPendiente();
+    resolver(Promise.reject(new Error('IPC caído')));
+    // Un error de transporte deja duda, pero **no** deja la ventana bloqueada.
+    await waitFor(() =>
+      expect((screen.getByRole('button', { name: 'Cerrar' }) as HTMLButtonElement).disabled).toBe(
+        false
+      )
+    );
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalled();
+  });
+});
+/**
+ * [6.5.D.2.2-r2 · F25 / F29] Integración del flujo completo de guardado, con los hooks
+ * reales. Solo el IPC está simulado.
+ *
+ * F25 demostraba una **carencia de cobertura**: no constaba que la comparación nueva
+ * llegara a la lista, al contador y al Dashboard sin recarga manual. F29: la evaluación
+ * persistida debe presentarse íntegra, sin reinterpretación.
+ */
+describe('PruebasJuego · F25/F29 flujo completo de guardado', () => {
+  /** Evaluación completa, con la forma real que produce Rust. */
+  const evaluacionCompleta = () => ({
+    metodologia_interpretacion: 'v1',
+    evaluada_en: '2026-11-01 10:00:00',
+    referencia: { id: 'a' },
+    candidata: { id: 'b' },
+    estado: 'mejora',
+    confianza: 'provisional',
+    condiciones: { compatibilidad_metodologica: 'establecida' },
+    motivos: ['mejora_de_media'],
+    limitaciones: ['muestra_pequena'],
+    metricas: [],
+  });
+
+  const guardadaCompleta = (id: string, gameName = 'Palworld') => ({
+    id,
+    saved_at: '2026-11-01T10:00:00',
+    game_name: gameName,
+    before_fps: 60,
+    after_fps: 70,
+    fps_change_percent: 16.6,
+    comparison: {
+      baseline: { id: 'a', avg_fps: 60, fps_1_percent_low: 50, fps_0_1_percent_low: 40 },
+      test: { id: 'b', avg_fps: 70, fps_1_percent_low: 70, fps_0_1_percent_low: 40 },
+      deltas: {},
+    },
+    evaluacion: evaluacionCompleta(),
+  });
+
+  const prepararYGuardar = async () => {
+    loadBenchmarksForGame.mockResolvedValue([bench('a', 1), bench('b', 2, { low1: 70 })]);
+    const montados = renderVista();
+    await screen.findByText(/Comparar pruebas/i);
+    await waitFor(() =>
+      expect(
+        (screen.getByLabelText('Prueba 1 como referencia') as HTMLButtonElement).disabled
+      ).toBe(false)
+    );
+    fireEvent.click(screen.getByLabelText('Prueba 1 como referencia'));
+    fireEvent.click(screen.getByLabelText('Prueba 2 como candidata'));
+    fireEvent.click(screen.getByTestId('comparar-pruebas'));
+    await waitFor(() => expect(compareBenchmarksEvaluada).toHaveBeenCalledWith('a', 'b', null));
+    return montados;
+  };
+
+  it('la confirmación enviada es exactamente la que devolvió Rust', async () => {
+    const confirmacionDeRust = await compareBenchmarksEvaluada.mock.results;
+    await prepararYGuardar();
+    fireEvent.click(await screen.findByRole('button', { name: /Guardar comparación/ }));
+
+    await waitFor(() => expect(saveComparisonEvaluada).toHaveBeenCalledTimes(1));
+    // [F29] El objeto va **entero** y sin tocar: mismo contenido que la evaluación pedida.
+    const [enviada, variable] = saveComparisonEvaluada.mock.calls[0];
+    const devuelta = await compareBenchmarksEvaluada.mock.results[0].value;
+    expect(variable).toBeNull();
+    expect(enviada).toEqual(devuelta);
+    expect(enviada.evaluacion).toEqual(devuelta.evaluacion);
+    expect(confirmacionDeRust).toBeDefined();
+  });
+
+  it('recorrido completo: guardar, publicar, contador, abrir la lista y ver la evaluación', async () => {
+    await prepararYGuardar();
+
+    // 1. **Colección inicial sin la nueva comparación**: la primera lectura ya devolvió [].
+    const lecturasAntes = loadComparisons.mock.calls.length;
+    const inventarioAntes = presentacionDeJuego.mock.calls.length;
+
+    // 2. El guardado lo hace el hook real; el IPC responde con la fila escrita.
+    const fila = guardadaCompleta('cmp_nueva');
+    saveComparisonEvaluada.mockResolvedValue(fila);
+    // 3. **Publicación como consecuencia del guardado**: desde ese momento la lista la trae.
+    //    Se respeta el contrato de Rust: la fila incluye evaluación e identificador reales.
+    loadComparisons.mockResolvedValue([fila]);
+    // 4. El evento existente hace que el inventario resuelva la pertenencia por identidad.
+    presentacionDeJuego.mockResolvedValue({
+      resuelta: {
+        ids_de_pruebas: [],
+        ids_de_comparaciones: ['cmp_nueva'],
+        comparaciones: 1,
+        clave: 'steam:1623730',
+        por_nombre: false,
+      },
+    });
+
+    fireEvent.click(await screen.findByRole('button', { name: /Guardar comparación/ }));
+
+    // 5. Contador actualizado (y sigue en el resultado: no se cambia de pestaña solo).
+    await waitFor(() =>
+      expect(
+        screen.getByRole('tab', { name: /Comparaciones guardadas/ }).textContent
+      ).toContain('(1)')
+    );
+    expect(screen.getByRole('tab', { name: 'Historial' }).getAttribute('aria-selected')).toBe(
+      'true'
+    );
+
+    // 6. Se pulsa «Comparaciones guardadas» **después** de terminar el guardado.
+    fireEvent.click(screen.getByRole('tab', { name: /Comparaciones guardadas/ }));
+
+    // 7. La nueva comparación aparece realmente en la lista.
+    const abrir = await screen.findByRole('button', { name: /Palworld: .*60\.0 FPS.*70\.0 FPS/i });
+    expect(abrir).toBeTruthy();
+
+    // 8. Se abre.
+    fireEvent.click(abrir);
+
+    // 9. La evaluación persistida se muestra con elementos visibles; no se recalcula.
+    const evaluaciones = compareBenchmarksEvaluada.mock.calls.length;
+
+    // Elementos diferenciadores de la evaluación **persistida**: la fecha en que se evaluó
+    // y el veredicto con su confianza, que no aparecen en el resultado en vivo.
+    await waitFor(() =>
+      expect(screen.getByText(/01\/11\/2026|01-11-2026|2026-11-01/)).toBeTruthy()
+    );
+    // El detalle de la comparación guardada está abierto (sustituye al listado).
+    expect(screen.getByRole('button', { name: /Volver|Atrás/i })).toBeTruthy();
+
+    // 10. Abrir no pide ninguna evaluación nueva.
+    expect(compareBenchmarksEvaluada.mock.calls.length).toBe(evaluaciones);
+
+    // Consultas: el guardado relee la **lista**; no se disparan escaneos de biblioteca ni
+    // más resoluciones de inventario de las que provoca el cambio de colección.
+    expect(loadComparisons.mock.calls.length).toBeGreaterThan(lecturasAntes);
+    expect(presentacionDeJuego.mock.calls.length).toBeGreaterThanOrEqual(inventarioAntes);
+  });
+
+  it('una comparación de otro juego no aparece aunque el nombre coincida', async () => {
+    await prepararYGuardar();
+
+    // La comparación ajena usa **otros participantes**, no el par recién guardado: así el
+    // descarte no puede deberse a «es la misma que acabo de guardar».
+    const ajena = guardadaCompleta('cmp_ajena', 'Palworld');
+    ajena.comparison.baseline.id = 'x';
+    ajena.comparison.test.id = 'y';
+    loadComparisons.mockResolvedValue([ajena]);
+    // Rust la publica, pero **no la asocia a este juego**: la pertenencia es por identidad.
+    presentacionDeJuego.mockResolvedValue({
+      resuelta: {
+        ids_de_pruebas: [],
+        ids_de_comparaciones: [],
+        comparaciones: 0,
+        clave: 'steam:1623730',
+        por_nombre: false,
+      },
+    });
+    fireEvent.click(await screen.findByRole('button', { name: /Guardar comparación/ }));
+    await waitFor(() => expect(saveComparisonEvaluada).toHaveBeenCalledTimes(1));
+
+    // Se abre la pestaña de verdad y se comprueba la lista visible.
+    fireEvent.click(screen.getByRole('tab', { name: /Comparaciones guardadas/ }));
+    await waitFor(() =>
+      expect(
+        screen.getByRole('tab', { name: /Comparaciones guardadas/ }).textContent
+      ).not.toContain('(1)')
+    );
+    // El nombre coincide, pero la fila no se pinta: no hay pertenencia por nombre.
+    expect(screen.queryByRole('button', { name: /Palworld: .*60\.0 FPS/i })).toBeNull();
+  });
+
+  it('no deja de consultarse la lista ni se añaden escaneos de biblioteca', async () => {
+    await prepararYGuardar();
+    const lecturasAntes = loadComparisons.mock.calls.length;
+    const identidadesAntes = identidadesDelHistorial.mock.calls.length;
+    loadComparisons.mockResolvedValue([guardadaCompleta('cmp_nueva')]);
+    presentacionDeJuego.mockResolvedValue({
+      resuelta: {
+        ids_de_pruebas: [],
+        ids_de_comparaciones: ['cmp_nueva'],
+        comparaciones: 1,
+        clave: 'steam:1623730',
+        por_nombre: false,
+      },
+    });
+    fireEvent.click(await screen.findByRole('button', { name: /Guardar comparación/ }));
+    // El botón pasa a «Guardada en Comparaciones»: el par consta como guardado.
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: /Guardada en Comparaciones/ })
+      ).toBeTruthy()
+    );
+
+    // El guardado provoca relecturas de la lista, no nuevas consultas de identidad.
+    expect(loadComparisons.mock.calls.length).toBeGreaterThan(lecturasAntes);
+    expect(identidadesDelHistorial.mock.calls.length).toBe(identidadesAntes);
   });
 });

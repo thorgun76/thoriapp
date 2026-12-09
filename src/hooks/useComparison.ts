@@ -186,6 +186,49 @@ export function useComparison(
    */
   const tokenListado = useRef(0);
 
+  /**
+   * [D.2.2-r2 · F27] Claves de pares cuyo guardado **confirmó el origen**.
+   *
+   * `isSaved` sale de releer la lista, y esa relectura puede fallar justo después de que el
+   * origen confirmara la escritura. Sin esta evidencia, `isSaved` seguiría en `false` y el
+   * mismo par se podría enviar otra vez, con riesgo de duplicado.
+   *
+   * No es una marca para siempre: cuando una lectura **fiable y más nueva** demuestra que la
+   * comparación ya no está —el usuario la eliminó—, la evidencia de ese par se retira. Una
+   * respuesta fuera de orden no puede borrarla, porque solo la relectura que gana el token
+   * de listado (o el propio guardado confirmado) escribe aquí.
+   */
+  /**
+   * [F27] Evidencia por par de que el origen **ya tiene** esa comparación.
+   *
+   * Tres estados, y ninguno se alcanza por suposición:
+   *
+   * - `escrito`: `save_comparison_evaluada` devolvió el registro completo. El contrato de
+   *   Rust escribe de forma atómica y responde **después** de escribir, así que esto es un
+   *   hecho, no una expectativa. Es el estado en el que se apoya `isSaved`.
+   * - `visto`: una lectura lo encontró. También es un hecho, y desde ese momento ya no hace
+   *   falta la evidencia: `savedKeys` lo cubre.
+   * - `retirado`: una lectura posterior al contrato lo buscó y no lo encontró, habiéndolo
+   *   visto antes. Se eliminó de verdad.
+   *
+   * Lo que **no** ocurre: retirar la evidencia por lecturas que no lo encuentran. Una
+   * lectura que no ve la fila nunca ha demostrado nada —puede ser anterior a la escritura,
+   * o una respuesta obsoleta— así que `escrito` no degrada por ausencia. La ausencia solo
+   * vale como borrado cuando antes hubo presencia (`visto`).
+   */
+  const guardadosConfirmados = useRef<
+    Map<string, 'escrito' | 'visto' | 'retirado'>
+  >(new Map());
+  /** Se incrementa al cambiar el conjunto, para que `isSaved` se recalcule. */
+  const [, setVersionConfirmados] = useState(0);
+
+  const anotarConfirmado = useCallback((par: string) => {
+    if (guardadosConfirmados.current.has(par)) return;
+    const siguiente = new Map(guardadosConfirmados.current);
+    siguiente.set(par, 'escrito');
+    guardadosConfirmados.current = siguiente;
+    setVersionConfirmados((v) => v + 1);
+  }, []);
   /** Cerrojo síncrono del guardado: dos clics no pueden entrar los dos. */
   const guardando = useRef(false);
 
@@ -324,10 +367,43 @@ export function useComparison(
     try {
       const list = await api.loadComparisons();
       // Una relectura más nueva ya ha resuelto (o está en vuelo): esta no escribe.
+      // Tampoco retira evidencia de guardado: una respuesta fuera de orden no demuestra
+      // nada sobre lo que la lectura más nueva ya sabe.
       if (token !== tokenListado.current) return list;
-      setSavedKeys(
-        list.map((item) => claveDePar(item.comparison.baseline.id, item.comparison.test.id))
+      const claves = list.map((item) =>
+        claveDePar(item.comparison.baseline.id, item.comparison.test.id)
       );
+      setSavedKeys(claves);
+      // [F27] Lectura **fiable y ganadora**: lo que no aparezca aquí es que ya no está (el
+      // usuario lo eliminó de forma legítima). Se retira la evidencia de esos pares para
+      // que se puedan volver a guardar. Lo que sí aparece se reafirma.
+      let cambio = false;
+      const siguientes = new Map<string, 'escrito' | 'visto' | 'retirado'>();
+      for (const [par, estado] of guardadosConfirmados.current) {
+        if (claves.includes(par)) {
+          // La lectura lo trae: la evidencia queda respaldada por la lista.
+          if (estado !== 'visto') {
+            siguientes.set(par, 'visto');
+            cambio = true;
+          } else {
+            siguientes.set(par, estado);
+          }
+          continue;
+        }
+        if (estado === 'visto') {
+          // Lo había encontrado una lectura anterior y ya no está: se eliminó de verdad.
+          // No se conserva la marca: el gesto de guardar vuelve a estar disponible.
+          cambio = true;
+          continue;
+        }
+        // `escrito` (el origen lo confirmó) o `retirado`: una lectura que no lo ve no
+        // demuestra nada nuevo. Se conserva tal cual.
+        siguientes.set(par, estado);
+      }
+      if (cambio) {
+        guardadosConfirmados.current = siguientes;
+        setVersionConfirmados((v) => v + 1);
+      }
       return list;
     } catch (e) {
       console.error('Error al leer las pruebas guardadas:', e);
@@ -344,9 +420,20 @@ export function useComparison(
     return () => window.removeEventListener(COMPARISONS_CHANGED_EVENT, onChanged);
   }, [refreshSaved]);
 
-  const isSaved = comparison
-    ? savedKeys.includes(claveDePar(comparison.baseline.id, comparison.test.id))
-    : false;
+  /**
+   * ¿Consta que este par ya está guardado?
+   *
+   * [F27] Dos pruebas independientes, y basta una: la lista releída, o la confirmación del
+   * propio origen durante esta sesión. La segunda existe porque una relectura fallida no
+   * puede hacer que un guardado confirmado parezca no guardado.
+   */
+  const claveDeLaComparacion = comparison
+    ? claveDePar(comparison.baseline.id, comparison.test.id)
+    : null;
+  const isSaved =
+    claveDeLaComparacion != null &&
+    (savedKeys.includes(claveDeLaComparacion) ||
+      (guardadosConfirmados.current.get(claveDeLaComparacion) ?? 'retirado') !== 'retirado');
 
   const save = useCallback(async () => {
     // Tres condiciones, todas comprobadas de forma síncrona: hay confirmación vigente, no
@@ -366,7 +453,13 @@ export function useComparison(
     );
 
     try {
+      // [F27] La respuesta es el `SavedComparison` que el origen ya escribió, no un acuse
+      // vacío: `save_comparison_evaluada` escribe de forma atómica y responde **después**.
+      // Se usa como confirmación —es el dato más fiable que existe sobre el par— en vez de
+      // deducirla de relecturas que pueden ser anteriores u obsoletas.
       await api.saveComparisonEvaluada(confirmacion, variableElegida);
+      // A partir de aquí este par no se puede volver a enviar aunque la relectura falle.
+      anotarConfirmado(parDelIntento);
       // [C.1.D.2 · D3] Un guardado **confirmado** resolvió la duda de este par: aquí sí
       // se borra. Es el único sitio donde consta que no queda nada incierto.
       limpiarDuda(parDelIntento);
@@ -452,6 +545,7 @@ export function useComparison(
     variableElegida,
     onNotify,
     refreshSaved,
+    anotarConfirmado,
     claveActual,
     // [C.1.D.2 · R2] La duda del par y el par vigente forman parte de la decisión de
     // guardar. Sin estas dependencias el manejador cerraba sobre un mapa obsoleto y podía

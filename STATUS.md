@@ -1,12 +1,13 @@
 # Estado del proyecto
 
-Última actualización: **6.5.D.1 — cierre funcional y consolidación en Git de las fases
-6.5.A–D.1** (partiendo de `c6b9baa`).
+Última actualización: **6.5.D.2 — cierre definitivo y consolidación documental**
+(2026-12-09), partiendo del baseline `f58fb71`.
 
-> **Cierre de 6.5.D.1.** Las fases **6.5.A, 6.5.B, 6.5.C y 6.5.D.1 quedan cerradas**: implementación,
-auditoría, validación manual del usuario y consolidación en Git, con la deuda de escáneres
-registrada en **§6.5.E.0**. La documentación anterior de las fases 5 y 6.1–6.4.D se conserva
-íntegra más abajo; lo que sigue describe el estado a partir de 6.5.
+> **Cierre de 6.5.D.2.** Las fases **6.5.A, 6.5.B, 6.5.C, 6.5.D.1 y 6.5.D.2 quedan
+> cerradas**: implementación, auditoría externa de código aprobada, validación manual del
+> propietario (**8/8**) y revisión final **D.2.2-r3**. La deuda de escáneres sigue registrada
+> en **§6.5.E.0**. El traspaso a una nueva sesión está en **`THORIAPP_HANDOFF.md`**.
+> La documentación anterior de las fases 5 y 6.1–6.4.D se conserva íntegra más abajo.
 (partiendo de `5071755`). Los bloques **C.1.A, C.1.B, C.1.C, C.1.D.1.A–C, C.1.D.2, C.1.D.3 y
 C.1.D.4 están cerrados**: implementación, auditoría/validación acreditada y commit con CI
 verde.
@@ -43,7 +44,7 @@ separado, sin dar por hecha la siguiente:
 | **5.2 — Instantáneas de configuración** | **Cerrada** (incluye metadatos de MangoHud) |
 | **5.3 — Captura temprana y evidencias de ejecución** | **Cerrada con limitación conocida.** El observador es **experimental y opcional, apagado por defecto**. Compatibilidad **individual validada en el equipo** en Steam, Heroic, Heronite y Lutris (Wine); simultaneidad validada en **Steam + Steam** (Palworld + Deskrawl) y **Lutris + Steam** (Starsector + Deskrawl). **Heroic + Heronite no garantizada** (ver «Limitación conocida»). |
 | 5.4 — Calidad de comparación | **Funcional y técnicamente completada; pendiente de aceptación final y CI del commit de consolidación (C.1.D.5).** 5.4.0 (auditoría estadística) **cerrada**. 5.4.1 dividida en A/B/C; **bloque A cerrado**, **bloque B cerrado** (persistencia de evaluaciones); **C.1 cerrado** (motor puro desconectado de producción); **C.2 cerrado** (integración y persistencia atómica); **C.3 cerrada** (presentación y activación) dentro del alcance acordado, validada en el equipo con datos sintéticos. **5.4.2 (fiabilidad de la comparación de grupos) cerrada en A–E**, con validación visual en cuatro rondas sobre fixtures sintéticos. **5.4.3**: A (auditoría estadística), B.1 (infraestructura experimental), **B.2 (experimentación masiva)**, **B.3 (experimentación definitiva)** y **B.4 (consolidación)** cerradas; **C.1.A (identidad y atribución)**, **C.1.B (configuración registrada y trazabilidad)** y **C.1.C (gate de hardware)** cerradas con validación real; **C.1.D.1.A–C, C.1.D.2, C.1.D.3 y C.1.D.4 cerradas** con commit y CI verde. **La validación empírica de la metodología estadística (C–F) está aplazada por decisión expresa**: no bloquea este cierre, **no se declara ejecutada ni validada** y debe resolverse antes de la distribución pública (fase 10) o antes si afecta a contratos funcionales o interpretativos de otras fases. La metodología **no está validada con juegos reales**. |
-| 6 — Rediseño visual | **En curso (6.5.D.1).** 6.1, 6.2, 6.3, 6.4.A–D y **6.5.A, 6.5.B, 6.5.C y 6.5.D.1** cerradas (véase §6.5). A continuación: **6.5.D.2**, **6.5.D.3** y, con obligación previa, **6.5.E.0**. Detalle histórico:  6.1, 6.2, **6.3 (layout y navegación)**, **6.4.A (Biblioteca y ficha de juego)** y **6.4.B (identidad de perfiles e integridad, HEAD de cierre `21c07a5`)** cerradas, con CI verde y repositorio limpio. **6.4.C (Benchmarks: UX/UI)**: implementación auditada y validación real del rediseño superada, **pendiente de commit, publicación y CI verde** — no se declara cerrada. **6.4.D (Benchmarks: datos, terminología y jerarquía)**: implementación, validación real y auditoría **aceptadas** técnica, funcional y visualmente; **pendiente de commit, push y CI final** — no se declara cerrada. Ver §6.3, §6.4.A, §6.4.B, §6.4.C y §6.4.D. |
+| 6 — Rediseño visual | **En curso (6.5.D.2 cerrada).** 6.1, 6.2, 6.3, 6.4.A–D y **6.5.A, 6.5.B, 6.5.C, 6.5.D.1 y 6.5.D.2** cerradas (véase §6.5). A continuación: **6.5.D.3** (diagnóstico primero) y, con obligación previa, **6.5.E.0**. Detalle histórico:  6.1, 6.2, **6.3 (layout y navegación)**, **6.4.A (Biblioteca y ficha de juego)** y **6.4.B (identidad de perfiles e integridad, HEAD de cierre `21c07a5`)** cerradas, con CI verde y repositorio limpio. **6.4.C (Benchmarks: UX/UI)**: implementación auditada y validación real del rediseño superada, **pendiente de commit, publicación y CI verde** — no se declara cerrada. **6.4.D (Benchmarks: datos, terminología y jerarquía)**: implementación, validación real y auditoría **aceptadas** técnica, funcional y visualmente; **pendiente de commit, push y CI final** — no se declara cerrada. Ver §6.3, §6.4.A, §6.4.B, §6.4.C y §6.4.D. |
 | 7 — (reservada) | Pendiente |
 | **8 — Internacionalización (i18n)** | **Pendiente, no empezada.** Registrada en `docs/planificacion-fases.md`. |
 | **9 — Seguridad y hardening** | **Pendiente, no empezada.** Auditoría avanzada; **no** autoriza a posponer vulnerabilidades conocidas. |
@@ -5000,8 +5001,8 @@ tipada (C; C.2 implementado, C.3 pendiente).
 | **6.5.B** | **Cerrada.** |
 | **6.5.C** | **Cerrada.** |
 | **6.5.D.1** | **Cerrada.** Pruebas del juego: comparaciones guardadas por juego. |
-| 6.5.D.2 | Guardar comparaciones desde las pruebas del juego. **Pendiente, no empezada.** |
-| 6.5.D.3 | Sustituir el modal de pruebas por una vista completa integrada. **Pendiente, no empezada.** |
+| **6.5.D.2** | **Cerrada.** Guardar comparaciones desde las pruebas del juego (2026-12-09). |
+| 6.5.D.3 | Sustituir el modal de pruebas por una vista completa integrada. **Pendiente; comienza con diagnóstico.** |
 | **6.5.E.0** | **Auditoría y corrección de escáneres.** Deuda obligatoria (véase §6.5.E.0). |
 | 6.5.E | Juegos no instalados y datos conservados. **Pendiente.** |
 | 6.5.F | Limpieza UX/UI. **Pendiente.** |
@@ -5056,6 +5057,74 @@ afectado (estado propio, efecto ya dependiente de `[detalle]`).
   `scrollTop`, no el resultado visual del WebView.
 - Las pruebas de este bloque se ejecutaron en el contenedor: **no demuestran** detección real de
   juegos en el equipo del usuario.
+
+### 6.5.D.2 — Guardar comparaciones desde las pruebas del juego (**CERRADA**, 2026-12-09)
+
+**Fecha de cierre:** 2026-12-09. **Baseline anterior:** `f58fb71`. **Revisión final
+auditada:** **D.2.2-r3**.
+
+#### Recorrido de la subfase
+
+| Bloque | Resultado |
+|---|---|
+| 6.5.D.2.1 | Diagnóstico (solo lectura, sin cambios). |
+| 6.5.D.2.2 | Implementación y auditoría independiente. |
+| D.2.2-r2 | Corrección de los hallazgos **F25–F29** de auditoría. |
+| D.2.2-r3 | Corrección residual y cierre de cobertura. **Aprobada por el auditor externo.** |
+
+#### Funcionalidades verificadas
+
+- **Guardado de comparaciones individuales** desde «Pruebas del juego».
+- **Permanencia en el resultado** después de guardar (sin salto automático de pestaña).
+- **Protección contra guardados duplicados** (cerrojo síncrono y evidencia de escritura).
+- **Actualización del contador** y de la **lista de comparaciones guardadas**.
+- **Presentación de la evaluación persistida sin reinterpretación** (Rust es la autoridad).
+- **Sincronización con Dashboard** mediante el evento existente, sin recarga manual.
+- **Persistencia tras reiniciar la aplicación.**
+- **Protección de navegación durante el guardado** (cerrar, Escape, clic exterior, medir,
+  pestañas, selección y borrados).
+- **Conservación del scroll** en el detalle de participantes (F24, sin regresiones).
+- **Comparaciones de grupos sin opción de guardado.**
+
+#### Evidencia de cierre
+
+- **371 pruebas automatizadas correctas** en **9 suites focalizadas**.
+- **TypeScript sin errores** (`npx tsc --noEmit`).
+- **`git diff --check` limpio.**
+- **Auditoría externa de código: aprobada.**
+- **Validación manual del propietario: 8/8.**
+- **F25–F29 aceptados.** **F24 sin regresiones.**
+- **Suite integral: no ejecutada en este bloque.** La validación de referencia es el CI del
+  commit de consolidación.
+
+#### Alcance técnico
+
+- Se reutiliza `useComparison` en **variante de confirmación externa**, igual que
+  `BenchmarksView`: no hay un segundo camino de persistencia ni reglas de guardado duplicadas.
+- La guarda se comprueba **en el estado del botón y dentro del manejador**; la acreditación se
+  revalida en el manejador, no solo en la apariencia.
+- `src/hooks/useComparison.ts` y `src/components/PruebasJuego.tsx` son los ficheros
+  productivos tocados. **No se modificó Rust, ni los contratos IPC, ni los formatos JSON, ni
+  las reglas de identidad, comparabilidad o evaluación.**
+
+#### Limitación aceptada de F27
+
+Si una **escritura confirmada** nunca llega a observarse en una lectura satisfactoria, el hook
+**conserva la evidencia de guardado** para evitar duplicados.
+
+Consecuencia: un **borrado legítimo anterior a esa observación** puede mantener
+**temporalmente bloqueado** el guardado del mismo par **en esa instancia del hook**.
+
+Esta limitación está **aceptada por el auditor**. **No es bloqueante** y **no autoriza
+reabrir D.2**.
+
+#### Qué **no** se hizo
+
+- **No se ejecutó la suite integral** en este bloque.
+- **No se tocó Rust, IPC ni formatos persistidos.**
+- **No se inventaron identificadores ni inserciones optimistas**: la pertenencia la resuelve
+  Rust y se cruza por **identificador**, nunca por nombre de juego.
+- **No se inició 6.5.D.3.**
 
 ### 6.5.E.0 — Auditoría de escáneres (**DEUDA OBLIGATORIA, PENDIENTE**)
 

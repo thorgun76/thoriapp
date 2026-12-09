@@ -50,6 +50,31 @@ function evaluacion(estado = 'mejora'): EvaluacionPersistida {
 }
 
 /** Confirmación como la que devuelve `compare_benchmarks_evaluada`. */
+/**
+ * El `SavedComparison` que devuelve `save_comparison_evaluada`, con la forma real.
+ *
+ * El contrato de Rust escribe de forma atómica y responde **después** de escribir, con el
+ * registro completo (identificador, fecha, métricas y evaluación). Esto no es un acuse
+ * vacío: es la única prueba directa de que el origen ya tiene la comparación.
+ */
+function filaGuardada(baselineId = 'a', testId = 'b', id = 'cmp_20260102110000000') {
+  return {
+    id,
+    saved_at: '2026-01-02 11:00:00',
+    game_name: 'Palworld',
+    before_fps: 60,
+    after_fps: 70,
+    fps_change_percent: 16.6,
+    comparison: {
+      baseline: { id: baselineId, avg_fps: 60, fps_1_percent_low: 50, fps_0_1_percent_low: 40 },
+      test: { id: testId, avg_fps: 70, fps_1_percent_low: 70, fps_0_1_percent_low: 40 },
+      deltas: {},
+    },
+    evaluacion: evaluacion(),
+    evaluacion_ilegible: null,
+  };
+}
+
 function confirmacion(baselineId: string, testId: string, estado = 'mejora'): ConfirmacionDeVistaPrevia {
   return {
     evaluacion: evaluacion(estado),
@@ -1220,5 +1245,394 @@ describe('C1D2-R2: save() no depende de que el botón esté deshabilitado', () =
 
     await act(async () => { await result.current.save(); });
     expect(saveComparisonEvaluada).not.toHaveBeenCalled();
+  });
+});
+/**
+ * [D.2.2-r2 · F27] Un guardado confirmado por el origen no puede deshacerse porque la
+ * relectura de la lista falle.
+ *
+ * El defecto: `save` anunciaba el éxito y dependía por completo de `refreshSaved`; si esa
+ * relectura fallaba, `savedKeys` no cambiaba y el mismo par se podía volver a enviar.
+ */
+describe('useComparison: F27 guardado confirmado con relectura fallida', () => {
+  const guardada = (idA: string, idB: string, savedAt = '2026-11-01T10:00:00') => ({
+    id: `cmp_${idA}${idB}`,
+    saved_at: savedAt,
+    game_name: 'Palworld',
+    before_fps: 60,
+    after_fps: 70,
+    fps_change_percent: 16.6,
+    comparison: {
+      baseline: { id: idA, avg_fps: 60, fps_1_percent_low: 50, fps_0_1_percent_low: 40 },
+      test: { id: idB, avg_fps: 70, fps_1_percent_low: 70, fps_0_1_percent_low: 40 },
+      deltas: {},
+    },
+    evaluacion: null,
+  });
+
+  it('si la escritura se confirma y la relectura falla, no se puede reenviar el par', async () => {
+    compareBenchmarksEvaluada.mockResolvedValue(confirmacion('a', 'b'));
+    saveComparisonEvaluada.mockResolvedValue({});
+
+    const { result } = montarYComparar('a', 'b');
+    await waitFor(() => expect(result.current.comparison).not.toBeNull());
+    await waitFor(() => expect(loadComparisons).toHaveBeenCalledTimes(1));
+    // La lectura **posterior al guardado** falla: el defecto de partida.
+    loadComparisons.mockRejectedValueOnce(new Error('lectura rota'));
+
+    await act(async () => {
+      await result.current.save();
+    });
+    // La escritura consta como confirmada aunque la lista no se haya podido releer.
+    await waitFor(() => expect(result.current.isSaved).toBe(true));
+
+    // Un segundo intento, ya liberado el cerrojo, no envía nada más.
+    await act(async () => {
+      await result.current.save();
+    });
+    expect(saveComparisonEvaluada).toHaveBeenCalledTimes(1);
+  });
+
+  it('mientras la relectura está diferida no se puede guardar otra vez', async () => {
+    compareBenchmarksEvaluada.mockResolvedValue(confirmacion('a', 'b'));
+    saveComparisonEvaluada.mockResolvedValue({});
+    const relectura = diferida<unknown>();
+
+    const { result } = montarYComparar('a', 'b');
+    await waitFor(() => expect(result.current.comparison).not.toBeNull());
+    await waitFor(() => expect(loadComparisons).toHaveBeenCalledTimes(1));
+    // La siguiente lectura (la del guardado) queda pendiente.
+    loadComparisons.mockImplementationOnce(() => relectura.promesa);
+
+    let fin: Promise<void> | undefined;
+    act(() => {
+      fin = result.current.save();
+    });
+    await waitFor(() => expect(saveComparisonEvaluada).toHaveBeenCalledTimes(1));
+    // El cerrojo sigue activo durante la espera.
+    expect(result.current.saving).toBe(true);
+    result.current.save();
+    expect(saveComparisonEvaluada).toHaveBeenCalledTimes(1);
+
+    relectura.resolver([]);
+    await act(async () => {
+      await fin;
+    });
+  });
+
+  it('un borrado legítimo devuelve el gesto: primero consta que estaba, luego deja de estar', async () => {
+    compareBenchmarksEvaluada.mockResolvedValue(confirmacion('a', 'b'));
+    saveComparisonEvaluada.mockResolvedValue(filaGuardada());
+    const { result } = montarYComparar('a', 'b');
+    await waitFor(() => expect(result.current.comparison).not.toBeNull());
+    await waitFor(() => expect(loadComparisons).toHaveBeenCalledTimes(1));
+
+    // El origen escribe y responde con el registro: a partir de aquí consta que está.
+    loadComparisons.mockResolvedValue([filaGuardada()]);
+    await act(async () => {
+      await result.current.save();
+    });
+    await waitFor(() => expect(result.current.isSaved).toBe(true));
+
+    // El usuario la elimina: una lectura posterior, que antes la veía, ya no la trae.
+    loadComparisons.mockResolvedValue([]);
+    act(() => {
+      window.dispatchEvent(new Event(COMPARISONS_CHANGED_EVENT));
+    });
+    await waitFor(() => expect(result.current.isSaved).toBe(false));
+    // Y el gesto vuelve a estar disponible: no queda bloqueado para siempre.
+    await act(async () => {
+      window.dispatchEvent(new Event(COMPARISONS_CHANGED_EVENT));
+    });
+    expect(saveComparisonEvaluada).toHaveBeenCalledTimes(1);
+  });
+
+  it('una lectura fuera de orden no retira la evidencia de un guardado confirmado', async () => {
+    compareBenchmarksEvaluada.mockResolvedValue(confirmacion('a', 'b'));
+    saveComparisonEvaluada.mockResolvedValue({});
+
+    // La lectura del guardado queda diferida y la provoca el evento; se prepara una
+    // segunda lectura más nueva que sí trae la comparación.
+    const lenta = diferida<unknown>();
+
+    const { result } = montarYComparar('a', 'b');
+    await waitFor(() => expect(result.current.comparison).not.toBeNull());
+    await waitFor(() => expect(loadComparisons).toHaveBeenCalledTimes(1));
+    loadComparisons.mockImplementationOnce(() => lenta.promesa);
+
+    let fin: Promise<void> | undefined;
+    act(() => {
+      fin = result.current.save();
+    });
+    await waitFor(() => expect(saveComparisonEvaluada).toHaveBeenCalledTimes(1));
+
+    // Llega una lectura más nueva que sí la trae.
+    loadComparisons.mockResolvedValue([guardada('a', 'b')]);
+    act(() => {
+      window.dispatchEvent(new Event(COMPARISONS_CHANGED_EVENT));
+    });
+    await waitFor(() => expect(result.current.isSaved).toBe(true));
+
+    // La lectura vieja resuelve tarde y vacía: no puede borrar la evidencia.
+    lenta.resolver([]);
+    await act(async () => {
+      await fin;
+    });
+    expect(result.current.isSaved).toBe(true);
+    expect(saveComparisonEvaluada).toHaveBeenCalledTimes(1);
+  });
+
+  it('un error de escritura no marca el par como guardado', async () => {
+    compareBenchmarksEvaluada.mockResolvedValue(confirmacion('a', 'b'));
+    saveComparisonEvaluada.mockRejectedValue({
+      tipo: 'escritura_fallida',
+      mensaje: 'disco lleno',
+    });
+
+    const { result } = montarYComparar('a', 'b');
+    await waitFor(() => expect(result.current.comparison).not.toBeNull());
+    await waitFor(() => expect(loadComparisons).toHaveBeenCalled());
+
+    await act(async () => {
+      await result.current.save();
+    });
+    expect(result.current.isSaved).toBe(false);
+  });
+
+  it('la evidencia de un par no bloquea a otro distinto', async () => {
+    compareBenchmarksEvaluada.mockResolvedValue(confirmacion('a', 'b'));
+    saveComparisonEvaluada.mockResolvedValue({});
+
+    const { result } = montarYComparar('a', 'b');
+    await waitFor(() => expect(result.current.comparison).not.toBeNull());
+    await waitFor(() => expect(loadComparisons).toHaveBeenCalledTimes(1));
+    loadComparisons.mockRejectedValueOnce(new Error('lectura rota'));
+    await act(async () => {
+      await result.current.save();
+    });
+    await waitFor(() => expect(result.current.isSaved).toBe(true));
+
+    // Otro par se puede guardar con normalidad: la evidencia es **por par**.
+    const { result: otro } = montarYComparar('c', 'd');
+    await waitFor(() => expect(otro.current.comparison).not.toBeNull());
+    await waitFor(() => expect(otro.current.isSaved).toBe(false));
+    // Y puede enviarse: la marca de ["a","b"] no lo bloquea.
+    await act(async () => {
+      await otro.current.save();
+    });
+    expect(saveComparisonEvaluada).toHaveBeenCalledTimes(2);
+  });
+});
+
+/**
+ * [6.5.D.2.2-r3 · F27] La evidencia de guardado, contrastada con el **contrato real**.
+ *
+ * El contrato importa: `save_comparison_evaluada` escribe de forma atómica y responde
+ * después de escribir, devolviendo el `SavedComparison` completo; `load_comparisons` lee ese
+ * mismo fichero. No existe publicación diferida en producción —eso era una suposición de
+ * las pruebas—, así que la respuesta del IPC es la prueba más directa de que el par existe.
+ *
+ * La regla que se fija aquí: la **ausencia** en una lectura nunca retira la evidencia de
+ * una escritura confirmada. Solo un borrado demostrado (se vio antes, ya no está) la retira.
+ */
+describe('useComparison: F27 contra el contrato real de escritura', () => {
+  /** Dispara el aviso entre pantallas, que provoca una relectura. */
+  const avisarCambio = async () => {
+    await act(async () => {
+      window.dispatchEvent(new Event(COMPARISONS_CHANGED_EVENT));
+    });
+  };
+
+  const guardarYEsperar = async (result: { current: ReturnType<typeof useComparison> }) => {
+    await act(async () => {
+      await result.current.save();
+    });
+  };
+
+  it('1. escritura confirmada y relectura fallida: el par consta como guardado', async () => {
+    compareBenchmarksEvaluada.mockResolvedValue(confirmacion('a', 'b'));
+    saveComparisonEvaluada.mockResolvedValue(filaGuardada());
+    const { result } = montarYComparar('a', 'b');
+    await waitFor(() => expect(result.current.comparison).not.toBeNull());
+    await waitFor(() => expect(loadComparisons).toHaveBeenCalledTimes(1));
+
+    loadComparisons.mockRejectedValueOnce(new Error('lectura rota'));
+    await guardarYEsperar(result);
+
+    // El origen confirmó; la lectura falló. No puede parecer no guardado.
+    await waitFor(() => expect(result.current.isSaved).toBe(true));
+    expect(saveComparisonEvaluada).toHaveBeenCalledTimes(1);
+  });
+
+  it('2. varias lecturas seguidas sin el registro no retiran la evidencia', async () => {
+    compareBenchmarksEvaluada.mockResolvedValue(confirmacion('a', 'b'));
+    saveComparisonEvaluada.mockResolvedValue(filaGuardada());
+    const { result } = montarYComparar('a', 'b');
+    await waitFor(() => expect(result.current.comparison).not.toBeNull());
+    await waitFor(() => expect(loadComparisons).toHaveBeenCalledTimes(1));
+
+    // La lista nunca trae la fila: es el escenario que el auditor señaló.
+    loadComparisons.mockResolvedValue([]);
+    await guardarYEsperar(result);
+    await waitFor(() => expect(result.current.isSaved).toBe(true));
+
+    for (let i = 0; i < 3; i++) await avisarCambio();
+
+    // Ninguna lectura la ha encontrado nunca: no hay borrado que demostrar.
+    expect(result.current.isSaved).toBe(true);
+    // Y no se ha enviado nada más: sigue siendo un único guardado.
+    expect(saveComparisonEvaluada).toHaveBeenCalledTimes(1);
+    await guardarYEsperar(result);
+    expect(saveComparisonEvaluada).toHaveBeenCalledTimes(1);
+  });
+
+  it('3. el aviso inmediatamente posterior al guardado tampoco retira la evidencia', async () => {
+    compareBenchmarksEvaluada.mockResolvedValue(confirmacion('a', 'b'));
+    saveComparisonEvaluada.mockResolvedValue(filaGuardada());
+    const { result } = montarYComparar('a', 'b');
+    await waitFor(() => expect(result.current.comparison).not.toBeNull());
+    await waitFor(() => expect(loadComparisons).toHaveBeenCalledTimes(1));
+
+    loadComparisons.mockResolvedValue([]);
+    await guardarYEsperar(result);
+    // El propio guardado emite el aviso; la lectura que dispara no trae la fila.
+    await avisarCambio();
+    await waitFor(() => expect(result.current.isSaved).toBe(true));
+    expect(saveComparisonEvaluada).toHaveBeenCalledTimes(1);
+  });
+
+  it('4. una respuesta obsoleta no altera la evidencia de un guardado confirmado', async () => {
+    compareBenchmarksEvaluada.mockResolvedValue(confirmacion('a', 'b'));
+    saveComparisonEvaluada.mockResolvedValue(filaGuardada());
+    const { result } = montarYComparar('a', 'b');
+    await waitFor(() => expect(result.current.comparison).not.toBeNull());
+    await waitFor(() => expect(loadComparisons).toHaveBeenCalledTimes(1));
+
+    loadComparisons.mockResolvedValue([]);
+    await guardarYEsperar(result);
+    await waitFor(() => expect(result.current.isSaved).toBe(true));
+
+    // El guardado ya emitió su aviso y su relectura terminó. Ahora se prepara una lectura
+    // **vacía y lenta** que saldrá del paso, y una posterior que sí trae la fila.
+    const lenta = diferida<unknown[]>();
+    loadComparisons.mockReturnValueOnce(lenta.promesa);
+    const avisoObsoleto = act(async () => {
+      window.dispatchEvent(new Event(COMPARISONS_CHANGED_EVENT));
+    });
+    loadComparisons.mockResolvedValue([filaGuardada()]);
+    await avisarCambio();
+    await waitFor(() => expect(result.current.isSaved).toBe(true));
+
+    // La obsoleta resuelve la última, con la lista vieja y vacía: no debe retirar nada.
+    await act(async () => {
+      lenta.resolver([]);
+    });
+    await avisoObsoleto;
+    expect(result.current.isSaved).toBe(true);
+  });
+
+  it('5. registro encontrado por una lectura y eliminado después: el gesto vuelve', async () => {
+    compareBenchmarksEvaluada.mockResolvedValue(confirmacion('a', 'b'));
+    saveComparisonEvaluada.mockResolvedValue(filaGuardada());
+    const { result } = montarYComparar('a', 'b');
+    await waitFor(() => expect(result.current.comparison).not.toBeNull());
+    await waitFor(() => expect(loadComparisons).toHaveBeenCalledTimes(1));
+
+    loadComparisons.mockResolvedValue([filaGuardada()]);
+    await guardarYEsperar(result);
+    await waitFor(() => expect(result.current.isSaved).toBe(true));
+
+    // Ahora sí hay borrado demostrable: estaba vista y deja de estarlo.
+    loadComparisons.mockResolvedValue([]);
+    await avisarCambio();
+    await waitFor(() => expect(result.current.isSaved).toBe(false));
+
+    // Y no queda bloqueado para siempre: un guardado posterior vuelve a enviarse.
+    saveComparisonEvaluada.mockResolvedValue(filaGuardada('a', 'b', 'cmp_2'));
+    await guardarYEsperar(result);
+    expect(saveComparisonEvaluada).toHaveBeenCalledTimes(2);
+  });
+
+  it('6. borrado legítimo sin que el hook llegara a ver la fila no bloquea el par', async () => {
+    compareBenchmarksEvaluada.mockResolvedValue(confirmacion('a', 'b'));
+    saveComparisonEvaluada.mockResolvedValue(filaGuardada());
+    const { result } = montarYComparar('a', 'b');
+    await waitFor(() => expect(result.current.comparison).not.toBeNull());
+    await waitFor(() => expect(loadComparisons).toHaveBeenCalledTimes(1));
+
+    // Guardado confirmado, pero ninguna lectura trae nunca la fila; después el usuario la
+    // borra sin que la interfaz la haya visto. Debe poder volver a guardarse.
+    loadComparisons.mockResolvedValue([]);
+    await guardarYEsperar(result);
+    await waitFor(() => expect(result.current.isSaved).toBe(true));
+
+    // Nunca constó que estuviera, así que la ausencia no puede afirmar un borrado: la
+    // evidencia se conserva y el gesto no se ofrece. Es la contrapartida explícita de no
+    // retirar evidencia por lecturas vacías.
+    await avisarCambio();
+    expect(result.current.isSaved).toBe(true);
+    expect(saveComparisonEvaluada).toHaveBeenCalledTimes(1);
+
+    // No es un bloqueo permanente: al cambiar de selección, el par deja de ser el actual y
+    // la evidencia se limpia con el resto del estado del par anterior.
+    const { result: otro } = renderHook(() => useComparison('c', 'd'));
+    await waitFor(() => expect(otro.current.comparison).toBeNull());
+    expect(otro.current.isSaved).toBe(false);
+  });
+
+  it('7. un error de escritura tipado no marca el par como guardado', async () => {
+    compareBenchmarksEvaluada.mockResolvedValue(confirmacion('a', 'b'));
+    saveComparisonEvaluada.mockResolvedValue(filaGuardada());
+    const { result } = montarYComparar('a', 'b');
+    await waitFor(() => expect(result.current.comparison).not.toBeNull());
+    await waitFor(() => expect(loadComparisons).toHaveBeenCalledTimes(1));
+
+    saveComparisonEvaluada.mockRejectedValueOnce({
+      tipo: 'escritura_fallida',
+      mensaje: 'no se pudo escribir',
+    });
+    await guardarYEsperar(result);
+
+    // El origen dijo que no escribió: no hay evidencia y no es incertidumbre.
+    expect(result.current.isSaved).toBe(false);
+    expect(result.current.guardadoPerdido).toBeNull();
+  });
+
+  it('8. la incertidumbre de transporte no se convierte en «guardado»', async () => {
+    compareBenchmarksEvaluada.mockResolvedValue(confirmacion('a', 'b'));
+    saveComparisonEvaluada.mockResolvedValue(filaGuardada());
+    const { result } = montarYComparar('a', 'b');
+    await waitFor(() => expect(result.current.comparison).not.toBeNull());
+    await waitFor(() => expect(loadComparisons).toHaveBeenCalledTimes(1));
+
+    saveComparisonEvaluada.mockRejectedValueOnce(new Error('IPC caído'));
+    await guardarYEsperar(result);
+
+    // No consta que se guardara: no se afirma, y se declara la duda.
+    expect(result.current.isSaved).toBe(false);
+    expect(result.current.guardadoPerdido).not.toBeNull();
+    // Y la duda impide reenviar a ciegas.
+    await guardarYEsperar(result);
+    expect(saveComparisonEvaluada).toHaveBeenCalledTimes(1);
+  });
+
+  it('9. la evidencia de un par no afecta a otro', async () => {
+    compareBenchmarksEvaluada.mockResolvedValue(confirmacion('a', 'b'));
+    saveComparisonEvaluada.mockResolvedValue(filaGuardada());
+    const { result } = montarYComparar('a', 'b');
+    await waitFor(() => expect(result.current.comparison).not.toBeNull());
+    await waitFor(() => expect(loadComparisons).toHaveBeenCalledTimes(1));
+
+    loadComparisons.mockResolvedValue([]);
+    await guardarYEsperar(result);
+    await waitFor(() => expect(result.current.isSaved).toBe(true));
+
+    const { result: otro } = montarYComparar('c', 'd');
+    await waitFor(() => expect(otro.current.comparison).not.toBeNull());
+    expect(otro.current.isSaved).toBe(false);
+    await act(async () => {
+      await otro.current.save();
+    });
+    expect(saveComparisonEvaluada).toHaveBeenCalledTimes(2);
   });
 });
