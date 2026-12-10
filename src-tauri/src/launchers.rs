@@ -635,6 +635,9 @@ fn ejecutable_en_biblioteca_de_la_tienda(dir: &Path, epic_id: &str) -> Option<St
 /// Usa legendaryConfig/legendary/installed.json (archivo central de juegos instalados)
 ///
 /// Adaptador: la lectura es la misma que la de la versión con estado.
+///
+/// Solo lo usan las pruebas; la ruta productiva es la variante con estado.
+#[cfg(test)]
 fn scan_heroic_epic_games(dir: &Path) -> Vec<ExternalGame> {
     scan_heroic_epic_games_con_estado(dir).0
 }
@@ -1880,6 +1883,9 @@ fn heronite_library_files(data_dir: &Path) -> Vec<PathBuf> {
 /// (`library` / `games`), que es como escriben las distintas versiones.
 ///
 /// Adaptador: la lectura es la misma que la de la versión con estado.
+///
+/// Solo lo usan las pruebas; la ruta productiva es la variante con estado.
+#[cfg(test)]
 fn heronite_store_entries(path: &Path) -> Vec<(String, serde_json::Value)> {
     heronite_store_entries_con_estado(path).0
 }

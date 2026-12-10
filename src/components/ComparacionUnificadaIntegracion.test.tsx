@@ -240,9 +240,17 @@ describe('U1 · guardado de la evaluación individual', () => {
     expect(saveComparisonEvaluada).toHaveBeenCalledWith(confirmacion('a', 'b'), null);
 
     // 9. El resultado del guardado se confirma en la interfaz.
-    await waitFor(() =>
-      expect(screen.getByText(/Guardada en Comparaciones/i)).toBeTruthy()
-    );
+    //
+    // [D3-A6] Antes se buscaba por texto (`getByText`), y el mismo texto vive en dos sitios:
+    // el aviso (`role="status"`) y el propio botón, ya deshabilitado. La consulta encontraba
+    // dos elementos y lanzaba «Found multiple elements». Se identifica el **botón** por su
+    // rol y nombre accesible, que además es lo que se afirma: que el control queda
+    // deshabilitado porque la pareja ya está guardada. No se usa `getAllByText`: eso
+    // escondería la ambigüedad en vez de resolverla.
+    const botonTrasGuardar = await screen.findByRole('button', {
+      name: /Guardada en Comparaciones/i,
+    });
+    expect((botonTrasGuardar as HTMLButtonElement).disabled).toBe(true);
 
     // Guardar **no** reevalúa: la evaluación presentada no se vuelve a pedir.
     expect(compareBenchmarksEvaluada).toHaveBeenCalledTimes(1);

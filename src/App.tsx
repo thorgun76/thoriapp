@@ -46,6 +46,7 @@ import type {
   Param,
   Profile,
   SidebarView,
+  SubvistaDeJuego,
   View,
 } from './lib/types';
 import { useCatalogoDeAjustes } from './hooks/useCatalogoDeAjustes';
@@ -129,6 +130,14 @@ const pickProfileFile = (onContent: (content: string, fileName: string) => void)
 // ("Elden Ring: Nightreign"), y una barra convertiría el nombre en una carpeta.
 const fileSafeName = (s: string) => s.replace(/[/\\:*?"<>|]/g, '-').trim();
 
+/**
+ * [D3-F1] Aviso único para las salidas externas bloqueadas por un guardado en curso.
+ *
+ * Mismo texto que ya usa `PruebasJuego` para sus propias salidas (`avisarBloqueado`): es
+ * la misma situación y no debe sonar distinta según por dónde se intente salir.
+ */
+const BLOQUEO_POR_GUARDADO = 'Espera a que termine el guardado.';
+
 // ==================== COMPONENTE PRINCIPAL ====================
 function App() {
   // Estados principales
@@ -172,18 +181,35 @@ function App() {
    * distintos no significa nada. Aquí solo se consulta y se borra; para medir se lleva a
    * la pestaña Benchmarks, que sí sabe capturar y analizar.
    */
-  const [pruebasDeJuego, setPruebasDeJuego] = useState<{
-    appid: number;
-    gameName: string;
-    /**
-     * [F18] Clave de identidad **ya calculada por Rust** (`steam:<appid>`, `heroic:…`).
-     *
-     * Sin ella el modal solo podía buscar por AppID, y un juego identificado por nombre o
-     * por lanzador no se encontraba. No se construye aquí: se transporta la que trae el
-     * juego de la biblioteca, para no reimplementar la regla de identidad en TypeScript.
-     */
-    claveDeJuego: string | null;
-  } | null>(null);
+  /**
+   * Subvista del área principal cuando hay un juego abierto.
+   *
+   * [6.5.D.3] «Pruebas del juego» dejó de ser un modal: pasa a ser una subvista más de
+   * «Mi biblioteca», junto a la ficha. La ficha **no se desmonta**: se oculta con `hidden`
+   * mientras dura la subvista, para conservar sus estados locales (pestaña del motor,
+   * ediciones sin guardar del formulario, posición de desplazamiento).
+   */
+  const [subvistaDeJuego, setSubvistaDeJuego] = useState<SubvistaDeJuego>('ficha');
+  /**
+   * [D3-F1] ¿Hay un guardado de comparación en vuelo dentro de Pruebas del juego?
+   *
+   * El modal impedía físicamente tocar el menú lateral y el buscador; sin él, esas rutas
+   * quedarían accesibles y podrían desmontar la vista a mitad de una escritura. App no
+   * decide **cuándo** hay guardado: se lo comunica `PruebasJuego`, que es quien tiene el
+   * cerrojo síncrono. Aquí solo se bloquean las salidas que invalidarían la operación.
+   *
+   * Se mantiene en un **ref** y no en un `useState` a propósito: `setState` no surte efecto
+   * hasta el siguiente render, así que entre el clic que inicia el guardado y ese render el
+   * estado todavía diría «libre» y una salida podría colarse. El ref se actualiza en el
+   * mismo tick que el cerrojo de `PruebasJuego`, que sigue siendo la única autoridad.
+   */
+  const bloqueoDeNavegacion = useRef(false);
+  /** [D3-A3] Botón turquesa de acceso: es donde vuelve el foco al regresar de las pruebas. */
+  const botonDePruebasRef = useRef<HTMLButtonElement | null>(null);
+  /** [D3-A3] Posición de la ficha antes de entrar en las pruebas, para devolverla. */
+  const desplazamientoDeLaFicha = useRef<number | null>(null);
+  /** [D3-A2] Contenedor que desplaza de verdad en `App` (ver su comentario en el JSX). */
+  const contenidoRef = useRef<HTMLDivElement | null>(null);
   const [view, setView] = useState<View>('recommendations');
   // Hardware: detectado una sola vez por su propio hook (ver src/hooks/useHardware.ts)
   const { hw } = useHardware();
@@ -472,13 +498,71 @@ function App() {
 
   // openGame delega en useGameDetails y reinicia la selección de esta vista
   /**
+   * [D3-A3] Vuelve de la subvista de pruebas a la ficha conservando el sitio.
+   *
+   * Volver no es abandonar: la ficha siguió montada (oculta), así que conserva su estado.
+   * Lo que `hidden` sí pierde es la posición de desplazamiento del contenedor y el foco,
+   * porque ambos son del DOM y no del componente. Se restauran aquí, en el orden correcto:
+   * primero la posición y después el foco con `preventScroll`, que si no la anularía.
+   */
+  const volverALaFicha = () => {
+    setSubvistaDeJuego('ficha');
+    // En el siguiente commit la ficha ya está visible y el contenedor tiene su altura.
+    requestAnimationFrame(() => {
+      const contenedor = contenidoRef.current;
+      const posicion = desplazamientoDeLaFicha.current;
+      desplazamientoDeLaFicha.current = null;
+      if (contenedor && posicion !== null) contenedor.scrollTop = posicion;
+      botonDePruebasRef.current?.focus({ preventScroll: true });
+    });
+  };
+
+  /**
+   * [D3-A1] Continuación efectiva de una apertura de juego.
+   *
+   * Abrir un juego tiene que hacer dos cosas distintas: cambiar el contexto (lo hace
+   * `abrir`) y dejar la interfaz en un sitio donde ese contexto se vea. Antes de 6.5.D.3.4
+   * lo segundo vivía solo en `onPickSuggestion` y solo en su rama inmediata: si la apertura
+   * pasaba por el diálogo —«Descartar y cambiar» o «Guardar y continuar»—, el juego quedaba
+   * seleccionado pero la sección no cambiaba y la búsqueda no se limpiaba.
+   *
+   * Se llama desde los **dos** sitios que dan por completada una apertura: la rama
+   * inmediata de `pedirAbrirJuego` y el `onConfirm` del diálogo. Nadie de fuera tiene que
+   * recordar invocarla, que era el defecto que dejaba ramas a medias.
+   */
+  const fijarDestinoDeApertura = () => {
+    setSidebarView(viewForOpenedGame(sidebarView));
+    // Entrar en un juego siempre deja la ficha delante, nunca la subvista de pruebas de
+    // otro juego.
+    setSubvistaDeJuego('ficha');
+    clearSearch();
+  };
+
+  /**
    * Abre un juego, avisando antes si se van a perder cambios sin guardar.
    *
    * Es el único camino de apertura: si hubiera dos (uno que pregunta y otro que no), el
    * que no pregunta acabaría usándose. Cambiar de juego descarta la configuración actual
    * igual que cargar un perfil, así que se trata igual.
+   *
+   * Completa **todas** las aperturas aceptadas, ella misma: la inmediata, la del `onConfirm`
+   * del diálogo y la de volver al mismo juego. No devuelve nada que el llamador tenga que
+   * interpretar; antes devolvía un booleano que decía «navega tú», y esa era justo la forma
+   * de que una rama acabara navegando y otra no.
+   *
+   * [D3-A4] La protección de guardado en vuelo vive **aquí dentro**, no en cada llamador.
+   * Antes la comprobaban dos de las tres salidas (`onNavigate` y `onPickSuggestion`) y la
+   * tercera (`onOpenGame`, la tarjeta de la biblioteca) no: por ahí se podía abrir otro
+   * juego con una escritura pendiente y desmontar la vista a mitad. Al centralizarla, no
+   * hay camino de apertura que pueda olvidarla.
    */
-  const pedirAbrirJuego = (g: Game) => {
+  const pedirAbrirJuego = (g: Game): void => {
+    // [D3-A4] Se consulta el ref y no un estado: `setState` no surte efecto hasta el render
+    // siguiente y dejaría una ventana en la que el cerrojo parecería libre.
+    if (bloqueoDeNavegacion.current) {
+      setToast(BLOQUEO_POR_GUARDADO);
+      return;
+    }
     // Se comparan identidades, no AppIDs: con appid todos los juegos externos son 0 y
     // cambiar de uno a otro no se detectaba como cambio. Sin identidad, nunca son iguales.
     const claveActual = current ? claveDeJuego(current) : null;
@@ -487,7 +571,22 @@ function App() {
     // Se compara contra la referencia de la ficha (`guardada` si la hay, si no `inicial`),
     // no solo contra el perfil guardado: sin perfil cargado `savedSnapshot` es `null` y
     // eso hacía que cambiar de juego descartara en silencio lo que había en el editor.
-    if (!mismoJuego && current && hayCambiosRespectoA(instantaneaActual, referencia)) {
+    // [D3-A3] Elegir el juego que ya está abierto no es abrirlo: es volver a su ficha.
+    // Volver a pasar por `abrir` reiniciaría la configuración del motor, la selección y el
+    // perfil cargado, descartando en silencio ediciones pendientes sin llegar a preguntar
+    // (la pregunta solo cubre el cambio de juego).
+    //
+    // Y volver a la ficha no es solo cambiar de subvista: `volverALaFicha` es quien
+    // restaura el desplazamiento y el foco que se capturaron al entrar en las pruebas.
+    // Fijar el destino a secas dejaba esos dos datos sin aplicar y, peor, obsoletos.
+    if (mismoJuego) {
+      // La búsqueda se limpia aquí porque es el gesto que se acaba de hacer (elegir una
+      // sugerencia); `volverALaFicha` solo se ocupa de la posición y el foco.
+      clearSearch();
+      volverALaFicha();
+      return;
+    }
+    if (current && hayCambiosRespectoA(instantaneaActual, referencia)) {
       ask({
         title: 'Cambiar de juego',
         message:
@@ -518,16 +617,28 @@ function App() {
                 // Solo se navega con `guardado`. Un `obsoleto` se escribió en otra ficha, y
                 // un `desactualizado` dejó ediciones posteriores sin guardar: en ambos casos
                 // cerrar este juego descartaría algo que el usuario no ha decidido perder.
-                if (resultado === 'guardado') await abrir(g);
+                if (resultado === 'guardado') {
+                  await abrir(g);
+                  // [D3-A1] La apertura se completó: falta llevar la interfaz al juego.
+                  fijarDestinoDeApertura();
+                }
               })();
             },
           },
         ],
-        onConfirm: () => void abrir(g),
+        // [D3-A1] «Descartar y cambiar» completa la apertura: mismo camino que las otras
+        // dos ramas, para que no haya una que navegue y otra que no.
+        onConfirm: () => {
+          void abrir(g).then(fijarDestinoDeApertura);
+        },
       });
+      // La apertura la completa el `onConfirm`; aquí no se navega todavía.
       return;
     }
+    // [D3-A1] Apertura aceptada sin preguntar: se completa aquí mismo, de modo que el
+    // llamador no tenga que acordarse de navegar después.
     void abrir(g);
+    fijarDestinoDeApertura();
   };
 
   const abrir = async (g: Game) => {
@@ -559,6 +670,10 @@ function App() {
     setInstanciaDeFicha((n) => n + 1);
     setSavedSnapshot(null);
     setPerfilCargado(null);
+    // [D3-A3] Se abandona el contexto de la ficha: una posición capturada ya no describe
+    // ningún sitio al que volver y aplicarla más tarde desplazaría la vista a un punto
+    // arbitrario. Se descarta en vez de arrastrarla.
+    desplazamientoDeLaFicha.current = null;
     closeGame();
   };
 
@@ -1998,7 +2113,16 @@ function App() {
         savedTestsCount={savedTestsCount}
         profilesCount={profiles.length}
         distro={hw?.distro}
-        onNavigate={(v) => { abandonarFicha(() => { setSidebarView(v); cerrarFicha(); }); }}
+        /*
+          [D3-F1] Mientras el guardado de una comparación está en vuelo, cambiar de sección
+          desmontaría Pruebas del juego y perdería la operación a medias. Se comprueba el
+          **ref**, no solo el estado: entre el `setState` y su render hay un tick en el que el
+          estado todavía dice «libre», y la navegación podría colarse por ahí.
+        */
+        onNavigate={(v) => {
+          if (bloqueoDeNavegacion.current) { setToast(BLOQUEO_POR_GUARDADO); return; }
+          abandonarFicha(() => { setSidebarView(v); setSubvistaDeJuego('ficha'); cerrarFicha(); });
+        }}
         observador={estadoObservador}
         onCambiarObservador={cambiarObservador}
       />
@@ -2018,11 +2142,22 @@ function App() {
           onBlur={() => setTimeout(() => setShowSug(false), 200)}
           // La vista de juego solo se pinta dentro de la biblioteca: si se busca desde
           // pruebas, perfiles o benchmarks hay que volver a ella o el clic no hace nada.
-          onPickSuggestion={(g) => { setSidebarView(viewForOpenedGame(sidebarView)); pedirAbrirJuego(g); clearSearch(); }}
+          /*
+            [D3-F6] El buscador es la otra salida externa. Antes cambiaba la sección *antes*
+            de pedir el juego; si `pedirAbrirJuego` acababa cancelando (cambios sin guardar),
+            la vista ya había saltado y el juego abierto seguía siendo el anterior. Ahora se
+            pide primero y solo se navega si la apertura sigue adelante.
+          */
+          // [D3-A1] El llamador no decide nada: protecciones, apertura y destino los resuelve
+          // `pedirAbrirJuego`. Antes cada llamador tenía que acordarse de navegar después.
+          onPickSuggestion={(g) => pedirAbrirJuego(g)}
         />
 
         {/* Content */}
-        <div className="flex-1 overflow-y-auto">
+        {/* [D3-A2] Este `div` es el propietario efectivo del desplazamiento vertical de las
+            vistas integradas: ningún ancestro acota la altura de la vista de pruebas, así
+            que el scroll ocurre aquí y no en su cuerpo. */}
+        <div ref={contenidoRef} className="flex-1 overflow-y-auto">
           <AnimatePresence mode="wait">
             {/* LIBRARY VIEW */}
             {sidebarView === 'library' && !current && (
@@ -2096,6 +2231,15 @@ function App() {
               // Un fallo al pintar la ficha no puede dejar la ventana en negro: la
               // barrera enseña el error y el resto de la app sigue usable.
               <BarreraDeErrores zona={`la ficha de ${current.name}`} onReintentar={() => current && void abrir(current)}>
+              {/*
+                [6.5.D.3 · D3-F2] La ficha **sigue montada** cuando se abre «Pruebas del
+                juego»: solo se oculta con `hidden`. Desmontarla perdería sus estados locales
+                —pestaña del motor, borradores del formulario, posición de desplazamiento— y
+                volver a ella no sería volver, sino abrirla de nuevo. `hidden` la saca del
+                árbol de accesibilidad y de la tabulación, así que no recibe foco ni eventos
+                mientras la subvista está delante.
+              */}
+              <div hidden={subvistaDeJuego === 'pruebas'}>
               <motion.div key="game" initial={false} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="p-4 lg:p-6 xl:p-8">
                 <div className="max-w-6xl mx-auto">
                   {/* Breadcrumb navegable: antes era texto plano que parecía un
@@ -2123,13 +2267,15 @@ function App() {
                     */}
                     <div className="flex items-center gap-3">
                       <button
-                        onClick={() =>
-                          setPruebasDeJuego({
-                            appid: current.appid,
-                            gameName: current.name,
-                            claveDeJuego: claveDeJuegoDeLaBiblioteca(current),
-                          })
-                        }
+                        ref={botonDePruebasRef}
+                        onClick={() => {
+                          // [D3-A3] Se mide **antes** de cambiar el estado, con el DOM aún en
+                          // su sitio; después el contenido cambia y la posición se recorta.
+                          // El contenedor con scroll es el de App, no la ficha.
+                          desplazamientoDeLaFicha.current =
+                            contenidoRef.current?.scrollTop ?? null;
+                          setSubvistaDeJuego('pruebas');
+                        }}
                         className="flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-semibold bg-[var(--pruebas)] text-[var(--bg)] border border-[var(--pruebas)] hover:bg-[var(--pruebas-hover)] hover:border-[var(--pruebas-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pruebas)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]"
                       >
                         <ListChecks className="w-4 h-4" aria-hidden="true" /> Pruebas del juego
@@ -2335,6 +2481,63 @@ function App() {
                   </div>
                 </div>
               </motion.div>
+              </div>
+
+              {/*
+                [6.5.D.3] «Pruebas del juego» como subvista del área principal, no como
+                modal. Solo existe con un juego abierto y con identidad de vista resuelta
+                (`rules` e `info`), que es el mismo requisito que la ficha: sin ese contexto
+                Rust no podría resolver la pertenencia de las grabaciones.
+
+                El contenedor copia las convenciones de anchura y espaciado de la ficha
+                (`max-w-6xl` y el mismo relleno) para que entrar y volver no cambie de
+                escala ni mueva el contenido lateralmente.
+              */}
+              {subvistaDeJuego === 'pruebas' && (
+                <motion.div key="pruebas-de-juego" initial={false} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="p-4 lg:p-6 xl:p-8">
+                  <div className="max-w-6xl mx-auto">
+                    {/* [6.5.D.3] Se conserva `fallback={null}`: la subvista se abre sobre contenido ya
+                        visible (la ficha), y un texto de carga intermitente distraería más que ayudar. */}
+                    <Suspense fallback={null}>
+                      <PruebasJuego
+                        appid={current.appid}
+                        gameName={current.name}
+                        /*
+                          [F18-r5] La clave estructurada que calculó Rust viaja hasta el IPC.
+                          Sin ella, un juego cuyo grupo está identificado por lanzador
+                          (`heroic:…`, `lutris:…`) no se podía encontrar, y un juego nominal
+                          como Palworld tampoco: Rust recibiría solo el nombre y el AppID, que
+                          no bastan cuando el grupo no tiene AppID.
+
+                          No se calcula aquí: se transporta la que ya trae el juego de la
+                          biblioteca.
+                        */
+                        claveDeJuego={claveDeJuegoDeLaBiblioteca(current)}
+                        onClose={volverALaFicha}
+                        onMedir={() => {
+                          // Sale de las pruebas hacia otra sección: no se restaura el sitio
+                          // de la ficha (no se va a ella), así que no pasa por `volverALaFicha`.
+                          // La posición medida al entrar se descarta en vez de aplicarse luego.
+                          desplazamientoDeLaFicha.current = null;
+                          setSubvistaDeJuego('ficha');
+                          setSidebarView('benchmarks');
+                          setToast('Graba con MangoHud y analiza aquí el resultado');
+                        }}
+                        /*
+                          [D3-F1] App no decide cuándo hay un guardado en vuelo: se lo dice
+                          `PruebasJuego`, que es quien tiene el cerrojo síncrono. Sin esto, el
+                          menú lateral y el buscador quedarían accesibles durante la escritura
+                          y podrían desmontar la vista a mitad de la operación.
+                        */
+                        onBloqueoDeNavegacion={(bloqueado) => { bloqueoDeNavegacion.current = bloqueado; }}
+                        // [D3-A2] El contenedor que desplaza de verdad: esta vista no tiene
+                        // scroll propio, así que la posición se mide y se devuelve sobre él.
+                        contenedorDesplazamiento={contenidoRef}
+                      />
+                    </Suspense>
+                  </div>
+                </motion.div>
+              )}
               </BarreraDeErrores>
             )}
 
@@ -2481,32 +2684,6 @@ function App() {
           </motion.div>
         )}
       </AnimatePresence>
-
-      {/* Pruebas del juego abierto: solo lectura y borrado, sin capturar nada. «Medir
-          una prueba nueva» lleva a Benchmarks con el juego ya abierto, que es donde el
-          formulario de análisis tiene sentido. */}
-      {pruebasDeJuego && (
-        <Suspense fallback={null}>
-          <PruebasJuego
-            appid={pruebasDeJuego.appid}
-            gameName={pruebasDeJuego.gameName}
-            /*
-              [F18-r5] La clave estructurada que calculó Rust viaja hasta el IPC. Sin ella, un
-              juego cuyo grupo está identificado por lanzador (`heroic:…`, `lutris:…`) no se
-              podía encontrar, y un juego nominal como Palworld tampoco: Rust recibía solo el
-              nombre y el AppID, que no bastan cuando el grupo no tiene AppID.
-
-              No se calcula aquí: se transporta la que ya trae el juego de la biblioteca.
-            */
-            claveDeJuego={pruebasDeJuego.claveDeJuego}
-            onClose={() => setPruebasDeJuego(null)}
-            onMedir={() => {
-              setPruebasDeJuego(null);
-              setSidebarView('benchmarks');
-            }}
-          />
-        </Suspense>
-      )}
 
       {/* Diálogos propios: el nativo del sistema rompería el estilo de la app */}
       {confirmState && <ConfirmDialog state={confirmState} onClose={close} />}

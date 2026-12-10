@@ -278,6 +278,14 @@ export interface ImportPreview {
   stripped_commands: number;
 }
 export type SidebarView = 'library' | 'tests' | 'profiles' | 'benchmarks';
+/**
+ * Subvista del área principal dentro de «Mi biblioteca».
+ *
+ * No es una sección del menú lateral: solo dice qué pinta el `<main>` cuando hay un juego
+ * abierto. `'ficha'` es la vista de juego de siempre y `'pruebas'` es «Pruebas del juego»,
+ * que desde 6.5.D.3 ocupa el área principal en lugar del modal.
+ */
+export type SubvistaDeJuego = 'ficha' | 'pruebas';
 export type LauncherFilter = 'all' | 'steam' | 'lutris' | 'heroic' | 'heronite';
 
 // ==================== PRUEBAS DE RENDIMIENTO ====================

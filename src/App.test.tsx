@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactElement } from 'react';
 
 /**
@@ -129,8 +129,18 @@ const serializarComando = vi.fn();
 let perfiles: ReturnType<typeof perfil>[] = [];
 let juegos: (typeof JUEGO_A)[] = [];
 
-// [F18-r5] Llamadas que el modal hace al pedir la presentación del juego.
+// [F18-r5] Llamadas que la subvista hace al pedir la presentación del juego.
 const llamadasAPresentacion: Array<Record<string, unknown>> = [];
+
+/**
+ * [F18-r5] Comparaciones guardadas con **identidad estable**.
+ *
+ * La subvista depende de `guardadas.items` para sus contadores. Con `[]` como literal, cada
+ * `loadComparisons` devolvía un array nuevo y `guardadas.items` cambiaba de identidad aunque
+ * el contenido fuese el mismo, de modo que el número de peticiones dependía del orden de
+ * resolución. Como constante de módulo, la identidad es la misma en toda la prueba.
+ */
+const COMPARACIONES_GUARDADAS: unknown[] = [];
 
 vi.mock('./lib/api', () => {
   // Ojo: son **valores**, no funciones, y se construyen dentro de `estaticas()`. El factory
@@ -148,8 +158,8 @@ vi.mock('./lib/api', () => {
       id_ambiguo: false,
     })),
     heroniteUninstalledCount: 0,
-    loadComparisons: [],
-    // [F18-r5] El modal pide la presentación a Rust; aquí no hay datos guardados.
+    loadComparisons: () => Promise.resolve(COMPARACIONES_GUARDADAS),
+    // [F18-r5] La subvista pide la presentación a Rust; aquí no hay datos guardados.
     presentacionDeJuego: (args: Record<string, unknown>) => {
       llamadasAPresentacion.push(args);
       return { sin_resolucion: { motivo: 'sin_datos' } };
@@ -212,6 +222,28 @@ vi.mock('./lib/api', () => {
           if (prop === 'analyzeLaunchCommand') return analizarComando;
           if (prop === 'launchCommandStates') return estadosDelComando;
           if (prop === 'serializeLaunchCommand') return serializarComando;
+          if (prop === 'compareBenchmarksEvaluada') return compareBenchmarksEvaluada;
+          if (prop === 'identidadesDelHistorial') {
+            // Sin identidad acreditada el selector deshabilita las pruebas y no se puede
+            // llegar al guardado; aquí no se prueba la elegibilidad, solo el bloqueo.
+            return (bs: { id: string }[]) =>
+              Promise.resolve(
+                Object.fromEntries(
+                  bs.map((b) => [
+                    b.id,
+                    {
+                      pertenencia: 'acreditada',
+                      se_muestra: true,
+                      comparable: true,
+                      aviso: '',
+                      explicacion: '',
+                    },
+                  ])
+                )
+              );
+          }
+          if (prop === 'saveComparisonEvaluada') return saveComparisonEvaluada;
+          if (prop === 'loadBenchmarksForGame') return loadBenchmarksForGame;
           if (prop === 'validarCargaDePerfil') {
             // Se valida contra la colección viva: el perfil que Rust «confirmaría».
             return (id: string) =>
@@ -420,6 +452,12 @@ beforeEach(() => {
   updateProfile.mockResolvedValue(perfil('p1', 'Perfil uno'));
   saveProfile.mockResolvedValue(perfil('p3', 'Perfil nuevo'));
   borrarPerfil.mockResolvedValue(true);
+
+  // [D3-A4] Comparación evaluada: las pruebas de bloqueo la dejan pendiente a propósito.
+  compareBenchmarksEvaluada.mockReset();
+  saveComparisonEvaluada.mockReset();
+  loadBenchmarksForGame.mockReset();
+  loadBenchmarksForGame.mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -446,6 +484,11 @@ function montar(): ReactElement {
  * **mientras** el guardado está en vuelo. Es la única forma de demostrar el cableado de
  * `App` con el orden de acontecimientos que importa.
  */
+
+// [D3-A4] Se declaran aquí para poder controlarlos desde las pruebas de bloqueo.
+const compareBenchmarksEvaluada = vi.fn();
+const saveComparisonEvaluada = vi.fn();
+const loadBenchmarksForGame = vi.fn();
 
 describe('C06.1 · actualizar desde el modal persiste una sola vez', () => {
   it('llama a updateProfile exactamente una vez y no crea perfil', TIMEOUT, async () => {
@@ -1058,6 +1101,15 @@ describe('[F18-r5] la clave de identidad viaja de App.tsx al IPC', () => {
    * estado, pero no la pasaba a `PruebasJuego`. Con el corte, un juego cuyo grupo está
    * identificado por lanzador no se encontraba. Aquí se monta `App` entera y se comprueba
    * lo único que lo demuestra: que el ipc recibe la clave.
+   *
+   * La subvista integrada sustituye al antiguo modal: se acredita su montaje por la pestaña
+   * de su contenido (`aria-label="Contenido de las pruebas del juego"`), que no existe en la
+   * ficha ni en el botón de acceso, y no por el texto de ese botón.
+   *
+   * Esta prueba no comprueba el ciclo completo de refresco del inventario: los contadores y
+   * la actualización al cambiar la colección guardada tienen su propia cobertura en
+   * `PruebasJuego.test.tsx`. Aquí solo se acredita que la identidad estructurada llega a la
+   * capa de API al abrir la subvista.
    */
   it('al abrir las pruebas de un juego, el IPC recibe su clave estructurada', TIMEOUT, async () => {
     render(montar());
@@ -1073,20 +1125,676 @@ describe('[F18-r5] la clave de identidad viaja de App.tsx al IPC', () => {
     });
     fireEvent.click(boton);
 
-    // Lo que recibe la capa de API es el contexto **real** del juego abierto: su AppID y la
-    // clave estructurada que calculó la biblioteca (`steam:730`), no una inventada.
-    // `PruebasJuego` es `lazy`: el chunk se carga de forma asíncrona, así que el modal pide
-    // la presentación un turno después del clic. Se espera a que el modal esté montado.
+    // Montaje de la subvista: su `tablist` es exclusivo. `PruebasJuego` es `lazy`, así que
+    // el chunk se carga de forma asíncrona y el montaje llega un turno después del clic.
+    const subvista = await waitFor(() => {
+      const region = document.querySelector<HTMLElement>(
+        '[role="tablist"][aria-label="Contenido de las pruebas del juego"]'
+      );
+      if (!region) throw new Error('la subvista de pruebas no está montada');
+      return region;
+    });
+    expect(subvista.getAttribute('aria-label')).toBe('Contenido de las pruebas del juego');
+
+    // La subvista pide la presentación al montarse. Durante la apertura puede haber más de
+    // una petición (refrescos legítimos del inventario), así que basta con que exista alguna:
+    // el contrato se comprueba en **todas** las observadas, no solo en la primera.
+    await waitFor(() => expect(llamadasAPresentacion.length).toBeGreaterThan(0), {
+      timeout: 5000,
+    });
+
+    // Anti-vacío: sin peticiones, el bucle de abajo pasaría sin mirar nada.
+    expect(llamadasAPresentacion.length).toBeGreaterThan(0);
+    for (const llamada of llamadasAPresentacion) {
+      expect(llamada).toEqual({
+        appid: 730,
+        nombre: 'Juego A',
+        clave: 'steam:730',
+      });
+    }
+  });
+});
+
+/**
+ * 6.5.D.3 · «Pruebas del juego» dentro del área principal.
+ *
+ * Montan `App` entera y acreditan lo que solo se ve ahí: la vista sustituye a la ficha sin
+ * desmontarla, el marco sigue en pie y volver devuelve el contexto. No sustituyen a la
+ * validación visual real.
+ *
+ * Antes de 6.5.D.3 la vista era un modal: existía un `role="dialog"` raíz y un velo que
+ * impedía tocar la navegación. Ninguna de las dos cosas debe existir ya.
+ */
+describe('6.5.D.3 · Pruebas del juego integradas en el área principal', () => {
+  const D3 = { timeout: 30000 };
+
+  /** El `<main>` de la aplicación: la región donde debe vivir la vista integrada. */
+  const main = () => document.querySelector('main') as HTMLElement | null;
+  /** El contenedor que envuelve la ficha: es el que se oculta con `hidden`. */
+  const fichaOculta = () => document.querySelector('[hidden]') as HTMLElement | null;
+  /** El botón turquesa de acceso, dentro de la ficha. */
+  const botonPruebas = () =>
+    Array.from(document.querySelectorAll('button')).find((b) =>
+      textoBoton(b).includes('Pruebas del juego')
+    ) as HTMLButtonElement | undefined;
+  /** La raíz de la subvista integrada. */
+  const vistaPruebas = () => document.querySelector('[aria-labelledby="titulo-pruebas-juego"]');
+
+  /**
+   * Abre «Juego A» desde la biblioteca esperando a que **la biblioteca** esté montada.
+   *
+   * `abrirJuego` (compartido) espera a que el nombre aparezca en `body.textContent`, y eso
+   * lo cumple igualmente la ficha de una prueba anterior que quedó abierta: la espera se
+   * satisface al instante y se busca una tarjeta que todavía no existe. Aquí se espera
+   * primero a la tarjeta, que es la condición real.
+   */
+  async function abrirJuegoDesdeBiblioteca() {
     await waitFor(
-      () => expect(document.body.textContent).toContain('Pruebas del juego'),
-      { timeout: 5000 }
+      () => {
+        const n = document.querySelectorAll('[title="Juego A"]').length;
+        const main = document.querySelector('main');
+        if (n === 0) throw new Error(`sin tarjeta; main=${!!main} botones=${document.querySelectorAll('button').length}`);
+        return n;
+      },
+      { timeout: 10000 }
     );
-    // Margen amplio: `App` monta vistas `lazy` y el resto de la suite compite por CPU.
-    await waitFor(() => expect(llamadasAPresentacion).toHaveLength(1), { timeout: 15000 });
-    expect(llamadasAPresentacion[0]).toEqual({
-      appid: 730,
-      nombre: 'Juego A',
-      clave: 'steam:730',
+    await abrirJuego('Juego A');
+  }
+
+  /** Entra en las pruebas del juego que ya está abierto en la ficha. */
+  async function entrarEnPruebas() {
+    const boton = await waitFor(() => {
+      const b = botonPruebas();
+      if (!b) throw new Error('sin botón «Pruebas del juego»');
+      return b;
+    });
+    fireEvent.click(boton);
+    await waitFor(() => expect(vistaPruebas()).not.toBeNull(), { timeout: 10000 });
+  }
+
+  async function abrirJuegoYPruebas() {
+    await abrirJuegoDesdeBiblioteca();
+    await entrarEnPruebas();
+  }
+
+  it(
+    'la vista de pruebas es descendiente del main, no un modal flotante',
+    async () => {
+      render(montar());
+      await abrirJuegoYPruebas();
+
+      const vista = vistaPruebas()!;
+      expect(vista).not.toBeNull();
+      // Descendiente **real** de `<main>`, no solo presente en el documento.
+      expect(main()!.contains(vista)).toBe(true);
+      // Y no hay diálogo raíz ni velo: dejó de ser un modal.
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
+      expect(document.querySelector('.fixed.inset-0')).toBeNull();
+    },
+    D3
+  );
+
+  it(
+    'mientras se ven las pruebas la ficha está oculta, y al volver vuelve a estar visible',
+    async () => {
+      render(montar());
+      await abrirJuegoDesdeBiblioteca();
+      // Antes de entrar, la ficha está visible.
+      expect(fichaOculta()).toBeNull();
+
+      await entrarEnPruebas();
+      // Oculta de verdad: `hidden` en el contenedor que envuelve la ficha.
+      const oculta = fichaOculta();
+      expect(oculta).not.toBeNull();
+      expect(oculta!.hasAttribute('hidden')).toBe(true);
+
+      fireEvent.click(document.querySelector('[aria-label="Volver a la ficha del juego"]')!);
+
+      // Al volver, la ficha deja de estar oculta…
+      await waitFor(() => expect(fichaOculta()).toBeNull(), { timeout: 10000 });
+      // …y la vista de pruebas ya no está montada.
+      expect(vistaPruebas()).toBeNull();
+    },
+    D3
+  );
+
+  it(
+    'conserva el texto escrito en el buscador de ajustes concreto de la ficha',
+    async () => {
+      render(montar());
+      await abrirJuegoDesdeBiblioteca();
+
+      // Control **inequívoco**: su etiqueta accesible, no un placeholder cualquiera.
+      const buscar = (await screen.findByLabelText('Buscar ajuste')) as HTMLInputElement;
+      fireEvent.change(buscar, { target: { value: 'dlss' } });
+      expect(buscar.value).toBe('dlss');
+
+      await entrarEnPruebas();
+      fireEvent.click(document.querySelector('[aria-label="Volver a la ficha del juego"]')!);
+
+      // Se recupera el mismo control y comprobamos que la ficha no se remontó.
+      const buscarDespues = (await screen.findByLabelText('Buscar ajuste')) as HTMLInputElement;
+      expect(buscarDespues).toBe(buscar);
+      expect(buscarDespues.value).toBe('dlss');
+    },
+    D3
+  );
+
+  it(
+    'no aparece ninguna entrada de menú nueva',
+    async () => {
+      render(montar());
+      await abrirJuegoDesdeBiblioteca();
+
+      const entradas = () =>
+        Array.from(document.querySelectorAll('aside button'))
+          .map((b) => textoBoton(b).trim())
+          .filter(Boolean);
+
+      const antes = entradas();
+      await entrarEnPruebas();
+      const despues = entradas();
+
+      // Mismo conjunto exacto: ni añadidas ni quitadas.
+      expect(despues).toEqual(antes);
+      // Y ninguna menciona las pruebas del juego: eso vive en la ficha, no en el menú.
+      expect(despues.some((t) => /pruebas del juego/i.test(t))).toBe(false);
+    },
+    D3
+  );
+
+  it(
+    'el botón «Medir una prueba nueva» sigue llevando a benchmarks',
+    async () => {
+      render(montar());
+      await abrirJuegoYPruebas();
+
+      // Sin grabaciones todavía, el botón dice «Medir la primera»; se aceptan las dos
+      // variantes porque las dos son el mismo control y lo que se acredita es su efecto.
+      const medir = Array.from(document.querySelectorAll('button')).find((b) =>
+        /Medir (una prueba nueva|la primera)/.test(textoBoton(b))
+      );
+      expect(medir).toBeTruthy();
+      fireEvent.click(medir!);
+
+      // Sale hacia otra sección: la subvista se cierra y no se queda montada.
+      await waitFor(() => expect(vistaPruebas()).toBeNull(), { timeout: 10000 });
+      // Y se ha llegado a la sección de benchmarks, que es su destino.
+      expect(document.body.textContent).toMatch(/Benchmarks|benchmark/i);
+    },
+    D3
+  );
+
+  it(
+    'volver no abandona la ficha: sigue abierta con su comando',
+    async () => {
+      render(montar());
+      await abrirJuegoYPruebas();
+      fireEvent.click(document.querySelector('[aria-label="Volver a la ficha del juego"]')!);
+
+      // El comando de lanzamiento solo existe en la ficha abierta, no en la biblioteca.
+      await waitFor(() => expect(document.body.textContent).toContain('Comando de lanzamiento'), {
+        timeout: 10000,
+      });
+      expect(fichaOculta()).toBeNull();
+    },
+    D3
+  );
+
+  it(
+    'al volver el foco regresa al botón turquesa de acceso',
+    async () => {
+      render(montar());
+      await abrirJuegoYPruebas();
+
+      // Se quita el foco de donde estuviera, para que volver no "acierte" por casualidad.
+      (document.activeElement as HTMLElement | null)?.blur();
+      fireEvent.click(document.querySelector('[aria-label="Volver a la ficha del juego"]')!);
+
+      await waitFor(
+        () => expect(document.activeElement).toBe(botonPruebas()),
+        { timeout: 10000 }
+      );
+    },
+    D3
+  );
+});
+
+/** Grabación mínima con la forma que espera la vista de pruebas. */
+function bench(
+  id: string,
+  n: number,
+  { low1 = 50, fps = 60, low01 = 40 } = {}
+) {
+  return {
+    id,
+    // `number` es lo que la interfaz usa para llamarla «Prueba N»: sin él todas se
+    // etiquetarían «Prueba sin número» y no se podrían distinguir.
+    number: n,
+    profile_id: '',
+    game_name: 'Juego A',
+    appid: 730,
+    timestamp: `2026-11-0${n}T10:00:00`,
+    duration_seconds: 60,
+    avg_fps: fps,
+    fps_1_percent_low: low1,
+    fps_0_1_percent_low: low01,
+    max_fps: 120,
+    min_fps: 10,
+    frame_time_avg: 16.6,
+    frame_time_1_percent_high: 33,
+    total_frames: 3600,
+    notes: null,
+    profile_name: `Prueba ${n}`,
+    command: '%command%',
+    env: {},
+    config: {},
+    identidad: null,
+  } as unknown;
+}
+
+/**
+ * 6.5.D.3.4 · D3-A4: protección de las salidas externas durante un guardado.
+ *
+ * Integrada en el área principal, la vista ya no está cubierta por un velo: el menú
+ * lateral y el buscador son alcanzables. Estas pruebas acreditan que, mientras
+ * `PruebasJuego` escribe una comparación, ninguna de esas salidas desmonta la vista ni
+ * pierde la operación, y que la protección se libera igual tras éxito o tras error.
+ *
+ * El bloqueo se dispara por su camino real —el botón de guardar de la vista—, no
+ * simulando un estado interno: lo que se prueba es el cableado completo.
+ */
+describe('6.5.D.3.4 · D3-A4 protección externa durante el guardado', () => {
+  const D4 = { timeout: 45000 };
+
+  const vistaPruebas = () => document.querySelector('[aria-labelledby="titulo-pruebas-juego"]');
+  const botonPruebas = () =>
+    Array.from(document.querySelectorAll('button')).find((b) =>
+      textoBoton(b).includes('Pruebas del juego')
+    ) as HTMLButtonElement | undefined;
+  // Las entradas del menú llevan una insignia con su contador, así que su texto no es
+  // igual al nombre: se busca por prefijo, que sí lo identifica sin ambigüedad.
+  const botonDeSeccion = (nombre: string) =>
+    Array.from(document.querySelectorAll('aside button')).find((b) =>
+      textoBoton(b).trim().startsWith(nombre)
+    ) as HTMLButtonElement | undefined;
+
+  let resolverGuardado: (v: unknown) => void = () => {};
+  let rechazarGuardado: (e: unknown) => void = () => {};
+
+  /**
+   * Deja a la aplicación en la vista de pruebas con una escritura **pendiente**:
+   * dos grabaciones del juego abierto, una marcada como referencia y otra como candidata,
+   * la comparación pedida y el clic en «Guardar comparación» hecho, con el IPC sin responder.
+   */
+  async function conGuardadoPendiente() {
+    await waitFor(() => expect(document.querySelector('[title="Juego A"]')).not.toBeNull(), {
+      timeout: 10000,
+    });
+    await abrirJuego('Juego A');
+
+    const boton = await waitFor(() => {
+      const b = botonPruebas();
+      if (!b) throw new Error('sin botón «Pruebas del juego»');
+      return b;
+    });
+    fireEvent.click(boton);
+    await waitFor(() => expect(vistaPruebas()).not.toBeNull(), { timeout: 10000 });
+
+    // Dos grabaciones comparables en la pestaña de historial.
+    await screen.findByText(/Comparar pruebas/i);
+    fireEvent.click(await screen.findByLabelText('Prueba 1 como referencia'));
+    fireEvent.click(await screen.findByLabelText('Prueba 2 como candidata'));
+    fireEvent.click(await screen.findByTestId('comparar-pruebas'));
+    await waitFor(() => expect(compareBenchmarksEvaluada).toHaveBeenCalled());
+    fireEvent.click(await screen.findByRole('button', { name: /Guardar comparación/ }));
+  }
+
+  beforeEach(() => {
+    saveComparisonEvaluada.mockReturnValue(
+      new Promise((res, rej) => {
+        resolverGuardado = res;
+        rechazarGuardado = rej;
+      })
+    );
+    loadBenchmarksForGame.mockResolvedValue([bench('g1', 1), bench('g2', 2, { low1: 70 })]);
+    // Evaluación de la pareja: la forma exacta que consume la vista (la misma que fija
+    // `PruebasJuego.test.tsx`). Sin ella no se ofrece el botón de guardar y no habría
+    // ningún gesto que bloquear.
+    compareBenchmarksEvaluada.mockResolvedValue({
+      comparacion: {
+        baseline: { id: 'g1', avg_fps: 60, fps_1_percent_low: 50, fps_0_1_percent_low: 40 },
+        test: { id: 'g2', avg_fps: 60, fps_1_percent_low: 70, fps_0_1_percent_low: 40 },
+        deltas: {},
+      },
+      evaluacion: {
+        metodologia_interpretacion: 'v1',
+        evaluada_en: '2026-11-01 10:00:00',
+        referencia: { id: 'g1' },
+        candidata: { id: 'g2' },
+        estado: 'mejora',
+        confianza: 'provisional',
+        condiciones: { compatibilidad_metodologica: 'establecida' },
+        motivos: [],
+        limitaciones: [],
+        metricas: [],
+      },
     });
   });
+
+  it(
+    'con guardado pendiente, el menú lateral no cambia de sección ni desmonta la vista',
+    async () => {
+      render(montar());
+      await conGuardadoPendiente();
+
+      // Control de vacuidad: si la escritura no llegó a empezar, «no se navegó» sería
+      // cierto por la razón equivocada y la prueba no acreditaría nada.
+      expect(saveComparisonEvaluada).toHaveBeenCalled();
+      expect(botonDeSeccion('Perfiles')).toBeTruthy();
+
+      // Sin render posterior: se pulsa inmediatamente después del clic que inició la escritura.
+      fireEvent.click(botonDeSeccion('Perfiles')!);
+
+      // La vista sigue montada y se avisa de por qué no se navega.
+      expect(vistaPruebas()).not.toBeNull();
+      await waitFor(() => expect(document.body.textContent).toContain('Espera a que termine el guardado'));
+    },
+    D4
+  );
+
+  it(
+    'con guardado pendiente, elegir un juego del buscador no cambia el juego abierto',
+    async () => {
+      render(montar());
+      await conGuardadoPendiente();
+
+      // Se escribe en el buscador de la barra superior y se elige la sugerencia.
+      const buscador = document.querySelector(
+        'input[placeholder*="Buscar juegos" i]'
+      ) as HTMLInputElement;
+      fireEvent.change(buscador, { target: { value: 'Juego B' } });
+      // Las sugerencias del buscador son las `option` del listbox de la barra superior.
+      const sugerencia = await waitFor(() => {
+        const b = Array.from(document.querySelectorAll('[role="option"]')).find((n) =>
+          textoBoton(n).includes('Juego B')
+        );
+        if (!b) throw new Error('sin sugerencia «Juego B»');
+        return b;
+      });
+      fireEvent.click(sugerencia);
+
+      // El juego abierto no cambió y la vista sigue en pie.
+      expect(vistaPruebas()).not.toBeNull();
+      expect(document.body.textContent).toContain('Juego A');
+    },
+    D4
+  );
+
+  it(
+    'al terminar el guardado con éxito, la navegación vuelve a funcionar',
+    async () => {
+      render(montar());
+      await conGuardadoPendiente();
+
+      // Bloqueado mientras escribe.
+      fireEvent.click(botonDeSeccion('Perfiles')!);
+      expect(vistaPruebas()).not.toBeNull();
+
+      // Se resuelve la escritura y se espera a que la vista libere el cerrojo.
+      await act(async () => {
+        resolverGuardado({ saved_at: '2026-11-01T10:00:00' });
+      });
+
+      fireEvent.click(botonDeSeccion('Perfiles')!);
+      await waitFor(() => expect(vistaPruebas()).toBeNull(), { timeout: 10000 });
+    },
+    D4
+  );
+
+  it(
+    'si el guardado falla, la navegación también se libera',
+    async () => {
+      render(montar());
+      await conGuardadoPendiente();
+
+      fireEvent.click(botonDeSeccion('Perfiles')!);
+      expect(vistaPruebas()).not.toBeNull();
+
+      await act(async () => {
+        rechazarGuardado(new Error('IPC caído'));
+      });
+
+      fireEvent.click(botonDeSeccion('Perfiles')!);
+      await waitFor(() => expect(vistaPruebas()).toBeNull(), { timeout: 10000 });
+    },
+    D4
+  );
+});
+
+const abrirJuegoDesdeBibliotecaYSinPruebas = async () => {
+  await waitFor(() => expect(document.querySelector('[title="Juego A"]')).not.toBeNull(), {
+    timeout: 10000,
+  });
+  await abrirJuego('Juego A');
+};
+
+/**
+ * 6.5.D.3.4 · D3-A3: el contexto de la ficha se conserva al volver.
+ *
+ * La ficha no se desmonta, se oculta con `hidden`. Eso conserva su estado de React, pero
+ * **no** desactiva los listeners que sus hijos registran en `window`: hay que comprobar que
+ * ninguno actúa mientras la ficha está oculta. Estas pruebas describen ese comportamiento;
+ * si aparece un conflicto real se informa en el informe, sin tocar componentes ajenos.
+ */
+describe('6.5.D.3.4 · D3-A3 regreso al mismo juego', () => {
+  const A3 = { timeout: 45000 };
+
+  const vistaPruebas = () => document.querySelector('[aria-labelledby="titulo-pruebas-juego"]');
+  const fichaOculta = () => document.querySelector('[hidden]') as HTMLElement | null;
+  const botonPruebas = () =>
+    Array.from(document.querySelectorAll('button')).find((b) =>
+      textoBoton(b).includes('Pruebas del juego')
+    ) as HTMLButtonElement | undefined;
+
+  async function abrirYEntrar() {
+    await waitFor(() => expect(document.querySelector('[title="Juego A"]')).not.toBeNull(), {
+      timeout: 10000,
+    });
+    await abrirJuego('Juego A');
+    const b = await waitFor(() => {
+      const x = botonPruebas();
+      if (!x) throw new Error('sin botón «Pruebas del juego»');
+      return x;
+    });
+    fireEvent.click(b);
+    await waitFor(() => expect(vistaPruebas()).not.toBeNull(), { timeout: 10000 });
+  }
+
+  it(
+    'elegir el mismo juego desde el buscador vuelve a la ficha conservando las ediciones',
+    async () => {
+      render(montar());
+      await abrirJuegoDesdeBibliotecaYSinPruebas();
+
+      // Una edición pendiente en la ficha, el control inequívoco del buscador de ajustes.
+      const buscar = (await screen.findByLabelText('Buscar ajuste')) as HTMLInputElement;
+      fireEvent.change(buscar, { target: { value: 'dlss' } });
+
+      // Se entra en pruebas y desde ahí se elige **el mismo** juego en el buscador.
+      const b = await waitFor(() => {
+        const x = botonPruebas();
+        if (!x) throw new Error('sin botón');
+        return x;
+      });
+      fireEvent.click(b);
+      await waitFor(() => expect(vistaPruebas()).not.toBeNull(), { timeout: 10000 });
+
+      const buscador = document.querySelector(
+        'input[placeholder*="Buscar juegos" i]'
+      ) as HTMLInputElement;
+      fireEvent.change(buscador, { target: { value: 'Juego A' } });
+      const opcion = await waitFor(() => {
+        const o = Array.from(document.querySelectorAll('[role="option"]')).find((n) =>
+          textoBoton(n).includes('Juego A')
+        );
+        if (!o) throw new Error('sin opción «Juego A»');
+        return o;
+      });
+      fireEvent.click(opcion);
+
+      // Vuelve a la ficha…
+      await waitFor(() => expect(vistaPruebas()).toBeNull(), { timeout: 10000 });
+      expect(fichaOculta()).toBeNull();
+      // …conservando la edición: no se reabrió el juego (eso la habría descartado).
+      const despues = (await screen.findByLabelText('Buscar ajuste')) as HTMLInputElement;
+      expect(despues).toBe(buscar);
+      expect(despues.value).toBe('dlss');
+    },
+    A3
+  );
+
+  it(
+    'al volver no queda el Escape de la vista de pruebas actuando sobre la ficha',
+    async () => {
+      render(montar());
+      await abrirYEntrar();
+
+      fireEvent.click(document.querySelector('[aria-label="Volver a la ficha del juego"]')!);
+      await waitFor(() => expect(vistaPruebas()).toBeNull(), { timeout: 10000 });
+
+      // Con la ficha delante y nada abierto, Escape no debe desmontar la vista de pruebas
+      // otra vez ni cerrar la ficha: se comprueba que la ficha sigue en pie.
+      fireEvent.keyDown(window, { key: 'Escape' });
+      await new Promise((r) => setTimeout(r, 0));
+      expect(fichaOculta()).toBeNull();
+      expect(document.body.textContent).toContain('Comando de lanzamiento');
+      // Y sobre todo: el listener de `PruebasJuego` sigue registrado en `window` aunque la
+      // ficha esté oculta (`hidden` no lo desactiva), así que su Escape **sí** se ejecuta.
+      // Hoy llama a `onClose`, que es `volverALaFicha` y ya está en la ficha: es idempotente
+      // y no se observa daño. Se deja constancia para que no se lea como «no pasa nada».
+      expect(vistaPruebas()).toBeNull();
+    },
+    A3
+  );
+});
+
+/**
+ * 6.5.D.3.4 · D3-A1: todas las ramas de apertura completan el destino.
+ *
+ * Abrir un juego tiene dos partes: cambiar el contexto y dejar la interfaz donde ese
+ * contexto se ve. Antes, la segunda vivía en el llamador y solo la hacía la rama inmediata.
+ * Estas pruebas acreditan cada rama por separado, incluida la que **no** debe navegar.
+ */
+describe('6.5.D.3.4 · D3-A1 continuación unificada', () => {
+  const A1 = { timeout: 45000 };
+
+  const vistaPruebas = () => document.querySelector('[aria-labelledby="titulo-pruebas-juego"]');
+  const dialogoCambiarDeJuego = () =>
+    Array.from(document.querySelectorAll('[role="dialog"]')) as HTMLElement[];
+
+  /** Deja una edición pendiente en la ficha del juego A y pulsa el turquesa de pruebas. */
+  async function conEdicionPendiente() {
+    await waitFor(() => expect(document.querySelector('[title="Juego A"]')).not.toBeNull(), {
+      timeout: 10000,
+    });
+    await abrirJuego('Juego A');
+    // Edición por la ruta real del usuario: buscar en la pestaña no crea cambios pendientes
+    // (es un filtro de vista), así que se usa el helper `editar()` de este archivo.
+    await editar();
+  }
+
+  /** Elige «Juego B» en el buscador de la barra superior. */
+  async function elegirJuegoB() {
+    const buscador = document.querySelector(
+      'input[placeholder*="Buscar juegos" i]'
+    ) as HTMLInputElement;
+    fireEvent.change(buscador, { target: { value: 'Juego B' } });
+    const opcion = await waitFor(() => {
+      const o = Array.from(document.querySelectorAll('[role="option"]')).find((n) =>
+        textoBoton(n).includes('Juego B')
+      );
+      if (!o) throw new Error('sin opción «Juego B»');
+      return o;
+    });
+    fireEvent.click(opcion);
+    await waitFor(() => expect(dialogoCambiarDeJuego().length).toBeGreaterThan(0), { timeout: 10000 });
+  }
+
+  it(
+    'la apertura inmediata, sin cambios pendientes, deja el juego abierto y la búsqueda limpia',
+    async () => {
+      render(montar());
+      await waitFor(() => expect(document.querySelector('[title="Juego A"]')).not.toBeNull(), {
+        timeout: 10000,
+      });
+      const buscador = document.querySelector(
+        'input[placeholder*="Buscar juegos" i]'
+      ) as HTMLInputElement;
+      fireEvent.change(buscador, { target: { value: 'Juego A' } });
+      const opcion = await waitFor(() => {
+        const o = Array.from(document.querySelectorAll('[role="option"]')).find((n) =>
+          textoBoton(n).includes('Juego A')
+        );
+        if (!o) throw new Error('sin opción');
+        return o;
+      });
+      fireEvent.click(opcion);
+
+      // Sin cambios no hay diálogo; el destino lo completa `pedirAbrirJuego`.
+      await waitFor(() => expect(document.body.textContent).toContain('Comando de lanzamiento'), {
+        timeout: 10000,
+      });
+      expect(dialogoCambiarDeJuego().length).toBe(0);
+      // La búsqueda se limpió: era parte del destino, no del llamador.
+      expect(buscador.value).toBe('');
+    },
+    A1
+  );
+
+  it(
+    '«Descartar y cambiar» abre el juego y deja la ficha delante',
+    async () => {
+      render(montar());
+      await conEdicionPendiente();
+      await elegirJuegoB();
+
+      const descartar = Array.from(dialogoCambiarDeJuego()[0]!.querySelectorAll('button')).find((b) =>
+        /Descartar y cambiar/i.test(textoBoton(b))
+      )!;
+      fireEvent.click(descartar);
+
+      // El juego cambió y la interfaz lo muestra: es el destino completado.
+      await waitFor(() => expect(document.body.textContent).toContain('Juego B'), {
+        timeout: 10000,
+      });
+      await waitFor(() => expect(document.body.textContent).toContain('Comando de lanzamiento'), {
+        timeout: 10000,
+      });
+      expect(vistaPruebas()).toBeNull();
+    },
+    A1
+  );
+
+  it(
+    'cancelar el diálogo no cambia de juego ni navega',
+    async () => {
+      render(montar());
+      await conEdicionPendiente();
+      await elegirJuegoB();
+
+      const cancelar = Array.from(dialogoCambiarDeJuego()[0]!.querySelectorAll('button')).find((b) =>
+        /^Cancelar$/i.test(textoBoton(b))
+      );
+      if (cancelar) fireEvent.click(cancelar);
+      else fireEvent.keyDown(window, { key: 'Escape' });
+
+      // Sigue el juego A con su edición intacta: no se abrió nada ni se navegó.
+      await waitFor(() => expect(dialogoCambiarDeJuego().length).toBe(0), { timeout: 10000 });
+      expect(document.body.textContent).toContain('Comando de lanzamiento');
+      // La edición sigue en el editor: no se abrió otro juego ni se descartó nada.
+      expect(document.body.textContent).toContain('DXVK_HUD=1 %command%');
+    },
+    A1
+  );
 });

@@ -29,9 +29,10 @@ describe('empaquetado', () => {
   it('las vistas bajo demanda tienen un hueco de carga', () => {
     // Sin fallback, el primer cambio de sección enseña un salto en blanco.
     //
-    // Son tres: Benchmarks, Comparaciones y la ventana de pruebas del juego. La ventana
-    // usa `fallback={null}` a propósito: se abre encima de la ficha, y un texto de
-    // «cargando» parpadeando sobre el juego abierto distraería más que ayudar.
+    // Son tres: Benchmarks, Comparaciones y las pruebas del juego. Las pruebas usan
+    // `fallback={null}` a propósito: desde 6.5.D.3 son una subvista que se abre sobre
+    // contenido ya visible (la ficha), y un texto de «cargando» intermitente distraería
+    // más que ayudar. El contrato se mantiene; solo cambió de qué se abre encima.
     const fallbacks = app.match(/<Suspense fallback=/g) ?? [];
     expect(fallbacks).toHaveLength(3);
     expect(app).toMatch(/<Suspense fallback=\{null\}>\s*\n\s*<PruebasJuego/);

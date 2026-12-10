@@ -7018,7 +7018,7 @@ pub(crate) fn resolver_presentacion_de_juego(
                 || j.clave == esperada
                 || j.identidad
                     .as_ref()
-                    .map(|ids| ids.iter().any(|c| *c == esperada))
+                    .map(|ids| ids.contains(&esperada))
                     .unwrap_or(false)
         });
         if v.len() > 1 {
@@ -7229,15 +7229,16 @@ fn f18r4_forma_serializada_para_el_frontend() {
 /// identidades de biblioteca → resolución. Se extrae para que las pruebas de datos reales
 /// llamen exactamente a lo que llama el IPC y no a una función auxiliar paralela, que es lo
 /// que permitió que F18-r4 "pasara" validando un camino que el producto no recorría.
+/// [D.3.8] Los tres datos del juego abierto llegan agrupados en [`ContextoDeJuegoAbierto`],
+/// que ya existía: son exactamente sus campos `appid`, `nombre` y `clave`. Así la firma
+/// queda en seis argumentos sin inventar un tipo nuevo ni cambiar la semántica.
 pub(crate) fn resolver_con_datos_cargados(
     historial: &[Benchmark],
     comparaciones: &[SavedComparison],
     perfiles: &[crate::profiles::Profile],
     instalados: Option<&std::collections::HashSet<String>>,
     biblioteca: &ConsultaDeBiblioteca,
-    appid: u32,
-    nombre: &str,
-    clave: Option<&str>,
+    juego: ContextoDeJuegoAbierto,
 ) -> PresentacionDeJuego {
     let inventario =
         inventario_de_datos_conservados(historial, comparaciones, perfiles, instalados);
@@ -7248,12 +7249,11 @@ pub(crate) fn resolver_con_datos_cargados(
     // [F19] `None` cuando la cobertura no es completa: con una biblioteca parcial o
     // ilegible no consta que el nombre sea único, y eso no se puede convertir en «no hay
     // homónimos».
-    let identidades_de_la_biblioteca = biblioteca.identidades_con_ese_nombre(nombre);
+    let identidades_de_la_biblioteca =
+        biblioteca.identidades_con_ese_nombre(juego.nombre.as_str());
     let ctx = ContextoDeJuegoAbierto {
-        appid,
-        nombre: nombre.to_string(),
-        clave: clave.map(str::to_string),
         identidades_de_la_biblioteca,
+        ..juego
     };
     resolver_presentacion_de_juego(&inventario, &ctx, &historicas)
 }
@@ -7293,9 +7293,14 @@ pub fn presentacion_de_juego(
         &perfiles,
         instalados,
         &biblioteca,
-        appid,
-        &nombre,
-        clave.as_deref(),
+        // [D.3.8] El contexto se construye aquí con los mismos valores que antes; los
+        // campos de identidad de biblioteca los rellena la función, como ya hacía.
+        ContextoDeJuegoAbierto {
+            appid,
+            nombre,
+            clave,
+            identidades_de_la_biblioteca: None,
+        },
     ))
 }
 
@@ -7370,8 +7375,6 @@ pub(crate) struct ConsultaDeBiblioteca {
     juegos: Vec<(String, String)>,
     /// Cobertura real de la consulta, según lo que informaron los escáneres.
     estado: CoberturaDeBiblioteca,
-    /// Rutas consultadas, para diagnóstico. No interviene en la identidad.
-    fuentes: Vec<String>,
 }
 
 /// [F18-r8] La cobertura la define el contrato de escaneo, no se deduce aquí.
@@ -7436,16 +7439,12 @@ pub(crate) fn consultar_biblioteca() -> ConsultaDeBiblioteca {
 
     let mut claves: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut juegos: Vec<(String, String)> = Vec::new();
-    let mut consultadas: Vec<String> = Vec::new();
 
     for juego in &steam.juegos {
         claves.insert(format!("steam:{}", juego.appid));
         juegos.push((juego.name.clone(), format!("steam:{}", juego.appid)));
     }
-    consultadas.extend(steam.fuentes_consultadas.iter().cloned());
-
     for r in [&lutris, &heroic, &heronite] {
-        consultadas.extend(r.fuentes_consultadas.iter().cloned());
         for juego in &r.juegos {
             let Some(clave) = juego.juego_id.clone() else {
                 // [F18-r8] Una entrada **sin identidad estructurada** pero con nombre
@@ -7473,7 +7472,6 @@ pub(crate) fn consultar_biblioteca() -> ConsultaDeBiblioteca {
         claves: claves_opt,
         juegos,
         estado: cobertura,
-        fuentes: consultadas,
     }
 }
 
@@ -16916,7 +16914,6 @@ mod pruebas_quinta_correccion {
             claves: Some(std::collections::HashSet::new()),
             juegos: Vec::new(),
             estado: CoberturaDeBiblioteca::Parcial,
-            fuentes: Vec::new(),
         };
         assert!(
             parcial.identidades_con_ese_nombre("Palworld").is_none(),
@@ -16938,7 +16935,6 @@ mod pruebas_quinta_correccion {
             claves: Some(std::collections::HashSet::new()),
             juegos: Vec::new(),
             estado: CoberturaDeBiblioteca::Completa,
-            fuentes: Vec::new(),
         };
         assert_eq!(
             completa.identidades_con_ese_nombre("Palworld"),
@@ -16958,7 +16954,6 @@ mod pruebas_quinta_correccion {
                 ("Palworld".into(), "heroic:epic:palworld".into()),
             ],
             estado: CoberturaDeBiblioteca::Completa,
-            fuentes: Vec::new(),
         };
         let ids = bib.identidades_con_ese_nombre("Palworld").unwrap();
         assert_eq!(ids.len(), 2, "dos plataformas, dos identidades: {:?}", ids);
@@ -16995,7 +16990,6 @@ mod pruebas_quinta_correccion {
                 ("Palworld".into(), "lutris:palworld".into()),
             ],
             estado: CoberturaDeBiblioteca::Completa,
-            fuentes: Vec::new(),
         };
         let c = ContextoDeJuegoAbierto {
             appid: 1623730,
@@ -17053,7 +17047,6 @@ mod pruebas_quinta_correccion {
                 ("Palworld".into(), "heroic:epic:palworld".into()),
             ],
             estado: CoberturaDeBiblioteca::Completa,
-            fuentes: Vec::new(),
         };
         assert!(bib.claves().unwrap().contains("steam:1623730"));
         assert_eq!(
@@ -26822,7 +26815,6 @@ mod pruebas_f18r5_datos_reales {
             claves: Some(std::collections::HashSet::new()),
             juegos: Vec::new(),
             estado: CoberturaDeBiblioteca::Completa,
-            fuentes: Vec::new(),
         }
     }
 
@@ -26850,9 +26842,12 @@ mod pruebas_f18r5_datos_reales {
             &d.perfiles,
             instalados.as_ref(),
             &biblioteca,
-            appid,
-            nombre,
-            clave,
+            ContextoDeJuegoAbierto {
+                appid,
+                nombre: nombre.to_string(),
+                clave: clave.map(str::to_string),
+                identidades_de_la_biblioteca: None,
+            },
         )
     }
 

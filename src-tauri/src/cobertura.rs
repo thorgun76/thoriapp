@@ -43,6 +43,10 @@ impl EstadoDeFuente {
     }
 
     /// ¿La fuente existe y no se pudo leer del todo?
+    ///
+    /// Hoy solo la usan las pruebas de cobertura y de escáneres; se delimita a `test` para
+    /// que el compilador no la cuente como código productivo sin lector.
+    #[cfg(test)]
     pub fn es_fallo(&self) -> bool {
         matches!(
             self,
@@ -51,6 +55,8 @@ impl EstadoDeFuente {
     }
 
     /// Descripción corta para diagnóstico y mensajes.
+    // Pendiente de decidir su uso en 6.5.E.0 (F19.1–F19.4): mensajes de cobertura.
+    #[allow(dead_code)]
     pub fn etiqueta(&self) -> &'static str {
         match self {
             EstadoDeFuente::Ausente => "ausente",
@@ -71,6 +77,8 @@ pub struct ResultadoDeEscaneo<T> {
     /// Estado de la consulta que produjo esos juegos.
     pub estado: EstadoDeFuente,
     /// Rutas efectivamente consultadas, para diagnóstico y pruebas. No afecta a la identidad.
+    // Pendiente de integración productiva en F19.1 (6.5.E.0).
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fuentes_consultadas: Vec<String>,
 }
 
@@ -124,6 +132,9 @@ impl<T> ResultadoDeEscaneo<T> {
     /// declarar cobertura total si una ubicación relevante quedó sin leer. Los juegos se
     /// acumulan **sin fusionarlos**: deduplicar es responsabilidad de quien conoce la
     /// identidad, y aquí no se altera la identidad de ninguna entrada.
+    // Pendiente de integración en F19.1 (6.5.E.0).
+    // Conservar el contrato de cobertura y sus pruebas.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn combinar(mut partes: Vec<ResultadoDeEscaneo<T>>) -> ResultadoDeEscaneo<T> {
         if partes.is_empty() {
             return Self::ausente();

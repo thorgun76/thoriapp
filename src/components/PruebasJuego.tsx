@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ArrowRight, Check, Info, Save, X } from 'lucide-react';
+import type { RefObject } from 'react';
+import { AlertTriangle, ArrowRight, Check, Info, Save } from 'lucide-react';
 import type { Benchmark } from '../lib/types';
 import { useBenchmarks } from '../hooks/useBenchmarks';
 import { useConfirm, useToast } from '../hooks/useConfirm';
@@ -52,6 +53,32 @@ interface Props {
    * guarda una prueba nueva. No se duplica ese formulario aquí.
    */
   onMedir: () => void;
+  /**
+   * [D3-F1] Informa a `App` de que hay (o deja de haber) un guardado en vuelo.
+   *
+   * Hasta 6.5.D.3 este componente era un modal y bloqueaba físicamente el menú lateral y el
+   * buscador. Integrado en el área principal, esas salidas quedan accesibles y podrían
+   * desmontar la vista a mitad de una escritura. `App` no decide **cuándo** se bloquea: se
+   * lo dice esta vista, que es quien tiene el cerrojo síncrono.
+   *
+   * Se invoca en el mismo tick en que el cerrojo se toma y cuando se libera, para que la
+   * protección no dependa de un render posterior. Es opcional: sin él, la vista sigue
+   * protegiendo sus propias salidas internas.
+   */
+  onBloqueoDeNavegacion?: (bloqueado: boolean) => void;
+
+  /**
+   * [D3-A2] El contenedor que **de verdad** desplaza la página: el `flex-1 overflow-y-auto`
+   * de `App`. Integrada en el área principal, esta vista no tiene scroll propio, así que la
+   * posición hay que capturarla y devolverla sobre ese nodo y no sobre el cuerpo de la vista.
+   *
+   * Se pasa como referencia y no se busca subiendo por los ancestros: la búsqueda elegía un
+   * nodo u otro según lo larga que fuera la lista de grabaciones, y la restauración podía
+   * aplicarse a un elemento distinto del que se midió.
+   *
+   * Es opcional: montada sola (pruebas del componente), la vista se queda con su cuerpo.
+   */
+  contenedorDesplazamiento?: RefObject<HTMLElement | null>;
 }
 
 export function PruebasJuego({
@@ -60,6 +87,8 @@ export function PruebasJuego({
   claveDeJuego = null,
   onClose,
   onMedir,
+  onBloqueoDeNavegacion,
+  contenedorDesplazamiento,
 }: Props) {
   const { toast, setToast } = useToast();
   const { confirmState, ask, close } = useConfirm();
@@ -286,6 +315,33 @@ export function PruebasJuego({
    */
   const cuerpoRef = useRef<HTMLDivElement | null>(null);
   const desplazamientoPrevio = useRef<number | null>(null);
+
+  /**
+   * [D3-A2] Propietario del desplazamiento vertical.
+   *
+   * Mientras esto fue un modal, el panel tenía una altura fija (`h-[85dvh]`) y el cuerpo
+   * era su propio contenedor con scroll. Integrada en el área principal, ningún ancestro
+   * impone altura: el cuerpo crece con su contenido y `overflow-y-auto` nunca se activa.
+   * Quien desplaza de verdad es el contenedor de `App.tsx` (`flex-1 overflow-y-auto`).
+   *
+   * Ese contenedor **se conoce**: `App` lo tiene en `contenidoRef` y lo pasa por
+   * `contenedorDesplazamiento`. Se prioriza esa referencia.
+   *
+   * Antes se buscaba subiendo por los ancestros y quedándose con el primero que desbordara.
+   * Eso identificaba elementos **distintos según el contenido**: con un historial largo
+   * desbordaba un nodo y con uno corto otro, así que la posición capturada al abrir un
+   * detalle se restauraba sobre un elemento que no era el mismo. Con la referencia
+   * explícita, captura y restauración caen siempre en el mismo contenedor, desborde o no
+   * (restaurar no necesita que desborde; solo capturar tiene sentido si desborda).
+   *
+   * El fallback al cuerpo se conserva para el montaje aislado del componente —las pruebas
+   * lo montan sin `App`— y porque `cuerpoRef` siempre es un contenedor válido. No se
+   * introducen alturas artificiales ni barras anidadas.
+   */
+  const contenedorDesplazable = useCallback((): HTMLElement | null => {
+    if (contenedorDesplazamiento?.current) return contenedorDesplazamiento.current;
+    return cuerpoRef.current;
+  }, [contenedorDesplazamiento]);
   const testidDeOrigen = useRef<string | null>(null);
 
   const abrirDetalleInterno = useCallback(
@@ -313,7 +369,8 @@ export function PruebasJuego({
   const abrirDetalle = useCallback(
     (b: Benchmark) => {
       testidDeOrigen.current = `abrir-detalle-${b.id}`;
-      desplazamientoPrevio.current = desplazamientoDe(cuerpoRef.current);
+      // [D3-A2] Se mide el propietario efectivo, no el cuerpo por suposición.
+      desplazamientoPrevio.current = desplazamientoDe(contenedorDesplazable());
       abrirDetalleInterno(b);
     },
     [abrirDetalleInterno]
@@ -329,7 +386,8 @@ export function PruebasJuego({
    * recortar el desplazamiento al encogerse el cuerpo.
    */
   useEffect(() => {
-    const cuerpo = cuerpoRef.current;
+    // [D3-A2] El mismo propietario que se midió al abrir: puede no ser `cuerpoRef`.
+    const cuerpo = contenedorDesplazable();
     if (detalle) {
       desplazar(cuerpo, 0);
       return;
@@ -585,7 +643,8 @@ export function PruebasJuego({
    * el `scroller` de **esta** ventana: su cuerpo es suyo y no el de `App.tsx`.
    */
   const detalleGuardada = useDetalleDeParticipante({
-    scroller: () => cuerpoRef.current,
+    // [D3-A2] Mismo propietario efectivo que el resto de la vista; ver `contenedorDesplazable`.
+    scroller: contenedorDesplazable,
     origenDelFoco: () =>
       document.querySelector<HTMLElement>('[data-testid^="abrir-detalle-participante-"]'),
     bloqueadoPorConfirmacion: !!confirmState,
@@ -812,12 +871,16 @@ export function PruebasJuego({
     if (guardadoEnVueloRef.current) return;
     guardadoEnVueloRef.current = true;
     setGuardadoEnVuelo(true);
+    // [D3-F1] El aviso a App va **en el mismo tick**, no en un efecto: la navegación externa
+    // consulta un ref y no debe encontrar una ventana en la que aún parezca libre.
+    onBloqueoDeNavegacion?.(true);
     // `finally` libera el ref síncrono; el estado de `useComparison` se libera por su lado.
     void saveCurrentComparison().finally(() => {
       guardadoEnVueloRef.current = false;
       setGuardadoEnVuelo(false);
+      onBloqueoDeNavegacion?.(false);
     });
-  }, [sePuedeGuardarPareja, acreditadaAhora, saveCurrentComparison]);
+  }, [sePuedeGuardarPareja, acreditadaAhora, saveCurrentComparison, onBloqueoDeNavegacion]);
 
   const askEliminarComparacion = (c: SavedComparison) =>
     ask({
@@ -833,25 +896,18 @@ export function PruebasJuego({
   const vacio = benchmarks.length === 0;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="titulo-pruebas-juego"
-    >
-      {/* Cierra al pulsar fuera: el overlay no es accionable, solo un atajo. */}
-      <div className="absolute inset-0" onClick={cerrarSiSePuede} aria-hidden="true" />
-
-      {/* [6.5.D.1] De `3xl` a `4xl`: la lista de comparaciones y su detalle necesitan algo más
-            de ancho. Sigue siendo `w-full` con `p-4` en el overlay, así que en ventanas
-            pequeñas ocupa el ancho disponible y nunca desborda. */}
-      {/*
-        [6.5.D.1] Altura estable entre pestañas: el panel ocupa una fracción fija de la
-        ventana en vez de encogerse al contenido, así que cambiar de pestaña no hace bailar
-        el pie ni el botón de medir. `dvh` sigue a la ventana real (incluida la barra del
-        navegador en móvil) y `min-h-0` deja que sea el cuerpo, y no el panel, quien desplace.
-      */}
-      <div className="relative w-full max-w-4xl h-[85dvh] max-h-[85vh] flex flex-col rounded-2xl bg-[var(--bg)] border border-[var(--border)] shadow-2xl overflow-hidden">
+    /*
+      [6.5.D.3] Esto ya no es un modal: es una subvista del área principal.
+      Se han quitado el fondo oscurecido, el velo que cerraba al clic, el centrado, la
+      altura fija (`85dvh`) y la anchura `max-w-4xl`. El tamaño y los márgenes los pone
+      ahora el contenedor de la vista en `App.tsx`, con las mismas convenciones que la
+      ficha del juego. Se conserva `aria-labelledby` para que el título siga nombrando la
+      región, pero desaparece `role="dialog"`/`aria-modal`: no hay diálogo que atrapar.
+    */
+    <section aria-labelledby="titulo-pruebas-juego" className="flex flex-col">
+      {/* [6.5.D.1] Todo el panel participa de una sola altura: el cuerpo es quien desplaza
+          (`min-h-0` + `overflow-y-auto`) para que el pie y las pestañas no se muevan. */}
+      <div className="relative flex flex-col rounded-2xl bg-[var(--bg)] border border-[var(--border)] overflow-hidden">
         <header className="flex items-start justify-between gap-3 px-6 py-4 border-b border-[var(--border)] bg-[var(--surface)] shrink-0">
           <div className="min-w-0">
             <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--text-dim)]">
@@ -861,14 +917,19 @@ export function PruebasJuego({
               {gameName}
             </h2>
           </div>
+          {/*
+            [6.5.D.3 · D3-F3] La X del modal pasa a ser «volver», como en la ficha. Sigue
+            deshabilitada durante un guardado y su etiqueta accesible es la misma que usa
+            la navegación de la ficha, para que no haya dos formas de decir «volver».
+          */}
           <button
             type="button"
             onClick={cerrarSiSePuede}
             disabled={navegacionBloqueada}
-            className="shrink-0 p-2 rounded-lg text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--bg)] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-            aria-label="Cerrar"
+            className="shrink-0 flex items-center gap-1.5 px-2 py-1 rounded-lg text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--action)] hover:underline transition-colors disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:no-underline"
+            aria-label="Volver a la ficha del juego"
           >
-            <X className="w-5 h-5" />
+            ← Volver
           </button>
         </header>
 
@@ -1180,7 +1241,7 @@ export function PruebasJuego({
         <footer className="px-6 py-4 border-t border-[var(--border)] bg-[var(--surface)] shrink-0 flex items-center justify-between gap-3">
           <p className="text-[11px] text-[var(--text-dim)] leading-relaxed">
             Pulsa «Ver detalle» en cada grabación para consultar sus datos, su comando y su
-            identidad sin salir de esta ventana.
+            identidad sin salir de esta vista.
           </p>
           <button
             type="button"
@@ -1200,6 +1261,6 @@ export function PruebasJuego({
           {toast}
         </div>
       )}
-    </div>
+    </section>
   );
 }

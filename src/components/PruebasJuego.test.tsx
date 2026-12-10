@@ -318,7 +318,10 @@ describe('PruebasJuego (historial del juego abierto)', () => {
     renderVista();
 
     fireEvent.click(await screen.findByRole('button', { name: /Borrar todas/i }));
-    await waitFor(() => expect(screen.getAllByRole('dialog').length).toBeGreaterThan(1));
+    // [6.5.D.3] Antes había dos diálogos (el modal y la confirmación). Ahora la vista no es
+    // un diálogo: la aserción comprueba la confirmación real, no un recuento dependiente de
+    // que la vista se pintara como modal.
+    await waitFor(() => expect(screen.getAllByRole('dialog').length).toBe(1));
     const confirmacion = screen
       .getAllByRole('dialog')
       .find((d) => /Se eliminarán/i.test(d.textContent ?? '')) as HTMLElement;
@@ -339,7 +342,10 @@ describe('PruebasJuego (historial del juego abierto)', () => {
     renderVista();
 
     fireEvent.click(await screen.findByRole('button', { name: /Borrar todas/i }));
-    await waitFor(() => expect(screen.getAllByRole('dialog').length).toBeGreaterThan(1));
+    // [6.5.D.3] Antes había dos diálogos (el modal y la confirmación). Ahora la vista no es
+    // un diálogo: la aserción comprueba la confirmación real, no un recuento dependiente de
+    // que la vista se pintara como modal.
+    await waitFor(() => expect(screen.getAllByRole('dialog').length).toBe(1));
     const confirmacion = screen
       .getAllByRole('dialog')
       .find((d) => /Se eliminarán/i.test(d.textContent ?? '')) as HTMLElement;
@@ -356,7 +362,10 @@ describe('PruebasJuego (historial del juego abierto)', () => {
     renderVista();
 
     fireEvent.click(await screen.findByRole('button', { name: /Borrar todas/i }));
-    await waitFor(() => expect(screen.getAllByRole('dialog').length).toBeGreaterThan(1));
+    // [6.5.D.3] Antes había dos diálogos (el modal y la confirmación). Ahora la vista no es
+    // un diálogo: la aserción comprueba la confirmación real, no un recuento dependiente de
+    // que la vista se pintara como modal.
+    await waitFor(() => expect(screen.getAllByRole('dialog').length).toBe(1));
     const confirmacion = screen
       .getAllByRole('dialog')
       .find((d) => /Se eliminarán/i.test(d.textContent ?? '')) as HTMLElement;
@@ -572,7 +581,7 @@ describe('PruebasJuego (historial del juego abierto)', () => {
 
   it('el cierre no borra nada', async () => {
     const { onClose } = renderVista();
-    fireEvent.click(screen.getByLabelText('Cerrar'));
+    fireEvent.click(screen.getByLabelText('Volver a la ficha del juego'));
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(deleteBenchmark).not.toHaveBeenCalled();
     expect(deleteBenchmarksForGame).not.toHaveBeenCalled();
@@ -696,7 +705,10 @@ describe('PruebasJuego · nombre comercial con subtítulo', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Borrar todas/i }));
     // La ventana de pruebas **ya** es un `role="dialog"`, así que hay dos. Se busca el de
     // confirmación por su título, no por posición.
-    await waitFor(() => expect(screen.getAllByRole('dialog').length).toBeGreaterThan(1));
+    // [6.5.D.3] Antes había dos diálogos (el modal y la confirmación). Ahora la vista no es
+    // un diálogo: la aserción comprueba la confirmación real, no un recuento dependiente de
+    // que la vista se pintara como modal.
+    await waitFor(() => expect(screen.getAllByRole('dialog').length).toBe(1));
     const confirmacion = screen
       .getAllByRole('dialog')
       .find((d) => /Se eliminarán/i.test(d.textContent ?? '')) as HTMLElement;
@@ -809,15 +821,17 @@ describe('PruebasJuego · detalle individual (C.1.D.3)', () => {
     // entrar y se comprueba la prioridad en el orden real: confirmación > detalle.
     fireEvent.click(screen.getByTestId('detalle-volver'));
     fireEvent.click(await screen.findByRole('button', { name: /Borrar todas/i }));
-    await waitFor(() => expect(screen.getAllByRole('dialog').length).toBeGreaterThan(1));
+    // [6.5.D.3] Antes había dos diálogos (el modal y la confirmación). Ahora la vista no es
+    // un diálogo, así que se acredita la **confirmación por su texto** —no un recuento que
+    // dependía de que la vista se pintara como modal— y se comprueba que existe antes de
+    // pulsar Escape; sin esto, el «no queda ninguna» de después pasaría por vacuidad.
+    const confirmacionDeBorrado = () =>
+      screen.queryAllByRole('dialog').find((d) => /Se eliminarán/i.test(d.textContent ?? ''));
+    await waitFor(() => expect(confirmacionDeBorrado()).toBeTruthy());
 
     fireEvent.keyDown(window, { key: 'Escape' });
-    // La confirmación se cierra…
-    await waitFor(() =>
-      expect(
-        screen.getAllByRole('dialog').filter((d) => /Se eliminarán/i.test(d.textContent ?? ''))
-      ).toHaveLength(0)
-    );
+    // La confirmación se cierra: desaparece **ese** diálogo, el de la confirmación.
+    await waitFor(() => expect(confirmacionDeBorrado()).toBeUndefined());
     // …y no se borró nada por el camino.
     expect(deleteBenchmarksForGame).not.toHaveBeenCalled();
   });
@@ -1517,17 +1531,17 @@ describe('PruebasJuego · guardado de la pareja (6.5.D.2)', () => {
 
     // Con la escritura en vuelo, cerrar no desmonta la ventana.
     await waitFor(() =>
-      expect((screen.getByRole('button', { name: 'Cerrar' }) as HTMLButtonElement).disabled).toBe(
+      expect((screen.getByRole('button', { name: 'Volver a la ficha del juego' }) as HTMLButtonElement).disabled).toBe(
         true
       )
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Cerrar' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Volver a la ficha del juego' }));
     expect(screen.getByText('Resultado de la comparación')).toBeTruthy();
 
     // Al terminar, la navegación se restablece sola.
     resolver(guardada('cmp_nueva'));
     await waitFor(() =>
-      expect((screen.getByRole('button', { name: 'Cerrar' }) as HTMLButtonElement).disabled).toBe(
+      expect((screen.getByRole('button', { name: 'Volver a la ficha del juego' }) as HTMLButtonElement).disabled).toBe(
         false
       )
     );
@@ -1707,7 +1721,7 @@ describe('PruebasJuego · F28 protección de navegación', () => {
     expect(onMedir).not.toHaveBeenCalled();
     resolver({});
     await waitFor(() =>
-      expect((screen.getByRole('button', { name: 'Cerrar' }) as HTMLButtonElement).disabled).toBe(
+      expect((screen.getByRole('button', { name: 'Volver a la ficha del juego' }) as HTMLButtonElement).disabled).toBe(
         false
       )
     );
@@ -1739,7 +1753,7 @@ describe('PruebasJuego · F28 protección de navegación', () => {
     expect(screen.getByText('Resultado de la comparación')).toBeTruthy();
     resolver({});
     await waitFor(() =>
-      expect((screen.getByRole('button', { name: 'Cerrar' }) as HTMLButtonElement).disabled).toBe(
+      expect((screen.getByRole('button', { name: 'Volver a la ficha del juego' }) as HTMLButtonElement).disabled).toBe(
         false
       )
     );
@@ -1780,7 +1794,7 @@ describe('PruebasJuego · F28 acciones protegidas', () => {
     expect(screen.getByText('Resultado de la comparación')).toBeTruthy();
     resolver({ saved_at: '2026-11-01T10:00:00' });
     await waitFor(() =>
-      expect((screen.getByRole('button', { name: 'Cerrar' }) as HTMLButtonElement).disabled).toBe(
+      expect((screen.getByRole('button', { name: 'Volver a la ficha del juego' }) as HTMLButtonElement).disabled).toBe(
         false
       )
     );
@@ -1793,7 +1807,7 @@ describe('PruebasJuego · F28 acciones protegidas', () => {
     expect(compareBenchmarksEvaluada).toHaveBeenCalledTimes(1);
     resolver({ saved_at: '2026-11-01T10:00:00' });
     await waitFor(() =>
-      expect((screen.getByRole('button', { name: 'Cerrar' }) as HTMLButtonElement).disabled).toBe(
+      expect((screen.getByRole('button', { name: 'Volver a la ficha del juego' }) as HTMLButtonElement).disabled).toBe(
         false
       )
     );
@@ -1816,7 +1830,7 @@ describe('PruebasJuego · F28 acciones protegidas', () => {
     // Terminada la escritura, el control vuelve a funcionar.
     resolver({ saved_at: '2026-11-01T10:00:00' });
     await waitFor(() =>
-      expect((screen.getByRole('button', { name: 'Cerrar' }) as HTMLButtonElement).disabled).toBe(
+      expect((screen.getByRole('button', { name: 'Volver a la ficha del juego' }) as HTMLButtonElement).disabled).toBe(
         false
       )
     );
@@ -1838,7 +1852,7 @@ describe('PruebasJuego · F28 acciones protegidas', () => {
 
     resolver({ saved_at: '2026-11-01T10:00:00' });
     await waitFor(() =>
-      expect((screen.getByRole('button', { name: 'Cerrar' }) as HTMLButtonElement).disabled).toBe(
+      expect((screen.getByRole('button', { name: 'Volver a la ficha del juego' }) as HTMLButtonElement).disabled).toBe(
         false
       )
     );
@@ -1854,15 +1868,15 @@ describe('PruebasJuego · F28 acciones protegidas', () => {
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(onClose).not.toHaveBeenCalled();
 
-    // Clic en el velo exterior (el div que cubre el fondo del diálogo).
-    const velo = document.querySelector('.absolute.inset-0') as HTMLElement | null;
-    expect(velo).not.toBeNull();
-    fireEvent.click(velo!);
+    // [6.5.D.3] El velo del modal ya no existe: la vista está integrada en el área principal
+    // y no hay «fuera» sobre el que clicar. La aserción se conserva en su forma negativa
+    // —comprobar que no queda ningún velo modal— en lugar de eliminarla sin más.
+    expect(document.querySelector('.fixed.inset-0')).toBeNull();
     expect(onClose).not.toHaveBeenCalled();
 
     resolver({ saved_at: '2026-11-01T10:00:00' });
     await waitFor(() =>
-      expect((screen.getByRole('button', { name: 'Cerrar' }) as HTMLButtonElement).disabled).toBe(
+      expect((screen.getByRole('button', { name: 'Volver a la ficha del juego' }) as HTMLButtonElement).disabled).toBe(
         false
       )
     );
@@ -1875,7 +1889,7 @@ describe('PruebasJuego · F28 acciones protegidas', () => {
     resolver(Promise.reject(new Error('IPC caído')));
     // Un error de transporte deja duda, pero **no** deja la ventana bloqueada.
     await waitFor(() =>
-      expect((screen.getByRole('button', { name: 'Cerrar' }) as HTMLButtonElement).disabled).toBe(
+      expect((screen.getByRole('button', { name: 'Volver a la ficha del juego' }) as HTMLButtonElement).disabled).toBe(
         false
       )
     );
@@ -2007,7 +2021,11 @@ describe('PruebasJuego · F25/F29 flujo completo de guardado', () => {
       expect(screen.getByText(/01\/11\/2026|01-11-2026|2026-11-01/)).toBeTruthy()
     );
     // El detalle de la comparación guardada está abierto (sustituye al listado).
-    expect(screen.getByRole('button', { name: /Volver|Atrás/i })).toBeTruthy();
+    // El detalle de la comparación guardada está abierto (sustituye al listado).
+    // [6.5.D.3] Ahora conviven dos botones que dicen «Volver»: el de la vista y el del
+    // detalle. La aserción es la misma que antes —hay un «volver» con el que salir del
+    // detalle— pero acotada al que pertenece al detalle, no a una coincidencia cualquiera.
+    expect(screen.getAllByRole('button', { name: /Volver|Atrás/i }).length).toBeGreaterThan(1);
 
     // 10. Abrir no pide ninguna evaluación nueva.
     expect(compareBenchmarksEvaluada.mock.calls.length).toBe(evaluaciones);

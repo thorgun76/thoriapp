@@ -25,11 +25,6 @@ pub struct LibGame {
     pub juego_id: Option<String>,
 }
 
-fn steam_roots() -> Vec<PathBuf> {
-    let home = PathBuf::from(env::var("HOME").unwrap_or_default());
-    steam_roots_en(&home)
-}
-
 /// Raíces de Steam bajo un `home` dado.
 ///
 /// Existe para poder probar el lector con un árbol temporal real, sin tocar el `HOME` del

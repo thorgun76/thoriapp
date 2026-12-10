@@ -1,7 +1,12 @@
 # Estado del proyecto
 
-Última actualización: **6.5.D.2 — cierre definitivo y consolidación documental**
-(2026-12-09), partiendo del baseline `f58fb71`.
+Última actualización: **6.5.D.3 — cierre documental** (2026-12-10), partiendo del baseline
+`32713bb`.
+
+> **6.5.D.3 técnicamente aprobada, cierre formal pendiente.** La conversión del modal «Pruebas
+> del juego» en **subvista integrada** está implementada, auditada y validada. **No se declara
+> cerrada**: faltan el **commit del propietario** y la **comprobación de CI remoto**. La
+> siguiente fase es **6.5.E.0** (diagnóstico y diseño de F19.1–F19.7). Véase §6.5.D.3.
 
 > **Cierre de 6.5.D.2.** Las fases **6.5.A, 6.5.B, 6.5.C, 6.5.D.1 y 6.5.D.2 quedan
 > cerradas**: implementación, auditoría externa de código aprobada, validación manual del
@@ -44,7 +49,7 @@ separado, sin dar por hecha la siguiente:
 | **5.2 — Instantáneas de configuración** | **Cerrada** (incluye metadatos de MangoHud) |
 | **5.3 — Captura temprana y evidencias de ejecución** | **Cerrada con limitación conocida.** El observador es **experimental y opcional, apagado por defecto**. Compatibilidad **individual validada en el equipo** en Steam, Heroic, Heronite y Lutris (Wine); simultaneidad validada en **Steam + Steam** (Palworld + Deskrawl) y **Lutris + Steam** (Starsector + Deskrawl). **Heroic + Heronite no garantizada** (ver «Limitación conocida»). |
 | 5.4 — Calidad de comparación | **Funcional y técnicamente completada; pendiente de aceptación final y CI del commit de consolidación (C.1.D.5).** 5.4.0 (auditoría estadística) **cerrada**. 5.4.1 dividida en A/B/C; **bloque A cerrado**, **bloque B cerrado** (persistencia de evaluaciones); **C.1 cerrado** (motor puro desconectado de producción); **C.2 cerrado** (integración y persistencia atómica); **C.3 cerrada** (presentación y activación) dentro del alcance acordado, validada en el equipo con datos sintéticos. **5.4.2 (fiabilidad de la comparación de grupos) cerrada en A–E**, con validación visual en cuatro rondas sobre fixtures sintéticos. **5.4.3**: A (auditoría estadística), B.1 (infraestructura experimental), **B.2 (experimentación masiva)**, **B.3 (experimentación definitiva)** y **B.4 (consolidación)** cerradas; **C.1.A (identidad y atribución)**, **C.1.B (configuración registrada y trazabilidad)** y **C.1.C (gate de hardware)** cerradas con validación real; **C.1.D.1.A–C, C.1.D.2, C.1.D.3 y C.1.D.4 cerradas** con commit y CI verde. **La validación empírica de la metodología estadística (C–F) está aplazada por decisión expresa**: no bloquea este cierre, **no se declara ejecutada ni validada** y debe resolverse antes de la distribución pública (fase 10) o antes si afecta a contratos funcionales o interpretativos de otras fases. La metodología **no está validada con juegos reales**. |
-| 6 — Rediseño visual | **En curso (6.5.D.2 cerrada).** 6.1, 6.2, 6.3, 6.4.A–D y **6.5.A, 6.5.B, 6.5.C, 6.5.D.1 y 6.5.D.2** cerradas (véase §6.5). A continuación: **6.5.D.3** (diagnóstico primero) y, con obligación previa, **6.5.E.0**. Detalle histórico:  6.1, 6.2, **6.3 (layout y navegación)**, **6.4.A (Biblioteca y ficha de juego)** y **6.4.B (identidad de perfiles e integridad, HEAD de cierre `21c07a5`)** cerradas, con CI verde y repositorio limpio. **6.4.C (Benchmarks: UX/UI)**: implementación auditada y validación real del rediseño superada, **pendiente de commit, publicación y CI verde** — no se declara cerrada. **6.4.D (Benchmarks: datos, terminología y jerarquía)**: implementación, validación real y auditoría **aceptadas** técnica, funcional y visualmente; **pendiente de commit, push y CI final** — no se declara cerrada. Ver §6.3, §6.4.A, §6.4.B, §6.4.C y §6.4.D. |
+| 6 — Rediseño visual | **En curso (6.5.D.3 técnicamente aprobada).** 6.1, 6.2, 6.3, 6.4.A–D y **6.5.A, 6.5.B, 6.5.C, 6.5.D.1 y 6.5.D.2** cerradas; **6.5.D.3 técnicamente aprobada, pendiente de commit y CI remoto** (véase §6.5). A continuación: **6.5.E.0**, diagnóstico y diseño de **F19.1–F19.7**. Detalle histórico:  6.1, 6.2, **6.3 (layout y navegación)**, **6.4.A (Biblioteca y ficha de juego)** y **6.4.B (identidad de perfiles e integridad, HEAD de cierre `21c07a5`)** cerradas, con CI verde y repositorio limpio. **6.4.C (Benchmarks: UX/UI)**: implementación auditada y validación real del rediseño superada, **pendiente de commit, publicación y CI verde** — no se declara cerrada. **6.4.D (Benchmarks: datos, terminología y jerarquía)**: implementación, validación real y auditoría **aceptadas** técnica, funcional y visualmente; **pendiente de commit, push y CI final** — no se declara cerrada. Ver §6.3, §6.4.A, §6.4.B, §6.4.C y §6.4.D. |
 | 7 — (reservada) | Pendiente |
 | **8 — Internacionalización (i18n)** | **Pendiente, no empezada.** Registrada en `docs/planificacion-fases.md`. |
 | **9 — Seguridad y hardening** | **Pendiente, no empezada.** Auditoría avanzada; **no** autoriza a posponer vulnerabilidades conocidas. |
@@ -5002,7 +5007,7 @@ tipada (C; C.2 implementado, C.3 pendiente).
 | **6.5.C** | **Cerrada.** |
 | **6.5.D.1** | **Cerrada.** Pruebas del juego: comparaciones guardadas por juego. |
 | **6.5.D.2** | **Cerrada.** Guardar comparaciones desde las pruebas del juego (2026-12-09). |
-| 6.5.D.3 | Sustituir el modal de pruebas por una vista completa integrada. **Pendiente; comienza con diagnóstico.** |
+| **6.5.D.3** | **Técnicamente aprobada; cierre formal pendiente de commit del propietario y CI remoto.** Pruebas del juego: de modal a subvista integrada (véase §6.5.D.3). |
 | **6.5.E.0** | **Auditoría y corrección de escáneres.** Deuda obligatoria (véase §6.5.E.0). |
 | 6.5.E | Juegos no instalados y datos conservados. **Pendiente.** |
 | 6.5.F | Limpieza UX/UI. **Pendiente.** |
@@ -5126,6 +5131,126 @@ reabrir D.2**.
   Rust y se cruza por **identificador**, nunca por nombre de juego.
 - **No se inició 6.5.D.3.**
 
+### 6.5.D.3 — Pruebas del juego: de modal a subvista integrada (**técnicamente aprobada; cierre formal pendiente**)
+
+**Estado:** implementación, auditoría externa y validación aprobadas. **No cerrada
+oficialmente**: pendiente del **commit del propietario** y de la **comprobación de CI remoto**
+sobre ese commit. Baseline: `32713bb`.
+
+#### Qué cambia
+
+«Pruebas del juego» **deja de ser una ventana modal** y pasa a ser una **subvista integrada en
+el área principal**. Se conserva la **ficha del juego, el sidebar y la barra superior**, y con
+ellos la **estructura visual y funcional existente**: la vista sustituye a la ficha sin
+desmontarla y el marco general sigue en pie.
+
+**No es una reconstrucción.** Se cambió la presentación, no la lógica.
+
+#### Comportamiento
+
+- **Navegación contextual** dentro de la subvista, con pestañas propias.
+- **Escape** sigue cerrando, con el orden de niveles ya establecido.
+- **Restauración de foco y de desplazamiento** al entrar y salir.
+- **Protección centralizada de la navegación** durante operaciones pendientes: la guarda vive
+  en un único punto de decisión y cubre los caminos que invalidarían una operación en curso.
+  Se conserva lo aprobado en 6.5.D.2: **no se añaden diálogos de confirmación nuevos.**
+
+#### Conservado sin reinterpretar
+
+- **Historial y ranking** de grabaciones.
+- **Comparaciones individuales (1+1)** y **por grupos (1+n)**.
+- **Evaluaciones calculadas y persistidas por Rust**, sin recálculo en TypeScript.
+- **Guardado individual** de comparaciones y sus protecciones.
+- **Contadores** de la pestaña y sincronización con el **Dashboard** por el evento existente.
+- **Detalle de participantes** con su restauración de scroll y foco (F24, sin regresiones).
+
+#### Contratos
+
+**No se modificaron los contratos IPC públicos ni los formatos persistidos.** `profiles.json`,
+`benchmarks.json`, `saved_comparisons.json` y `sessions.json` mantienen su formato. La
+pertenencia de datos a un juego la sigue resolviendo Rust y el frontend la cruza por
+identificador.
+
+#### Saneamiento CL-01 a CL-09
+
+Nueve correcciones en el backend y en las pruebas, todas locales:
+
+| Ref. | Contenido |
+|---|---|
+| **CL-01** | Retirado el campo agregado `fuentes` de `ConsultaDeBiblioteca` (sin consumidores); se conserva `JuegoConDatos::fuentes` y los bucles de escaneo. |
+| **CL-02** | `EstadoDeFuente::es_fallo` pasa a `#[cfg(test)]`; `etiqueta` conserva excepción temporal. |
+| **CL-03** | `ResultadoDeEscaneo::combinar` marcado para pruebas, **sin conectar a producción**. |
+| **CL-04** | Visibilidad de auxiliares de lanzadores ajustada a sus consumidores reales (todos en pruebas). |
+| **CL-05** | Ídem para el resto de auxiliares, con `#[cfg(test)]`. |
+| **CL-06** | Eliminada `steam_roots()`, sin consumidores. |
+| **CL-07** | `ids.iter().any(|c| *c == esperada)` → `ids.contains(&esperada)`, equivalente. |
+| **CL-08** | `resolver_con_datos_cargados` pasa de 8 a 6 argumentos reutilizando `ContextoDeJuegoAbierto`. |
+| **CL-09** | Excepción temporal documentada sobre `fuentes_consultadas`, pendiente de integración productiva en F19.1. |
+
+**Estado de F19.5 tras D.3:** **parcialmente saneada**, **no cerrada** (véase §6.5.E.0).
+
+#### Estabilización de F18-r5
+
+F18-r5 acredita **una sola cosa**: que la **identidad estructurada del juego abierto llega a la
+capa de API** al abrir la subvista, con el contrato
+`{ appid: 730, nombre: 'Juego A', clave: 'steam:730' }` verificado en **todas** las peticiones
+observadas. El montaje se acredita por el `tablist` exclusivo de la subvista
+(`aria-label="Contenido de las pruebas del juego"`), no por el texto del botón de acceso.
+
+**F18-r5 acredita la propagación de la identidad estructurada durante la apertura de la
+subvista.** `PruebasJuego.test.tsx` aporta cobertura funcional de contadores, guardado y
+actualización del inventario. **Estas pruebas no garantizan todos los órdenes asíncronos
+posibles ni la ausencia absoluta de bucles.** La prueba declara este límite en su propio código.
+
+#### Evidencia de validación
+
+- **Validación visual: aprobada por el propietario.**
+- **Validación manual B: 7/8.** **Validación manual C: 8/8.** **Total manual: 15/16, cero
+  fallos.**
+- **B3 pendiente:** restauración del scroll de la ficha, **pendiente de validación manual**.
+  **Limitación no bloqueante; no se declara aprobada** (véase «Limitaciones»).
+- **F18-r5: 10 ejecuciones consecutivas** satisfactorias.
+- **`App.test.tsx`: 39/39.**
+- **Vitest: 2130/2130**, **97 archivos**, cero fallos.
+- **Rust: 1930 pruebas correctas, 33 ignoradas, cero fallos** en cada configuración: 2 hilos,
+  4 hilos y paralelismo predeterminado.
+- **TypeScript sin errores.** **Build correcto**, con `dist/` real.
+- **Clippy estricto: código 0.**
+- **`git diff --check` limpio.**
+- **`cargo audit`: código 0**, con **siete avisos permitidos**.
+- **Validación integral en Docker: aprobada.**
+- **GitHub Actions: pendiente de ejecución** sobre el commit de cierre.
+
+**Problema conocido de `npm ci`:** el caché global `/home/node/.npm/_cacache` provoca un fallo
+de permisos/conflicto (`File exists`). Se resuelve con **caché alternativa bajo `/tmp`**
+(`npm ci --include=dev --cache /tmp/…`). **No se cambian permisos globales ni se usa `sudo`.**
+
+#### Alcance técnico
+
+- **Once archivos de código y pruebas**: **cuatro de Rust** (`benchmarks.rs`, `cobertura.rs`,
+  `launchers.rs`, `steam.rs`) y **siete de frontend** (`App.tsx`, `App.test.tsx`,
+  `build.test.ts`, `ComparacionUnificadaIntegracion.test.tsx`, `PruebasJuego.test.tsx`,
+  `PruebasJuego.tsx`, `lib/types.ts`).
+- Más **dos documentos** (`STATUS.md` y `THORIAPP_HANDOFF.md`): **13 archivos modificados en
+  total**, pendientes del commit del propietario.
+- **Sin cambios en dependencias, lockfiles, workflow ni versiones.**
+
+#### Qué **no** se hizo
+
+- No se alteraron contratos IPC públicos ni formatos persistidos.
+- No se tocó el observador de sesiones.
+- No se cerró F19.5 ni se retiraron sus excepciones.
+- **No se inició 6.5.E.0.**
+
+#### Limitaciones de esta fase
+
+- **B3 — Restauración del scroll de la ficha: pendiente de validación manual.** No se pudo
+  comprobar satisfactoriamente el escenario de desplazamiento de la ficha. **No existe un fallo
+  de restauración demostrado.** **Limitación no bloqueante.** **No aprobada.**
+- Toda la validación se ejecutó en el **contenedor**: **no demuestra detección real de juegos**
+  en el equipo del propietario.
+- **GitHub Actions no está verificado** para esta fase: no se declara verde.
+
 ### 6.5.E.0 — Auditoría de escáneres (**DEUDA OBLIGATORIA, PENDIENTE**)
 
 Sección creada al cerrar 6.5.D.1. **Ninguno de estos puntos se ha corregido.**
@@ -5152,11 +5277,35 @@ publicar la versión.** No son opcionales ni se aplazan a 6.5.F.
 **No se presentan como defectos confirmados** hasta demostrar su causa:
 
 - **F19.5** — Seis advertencias del compilador relativas a **siete elementos sin utilizar**.
-  Pendiente de identificar su procedencia y decidir si son limpieza o síntoma.
+  **Parcialmente saneada durante 6.5.D.3; no cerrada.** Véase §F19.5.1.
 - **F19.6** — Posibles **escaneos simultáneos o redundantes** entre consumidores. Sin causa
   demostrada: no se afirma ni se descarta.
 - **F19.7** — **Contador inconsistente** de juegos desinstalados de Heronite durante escaneos
   concurrentes. Sin causa demostrada; no se declara resuelta ni reproducida de forma estable.
+
+#### F19.5.1 — Estado tras el saneamiento de D.3 (**parcial; no cerrada**)
+
+**Qué se corrigió.** Las advertencias que el CI no veía (`cargo clippy --bins` no analiza el
+código de pruebas) se redujeron de **8 errores a 0** mediante las correcciones **CL-01 a CL-09**
+(§6.5.D.3). Verificado sobre el árbol de D.3 y contrastado con una compilación limpia de
+`32713bb`, donde los **8 errores eran preexistentes**.
+
+**Por qué no se cierra.** Quedan **tres excepciones temporales** `dead_code` en `cobertura.rs`
+que **no son limpieza**: existen porque esos símbolos **aún no tienen consumidor productivo**.
+
+| Símbolo | Ubicación | Atributo | Retirada prevista |
+|---|---|---|---|
+| `EstadoDeFuente::etiqueta` | `cobertura.rs:59` | `#[allow(dead_code)]` | Revisar en **E.0** si llega a usarse. |
+| `ResultadoDeEscaneo::combinar` | `cobertura.rs:137` | `#[cfg_attr(not(test), allow(dead_code))]` | **F19.1**, cuando exista integración productiva. |
+| `ResultadoDeEscaneo::fuentes_consultadas` | `cobertura.rs:81` | `#[cfg_attr(not(test), allow(dead_code))]` | **F19.1**, cuando exista integración productiva. |
+
+**Condición explícita:** las dos últimas **deben revisarse y retirarse durante F19.1**, cuando
+exista integración productiva. `etiqueta` debe reevaluarse en **E.0**.
+
+**No vale cerrar F19.5 eliminando solo las excepciones** si con ello se destruyen contratos
+necesarios: `combinar` implementa la **combinación de cobertura de fuentes**, y borrarla
+perdería una pieza del contrato de cobertura que F19.1–F19.4 necesitan. El cierre real exige
+**conectarla a producción**, no silenciarla ni suprimirla.
 
 #### Pruebas reales pendientes con plataformas externas a Steam
 
@@ -5243,6 +5392,41 @@ los silencie.
 - **No se afirma que ninguno de los cuatro sea inofensivo en perpetuo**: procede revisarlos
   junto con la actualización de dependencias, y esa es tarea de la **fase 9** (seguridad), no de
   esta consolidación.
+
+### Deuda UX/UI registrada para 6.5.F (**no bloqueante; no implementada**)
+
+Detectada durante la validación de 6.5.D.3. **No son bloqueantes para D.3** y **no se
+implementan ahora**; pertenecen a la limpieza UX/UI de 6.5.F.
+
+| Ref. | Contenido |
+|---|---|
+| **UX-01** | Los **diálogos con tres acciones**, especialmente **«Cambiar de juego»**, deben revisar la **alineación horizontal, alturas y espaciado de los botones**. **Sin cambiar comportamiento.** |
+| **UX-02** | Diferenciar las etiquetas de navegación que hoy muestran **dos botones «Volver» con destinos distintos**. Propuesta: **«Volver a la ficha»** y **«Volver al historial»**. Revisar casos equivalentes en **comparaciones y participantes**. |
+| **UX-03** | Revisar la **accesibilidad de la navegación de retorno** en **detalles largos de comparaciones**. Se ha planteado una **navegación compacta persistente**, pero su **diseño definitivo no está aprobado**. |
+
+### Deuda de dependencias (**antes de la distribución pública**)
+
+Registrada durante 6.5.D.3. **No se actualiza ninguna dependencia ni se ejecuta `npm audit
+fix`.** Pertenece a un **bloque específico de mantenimiento de dependencias antes de la
+distribución pública (fase 10)**.
+
+| Ref. | Contenido |
+|---|---|
+| **DEP-01** | **Dependencias npm de desarrollo.** Se detectaron **seis vulnerabilidades**: **tres críticas, una alta y dos moderadas**. |
+| **DEP-02** | **`glib` 0.18.5** — aviso **`unsound`** `RUSTSEC-2024-0429`. |
+| **DEP-03** | **`chrono`** y **`proc-macro-error`** — avisos de **falta de mantenimiento** (`RUSTSEC-2026-0543`, `RUSTSEC-2024-0370`). |
+| **DEP-04** | **Versiones retiradas (*yanked*)** de **`pin-project-lite`**, **`serde`**, **`serde_core`** y **`serde_derive`**. |
+
+#### DEP-01 — discrepancia **sin explicar** (no declarar resuelta)
+
+Durante la validación integral de **6.5.D.3.10** se observó:
+
+- El registro **`02-npm-ci-cache-alt.log`** vuelve a informar de las **seis vulnerabilidades**.
+- El registro **`07-npm-audit-completo.log`**, posterior, informa de **cero**.
+
+**La discrepancia no está explicada y no hubo cambios de lockfiles.** El auditor ha comprobado
+ambos registros. **DEP-01 no se declara resuelta**: queda registrada como deuda abierta cuya
+causa debe determinarse en el bloque de dependencias.
 
 ### Otras
 
