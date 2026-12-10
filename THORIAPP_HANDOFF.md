@@ -5,19 +5,21 @@ ni a `STATUS.md`: dice dónde mirar y qué no romper. Si algo discrepa, manda el
 el estado histórico, `STATUS.md`.
 
 - **Repositorio:** `/workspace/tauri-app` (Rust + React + TypeScript + Tauri 2).
-- **HEAD al redactar:** `32713bb` + **los cambios de 6.5.D.3 sin commitear**, pendientes del
-  commit del propietario:
-  - **11 archivos de código y pruebas** (4 de Rust + 7 de frontend), auditados en D.3.10.
-  - **2 documentos**: `STATUS.md` y `THORIAPP_HANDOFF.md`.
-  - **13 archivos modificados en total.**
-
-  El hash del commit de cierre **no existe todavía** y **no debe inventarse**.
-- **Última fase cerrada:** **6.5.D.2** (2026-12-09).
-- **6.5.D.3:** **técnicamente aprobada** (implementación + auditoría externa + validación
-  integral en Docker). **Cierre formal pendiente** de dos cosas que **solo puede hacer el
-  propietario**: el **commit** y la **comprobación de CI remoto**.
+- **Commit de implementación de 6.5.D.3:** **`19b4f8d`**, publicado en `main` y validado con
+  **CI remoto verde**. **No es el HEAD permanente del repositorio**: habrá un **commit
+  documental posterior** (este mismo traspaso) cuyo hash **no se conoce todavía y no debe
+  inventarse**. Comprueba `git log` para situarte.
+- **Última fase cerrada:** **6.5.D.3** (2026-12-10). Antes, **6.5.D.2** (2026-12-09).
+- **6.5.D.3: CERRADA** — implementación + auditoría externa + validación integral en Docker,
+  **commit `19b4f8d`**, push a `origin/main` y **CI remoto de GitHub Actions verde** (confirmado
+  por el propietario; **no hay más evidencia de CI en este documento**).
+- **Push desde el Linux anfitrión.** Hechos: el push **desde el contenedor solicitó
+  autenticación** y no pudo completarse; el push **desde el Linux anfitrión funcionó**. Política:
+  el **propietario publica desde el Linux anfitrión** y **no se introducen credenciales de Git
+  en el entorno de implementación**. El contenedor **prepara y entrega**; no publica.
 - **Siguiente fase:** **6.5.E.0** — correcciones de cobertura de escáneres **F19.1–F19.7**.
-  **Empieza con diagnóstico y diseño; no implementa nada todavía.**
+  **Obligatoria antes de 6.5.E.** **Comienza exclusivamente con diagnóstico y diseño: no hay
+  autorización de implementación.**
 
 ## 1. Reglas de trabajo
 
@@ -83,12 +85,11 @@ la cardinalidad 1+1 / 1+n).
 
 **Cerradas — no reabrir sin evidencia de una regresión funcional:**
 
-- **6.5.A**, **6.5.B**, **6.5.C**, **6.5.D.1**, **6.5.D.2**.
+- **6.5.A**, **6.5.B**, **6.5.C**, **6.5.D.1**, **6.5.D.2**, **6.5.D.3**.
 
-**Técnicamente aprobada, cierre formal pendiente:**
-
-- **6.5.D.3** — subvista integrada de «Pruebas del juego». Implementada, auditada y validada.
-  Falta **commit del propietario** y **CI remoto**. **No declararla cerrada** hasta entonces.
+**6.5.D.3 quedó cerrada oficialmente** el **2026-12-10**: subvista integrada de «Pruebas del
+juego», commit **`19b4f8d`**, push desde el Linux anfitrión y **CI remoto verde**. **No
+reabrirla** sin evidencia de una regresión funcional.
 
 Fases anteriores (1–5, 6.1–6.4.D) están documentadas en `STATUS.md` con su estado propio.
 
@@ -96,15 +97,16 @@ Fases anteriores (1–5, 6.1–6.4.D) están documentadas en `STATUS.md` con su 
 
 | Fase | Contenido |
 |---|---|
-| **6.5.E.0** | Correcciones de cobertura de escáneres (**F19.1–F19.7**). Obligatoria antes de 6.5.E. **Diagnóstico y diseño primero.** |
+| **6.5.E.0** | Correcciones de cobertura de escáneres (**F19.1–F19.7**). **Obligatoria antes de 6.5.E.** **Comienza exclusivamente con diagnóstico y diseño, sin autorización de implementación.** |
 | 6.5.E | Juegos no instalados y acceso a datos conservados. |
 | 6.5.F | Limpieza UX/UI. |
 | 6.5.G | Validación integral. |
 
-## 5. 6.5.D.3 — de modal a subvista integrada (**técnicamente aprobada**)
+## 5. 6.5.D.3 — de modal a subvista integrada (**CERRADA**)
 
-**Estado:** implementada, auditada externamente y validada. **Cierre formal pendiente** de
-commit del propietario y CI remoto. **No rehacer ni reinterpretar.**
+**Estado: cerrada oficialmente el 2026-12-10.** Implementada, auditada externamente y validada.
+**Commit de implementación `19b4f8d`**, publicado en `main` y **CI remoto de GitHub Actions
+verde**, confirmado por el propietario. **No reabrirla ni reinterpretarla.**
 
 **Principio que se respetó: cambiar la presentación, no reconstruir la lógica.** «Pruebas del
 juego» dejó de ser una ventana modal y es una **subvista integrada en el área principal**. Se
@@ -156,7 +158,8 @@ Validación visual aprobada por el propietario. **Manual B: 7/8.** **Manual C: 8
 **F18-r5 ×10** correctas. **`App.test.tsx` 39/39.** **Vitest 2130/2130 en 97 archivos.** **Rust
 1930 correctas, 33 ignoradas, 0 fallos** con 2, 4 y paralelismo predeterminado. **TypeScript
 correcto. Build correcto. Clippy 0. `git diff --check` limpio. `cargo audit` 0 con 7 avisos
-permitidos.** **Validación integral en Docker aprobada.** **GitHub Actions pendiente.**
+permitidos.** **Validación integral en Docker aprobada.** **GitHub Actions: verde** en el
+commit de implementación `19b4f8d`, según confirmación del propietario.
 
 **`npm ci` falla** por el caché global `/home/node/.npm/_cacache`. Se resuelve con **caché
 alternativa bajo `/tmp`**; **nunca** con `sudo` ni cambiando permisos globales.
@@ -297,13 +300,11 @@ No crear deuda nueva sin registrarla; no cerrar deuda sin evidencia.
 
 ## 9. Trabajo pendiente inmediato
 
-1. **6.5.D.3 — cierre formal.** Solo lo hace el propietario: **commit** de los **13 archivos**
-   (**11 de código y pruebas** + **2 documentos**) y **comprobación de CI remoto**. **No declarar cerrada la fase antes de eso.** **No inventar
-   el hash del commit.**
-2. **6.5.E.0** — **correcciones de cobertura de escáneres F19.1–F19.7**. **Empieza con
-   diagnóstico y diseño; no implementar nada todavía.** Las marcadas obligatorias son
-   bloqueantes para 6.5.E y para publicar. Incluye **conectar `combinar` a producción** y
-   revisar/retirar las tres excepciones de F19.5.
+1. **6.5.E.0 — diagnóstico y diseño**, sin implementar. **Obligatoria antes de 6.5.E** y
+   bloqueante para publicar en lo que corresponda a **F19.1–F19.7**. Incluye **conectar
+   `combinar` a producción** y revisar/retirar las tres excepciones de **F19.5**.
+   **No hay autorización de implementación.**
+2. **Aprobación del propietario** del diagnóstico y del diseño de 6.5.E.0 antes de tocar código.
 3. **Deuda de dependencias** (DEP-01…DEP-04) antes de la distribución pública, incluida la
    **discrepancia sin explicar de DEP-01**.
 4. **Deuda UX/UI** (UX-01…UX-03) en 6.5.F; **B3** (scroll de la ficha) pendiente y no aprobada.
@@ -343,7 +344,8 @@ cargo audit --file Cargo.lock
 
 ## 11. Para empezar
 
-1. Confirma `HEAD` y que el árbol está limpio tras el commit de cierre de D.3.
+1. Confirma `HEAD` y el estado del árbol con `git log`/`git status`. El commit de
+   implementación de D.3 es **`19b4f8d`**; puede haber **commits documentales posteriores**.
 2. Lee `STATUS.md` **§6.5** (no el fichero completo) y `docs/planificacion-fases.md` para la
    **frontera de 6.5.E.0**.
 3. Usa `docs/CODE_MAP.md` antes de cualquier búsqueda amplia.

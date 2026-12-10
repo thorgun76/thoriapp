@@ -1,12 +1,14 @@
 # Estado del proyecto
 
-Última actualización: **6.5.D.3 — cierre documental** (2026-12-10), partiendo del baseline
+Última actualización: **6.5.D.3 — cierre oficial** (2026-12-10), partiendo del baseline
 `32713bb`.
 
-> **6.5.D.3 técnicamente aprobada, cierre formal pendiente.** La conversión del modal «Pruebas
-> del juego» en **subvista integrada** está implementada, auditada y validada. **No se declara
-> cerrada**: faltan el **commit del propietario** y la **comprobación de CI remoto**. La
-> siguiente fase es **6.5.E.0** (diagnóstico y diseño de F19.1–F19.7). Véase §6.5.D.3.
+> **6.5.D.3 CERRADA.** La conversión del modal «Pruebas del juego» en **subvista integrada**
+> está implementada, auditada, validada y **publicada**. Commit de implementación
+> **`19b4f8d`** en `main`, sincronizado con `origin/main`; **CI remoto de GitHub Actions verde**
+> según confirmación del propietario. La **siguiente fase es 6.5.E.0**, que **comenzará
+> exclusivamente con diagnóstico y diseño de F19.1–F19.7, sin autorización de implementación**.
+> Véase §6.5.D.3 y §6.5.E.0.
 
 > **Cierre de 6.5.D.2.** Las fases **6.5.A, 6.5.B, 6.5.C, 6.5.D.1 y 6.5.D.2 quedan
 > cerradas**: implementación, auditoría externa de código aprobada, validación manual del
@@ -49,7 +51,7 @@ separado, sin dar por hecha la siguiente:
 | **5.2 — Instantáneas de configuración** | **Cerrada** (incluye metadatos de MangoHud) |
 | **5.3 — Captura temprana y evidencias de ejecución** | **Cerrada con limitación conocida.** El observador es **experimental y opcional, apagado por defecto**. Compatibilidad **individual validada en el equipo** en Steam, Heroic, Heronite y Lutris (Wine); simultaneidad validada en **Steam + Steam** (Palworld + Deskrawl) y **Lutris + Steam** (Starsector + Deskrawl). **Heroic + Heronite no garantizada** (ver «Limitación conocida»). |
 | 5.4 — Calidad de comparación | **Funcional y técnicamente completada; pendiente de aceptación final y CI del commit de consolidación (C.1.D.5).** 5.4.0 (auditoría estadística) **cerrada**. 5.4.1 dividida en A/B/C; **bloque A cerrado**, **bloque B cerrado** (persistencia de evaluaciones); **C.1 cerrado** (motor puro desconectado de producción); **C.2 cerrado** (integración y persistencia atómica); **C.3 cerrada** (presentación y activación) dentro del alcance acordado, validada en el equipo con datos sintéticos. **5.4.2 (fiabilidad de la comparación de grupos) cerrada en A–E**, con validación visual en cuatro rondas sobre fixtures sintéticos. **5.4.3**: A (auditoría estadística), B.1 (infraestructura experimental), **B.2 (experimentación masiva)**, **B.3 (experimentación definitiva)** y **B.4 (consolidación)** cerradas; **C.1.A (identidad y atribución)**, **C.1.B (configuración registrada y trazabilidad)** y **C.1.C (gate de hardware)** cerradas con validación real; **C.1.D.1.A–C, C.1.D.2, C.1.D.3 y C.1.D.4 cerradas** con commit y CI verde. **La validación empírica de la metodología estadística (C–F) está aplazada por decisión expresa**: no bloquea este cierre, **no se declara ejecutada ni validada** y debe resolverse antes de la distribución pública (fase 10) o antes si afecta a contratos funcionales o interpretativos de otras fases. La metodología **no está validada con juegos reales**. |
-| 6 — Rediseño visual | **En curso (6.5.D.3 técnicamente aprobada).** 6.1, 6.2, 6.3, 6.4.A–D y **6.5.A, 6.5.B, 6.5.C, 6.5.D.1 y 6.5.D.2** cerradas; **6.5.D.3 técnicamente aprobada, pendiente de commit y CI remoto** (véase §6.5). A continuación: **6.5.E.0**, diagnóstico y diseño de **F19.1–F19.7**. Detalle histórico:  6.1, 6.2, **6.3 (layout y navegación)**, **6.4.A (Biblioteca y ficha de juego)** y **6.4.B (identidad de perfiles e integridad, HEAD de cierre `21c07a5`)** cerradas, con CI verde y repositorio limpio. **6.4.C (Benchmarks: UX/UI)**: implementación auditada y validación real del rediseño superada, **pendiente de commit, publicación y CI verde** — no se declara cerrada. **6.4.D (Benchmarks: datos, terminología y jerarquía)**: implementación, validación real y auditoría **aceptadas** técnica, funcional y visualmente; **pendiente de commit, push y CI final** — no se declara cerrada. Ver §6.3, §6.4.A, §6.4.B, §6.4.C y §6.4.D. |
+| 6 — Rediseño visual | **En curso (6.5.D.3 cerrada).** 6.1, 6.2, 6.3, 6.4.A–D y **6.5.A, 6.5.B, 6.5.C, 6.5.D.1, 6.5.D.2 y 6.5.D.3** cerradas; **6.5.D.3 cerrada con commit `19b4f8d`, push desde el Linux anfitrión y CI remoto verde** (véase §6.5). A continuación: **6.5.E.0**, obligatoria antes de 6.5.E, **solo diagnóstico y diseño** de **F19.1–F19.7**, sin autorización de implementación. Detalle histórico:  6.1, 6.2, **6.3 (layout y navegación)**, **6.4.A (Biblioteca y ficha de juego)** y **6.4.B (identidad de perfiles e integridad, HEAD de cierre `21c07a5`)** cerradas, con CI verde y repositorio limpio. **6.4.C (Benchmarks: UX/UI)**: implementación auditada y validación real del rediseño superada, **pendiente de commit, publicación y CI verde** — no se declara cerrada. **6.4.D (Benchmarks: datos, terminología y jerarquía)**: implementación, validación real y auditoría **aceptadas** técnica, funcional y visualmente; **pendiente de commit, push y CI final** — no se declara cerrada. Ver §6.3, §6.4.A, §6.4.B, §6.4.C y §6.4.D. |
 | 7 — (reservada) | Pendiente |
 | **8 — Internacionalización (i18n)** | **Pendiente, no empezada.** Registrada en `docs/planificacion-fases.md`. |
 | **9 — Seguridad y hardening** | **Pendiente, no empezada.** Auditoría avanzada; **no** autoriza a posponer vulnerabilidades conocidas. |
@@ -5007,7 +5009,7 @@ tipada (C; C.2 implementado, C.3 pendiente).
 | **6.5.C** | **Cerrada.** |
 | **6.5.D.1** | **Cerrada.** Pruebas del juego: comparaciones guardadas por juego. |
 | **6.5.D.2** | **Cerrada.** Guardar comparaciones desde las pruebas del juego (2026-12-09). |
-| **6.5.D.3** | **Técnicamente aprobada; cierre formal pendiente de commit del propietario y CI remoto.** Pruebas del juego: de modal a subvista integrada (véase §6.5.D.3). |
+| **6.5.D.3** | **CERRADA.** Pruebas del juego: de modal a subvista integrada. Commit `19b4f8d`, push desde Linux anfitrión y CI remoto verde (véase §6.5.D.3). |
 | **6.5.E.0** | **Auditoría y corrección de escáneres.** Deuda obligatoria (véase §6.5.E.0). |
 | 6.5.E | Juegos no instalados y datos conservados. **Pendiente.** |
 | 6.5.F | Limpieza UX/UI. **Pendiente.** |
@@ -5131,11 +5133,18 @@ reabrir D.2**.
   Rust y se cruza por **identificador**, nunca por nombre de juego.
 - **No se inició 6.5.D.3.**
 
-### 6.5.D.3 — Pruebas del juego: de modal a subvista integrada (**técnicamente aprobada; cierre formal pendiente**)
+### 6.5.D.3 — Pruebas del juego: de modal a subvista integrada (**CERRADA**)
 
-**Estado:** implementación, auditoría externa y validación aprobadas. **No cerrada
-oficialmente**: pendiente del **commit del propietario** y de la **comprobación de CI remoto**
-sobre ese commit. Baseline: `32713bb`.
+**Estado: cerrada oficialmente el 2026-12-10.** Implementación, auditoría externa y validación
+aprobadas. **Commit de implementación: `19b4f8d`** en `main`, con push a `origin/main`
+realizado correctamente **desde el Linux anfitrión**. **CI remoto de GitHub Actions: verde**,
+según confirmación del propietario. Baseline de partida: `32713bb`.
+
+**Procedencia del push y política de credenciales.** Hechos comprobados: el **push desde el
+contenedor Docker solicitó autenticación** y no pudo completarse; el **push desde el Linux
+anfitrión funcionó correctamente**. Política acordada en adelante: **el propietario realiza el
+push desde el Linux anfitrión** y **no se introducen credenciales de Git en el entorno de
+implementación**. El contenedor **prepara los cambios y los entrega**; no publica.
 
 #### Qué cambia
 
