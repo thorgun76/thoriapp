@@ -986,14 +986,149 @@ fn scan_heroic_gog_games(
     (games, fallo_installed)
 }
 
-/// Convierte una entrada de Amazon (objeto JSON) en un ExternalGame, si es válida
-fn amazon_entry(id: &str, game_data: &serde_json::Value) -> Option<ExternalGame> {
-    let title = json_str(game_data, "title")?;
+/// Resultado de leer un catálogo JSON de Heroic, sin confundir causas.
+///
+/// `read_json` devuelve `None` tanto si el fichero no se pudo leer como si el JSON es
+/// inválido, y ese `None` acababa siendo el mismo «no hay nada» que un fichero ausente.
+/// Aquí las cuatro causas se distinguen. **No se toca `read_json`**: es compartido y el
+/// cambio se limita a los catálogos de Amazon y Sideload.
+///
+/// `Ausente` no es un fallo: es un Heroic sin esa tienda o una versión que no escribe el
+/// fichero, y el escaneo sigue por las demás rutas.
+#[derive(Debug)]
+enum LecturaDeCatalogo {
+    /// El fichero no existe.
+    Ausente,
+    /// Leído y parseado.
+    Leido(serde_json::Value),
+    /// Existe y no se pudo leer (permisos, E/S, ruta inaccesible).
+    Ilegible(String),
+    /// Existe, se leyó, y no es JSON válido.
+    Corrupto(String),
+}
+
+/// ¿El error de lectura significa «no está» o «no se pudo leer»?
+///
+/// Se mira `ErrorKind` en lugar de `exists()`: una comprobación previa de existencia
+/// convierte un `EACCES` en «archivo ausente», que es justo el error que se corrige.
+fn naturaleza_de_lectura(e: &std::io::Error) -> LecturaDeCatalogo {
+    match e.kind() {
+        std::io::ErrorKind::NotFound => LecturaDeCatalogo::Ausente,
+        _ => LecturaDeCatalogo::Ilegible(e.to_string()),
+    }
+}
+
+/// Lee un catálogo JSON distinguiendo ausencia, error de acceso y JSON corrupto.
+fn leer_catalogo(path: &Path) -> LecturaDeCatalogo {
+    let txt = match fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) => return naturaleza_de_lectura(&e),
+    };
+    match serde_json::from_str(&txt) {
+        Ok(v) => LecturaDeCatalogo::Leido(v),
+        Err(e) => LecturaDeCatalogo::Corrupto(e.to_string()),
+    }
+}
+
+/// Estado de una ruta de instalación declarada por un catálogo.
+///
+/// `Path::exists()` devuelve `false` tanto si el fichero no está como si no se puede
+/// consultar (permisos, E/S). Eso convertía una ruta **inaccesible** en un juego
+/// «desinstalado» y la ocultaba. Aquí se separa consultando el motivo del error.
+enum EstadoDeRuta {
+    /// La ruta existe y es accesible.
+    Presente,
+    /// No existe: el juego se borró a mano. Exclusión legítima.
+    Ausente,
+    /// No se puede comprobar si existe.
+    Inaccesible(String),
+}
+
+/// Comprueba una ruta de instalación sin confundir ausencia con falta de acceso.
+///
+/// No se usa `path_exists` (compartido, con la semántica antigua): esto es local a los
+/// catálogos de Heroic que se están corrigiendo.
+fn ruta_de_instalacion(p: &str) -> EstadoDeRuta {
+    if p.is_empty() {
+        return EstadoDeRuta::Ausente;
+    }
+    match fs::metadata(p) {
+        Ok(_) => EstadoDeRuta::Presente,
+        Err(e) => match e.kind() {
+            // Un componente intermedio sin permiso de ejecución da `PermissionDenied`;
+            // un padre inexistente, `NotFound`.
+            std::io::ErrorKind::NotFound => EstadoDeRuta::Ausente,
+            _ => EstadoDeRuta::Inaccesible(format!(
+                "la ruta de instalación no se pudo comprobar: {}",
+                e
+            )),
+        },
+    }
+}
+
+/// Motivo de una entrada malformada, **sin** contenido del catálogo.
+///
+/// Se informa lo justo para localizarla: tienda, fichero relativo, posición ordinal y
+/// naturaleza del defecto. No se vuelca el valor JSON ni identificadores privados del
+/// usuario: un motivo de cobertura acaba en la interfaz y en los registros.
+fn motivo_de_entrada(tienda: &str, fichero: &str, posicion: usize, naturaleza: &str) -> String {
+    format!(
+        "{} {} entrada {} malformada: {}",
+        tienda,
+        fichero,
+        posicion + 1,
+        naturaleza
+    )
+}
+
+/// Qué fue de una entrada del catálogo.
+///
+/// Antes solo había `Option<ExternalGame>`: `None` mezclaba tres cosas —entrada
+/// malformada, exclusión legítima y ruta inaccesible—, así que un catálogo con entradas
+/// rotas pasaba por un catálogo sano de juegos desinstalados.
+enum EntradaDeCatalogo {
+    /// Se pudo construir el juego.
+    Juego(Box<ExternalGame>),
+    /// Juego real que ya no está instalado. No es un fallo.
+    Excluida,
+    /// La entrada no cumple el contrato. Lleva la naturaleza, **sin** su contenido.
+    Malformada(String),
+}
+
+/// Convierte una entrada de Amazon en un juego, diciendo qué pasó con ella.
+///
+/// `id` es el identificador que aporta el catálogo. En el formato objeto lo pone la clave
+/// del mapa; en el array, el campo `id` o `app_name`. **Si no hay identificador utilizable
+/// la entrada es malformada**: antes se generaba `amazon-` con la parte vacía, que producía
+/// una identidad inventada y compartida por todas las entradas sin id.
+fn amazon_entry(id: Option<&str>, game_data: &serde_json::Value) -> EntradaDeCatalogo {
+    // Una entrada tiene que ser un objeto; un escalar, un array o `null` no lo son.
+    if !game_data.is_object() {
+        return EntradaDeCatalogo::Malformada("no es un objeto".to_string());
+    }
+
+    let Some(id) = id.filter(|s| !s.is_empty()) else {
+        return EntradaDeCatalogo::Malformada("sin identificador".to_string());
+    };
+
+    // `json_str` ya descarta cadenas vacías: un `title` presente pero inservible es
+    // malformado, no un juego sin nombre.
+    let Some(title) = json_str(game_data, "title") else {
+        return EntradaDeCatalogo::Malformada("sin título válido".to_string());
+    };
+
     let install_path = json_str(game_data, "install_path").or_else(|| json_str(game_data, "path"));
 
-    if !path_exists(&install_path) {
-        println!("[Heroic] Ignorado (carpeta no existe): {}", title);
-        return None;
+    // Ausencia legítima (la carpeta ya no está) frente a ruta inaccesible.
+    if let Some(p) = &install_path {
+        match ruta_de_instalacion(p) {
+            EstadoDeRuta::Presente => {}
+            EstadoDeRuta::Ausente => {
+                println!("[Heroic] Ignorado (carpeta no existe): {}", title);
+                return EntradaDeCatalogo::Excluida;
+            }
+            EstadoDeRuta::Inaccesible(m) => return EntradaDeCatalogo::Malformada(m),
+        }
     }
 
     println!("[Heroic] ✓ Amazon: {} (id: {})", title, id);
@@ -1008,7 +1143,7 @@ fn amazon_entry(id: &str, game_data: &serde_json::Value) -> Option<ExternalGame>
     );
     // La clave se calcula **antes** de mover la identidad al campo:
     let clave_de_identidad = identidad.clave();
-    Some(ExternalGame {
+    EntradaDeCatalogo::Juego(Box::new(ExternalGame {
         name: title,
         appid: None,
         id_de_lanzador: Some(format!("amazon-{}", id)),
@@ -1022,12 +1157,18 @@ fn amazon_entry(id: &str, game_data: &serde_json::Value) -> Option<ExternalGame>
         wine_prefix: None,
         exec: None,
         runtime_configurado: None,
-    })
+    }))
 }
 
-/// Escanea juegos de Amazon instalados en Heroic
-fn scan_heroic_amazon_games(dir: &Path) -> Vec<ExternalGame> {
+/// Escanea juegos de Amazon instalados en Heroic.
+///
+/// Devuelve los juegos válidos **y** los fallos relevantes. Un fichero que falla no
+/// interrumpe el escaneo de los demás: se acumula el motivo y se sigue.
+///
+/// Se conservan las tres rutas y los dos formatos (objeto y array) que ya se admitían.
+fn scan_heroic_amazon_games(dir: &Path) -> (Vec<ExternalGame>, Vec<String>) {
     let mut games = Vec::new();
+    let mut fallos: Vec<String> = Vec::new();
 
     let amazon_paths = [
         dir.join("nile_config/nile/installed.json"),
@@ -1036,32 +1177,70 @@ fn scan_heroic_amazon_games(dir: &Path) -> Vec<ExternalGame> {
     ];
 
     for amazon_file in amazon_paths {
-        if !amazon_file.exists() {
-            continue;
-        }
+        let relativa = amazon_file
+            .strip_prefix(dir)
+            .unwrap_or(&amazon_file)
+            .display()
+            .to_string();
+
+        let value = match leer_catalogo(&amazon_file) {
+            // Ausencia legítima de un fichero opcional: no es un fallo ni degrada.
+            LecturaDeCatalogo::Ausente => continue,
+            LecturaDeCatalogo::Ilegible(m) => {
+                fallos.push(format!(
+                    "Amazon {} no se pudo leer: {}",
+                    relativa, m
+                ));
+                continue;
+            }
+            LecturaDeCatalogo::Corrupto(m) => {
+                fallos.push(format!("Amazon {} es JSON inválido: {}", relativa, m));
+                continue;
+            }
+            LecturaDeCatalogo::Leido(v) => v,
+        };
 
         println!("[Heroic] Buscando Amazon en: {:?}", amazon_file);
 
-        let Some(value) = read_json(&amazon_file) else {
-            continue;
-        };
-
         // Puede ser un objeto (como installed.json de Epic) o un array
         if let Some(map) = value.as_object() {
-            for (id, game_data) in map {
-                if let Some(g) = amazon_entry(id, game_data) {
-                    games.push(g);
+            for (posicion, (id, game_data)) in map.iter().enumerate() {
+                match amazon_entry(Some(id.as_str()), game_data) {
+                    EntradaDeCatalogo::Juego(g) => games.push(*g),
+                    // Juego real ya desinstalado: no es un fallo.
+                    EntradaDeCatalogo::Excluida => {}
+                    EntradaDeCatalogo::Malformada(naturaleza) => fallos.push(motivo_de_entrada(
+                        "Amazon",
+                        &relativa,
+                        posicion,
+                        &naturaleza,
+                    )),
                 }
             }
         } else if let Some(arr) = value.as_array() {
-            for game_data in arr {
-                let id = json_str(game_data, "id")
-                    .or_else(|| json_str(game_data, "app_name"))
-                    .unwrap_or_default();
-                if let Some(g) = amazon_entry(&id, game_data) {
-                    games.push(g);
+            for (posicion, game_data) in arr.iter().enumerate() {
+                // El identificador puede venir en `id` o en `app_name`; si falta, la
+                // entrada es malformada y **no** se inventa uno.
+                let id = json_str(game_data, "id").or_else(|| json_str(game_data, "app_name"));
+                match amazon_entry(id.as_deref(), game_data) {
+                    EntradaDeCatalogo::Juego(g) => games.push(*g),
+                    EntradaDeCatalogo::Excluida => {}
+                    EntradaDeCatalogo::Malformada(naturaleza) => fallos.push(motivo_de_entrada(
+                        "Amazon",
+                        &relativa,
+                        posicion,
+                        &naturaleza,
+                    )),
                 }
             }
+        } else {
+            // El fichero existe y es JSON válido, pero su forma no es ninguna de las
+            // admitidas: es una estructura incompatible, no un catálogo vacío.
+            fallos.push(format!(
+                "Amazon {} tiene una estructura incompatible: se esperaba un objeto o \
+                 un array",
+                relativa
+            ));
         }
     }
 
@@ -1071,50 +1250,126 @@ fn scan_heroic_amazon_games(dir: &Path) -> Vec<ExternalGame> {
         println!("[Heroic] Total Amazon: {}", games.len());
     }
 
-    games
+    (games, fallos)
 }
 
-/// Escanea juegos sideloaded en Heroic
-fn scan_heroic_sideload_games(dir: &Path) -> Vec<ExternalGame> {
+/// Escanea juegos sideloaded en Heroic.
+///
+/// Devuelve los juegos válidos y los fallos relevantes, con la misma distinción que
+/// Amazon: ausencia legítima, error de lectura, JSON corrupto, estructura incompatible y
+/// entradas inválidas. Un fichero que falla no descarta los juegos ya leídos.
+fn scan_heroic_sideload_games(dir: &Path) -> (Vec<ExternalGame>, Vec<String>) {
     let mut games = Vec::new();
+    let mut fallos: Vec<String> = Vec::new();
 
-    let sideload_file = dir.join("sideload_apps/library.json");
+    // Ruta relativa estable para los motivos: la del catálogo, sin el prefijo del usuario.
+    let ruta_sideload = "sideload_apps/library.json";
+    let sideload_file = dir.join(ruta_sideload);
     println!("[Heroic] Buscando sideloaded en: {:?}", sideload_file);
 
-    if !sideload_file.exists() {
-        println!("[Heroic] ⚠ sideload_apps/library.json no existe");
-        return games;
-    }
-
-    let Some(value) = read_json(&sideload_file) else {
-        println!("[Heroic] ⚠ Error parseando sideload library.json");
-        return games;
+    let value = match leer_catalogo(&sideload_file) {
+        // Fichero opcional ausente: no es un fallo ni degrada.
+        LecturaDeCatalogo::Ausente => {
+            println!("[Heroic] ⚠ sideload_apps/library.json no existe");
+            return (games, fallos);
+        }
+        LecturaDeCatalogo::Ilegible(m) => {
+            fallos.push(format!(
+                "Sideload sideload_apps/library.json no se pudo leer: {}",
+                m
+            ));
+            return (games, fallos);
+        }
+        LecturaDeCatalogo::Corrupto(m) => {
+            fallos.push(format!(
+                "Sideload sideload_apps/library.json es JSON inválido: {}",
+                m
+            ));
+            return (games, fallos);
+        }
+        LecturaDeCatalogo::Leido(v) => v,
     };
 
     // La estructura es { "games": [...] }
     let Some(games_array) = value.get("games").and_then(|a| a.as_array()) else {
-        println!("[Heroic] ⚠ No se encontró array 'games' en sideload");
-        return games;
+        fallos.push(
+            "Sideload sideload_apps/library.json tiene una estructura incompatible: se \
+             esperaba {\"games\": [...]}"
+                .to_string(),
+        );
+        return (games, fallos);
     };
 
-    for game_data in games_array {
-        // Solo incluir juegos instalados
-        if let Some(installed) = game_data.get("is_installed") {
-            if !installed.as_bool().unwrap_or(true) {
-                continue;
+    for (posicion, game_data) in games_array.iter().enumerate() {
+        // Una entrada tiene que ser un objeto con `app_name`. Un escalar, `null` o un
+        // objeto vacío no son un juego: antes se convertían en uno con identidad vacía.
+        if !game_data.is_object() {
+            fallos.push(motivo_de_entrada(
+                "Sideload",
+                ruta_sideload,
+                posicion,
+                "no es un objeto",
+            ));
+            continue;
+        }
+        let Some(id) = json_str(game_data, "app_name") else {
+            fallos.push(motivo_de_entrada(
+                "Sideload",
+                ruta_sideload,
+                posicion,
+                "sin identificador válido (app_name)",
+            ));
+            continue;
+        };
+
+        // Solo incluir juegos instalados.
+        //
+        // Campo ausente = se supone instalado (comportamiento documentado y conservado).
+        // Un valor **malformado** (no booleano) no es evidencia de nada: antes se trataba
+        // como «instalado» por el `unwrap_or(true)` y así una entrada rota entraba en la
+        // biblioteca como si constara. Ahora se excluye y se informa.
+        match game_data.get("is_installed").and_then(|v| v.as_bool()) {
+            Some(true) => {}
+            // Exclusión legítima: el usuario lo desinstaló.
+            Some(false) => continue,
+            None => {
+                if game_data.get("is_installed").is_some() {
+                    // Presente pero no booleano: se informa de la naturaleza, **sin** el valor.
+                    fallos.push(motivo_de_entrada(
+                        "Sideload",
+                        ruta_sideload,
+                        posicion,
+                        "is_installed no booleano: se omite y no se afirma que esté instalada",
+                    ));
+                    continue;
+                }
             }
         }
 
-        let id = json_str(game_data, "app_name").unwrap_or_default();
+        // Fallback admitido: sin `title` se usa el `app_name`.
         let title = json_str(game_data, "title").unwrap_or_else(|| id.clone());
         let install_path = json_str(game_data, "folder_name");
 
-        // Si la ruta es absoluta y ya no existe, el juego se borró a mano
+        // Si la ruta es absoluta y ya no está, el juego se borró a mano: exclusión
+        // legítima. Si existe o podría existir y no se puede comprobar, **no** es lo mismo.
         if let Some(p) = &install_path {
-            let p = Path::new(p);
-            if p.is_absolute() && !p.exists() {
-                println!("[Heroic] Ignorado (carpeta no existe): {}", title);
-                continue;
+            if Path::new(p).is_absolute() {
+                match ruta_de_instalacion(p) {
+                    EstadoDeRuta::Presente => {}
+                    EstadoDeRuta::Ausente => {
+                        println!("[Heroic] Ignorado (carpeta no existe): {}", title);
+                        continue;
+                    }
+                    EstadoDeRuta::Inaccesible(m) => {
+                        fallos.push(motivo_de_entrada(
+                            "Sideload",
+                            ruta_sideload,
+                            posicion,
+                            &m,
+                        ));
+                        continue;
+                    }
+                }
             }
         }
 
@@ -1151,7 +1406,7 @@ fn scan_heroic_sideload_games(dir: &Path) -> Vec<ExternalGame> {
     }
 
     println!("[Heroic] Total Sideloaded: {}", games.len());
-    games
+    (games, fallos)
 }
 
 /// Función principal para escanear todos los juegos de Heroic, con estado.
@@ -1160,9 +1415,6 @@ fn scan_heroic_sideload_games(dir: &Path) -> Vec<ExternalGame> {
 /// conjunto es el peor de ellos, porque un catálogo corrupto de una tienda puede ocultar
 /// justo el juego que interesa identificar.
 pub fn scan_heroic_games_con_estado() -> crate::cobertura::ResultadoDeEscaneo<ExternalGame> {
-    use crate::cobertura::{EstadoDeFuente, ResultadoDeEscaneo};
-    let mut all_games = Vec::new();
-
     let Some(heroic_dir) = find_heroic_dir() else {
         let home = home_dir();
         println!("[Heroic] ✗ No se encontró la carpeta de Heroic");
@@ -1172,20 +1424,33 @@ pub fn scan_heroic_games_con_estado() -> crate::cobertura::ResultadoDeEscaneo<Ex
             "[Heroic]   - {}/.var/app/com.heroicgameslauncher.hgl/config/heroic",
             home.display()
         );
-        return ResultadoDeEscaneo::ausente();
+        return crate::cobertura::ResultadoDeEscaneo::ausente();
     };
+    scan_heroic_en(&heroic_dir)
+}
+
+/// Escanea **un** directorio de Heroic, explícito.
+///
+/// Localizar el directorio es responsabilidad de `scan_heroic_games_con_estado`; el
+/// escaneo en sí no depende de `$HOME`. Así se puede ejercitar el lector productivo
+/// sobre una ruta temporal sin alterar la variable de entorno del proceso.
+fn scan_heroic_en(heroic_dir: &Path) -> crate::cobertura::ResultadoDeEscaneo<ExternalGame> {
+    use crate::cobertura::{EstadoDeFuente, ResultadoDeEscaneo};
+    let mut all_games = Vec::new();
 
     println!("[Heroic] ============================================");
     println!("[Heroic] Directorio encontrado: {:?}", heroic_dir);
     println!("[Heroic] ============================================");
 
     let fuente = heroic_dir.display().to_string();
-    let (epic, estado_epic) = scan_heroic_epic_games_con_estado(&heroic_dir);
-    let (gog, fallo_gog) = scan_heroic_gog_games(&heroic_dir);
+    let (epic, estado_epic) = scan_heroic_epic_games_con_estado(heroic_dir);
+    let (gog, fallo_gog) = scan_heroic_gog_games(heroic_dir);
+    let (amazon, fallos_amazon) = scan_heroic_amazon_games(heroic_dir);
+    let (sideload, fallos_sideload) = scan_heroic_sideload_games(heroic_dir);
     all_games.extend(epic);
     all_games.extend(gog);
-    all_games.extend(scan_heroic_amazon_games(&heroic_dir));
-    all_games.extend(scan_heroic_sideload_games(&heroic_dir));
+    all_games.extend(amazon);
+    all_games.extend(sideload);
 
     println!("[Heroic] ============================================");
     println!("[Heroic] Total juegos de Heroic: {}", all_games.len());
@@ -1202,6 +1467,10 @@ pub fn scan_heroic_games_con_estado() -> crate::cobertura::ResultadoDeEscaneo<Ex
     if let Some(m) = fallo_gog {
         fallos.push(format!("GOG installed.json ilegible: {}", m));
     }
+    // Amazon y Sideload solo informan cuando de verdad no se pudo leer o entender algo:
+    // un fichero opcional ausente o un catálogo válido vacío no producen motivo.
+    fallos.extend(fallos_amazon);
+    fallos.extend(fallos_sideload);
 
     if fallos.is_empty() {
         ResultadoDeEscaneo::completa(all_games, vec![fuente])
@@ -3173,6 +3442,15 @@ mod pruebas_integracion_adaptadores {
     use super::*;
     use std::fs;
 
+    /// Escribe `cuerpo` en `base/ruta`, creando las carpetas intermedias.
+    fn escribir_bajo(base: &Path, ruta: &str, cuerpo: &str) {
+        let f = base.join(ruta);
+        if let Some(p) = f.parent() {
+            fs::create_dir_all(p).expect("carpetas");
+        }
+        fs::write(&f, cuerpo).expect("fichero");
+    }
+
     /// `HOME` propio y exclusivo. Se serializa: es una variable de proceso y dos pruebas en
     /// paralelo se pisarían.
     static CANDADO: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -3355,7 +3633,15 @@ mod pruebas_integracion_adaptadores {
         // Sin AppID de Steam: es de Epic.
         assert_eq!(tattoo.appid, None);
     }
+
+    // ===================================================================================
+    // [F19.2] Integración: los fallos de Amazon y Sideload llegan al estado de Heroic.
+    //
+    // Nota: las pruebas de integración de F19.2 se movieron a `pruebas_heroic_f192`, que
+    // llama a `scan_heroic_en(&dir)` y **no** modifica `HOME`.
+    // ===================================================================================
 }
+
 
 #[cfg(test)]
 mod pruebas_escaneo_lanzadores {
@@ -3590,4 +3876,837 @@ mod pruebas_escaneo_lanzadores {
             "la falta de configuración opcional no es un fallo de cobertura"
         );
     }
+
+}
+/// [F19.2] Amazon y Sideload: distinguir ausencia legítima de fallo relevante.
+///
+/// Módulo **aislado**: no toca `HOME`. Cada prueba recibe un directorio temporal propio y
+/// llama al escáner con esa ruta explícita, así que se ejecuta en paralelo sin candado.
+/// Las pruebas de **integración** (estado conjunto de Heroic) necesitan `HOME`, porque
+/// `scan_heroic_games_con_estado` descubre el directorio por ahí: viven en
+/// `pruebas_integracion_adaptadores`, junto al `HogarTemporal` y el `CANDADO`.
+#[cfg(test)]
+mod pruebas_heroic_f192 {
+    use super::*;
+    use crate::cobertura::EstadoDeFuente;
+    use std::fs;
+
+    /// Directorio temporal propio, borrado al salir. **No** toca `HOME`.
+    struct Directorio(std::path::PathBuf);
+
+    impl Directorio {
+        fn nuevo(etiqueta: &str) -> Self {
+            let ruta = std::env::temp_dir().join(format!(
+                "thoriapp-f192-{}-{}-{}",
+                etiqueta,
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0)
+            ));
+            fs::create_dir_all(&ruta).expect("directorio temporal");
+            Self(ruta)
+        }
+        fn dir(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Directorio {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Escribe `cuerpo` en `dir/ruta`, creando las carpetas intermedias.
+    fn poner(dir: &Path, ruta: &str, cuerpo: &str) {
+        let f = dir.join(ruta);
+        if let Some(p) = f.parent() {
+            fs::create_dir_all(p).expect("carpetas");
+        }
+        fs::write(&f, cuerpo).expect("fichero");
+    }
+
+    // ===================================================================================
+    // F19.2 — Amazon y Sideload: distinguir ausencia legítima de fallo relevante.
+    //
+    // Antes de la corrección, `scan_heroic_amazon_games` y `scan_heroic_sideload_games`
+    // devolvían solo `Vec<ExternalGame>`: no había canal para informar de nada, así que un
+    // catálogo corrupto, inaccesible o con estructura incompatible era indistinguible de
+    // «esta tienda no tiene juegos». La cobertura se quedaba en `Completa`.
+    // ===================================================================================
+
+    /// A1 — Amazon: los ficheros opcionales ausentes no son fallo.
+    #[test]
+    fn f192_amazon_ausente_no_es_fallo() {
+        let d = Directorio::nuevo("a1");
+        let (juegos, fallos) = scan_heroic_amazon_games(d.dir());
+        assert!(juegos.is_empty());
+        assert!(fallos.is_empty(), "la ausencia legítima no informa: {:?}", fallos);
+    }
+
+    /// A2 — Amazon: objeto válido vacío no degrada ni informa.
+    #[test]
+    fn f192_amazon_objeto_vacio() {
+        let d = Directorio::nuevo("a2");
+        poner(d.dir(), "nile_config/nile/installed.json", "{}");
+        let (juegos, fallos) = scan_heroic_amazon_games(d.dir());
+        assert!(juegos.is_empty());
+        assert!(fallos.is_empty(), "un catálogo válido vacío no es fallo: {:?}", fallos);
+    }
+
+    /// A3 — Amazon: array válido vacío tampoco.
+    #[test]
+    fn f192_amazon_array_vacio() {
+        let d = Directorio::nuevo("a3");
+        poner(d.dir(), "store/amazon/library.json", "[]");
+        let (juegos, fallos) = scan_heroic_amazon_games(d.dir());
+        assert!(juegos.is_empty());
+        assert!(fallos.is_empty(), "un array válido vacío no es fallo: {:?}", fallos);
+    }
+
+    /// A4 — Amazon: JSON corrupto **sí** informa (y no pasa por ausente).
+    #[test]
+    fn f192_amazon_json_corrupto() {
+        let d = Directorio::nuevo("a4");
+        poner(d.dir(), "amazonStore/library.json", "{ esto no es json");
+        let (juegos, fallos) = scan_heroic_amazon_games(d.dir());
+        assert!(juegos.is_empty());
+        assert_eq!(fallos.len(), 1, "un único fichero roto: {:?}", fallos);
+        assert!(fallos[0].contains("Amazon"), "el motivo nombra la tienda: {}", fallos[0]);
+        assert!(
+            fallos[0].contains("library.json"),
+            "el motivo nombra el fichero: {}",
+            fallos[0]
+        );
+        assert!(
+            fallos[0].contains("JSON inválido"),
+            "el motivo dice la naturaleza: {}",
+            fallos[0]
+        );
+    }
+
+    /// A5 — Amazon: JSON válido con forma no admitida = estructura incompatible.
+    #[test]
+    fn f192_amazon_estructura_incompatible() {
+        let d = Directorio::nuevo("a5");
+        poner(d.dir(), "store/amazon/library.json", "\"texto\"");
+        let (juegos, fallos) = scan_heroic_amazon_games(d.dir());
+        assert!(juegos.is_empty());
+        assert_eq!(fallos.len(), 1, "{:?}", fallos);
+        assert!(
+            fallos[0].contains("estructura incompatible"),
+            "no es un catálogo vacío: {}",
+            fallos[0]
+        );
+    }
+
+    /// A6 — Amazon: fichero inaccesible **sí** informa como ilegible, no como ausente.
+    #[test]
+    #[cfg(unix)]
+    fn f192_amazon_archivo_inaccesible() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = Directorio::nuevo("a6");
+        poner(d.dir(), "store/amazon/library.json", "{}");
+        let f = d.dir().join("store/amazon/library.json");
+        let original = fs::metadata(&f).unwrap().permissions();
+        fs::set_permissions(&f, fs::Permissions::from_mode(0o000)).unwrap();
+
+        // Si el entorno puede leer pese a los permisos (root), el escenario no es
+        // reproducible y se declara en lugar de fingir que pasó.
+        match fs::read_to_string(&f) {
+            Ok(_) => {
+                fs::set_permissions(&f, original).unwrap();
+                eprintln!(
+                    "OMITIDA f192_amazon_archivo_inaccesible: el entorno puede leer un \
+                     fichero 000; no se reproduce EACCES"
+                );
+                return;
+            }
+            Err(_) => {}
+        }
+
+        let (juegos, fallos) = scan_heroic_amazon_games(d.dir());
+        fs::set_permissions(&f, original).unwrap();
+
+        assert!(juegos.is_empty());
+        assert_eq!(fallos.len(), 1, "{:?}", fallos);
+        assert!(
+            fallos[0].contains("no se pudo leer"),
+            "un fichero sin permisos no es ausencia: {}",
+            fallos[0]
+        );
+    }
+
+    /// A7 — Amazon: entradas válidas e inválidas en el mismo archivo, conservando válidas.
+    #[test]
+    fn f192_amazon_entradas_mezcladas() {
+        // A7 — Tres desenlaces distintos en un mismo catálogo:
+        //   `bueno`            → juego válido, se conserva
+        //   `sin_titulo`       → entrada malformada, se informa (antes desaparecía en silencio)
+        //   `sin_id`           → malformada: no se inventa un id vacío
+        //   `carpeta_borrada`  → exclusión legítima, no degrada
+        let d = Directorio::nuevo("a7");
+        poner(
+            d.dir(),
+            "nile_config/nile/installed.json",
+            r#"{
+                "bueno": {"title": "Juego Bueno", "install_path": "/tmp"},
+                "sin_titulo": {"install_path": "/tmp"},
+                "carpeta_borrada": {"title": "Fantasma", "install_path": "/no/existe/jamas"}
+            }"#,
+        );
+        let (juegos, fallos) = scan_heroic_amazon_games(d.dir());
+        assert_eq!(juegos.len(), 1, "solo la entrada válida: {:?}", juegos.len());
+        assert_eq!(juegos[0].name, "Juego Bueno");
+
+        // Una entrada malformada **sí** es un fallo y se informa una sola vez.
+        assert_eq!(
+            fallos.len(),
+            1,
+            "la entrada sin título debe informarse: {:?}",
+            fallos
+        );
+        // La posición es la del recorrido del mapa, que es ordenado por clave
+        // (`carpeta_borrada`, `bueno`, `sin_titulo`): por eso `sin_titulo` es la 3.
+        assert!(
+            fallos[0].contains("entrada 3") && fallos[0].contains("título"),
+            "el motivo sitúa la entrada y dice qué falla: {:?}",
+            fallos
+        );
+        // La exclusión legítima no se convierte en fallo.
+        assert!(
+            !fallos.iter().any(|f| f.contains("Fantasma")),
+            "la carpeta borrada es exclusión legítima: {:?}",
+            fallos
+        );
+    }
+
+    /// A7b — Amazon: un array sin identificador no genera `amazon-` vacío.
+    #[test]
+    fn f192_amazon_array_sin_id_no_inventa_identidad() {
+        let d = Directorio::nuevo("a7b");
+        poner(
+            d.dir(),
+            "amazonStore/library.json",
+            r#"[{"title": "Sin Id", "install_path": "/tmp"}]"#,
+        );
+        let (juegos, fallos) = scan_heroic_amazon_games(d.dir());
+        assert!(
+            juegos.is_empty(),
+            "no se inventa una identidad: {:?}",
+            juegos.iter().map(|j| &j.name).collect::<Vec<_>>()
+        );
+        assert_eq!(fallos.len(), 1, "se informa: {:?}", fallos);
+        assert!(
+            fallos[0].contains("identificador"),
+            "el motivo dice que falta el id: {:?}",
+            fallos
+        );
+    }
+
+    /// A7c — Amazon: escalares y `null` en el array no son juegos.
+    #[test]
+    fn f192_amazon_escalares_no_son_juegos() {
+        let d = Directorio::nuevo("a7c");
+        poner(
+            d.dir(),
+            "amazonStore/library.json",
+            r#"["texto", 42, null, true, {"id": "ok", "title": "Bueno", "install_path": "/tmp"}]"#,
+        );
+        let (juegos, fallos) = scan_heroic_amazon_games(d.dir());
+        assert_eq!(juegos.len(), 1, "solo el objeto válido: {:?}", juegos.len());
+        assert_eq!(juegos[0].name, "Bueno");
+        assert_eq!(fallos.len(), 4, "cuatro entradas malformadas: {:?}", fallos);
+        for f in &fallos {
+            assert!(
+                f.contains("no es un objeto"),
+                "la naturaleza es la esperada: {:?}",
+                f
+            );
+        }
+    }
+
+    /// A7d — Amazon: un título presente pero inservible es malformado, no un juego.
+    #[test]
+    fn f192_amazon_titulo_invalido() {
+        let d = Directorio::nuevo("a7d");
+        poner(
+            d.dir(),
+            "amazonStore/library.json",
+            r#"{"a": {"title": "", "install_path": "/tmp"}, "b": {"title": 7}}"#,
+        );
+        let (juegos, fallos) = scan_heroic_amazon_games(d.dir());
+        assert!(juegos.is_empty(), "ningún juego válido: {:?}", juegos.len());
+        assert_eq!(fallos.len(), 2, "dos entradas malformadas: {:?}", fallos);
+    }
+
+    /// A7e — Amazon: ruta de instalación inaccesible ≠ ruta inexistente.
+    #[test]
+    fn f192_amazon_ruta_inaccesible_no_es_ausencia() {
+        let d = Directorio::nuevo("a7e");
+        let cerrada = d.dir().join("cerrada");
+        fs::create_dir_all(&cerrada).expect("cerrada");
+        let mut perms = fs::metadata(&cerrada).expect("meta").permissions();
+        std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o000);
+        fs::set_permissions(&cerrada, perms).expect("chmod");
+        // Sin permiso de ejecución no se puede consultar el hijo.
+        let inaccesible = cerrada.join("juego");
+        if fs::metadata(&inaccesible).is_ok() {
+            println!("OMITIDA a7e: el entorno puede leer igualmente");
+            let mut p = fs::metadata(&cerrada).expect("meta").permissions();
+            std::os::unix::fs::PermissionsExt::set_mode(&mut p, 0o755);
+            let _ = fs::set_permissions(&cerrada, p);
+            return;
+        }
+        poner(
+            d.dir(),
+            "amazonStore/library.json",
+            &format!(
+                r#"{{"ok": {{"title": "Bueno", "install_path": "/tmp"}},
+                     "raro": {{"title": "Raro", "install_path": "{}"}}}}"#,
+                inaccesible.display()
+            ),
+        );
+        let (juegos, fallos) = scan_heroic_amazon_games(d.dir());
+        let mut p = fs::metadata(&cerrada).expect("meta").permissions();
+        std::os::unix::fs::PermissionsExt::set_mode(&mut p, 0o755);
+        let _ = fs::set_permissions(&cerrada, p);
+
+        assert_eq!(juegos.len(), 1, "el juego accesible se conserva: {:?}", juegos.len());
+        assert_eq!(
+            fallos.len(),
+            1,
+            "la ruta inaccesible se informa, no se toma por borrada: {:?}",
+            fallos
+        );
+        assert!(
+            fallos[0].contains("no se pudo comprobar"),
+            "el motivo distingue inaccesible: {:?}",
+            fallos
+        );
+    }
+
+    /// A7f — Amazon: el motivo no vuelca el contenido del catálogo.
+    #[test]
+    fn f192_motivo_no_expone_contenido() {
+        let d = Directorio::nuevo("a7f");
+        poner(
+            d.dir(),
+            "amazonStore/library.json",
+            r#"{"a": {"title": "", "secreto": "clave-privada-123"}}"#,
+        );
+        let (_, fallos) = scan_heroic_amazon_games(d.dir());
+        assert_eq!(fallos.len(), 1, "{:?}", fallos);
+        assert!(
+            !fallos[0].contains("clave-privada-123") && !fallos[0].contains("secreto"),
+            "el motivo no expone el contenido: {:?}",
+            fallos
+        );
+        assert!(
+            fallos[0].contains("amazonStore/library.json"),
+            "pero sí el fichero relativo: {:?}",
+            fallos
+        );
+    }
+
+    /// A8 — Amazon: un fichero corrupto y otro válido ⇒ se conserva el válido.
+    #[test]
+    fn f192_amazon_uno_corrupto_otro_valido() {
+        let d = Directorio::nuevo("a8");
+        poner(d.dir(), "amazonStore/library.json", "{ roto");
+        poner(
+            d.dir(),
+            "store/amazon/library.json",
+            r#"[{"id": "a2", "title": "De Array", "install_path": "/tmp"}]"#,
+        );
+        let (juegos, fallos) = scan_heroic_amazon_games(d.dir());
+        assert_eq!(juegos.len(), 1, "no se interrumpe el escaneo: {:?}", juegos.len());
+        assert_eq!(juegos[0].name, "De Array");
+        assert_eq!(fallos.len(), 1, "el corrupto sí informa: {:?}", fallos);
+    }
+
+    /// A9 — Amazon: ambos formatos producen la misma identidad estructurada.
+    #[test]
+    fn f192_amazon_ambos_formatos_conservan_identidad() {
+        let d = Directorio::nuevo("a9");
+        poner(
+            d.dir(),
+            "nile_config/nile/installed.json",
+            r#"{"mismo": {"title": "Objeto", "install_path": "/tmp"}}"#,
+        );
+        poner(
+            d.dir(),
+            "amazonStore/library.json",
+            r#"[{"id": "mismo", "title": "Array", "install_path": "/tmp"}]"#,
+        );
+        let (juegos, fallos) = scan_heroic_amazon_games(d.dir());
+        assert!(fallos.is_empty(), "{:?}", fallos);
+        assert_eq!(juegos.len(), 2, "cada fichero aporta su entrada");
+        for j in &juegos {
+            assert_eq!(j.id_de_lanzador.as_deref(), Some("amazon-mismo"));
+            assert_eq!(
+                j.juego_id.as_deref(),
+                Some("heroic:amazon:amazon-mismo"),
+                "la identidad de Amazon no cambia"
+            );
+            assert_eq!(j.origen_tienda.as_deref(), Some("amazon"));
+        }
+    }
+
+    /// A10 — Amazon: exclusión legítima (carpeta borrada) sin degradar cobertura.
+    #[test]
+    fn f192_amazon_exclusion_legitima() {
+        let d = Directorio::nuevo("a10");
+        poner(
+            d.dir(),
+            "store/amazon/library.json",
+            r#"[{"id": "x", "title": "Borrado", "install_path": "/no/existe"}]"#,
+        );
+        let (juegos, fallos) = scan_heroic_amazon_games(d.dir());
+        assert!(juegos.is_empty());
+        assert!(
+            fallos.is_empty(),
+            "un juego desinstalado no es un fallo de lectura: {:?}",
+            fallos
+        );
+    }
+
+    /// S1 — Sideload: archivo opcional ausente no es fallo.
+    #[test]
+    fn f192_sideload_ausente() {
+        let d = Directorio::nuevo("s1");
+        let (juegos, fallos) = scan_heroic_sideload_games(d.dir());
+        assert!(juegos.is_empty());
+        assert!(fallos.is_empty(), "{:?}", fallos);
+    }
+
+    /// S2 — Sideload: `{"games": []}` válido y vacío no informa.
+    #[test]
+    fn f192_sideload_vacio() {
+        let d = Directorio::nuevo("s2");
+        poner(d.dir(), "sideload_apps/library.json", r#"{"games": []}"#);
+        let (juegos, fallos) = scan_heroic_sideload_games(d.dir());
+        assert!(juegos.is_empty());
+        assert!(fallos.is_empty(), "{:?}", fallos);
+    }
+
+    /// S3 — Sideload: JSON corrupto informa.
+    #[test]
+    fn f192_sideload_corrupto() {
+        let d = Directorio::nuevo("s3");
+        poner(d.dir(), "sideload_apps/library.json", "{ roto");
+        let (juegos, fallos) = scan_heroic_sideload_games(d.dir());
+        assert!(juegos.is_empty());
+        assert_eq!(fallos.len(), 1, "{:?}", fallos);
+        assert!(fallos[0].contains("Sideload"), "{}", fallos[0]);
+        assert!(fallos[0].contains("JSON inválido"), "{}", fallos[0]);
+    }
+
+    /// S4 — Sideload: `games` ausente o de tipo incorrecto = estructura incompatible.
+    #[test]
+    fn f192_sideload_estructura_incompatible() {
+        for (caso, cuerpo) in [
+            ("sin games", r#"{"otra": 1}"#),
+            ("games no es array", r#"{"games": {"a": 1}}"#),
+            ("games es texto", r#"{"games": "x"}"#),
+        ] {
+            let d = Directorio::nuevo("s4");
+            poner(d.dir(), "sideload_apps/library.json", cuerpo);
+            let (juegos, fallos) = scan_heroic_sideload_games(d.dir());
+            assert!(juegos.is_empty(), "{}", caso);
+            assert_eq!(fallos.len(), 1, "{}: {:?}", caso, fallos);
+            assert!(
+                fallos[0].contains("estructura incompatible"),
+                "{}: {}",
+                caso,
+                fallos[0]
+            );
+        }
+    }
+
+    /// S5 — Sideload: archivo inaccesible informa como ilegible.
+    #[test]
+    #[cfg(unix)]
+    fn f192_sideload_inaccesible() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = Directorio::nuevo("s5");
+        poner(d.dir(), "sideload_apps/library.json", r#"{"games": []}"#);
+        let f = d.dir().join("sideload_apps/library.json");
+        let original = fs::metadata(&f).unwrap().permissions();
+        fs::set_permissions(&f, fs::Permissions::from_mode(0o000)).unwrap();
+
+        match fs::read_to_string(&f) {
+            Ok(_) => {
+                fs::set_permissions(&f, original).unwrap();
+                eprintln!(
+                    "OMITIDA f192_sideload_inaccesible: el entorno puede leer un fichero \
+                     000; no se reproduce EACCES"
+                );
+                return;
+            }
+            Err(_) => {}
+        }
+
+        let (juegos, fallos) = scan_heroic_sideload_games(d.dir());
+        fs::set_permissions(&f, original).unwrap();
+        assert!(juegos.is_empty());
+        assert_eq!(fallos.len(), 1, "{:?}", fallos);
+        assert!(
+            fallos[0].contains("no se pudo leer"),
+            "no es ausencia: {}",
+            fallos[0]
+        );
+    }
+
+    /// S6 — Sideload: entradas válidas e inválidas mezcladas; se conservan las válidas.
+    #[test]
+    fn f192_sideload_entradas_mezcladas() {
+        // S6 — Cuatro desenlaces distintos en el mismo catálogo:
+        //   `bueno` / `sin_is_installed` → juegos válidos (campo ausente = instalado)
+        //   escalares y objetos incompletos → malformados, se informan
+        //   `malo`                        → exclusión legítima (carpeta borrada)
+        let d = Directorio::nuevo("s6");
+        poner(
+            d.dir(),
+            "sideload_apps/library.json",
+            r#"{"games": [
+                {"app_name": "bueno", "title": "Bueno", "folder_name": "/tmp"},
+                {"app_name": "malo", "title": "Malo", "folder_name": "/no/existe/jamas"},
+                "texto",
+                null,
+                {},
+                {"title": "Sin app_name"}
+            ]}"#,
+        );
+        let (juegos, fallos) = scan_heroic_sideload_games(d.dir());
+        assert_eq!(juegos.len(), 1, "solo el juego válido: {:?}", juegos.len());
+        assert_eq!(juegos[0].name, "Bueno");
+
+        // Cuatro entradas realmente malformadas; la carpeta borrada no está entre ellas.
+        assert_eq!(
+            fallos.len(),
+            4,
+            "cada entrada malformada se informa: {:?}",
+            fallos
+        );
+        assert!(
+            !fallos.iter().any(|f| f.contains("Malo")),
+            "la carpeta borrada es exclusión legítima, no fallo: {:?}",
+            fallos
+        );
+        let texto = fallos.join(" | ");
+        assert!(texto.contains("entrada 3") && texto.contains("no es un objeto"));
+        assert!(texto.contains("entrada 5") && texto.contains("no es un objeto"));
+        assert!(texto.contains("identificador"));
+    }
+
+    /// S6b — Sideload: los escalares, `null` y los objetos vacíos nunca son juegos.
+    #[test]
+    fn f192_sideload_escalares_no_son_juegos() {
+        let d = Directorio::nuevo("s6b");
+        poner(
+            d.dir(),
+            "sideload_apps/library.json",
+            r#"{"games": [17, true, [], null, {}, {"app_name": "ok"}]}"#,
+        );
+        let (juegos, fallos) = scan_heroic_sideload_games(d.dir());
+        assert_eq!(juegos.len(), 1, "solo el válido: {:?}", juegos.len());
+        assert_eq!(juegos[0].name, "ok", "sin title, se usa app_name");
+        assert_eq!(fallos.len(), 5, "cinco malformadas: {:?}", fallos);
+    }
+
+    /// S6c — Sideload: el motivo no expone el contenido de la entrada.
+    #[test]
+    fn f192_motivo_sideload_no_expone_contenido() {
+        let d = Directorio::nuevo("s6c");
+        poner(
+            d.dir(),
+            "sideload_apps/library.json",
+            r#"{"games": [{"app_name": "privado-xyz", "is_installed": "si-raro"}]}"#,
+        );
+        let (_, fallos) = scan_heroic_sideload_games(d.dir());
+        assert_eq!(fallos.len(), 1, "{:?}", fallos);
+        assert!(
+            !fallos[0].contains("si-raro") && !fallos[0].contains("privado-xyz"),
+            "el motivo no expone el valor ni el id privado: {:?}",
+            fallos
+        );
+        assert!(
+            fallos[0].contains("sideload_apps/library.json"),
+            "pero sí el fichero relativo: {:?}",
+            fallos
+        );
+    }
+
+    /// S6d — Sideload: ruta inaccesible ≠ ruta inexistente.
+    #[test]
+    fn f192_sideload_ruta_inaccesible_no_es_ausencia() {
+        let d = Directorio::nuevo("s6d");
+        let cerrada = d.dir().join("cerrada");
+        fs::create_dir_all(&cerrada).expect("cerrada");
+        let mut perms = fs::metadata(&cerrada).expect("meta").permissions();
+        std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o000);
+        fs::set_permissions(&cerrada, perms).expect("chmod");
+        let inaccesible = cerrada.join("juego");
+        if fs::metadata(&inaccesible).is_ok() {
+            println!("OMITIDA s6d: el entorno puede leer igualmente");
+            let mut p = fs::metadata(&cerrada).expect("meta").permissions();
+            std::os::unix::fs::PermissionsExt::set_mode(&mut p, 0o755);
+            let _ = fs::set_permissions(&cerrada, p);
+            return;
+        }
+        poner(
+            d.dir(),
+            "sideload_apps/library.json",
+            &format!(
+                r#"{{"games": [{{"app_name": "ok", "folder_name": "/tmp"}},
+                              {{"app_name": "raro", "folder_name": "{}"}}]}}"#,
+                inaccesible.display()
+            ),
+        );
+        let (juegos, fallos) = scan_heroic_sideload_games(d.dir());
+        let mut p = fs::metadata(&cerrada).expect("meta").permissions();
+        std::os::unix::fs::PermissionsExt::set_mode(&mut p, 0o755);
+        let _ = fs::set_permissions(&cerrada, p);
+
+        assert_eq!(juegos.len(), 1, "el accesible se conserva: {:?}", juegos.len());
+        assert_eq!(
+            fallos.len(),
+            1,
+            "la ruta inaccesible no se toma por borrada: {:?}",
+            fallos
+        );
+        assert!(
+            fallos[0].contains("no se pudo comprobar"),
+            "se distingue inaccesible: {:?}",
+            fallos
+        );
+    }
+
+    /// S7 — Sideload: juego legítimamente desinstalado (`is_installed: false`) se excluye
+    /// sin informar de fallo.
+    #[test]
+    fn f192_sideload_desinstalado() {
+        let d = Directorio::nuevo("s7");
+        poner(
+            d.dir(),
+            "sideload_apps/library.json",
+            r#"{"games": [
+                {"app_name": "ido", "title": "Ido", "is_installed": false, "folder_name": "/tmp"}
+            ]}"#,
+        );
+        let (juegos, fallos) = scan_heroic_sideload_games(d.dir());
+        assert!(juegos.is_empty());
+        assert!(fallos.is_empty(), "desinstalar no es un fallo: {:?}", fallos);
+    }
+
+    /// S8 — Sideload: campos opcionales y fallbacks admitidos se conservan.
+    #[test]
+    fn f192_sideload_campos_opcionales() {
+        let d = Directorio::nuevo("s8");
+        // Sin `title`: cae al `app_name`. Sin `is_installed`: se supone instalado.
+        // Sin `folder_name`: no hay ruta, pero la entrada es válida.
+        poner(
+            d.dir(),
+            "sideload_apps/library.json",
+            r#"{"games": [{"app_name": "sin_titulo"}]}"#,
+        );
+        let (juegos, fallos) = scan_heroic_sideload_games(d.dir());
+        assert!(fallos.is_empty(), "{:?}", fallos);
+        assert_eq!(juegos.len(), 1);
+        assert_eq!(juegos[0].name, "sin_titulo", "fallback de título");
+        assert_eq!(juegos[0].install_path, None);
+        assert_eq!(
+            juegos[0].juego_id.as_deref(),
+            Some("heroic:sideload:sin_titulo"),
+            "la identidad de sideload no cambia"
+        );
+        assert_eq!(juegos[0].runner.as_deref(), Some("sideloaded"));
+    }
+
+    /// S9 — Sideload: `is_installed` malformado no se toma como evidencia válida.
+    ///
+    /// Antes, `as_bool().unwrap_or(true)` hacía que un valor roto contara como
+    /// **instalado**. Ahora se omite la entrada y se informa.
+    #[test]
+    fn f192_sideload_is_installed_malformado() {
+        let d = Directorio::nuevo("s9");
+        poner(
+            d.dir(),
+            "sideload_apps/library.json",
+            r#"{"games": [
+                {"app_name": "roto", "title": "Roto", "is_installed": "si", "folder_name": "/tmp"},
+                {"app_name": "bueno", "title": "Bueno", "is_installed": true, "folder_name": "/tmp"}
+            ]}"#,
+        );
+        let (juegos, fallos) = scan_heroic_sideload_games(d.dir());
+        assert_eq!(juegos.len(), 1, "solo el booleano válido: {:?}", juegos.len());
+        assert_eq!(juegos[0].name, "Bueno");
+        assert_eq!(fallos.len(), 1, "el malformado informa: {:?}", fallos);
+        assert!(
+            fallos[0].contains("is_installed no booleano"),
+            "{}",
+            fallos[0]
+        );
+    }
+
+
+
+    // ===================================================================================
+    // Integración [F19.2]: los fallos de Amazon y Sideload llegan al estado de Heroic.
+    //
+    // Se llama a `scan_heroic_en(&dir)`, el lector productivo por directorio explícito.
+    // **No** se toca `HOME`: estas pruebas no compiten con las que sí lo hacen ni necesitan
+    // serializarse con un candado global.
+    // ===================================================================================
+
+    /// I1 — Amazon corrupto + otra tienda válida ⇒ cobertura Parcial y juegos conservados.
+    #[test]
+    fn f192_integracion_amazon_corrupto() {
+        let d = Directorio::nuevo("i1");
+        let dir = d.dir();
+        poner(
+            dir,
+            "legendaryConfig/legendary/installed.json",
+            r#"{"epic1": {"title": "Epic Uno", "install_path": "/tmp"}}"#,
+        );
+        poner(dir, "amazonStore/library.json", "{ roto");
+        let r = scan_heroic_en(dir);
+        assert!(
+            matches!(r.estado, EstadoDeFuente::Parcial { .. }),
+            "un Amazon corrupto degrada a Parcial: {:?}",
+            r.estado
+        );
+        assert!(
+            r.juegos.iter().any(|j| j.name == "Epic Uno"),
+            "los juegos válidos se conservan: {:?}",
+            r.juegos.iter().map(|j| &j.name).collect::<Vec<_>>()
+        );
+    }
+
+    /// I2 — Sideload corrupto + otra tienda válida ⇒ Parcial y juegos conservados.
+    #[test]
+    fn f192_integracion_sideload_corrupto() {
+        let d = Directorio::nuevo("i2");
+        let dir = d.dir();
+        poner(
+            dir,
+            "legendaryConfig/legendary/installed.json",
+            r#"{"epic1": {"title": "Epic Uno", "install_path": "/tmp"}}"#,
+        );
+        poner(dir, "sideload_apps/library.json", "{ roto");
+        let r = scan_heroic_en(dir);
+        assert!(
+            matches!(r.estado, EstadoDeFuente::Parcial { .. }),
+            "un Sideload corrupto degrada a Parcial: {:?}",
+            r.estado
+        );
+        assert!(r.juegos.iter().any(|j| j.name == "Epic Uno"));
+    }
+
+    /// I3 — Amazon y Sideload ausentes legítimamente: la cobertura **no** se degrada.
+    ///
+    /// Es la regresión central: antes, la ausencia de estos catálogos era indistinguible
+    /// de un fallo, y el estado no podía reflejar ninguno de los dos casos.
+    #[test]
+    fn f192_integracion_ausentes_no_degradan() {
+        let d = Directorio::nuevo("i3");
+        let dir = d.dir();
+        poner(
+            dir,
+            "legendaryConfig/legendary/installed.json",
+            r#"{"epic1": {"title": "Epic Uno", "install_path": "/tmp"}}"#,
+        );
+        let r = scan_heroic_en(dir);
+        assert_eq!(
+            r.estado,
+            EstadoDeFuente::Completa,
+            "sin Amazon ni Sideload no hay nada que degradar: {:?}",
+            r.estado
+        );
+        assert!(r.juegos.iter().any(|j| j.name == "Epic Uno"));
+    }
+
+    /// I4 — Errores simultáneos de Amazon y Sideload: **ambos** motivos se conservan.
+    #[test]
+    fn f192_integracion_ambos_fallos() {
+        let d = Directorio::nuevo("i4");
+        let dir = d.dir();
+        poner(dir, "amazonStore/library.json", "{ roto");
+        poner(dir, "sideload_apps/library.json", "{ roto");
+        let r = scan_heroic_en(dir);
+        let motivo = match &r.estado {
+            EstadoDeFuente::Parcial { motivo } => motivo.clone(),
+            otro => panic!("se esperaba Parcial: {:?}", otro),
+        };
+        assert!(motivo.contains("Amazon"), " motivo: {}", motivo);
+        assert!(motivo.contains("Sideload"), " motivo: {}", motivo);
+    }
+
+    /// I5 — Las identidades y datos de las entradas válidas no cambian.
+    #[test]
+    fn f192_integracion_identidades_conservadas() {
+        let d = Directorio::nuevo("i5");
+        let dir = d.dir();
+        poner(
+            dir,
+            "amazonStore/library.json",
+            r#"[{"id": "amz", "title": "De Amazon", "install_path": "/tmp"}]"#,
+        );
+        poner(
+            dir,
+            "sideload_apps/library.json",
+            r#"{"games": [{"app_name": "side", "title": "De Sideload", "folder_name": "/tmp"}]}"#,
+        );
+        let r = scan_heroic_en(dir);
+        let amazon = r
+            .juegos
+            .iter()
+            .find(|j| j.name == "De Amazon")
+            .expect("Amazon presente");
+        assert_eq!(amazon.id_de_lanzador.as_deref(), Some("amazon-amz"));
+        assert_eq!(amazon.juego_id.as_deref(), Some("heroic:amazon:amazon-amz"));
+        assert_eq!(amazon.origen_tienda.as_deref(), Some("amazon"));
+        assert_eq!(amazon.launcher, "heroic");
+
+        let side = r
+            .juegos
+            .iter()
+            .find(|j| j.name == "De Sideload")
+            .expect("Sideload presente");
+        assert_eq!(side.id_de_lanzador.as_deref(), Some("side"));
+        assert_eq!(side.juego_id.as_deref(), Some("heroic:sideload:side"));
+        assert_eq!(side.origen_tienda.as_deref(), Some("sideload"));
+        assert_eq!(side.runner.as_deref(), Some("sideloaded"));
+    }
+
+    /// I6 — Las regresiones de Epic y GOG siguen intactas (comprobación de humo: el
+    /// contrato de estado por tienda no se ha visto afectado por el cambio).
+    #[test]
+    fn f192_integracion_epic_y_gog_intactos() {
+        let d = Directorio::nuevo("i6");
+        let dir = d.dir();
+        poner(
+            dir,
+            "legendaryConfig/legendary/installed.json",
+            r#"{"epic1": {"title": "Epic Uno", "install_path": "/tmp"}}"#,
+        );
+        let (epic, estado_epic) = scan_heroic_epic_games_con_estado(&dir);
+        assert_eq!(estado_epic, EstadoDeFuente::Completa);
+        assert_eq!(epic.len(), 1);
+
+        // GOG corrupto sigue distinguiéndose de ausente.
+        assert!(matches!(
+            load_gog_installed(&dir),
+            EstadoGogInstalled::Ausente
+        ));
+        poner(dir, "gog_store/installed.json", "{ roto");
+        assert!(matches!(
+            load_gog_installed(&dir),
+            EstadoGogInstalled::Ilegible(_)
+        ));
+    }
+
 }
