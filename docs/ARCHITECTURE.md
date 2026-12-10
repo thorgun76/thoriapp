@@ -49,10 +49,15 @@ toda la superficie pública hacia la interfaz son los comandos.
 | Conservar estado de la ventana (vista, selección) | No | Sí |
 ### Intención arquitectónica, no garantía
 
-- **«React no decide»** se cumple en el *cálculo*, pero **no en la formación de grupos de
-  comparación**: la partición en «antes/después» se hace por índice en `BenchmarksView.tsx`
-  y en `PruebasJuego.tsx`. Es una decisión de dominio tomada en la interfaz. Está pendiente
-  (fase 5.4.2, subfase C).
+- **«React no decide»** se cumple en el *cálculo*. La antigua excepción —la partición
+  «antes/después» por índice dentro de `BenchmarksView.tsx` y `PruebasJuego.tsx`— **ya no
+  existe**: desde 5.4.2 la composición vive en `useComparacionUnificada.ts` /
+  `useSeleccionDeGrupos.ts`, la cardinalidad y la validez las resuelve Rust
+  (`resolver_grupos_de_comparacion`, `comparar_grupos_contextualizados`) y la interfaz solo
+  muestra. `PruebasJuego.tsx` ya no particiona ninguna lista. Queda como **deuda de
+  verificación** que la evaluación individual siga alimentándose de `parIndividual` (solo
+  1+1) y nunca del primer miembro de una lista más larga; está cubierto por pruebas de
+  C.1.D.2.
 - **«No dupliques lógica»** se cumple: la regla de identidad de juego es única
   (`coinciden_por_identidad` en `benchmarks.rs`). Hasta 5.4.2.A el comando
   `compare_benchmark_groups` comparaba `game_name` crudo — una segunda regla que divergía;

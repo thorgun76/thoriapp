@@ -131,6 +131,12 @@ Unifica Steam, Lutris, Heroic y Heronite en un solo formato de juego.
 - **Cliente**: `api.scanLibrary`, `scanExternalLaunchers`, `refreshLibrary`, `searchStore`,
   `steamLaunchOptions`, `steamLaunchOptionsParaJuego`, `heroniteUninstalledCount`,
   `getLocalCover`, `diagnoseCovers`, `gameInfo`, `openUrl`.
+- **Cobertura de Steam (F19.3, en `steam.rs`)**: `parsear_vdf_documento` y `tokenizar_vdf`
+  (lector VDF estructural; un bloque incompleto se conserva como `NodoVdf::BloqueIncompleto`
+  y **no** se acredita), `NodoVdf::hijos_cualquiera`/`contenedor`, `bibliotecas_declaradas`,
+  `localizar_bibliotecas_en`, y **`clasificar_ruta`**, que sustituye a cualquier
+  `Path::exists()`: distingue **ausente** de **sin permiso** y nunca confunde un
+  `PermissionDenied` con `NotFound`.
 - **Hook/UI**: `src/hooks/useLibrary.ts` (`toGame`, `summarizeLaunchers`),
   `useLocalCover.ts`, `useSteamLaunch.ts` (`usarOpcionesSteam`), `useGameDetails.ts` →
   `src/components/LibraryView.tsx`, `GameSidebar.tsx`, `GameCard.tsx`, `GameBadges.tsx`,
@@ -139,7 +145,8 @@ Unifica Steam, Lutris, Heroic y Heronite en un solo formato de juego.
   `src/lib/appidOverride.ts`, `src/lib/dedupe.ts`, `src/lib/links.ts`,
   `src/lib/navigation.ts`.
 - **Tests**: `launchers.rs::tests`, `pruebas_lutris_yml`, `pruebas_adaptadores_reales`,
-  `pruebas_integracion_adaptadores` · `steam.rs::tests`, `steam_launch.rs::tests`,
+  `pruebas_integracion_adaptadores` · `steam.rs::tests`, `pruebas_escaneo_steam`,
+  **`pruebas_f193`** y **`pruebas_f193_r2`** (cobertura de Steam, F19.3), `steam_launch.rs::tests`,
   `covers.rs::tests` · `components/LibraryView.test.tsx`, `GameCard.test.tsx`,
   `GameSidebar.test.tsx`, `GameBadges.test.tsx`, `GameTabs.test.tsx`,
   `AppidPicker.test.tsx`, `AvisoSteamDesincronizado.test.tsx` · `hooks/useLibrary.test.ts`,

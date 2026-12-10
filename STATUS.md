@@ -1,15 +1,19 @@
 # Estado del proyecto
 
-Última actualización: **6.5.D.3 — cierre oficial** (2026-12-10), partiendo del baseline
-`32713bb`.
+Última actualización: **optimización documental previa a F19.4** (2026-12-10).
+Última fase cerrada definitivamente: **6.5.D.3** (baseline `32713bb`).
+
+> **6.5.E.0 está ABIERTA** con diseño general aprobado. **F19.2** (commit `6e32479`) y
+> **F19.3** (commit `0c7752a`) están **consolidadas localmente**, pendientes de **validación
+> integral y CI remoto**; **no se declaran cerradas**. La **siguiente intervención es F19.4
+> (Heronite nativo)**: diagnóstico y diseño focalizados **antes de implementar**. Véase §6.5.E.0.
 
 > **6.5.D.3 CERRADA.** La conversión del modal «Pruebas del juego» en **subvista integrada**
 > está implementada, auditada, validada y **publicada**. Commit de implementación
 > **`19b4f8d`** en `main`, sincronizado con `origin/main`; **CI remoto de GitHub Actions verde**
-> según confirmación del propietario. La **siguiente fase es 6.5.E.0**, que **comenzará
-> exclusivamente con diagnóstico y diseño de F19.1–F19.7, sin autorización de implementación**.
-> Véase §6.5.D.3 y §6.5.E.0.
-
+> según confirmación del propietario. Diseño general de E.0 aprobado; la implementación de
+> F19.1–F19.7 se ejecuta por intervenciones. Véase §6.5.D.3 y §6.5.E.0.
+>
 > **Cierre de 6.5.D.2.** Las fases **6.5.A, 6.5.B, 6.5.C, 6.5.D.1 y 6.5.D.2 quedan
 > cerradas**: implementación, auditoría externa de código aprobada, validación manual del
 > propietario (**8/8**) y revisión final **D.2.2-r3**. La deuda de escáneres sigue registrada
@@ -5260,12 +5264,42 @@ de permisos/conflicto (`File exists`). Se resuelve con **caché alternativa bajo
   en el equipo del propietario.
 - **GitHub Actions no está verificado** para esta fase: no se declara verde.
 
-### 6.5.E.0 — Auditoría de escáneres (**DEUDA OBLIGATORIA, PENDIENTE**)
+### 6.5.E.0 — Auditoría de escáneres (**ABIERTA; diseño general aprobado**)
 
-Sección creada al cerrar 6.5.D.1. **Ninguno de estos puntos se ha corregido.**
+Sección creada al cerrar 6.5.D.1. **Diseño general aprobado; F19.2 y F19.3 consolidadas
+localmente. El resto sigue pendiente.**
 
 **Los defectos F19.1–F19.4 son de resolución obligatoria antes de implementar 6.5.E y antes de
 publicar la versión.** No son opcionales ni se aplazan a 6.5.F.
+
+#### Estado operativo de E.0
+
+| Bloques | Estado |
+|---|---|
+| **F19.2** | **Consolidada localmente en `6e32479`.** Pendiente de validación integral y CI remoto. |
+| **F19.3** | **Consolidada localmente en `0c7752a`.** Pendiente de validación integral y CI remoto. |
+| **F19.4** (Heronite nativo) | **Siguiente intervención.** Diagnóstico y diseño focalizados antes de implementar. |
+| F19.6 / F19.7 | Diagnóstico acotado; pendientes. |
+| F19.1 / F19.5 | Pendientes. |
+
+**Ninguna de las dos consolidaciones se declara cerrada**: falta la validación integral y el CI
+remoto.
+
+#### F19.2 — Amazon y Sideload: propagación de errores (**consolidada localmente**)
+
+- Commit **`6e32479`**.
+- **Validación real: cinco comprobaciones correctas.** Epic disponible; **Amazon, GOG y
+  Sideload no se comprobaron realmente** (no había instalación que ejercitar), así que su
+  corrección **no está demostrada en el equipo**.
+
+#### F19.3 — Steam: acceso frente a ausencia (**consolidada localmente**)
+
+- Commit **`0c7752a`**. **Auditoría r2 aprobada por ChatGPT.**
+- **50 pruebas correctas** con **2 hilos, 4 hilos y paralelismo predeterminado**. **Clippy
+  correcto según los registros** de la entrega.
+- **Validación real: seis comprobaciones correctas, ninguna fallida.** **Bibliotecas
+  secundarias no aplicables** en el equipo del propietario: la ruta de biblioteca adicional
+  no se ejercitó.
 
 #### Defectos confirmados
 
@@ -5274,10 +5308,12 @@ publicar la versión.** No son opcionales ni se aplazan a 6.5.F.
   garantiza que la otra se esté leyendo.
 - **F19.2 — Amazon y Sideload: propagación de errores.** No propagan **todos** los errores
   relevantes de cobertura; un fallo de lectura puede no llegar al estado de la fuente y
-  confundirse con ausencia.
-- **F19.3 — Steam: acceso frente a ausencia.** Puede confundir determinados **errores de acceso**
-  con ausencia de biblioteca y **no valida suficientemente** la estructura de
-  `libraryfolders.vdf`.
+  confundirse con ausencia. **Corregido y consolidado localmente en `6e32479`; pendiente de
+  validación integral y CI remoto.**
+- **F19.3 — Steam: acceso frente a ausencia.** Podía confundir determinados **errores de
+  acceso** con ausencia de biblioteca y **no validaba suficientemente** la estructura de
+  `libraryfolders.vdf`. **Corregido y consolidado localmente en `0c7752a`; pendiente de
+  validación integral y CI remoto.**
 - **F19.4 — Heronite: estados.** No distingue correctamente todos los estados de **ausencia,
   lectura parcial y fallo total**.
 
@@ -5287,10 +5323,12 @@ publicar la versión.** No son opcionales ni se aplazan a 6.5.F.
 
 - **F19.5** — Seis advertencias del compilador relativas a **siete elementos sin utilizar**.
   **Parcialmente saneada durante 6.5.D.3; no cerrada.** Véase §F19.5.1.
-- **F19.6** — Posibles **escaneos simultáneos o redundantes** entre consumidores. Sin causa
-  demostrada: no se afirma ni se descarta.
+- **F19.6** — Posibles **escaneos simultáneos o redundantes** entre consumidores. **Doble
+  escaneo externo demostrado estáticamente dentro de `refresh_library`**; la corrección no
+  está diseñada ni implementada.
 - **F19.7** — **Contador inconsistente** de juegos desinstalados de Heronite durante escaneos
-  concurrentes. Sin causa demostrada; no se declara resuelta ni reproducida de forma estable.
+  concurrentes. **La eliminación del contador está aprobada como diseño**, pendiente de
+  implementación. Sin causa raíz reproducida de forma estable.
 
 #### F19.5.1 — Estado tras el saneamiento de D.3 (**parcial; no cerrada**)
 
@@ -5319,8 +5357,12 @@ perdería una pieza del contrato de cobertura que F19.1–F19.4 necesitan. El ci
 #### Pruebas reales pendientes con plataformas externas a Steam
 
 Pendientes de ejecutar en el equipo del usuario, con instalaciones reales: **Heroic** (Epic,
-GOG, Amazon y Sideload), **Lutris** y **Heronite**, en **instalación nativa y Flatpak**. Las
-pruebas con fixtures del contenedor **no sustituyen** esta validación.
+GOG, Amazon y Sideload), **Lutris** y **Heronite**.
+
+**Alcance de Heronite en F19.4: instalación nativa.** El **Flatpak de Heronite no se presenta
+como soporte acreditado ni como requisito** de esta intervención; si se amplía, será una
+decisión de producto posterior con su propia validación. Las pruebas con fixtures del
+contenedor **no sustituyen** esta validación.
 
 ## Deuda técnica registrada
 
@@ -5440,6 +5482,23 @@ causa debe determinarse en el bloque de dependencias.
 ### Otras
 
 - `revision_motor` de la instantánea es `null`: el motor no publica una revisión estable.
+- **`shaders.rs` conserva un lector VDF independiente** (y su propio `steam_roots()`),
+  duplicando lo que `steam.rs` ya resuelve. **No se amplía ahora el alcance**: unificarlo es
+  una refactorización fuera de E.0 y debe hacerse con pruebas propias. Registrado durante
+  F19.3.
+- **Prueba de Heronite que modifica `HOME`**: provoca inestabilidad **preexistente** en las
+  suites de `launchers::` (carrera sobre la variable de entorno global). Comunicada durante
+  F19.3; **no causada por F19.2/F19.3**. Pendiente de revisar: o se aísla la variable por
+  prueba, o se serializa.
+
+### Limitación de detección simultánea (Eslabong / Tattoo Tycoon)
+
+**Incidencia independiente, sin causa demostrada. No confundir con F19.1 ni atribuirla a
+F19.x sin evidencia.** No bloquea la siguiente intervención.
+
+La detección **simultánea** de **Eslabong (Heronite)** y **Tattoo Tycoon (Heroic)** es
+incompleta en **ambos órdenes**. No se declara resuelta, no se reabre sin una **captura nueva
+del diagnóstico**, y **no se le atribuye causa** mientras esta no se demuestre.
 
 ## Limitaciones conocidas
 

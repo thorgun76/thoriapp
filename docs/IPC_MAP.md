@@ -83,7 +83,7 @@ reevaluación. Contratos cubiertos por `benchmarks.rs::pruebas_contrato_selector
 | `fijar_pista_de_juego` | `fijarPistaDeJuego` |
 | `fijar_configuracion_de_sesion` | `fijarConfiguracionDeSesion` |
 
-### benchmarks.rs (22)
+### benchmarks.rs (24)
 
 | Comando | Método en `api.ts` |
 |---|---|
@@ -92,6 +92,8 @@ reevaluación. Contratos cubiertos por `benchmarks.rs::pruebas_contrato_selector
 | `load_benchmarks_for_game` | `loadBenchmarksForGame` |
 | `benchmarks_del_mismo_juego` | `benchmarksDelMismoJuego` |
 | `juegos_del_historial` | `juegosDelHistorial` |
+| `inventario_de_datos` | `inventarioDeDatos` |
+| `presentacion_de_juego` | `presentacionDeJuego` |
 | `is_log_already_saved` | `isLogAlreadySaved` |
 | `delete_benchmark` | `deleteBenchmark` |
 | `delete_benchmarks_for_game` | `deleteBenchmarksForGame` |

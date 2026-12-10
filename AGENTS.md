@@ -115,8 +115,40 @@ Al cerrar: validación completa, **limitaciones documentadas** y estado actualiz
 
 Después: **no avances a la fase siguiente**. Para y espera.
 
-### Limitación vigente
+### Metodología eficiente
 
-La detección **simultánea** de Eslabong (Heronite) y Tattoo Tycoon (Heroic) es incompleta en
-ambos órdenes. La causa no está demostrada y la incidencia está aplazada: no bloquea la
-siguiente fase. No se declara resuelta ni se reabre sin una captura nueva del diagnóstico.
+- Tras aprobar **diagnóstico y diseño**, agrupa **implementación, pruebas focalizadas y ZIP**
+  en un solo encargo. No fragmentes en rondas que solo añaden ceremonia.
+- **Suite integral y CI verde al cerrar bloques importantes.**
+- **Cambios sensibles de persistencia o concurrencia:** valida con **2 hilos, 4 hilos y
+  paralelismo predeterminado**.
+- **Skills por necesidad, no por rutina:**
+  - `durable-data-contracts` — persistencia, identidad histórica y contratos.
+  - `statistical-evidence` — métricas y evaluaciones estadísticas.
+  - `evidence-based-closure` — auditorías y cierres relevantes.
+  - Skills de `pi-lens` — cuando la navegación o el análisis estructural lo justifiquen.
+- **Mantén la sesión de PI** durante las correcciones de un mismo bloque. Considera `/new` al
+  cambiar de dominio o tras actualizar instrucciones, **bajo control del propietario**.
+
+## Simplicidad y publicación
+
+- Objetivo: **primera versión pública estable, sencilla y útil**. Fecha objetivo del
+  propietario: **2026-12-20** — **orientativa, no una garantía ni un compromiso de calidad**.
+- **Ampliaciones funcionales congeladas hasta publicar.**
+- Los **escáneres son auxiliares**, no un gestor universal de bibliotecas.
+- **Solución mínima segura, funcional y mantenible** para los casos habituales soportados.
+- **No** añadas rutas hipotéticas, recuperación avanzada, abstracciones ni optimizaciones **sin
+  necesidad demostrada**.
+- **No sacrifiques** seguridad, identidad, integridad de datos ni cobertura para cumplir plazos.
+- **No reabras fases cerradas** sin evidencia de defecto.
+
+## Auditoría externa
+
+- **Un ZIP por intervención** en `/tmp`, con los archivos completos pertinentes en sus rutas
+  originales.
+- **Manifiesto** con HEAD, rama, estado Git inicial y final, fecha, inventario y **SHA-256**.
+- Incluye **diffs y registros pertinentes**, sin duplicar evidencias innecesariamente.
+- **Verifica integridad, hashes y correspondencia con los archivos finales.**
+- **Comunica ruta, tamaño y SHA-256 del ZIP.**
+- **Sin credenciales, datos personales ni artefactos innecesarios.**
+- **La recopilación no autoriza cambios ni el cierre de fases.**
