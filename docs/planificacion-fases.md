@@ -9,6 +9,11 @@ técnicamente completada**: 5.4.0, **5.4.1** y **5.4.2 cerrada en A–E**; **5.4
 **C.1.A–C.1.D cerradas** (C.1.D.5 consolidó la documentación). Queda pendiente **solo** la
 aceptación final y el CI del commit de consolidación.
 
+**6.5.E.0 (auditoría de escáneres) está abierta.** **F19.4** está implementada y aprobada por
+auditoría externa, **pendiente del commit del propietario**; **F19.2** y **F19.3** están
+consolidadas localmente. Ninguna se declara cerrada: falta la validación integral y el CI
+remoto de E.0. La siguiente intervención es **F19.6**. Véase §6.5.E.0 más abajo.
+
 **La validación empírica de la metodología estadística designada como C–F está aplazada por
 decisión expresa** del usuario y ChatGPT. Ese aplazamiento **deja de bloquear** el cierre
 funcional y técnico de la fase 5, pero **no acredita la validez empírica de la metodología con
@@ -138,6 +143,53 @@ Recogido en la sección siguiente.
   visual), F02 (orientación desconocida ⇒ neutro), F03 (resumen dentro del botón) y F04
   (`--card-hover` en «Configuración registrada»). Detalle y evidencias en `STATUS.md` §6.4.D.
   **No tocó Rust, IPC, persistencia, metodología, umbrales, dependencias ni versión.**
+
+### Estado de 6.5.E.0 — Auditoría de escáneres (F19.x)
+
+**6.5.E.0 está ABIERTA.** Diseño general aprobado; las intervenciones F19.1–F19.7 se ejecutan
+una a una. **Ninguna consolidación local se declara cerrada**: falta la validación integral y
+el CI remoto de E.0.
+
+| Intervención | Estado |
+|---|---|
+| **F19.2** — Amazon y Sideload: propagación de errores | **Consolidada localmente en `6e32479`.** Pendiente de validación integral y CI remoto. |
+| **F19.3** — Steam: acceso frente a ausencia; VDF | **Consolidada localmente en `0c7752a`.** Auditoría r2 aprobada. Pendiente de validación integral y CI remoto. |
+| **F19.4** — Heronite: estados de ausencia/instalación | **Implementada y aprobada por auditoría externa.** Pendiente del commit del propietario, de validación real y de la validación integral y CI remoto de E.0. |
+| **F19.6** — Doble escaneo externo en `refresh_library` | **Siguiente intervención.** Corrección no diseñada. |
+| **F19.7** — Contador de desinstalados de Heronite | Eliminación aprobada como diseño; pendiente de implementación. |
+| **F19.1** — Heroic y Lutris: instalaciones simultáneas | Pendiente. |
+| **F19.5** — Advertencias de elementos sin utilizar | Parcialmente saneada en 6.5.D.3; **no cerrada**. |
+
+#### F19.4 — Heronite (**implementada; pendiente de commit**)
+
+**Alcance: escáner exclusivamente nativo de Heronite.** Solo `.local/share/heronite`. El
+**Flatpak de Heronite no se acredita** ni se presenta como soporte: ampliarlo sería una
+decisión de producto posterior con su propia validación.
+
+**Qué resolvió.** La distinción entre **ausencia**, **inaccesibilidad** y **cobertura completa o
+parcial**; la **validación estructural de los catálogos** (clave ausente, `null` o escalar son
+fallo, no «catálogo vacío»); la **separación entre entradas inválidas y exclusiones
+legítimas**; el **rechazo de identificadores no utilizables** para `GamesConfig` (vacíos, `.`,
+`..`, separadores, absolutos, `NUL`), registrando el fallo sin normalizar ni inventar; y la
+**centralización de ambas API de escaneo** en un único recorrido. Se sustituyó el **candado
+privado de `HOME`** por el mecanismo compartido y la **restauración de `HOME` se hace antes de
+borrar el directorio temporal**.
+
+**Validación.** **17 pruebas focalizadas superadas**; **2018 pruebas superadas, 0 fallidas y 33
+ignoradas** con **2 hilos, 4 hilos y paralelismo predeterminado**; **Clippy** (`-D warnings`) y
+**`git diff --check`** satisfactorios; **`PermissionDenied` real acreditado** con fixtures
+aislados. **Auditoría externa del código y los registros completada.**
+
+**Limitaciones pendientes.** Validación real con una instalación nativa de Heronite;
+validación integral y CI remoto de E.0; comportamiento **preexistente** de la metadata auxiliar
+y de los archivos de exclusiones; **`hay_alguna_biblioteca` conserva su comportamiento
+anterior**; advertencias de compilación de pruebas (**F19.5**). **Observación menor no
+bloqueante:** T11 restaura permisos antes de las aserciones, pero no garantiza la restauración
+si el escáner entra en pánico.
+
+**La deuda específica del candado duplicado de `HOME` queda resuelta** por esta intervención
+auditada. **No se afirma** que se hayan eliminado todas las posibles carreras de entorno del
+proyecto.
 
 ---
 

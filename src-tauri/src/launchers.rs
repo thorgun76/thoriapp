@@ -1988,25 +1988,62 @@ mod pruebas_lutris_yml {
 }
 
 #[cfg(test)]
-fn heronite_game_from_entry(key: &str, raw: serde_json::Value) -> Option<ExternalGame> {
+fn heronite_game_from_entry(
+    key: &str,
+    raw: serde_json::Value,
+) -> Result<Option<ExternalGame>, String> {
     heronite_game_con_config(key, raw, &HashSet::new(), None)
+}
+
+/// Entrada que **debe** producir un juego. Falla el test si se excluye o si es inválida.
+///
+/// [F19.4] Con `Result<Option<…>>` un `Option` ya no distingue «excluida» de «rota», así que
+/// las pruebas que afirman sobre un juego lo piden explícitamente por aquí.
+#[cfg(test)]
+fn heronite_entrada_valida(key: &str, raw: serde_json::Value) -> ExternalGame {
+    match heronite_game_from_entry(key, raw) {
+        Ok(Some(juego)) => juego,
+        Ok(None) => panic!("la entrada '{}' se excluyó, y debía listarse", key),
+        Err(e) => panic!("la entrada '{}' no se pudo interpretar: {}", key, e),
+    }
+}
+
+/// ¿La entrada se **excluyó** legítimamente? Falla el test si además está rota.
+///
+/// Es el predicado de los filtros (desinstalado, carpeta ausente, instalador, retirado):
+/// probar solo `is_none` sobre el `Result` aceptaría una entrada corrupta como exclusión.
+#[cfg(test)]
+fn heronite_se_excluye(key: &str, raw: serde_json::Value) -> bool {
+    match heronite_game_from_entry(key, raw) {
+        Ok(Some(_)) => false,
+        Ok(None) => true,
+        Err(e) => panic!("la entrada '{}' se esperaba excluida y está rota: {}", key, e),
+    }
 }
 
 /// Igual, con la `GamesConfig` de **esa** entrada.
 ///
 /// La configuración se lee fuera y se pasa ya resuelta: así no hay forma de que una entrada
 /// acabe con la configuración de otra, que es el riesgo de buscar "el JSON que tenga prefijo".
+///
+/// [F19.4] Distingue tres salidas que antes eran el mismo `None`:
+///
+/// - `Ok(Some(juego))`: entrada válida.
+/// - `Ok(None)`: exclusión legítima (desinstalado, carpeta ausente, instalador, retirado).
+/// - `Err(motivo)`: entrada **no interpretable**; degrada la cobertura.
+///
+/// Confundir la tercera con la segunda presentaba un catálogo roto como un catálogo sano.
 fn heronite_game_con_config(
     key: &str,
     raw: serde_json::Value,
     removed: &HashSet<String>,
     config: Option<&ConfigDelJuego>,
-) -> Option<ExternalGame> {
+) -> Result<Option<ExternalGame>, String> {
     let game: HeroniteGame = match serde_json::from_value(raw) {
         Ok(g) => g,
         Err(e) => {
             println!("[Heronite] Ignorada entrada '{}': {}", key, e);
-            return None;
+            return Err(format!("entrada '{}' no interpretable: {}", key, e));
         }
     };
 
@@ -2016,7 +2053,7 @@ fn heronite_game_con_config(
             game.title
         );
         HERONITE_DESINSTALADOS.fetch_add(1, Ordering::Relaxed);
-        return None;
+        return Ok(None);
     }
 
     // Heronite solo comprueba que la carpeta siga existiendo en las tiendas
@@ -2029,7 +2066,7 @@ fn heronite_game_con_config(
                 game.title, folder
             );
             HERONITE_DESINSTALADOS.fetch_add(1, Ordering::Relaxed);
-            return None;
+            return Ok(None);
         }
     }
 
@@ -2042,7 +2079,7 @@ fn heronite_game_con_config(
             game.title
         );
         HERONITE_DESINSTALADOS.fetch_add(1, Ordering::Relaxed);
-        return None;
+        return Ok(None);
     }
 
     // El usuario lo quitó de la Colección de Heronite: tampoco aquí.
@@ -2053,7 +2090,7 @@ fn heronite_game_con_config(
             game.title
         );
         HERONITE_DESINSTALADOS.fetch_add(1, Ordering::Relaxed);
-        return None;
+        return Ok(None);
     }
 
     let appid = parse_app_id(&game.steam_app_id);
@@ -2079,7 +2116,7 @@ fn heronite_game_con_config(
     );
     // La clave se calcula **antes** de mover la identidad al campo:
     let clave_de_identidad = identidad.clave();
-    Some(ExternalGame {
+    Ok(Some(ExternalGame {
         name: game.title.clone(),
         appid,
         // La clave del `library.json` es lo único estable de Heronite. Su `appName` puede
@@ -2118,7 +2155,7 @@ fn heronite_game_con_config(
         // El ejecutable que el lanzador ejecutará de verdad (remapeado si lo hay).
         exec: ejecutable,
         runtime_configurado: config.and_then(|c| c.runtime_name.clone()),
-    })
+    }))
 }
 
 /// Juegos que Heronite muestra en su Colección, leyendo las **fuentes reales**.
@@ -2135,7 +2172,45 @@ fn heronite_game_con_config(
 /// Es el mismo conjunto que arma `Library::load` en Heronite. Leer solo
 /// `local_library/library.json` mostraba entradas fantasma: juegos borrados
 /// cuya metadata sobrevivía (Fortnite, NBA 2K21, AION 2…).
-fn heronite_library_files(data_dir: &Path) -> Vec<PathBuf> {
+/// Un catálogo de Heronite **presente** en disco, y si su metadata se pudo consultar.
+///
+/// [F19.4] `heronite_library_files` filtraba con `is_file()`, que devuelve `false` tanto
+/// cuando el catálogo no existe (legítimo) como cuando existe y no se puede consultar
+/// (`PermissionDenied`, tipo incorrecto, error de E/S). Los dos casos acababan idénticos y un
+/// catálogo ilegible se presentaba como «no hay juegos».
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CatalogoDeHeronite {
+    ruta: PathBuf,
+    /// Motivo por el que no se puede abrir. `None` = archivo regular, listo para leer.
+    motivo_de_metadata: Option<String>,
+}
+
+/// Los catálogos de Heronite que **existen**, en el orden de siempre.
+///
+/// Un catálogo ausente no entra: no haber creado `store_cache/gog_library.json` es una
+/// instalación sin juegos de GOG, no un fallo. Uno presente pero inaccesible o de tipo
+/// incorrecto **sí** entra, con su motivo, para que el estado lo declare.
+///
+/// La metadata no se confunde con la lectura: aquí solo se decide **qué** se intenta abrir.
+/// Un archivo regular puede fallar luego al leerlo, y eso lo informa
+/// [`heronite_store_entries_con_estado`].
+/// ¿El identificador de una entrada sirve como **un único** componente de ruta?
+///
+/// [F19.4 r1] El identificador se usa para componer `GamesConfig/<id>.json`. Aceptarlo
+/// «limpiándolo» sería inventar una identidad que Heronite no tiene, así que solo se acepta
+/// lo que ya es un nombre de archivo simple:
+///
+/// - no vacío ni solo espacios;
+/// - sin `/` (separador de ruta) ni `NUL` (trunca el nombre en la capa del sistema);
+/// - distinto de `.` y `..` (navegación a la carpeta superior).
+///
+/// Un identificador **absoluto** queda rechazado por el mismo motivo que cualquier otro con
+/// `/`: al unirse a `GamesConfig` dejaría de apuntar dentro de esa carpeta.
+fn es_identificador_de_games_config(id: &str) -> bool {
+    !id.trim().is_empty() && id != "." && id != ".." && !id.contains('/') && !id.contains('\0')
+}
+
+fn heronite_library_files(data_dir: &Path) -> Vec<CatalogoDeHeronite> {
     [
         "sideload_apps/library.json",
         "store_cache/legendary_library.json",
@@ -2144,7 +2219,34 @@ fn heronite_library_files(data_dir: &Path) -> Vec<PathBuf> {
     ]
     .iter()
     .map(|rel| data_dir.join(rel))
-    .filter(|p| p.is_file())
+    .filter_map(|ruta| match fs::metadata(&ruta) {
+        Ok(m) if m.is_file() => Some(CatalogoDeHeronite {
+            ruta,
+            motivo_de_metadata: None,
+        }),
+        Ok(_) => {
+            // Un directorio, un FIFO o un dispositivo no se abren: leer un FIFO puede
+            // bloquear el escaneo indefinidamente.
+            println!("[Heronite] ⚠ {} no es un archivo regular", ruta.display());
+            let motivo = format!("{} no es un archivo regular", ruta.display());
+            Some(CatalogoDeHeronite {
+                ruta,
+                motivo_de_metadata: Some(motivo),
+            })
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            println!("[Heronite] - {} no existe (opcional)", ruta.display());
+            None
+        }
+        Err(e) => {
+            println!("[Heronite] ⚠ {} no consultable: {}", ruta.display(), e);
+            let motivo = format!("{} inaccesible: {}", ruta.display(), e);
+            Some(CatalogoDeHeronite {
+                ruta,
+                motivo_de_metadata: Some(motivo),
+            })
+        }
+    })
     .collect()
 }
 
@@ -2162,7 +2264,10 @@ fn heronite_store_entries(path: &Path) -> Vec<(String, serde_json::Value)> {
 /// Igual que [`heronite_store_entries`], informando de lo que no se pudo leer.
 ///
 /// Antes, un catálogo ilegible o con JSON inválido devolvía una lista vacía sin más: el
-/// juego desaparecía de la vista sin dejar constancia.
+/// juego desaparecía de la vista sin dejar constancia. [F19.4] Además, un documento con
+/// estructura desconocida (sin la clave `games`/`library`, o con un contenido que no es
+/// objeto ni array) se trataba como catálogo vacío; `gog_store/installed.json` y Epic ya lo
+/// consideraban ilegible, y aquí se aplica el mismo criterio.
 fn heronite_store_entries_con_estado(
     path: &Path,
 ) -> (Vec<(String, serde_json::Value)>, Option<String>) {
@@ -2183,48 +2288,125 @@ fn heronite_store_entries_con_estado(
             );
         }
     };
+    // Precedencia de siempre: `games` antes que `library`.
     let Some(pool) = json.get("games").or_else(|| json.get("library")) else {
-        // Estructura sin catálogo: se trata como fuente vacía, no como error.
-        return (Vec::new(), None);
+        return (
+            Vec::new(),
+            Some(format!(
+                "{} sin clave games/library: estructura no reconocida",
+                path.display()
+            )),
+        );
     };
+    // `null`, un escalar o cualquier otro tipo no soportado no es un catálogo vacío.
+    if !pool.is_object() && !pool.is_array() {
+        return (
+            Vec::new(),
+            Some(format!(
+                "{} con contenido no soportado en games/library",
+                path.display()
+            )),
+        );
+    }
     (heronite_entries(pool.clone()), None)
 }
 
-pub fn scan_heronite_games_con_estado() -> crate::cobertura::ResultadoDeEscaneo<ExternalGame> {
-    if !home_dir().join(".local/share/heronite").is_dir() {
-        // Heronite no está instalado: no hay nada que consultar.
-        return crate::cobertura::ResultadoDeEscaneo::ausente();
+/// Directorio de datos de Heronite **soporte acreditado**: solo la instalación nativa.
+///
+/// [F19.4] El Flatpak no es soporte acreditado ni requisito: no se descubre su ruta.
+fn heronite_data_dir() -> PathBuf {
+    home_dir().join(".local/share/heronite")
+}
+
+/// Única ruta productiva del escáner de Heronite, con el directorio ya resuelto.
+///
+/// [F19.4] Concentra la comprobación del directorio **y** el escaneo. Las dos entradas
+/// públicas llaman aquí, así que no hay dos recorridos ni una segunda comprobación que
+/// pueda discrepar de la primera. Al no depender de `$HOME`, se puede ejercitar sobre una
+/// ruta temporal sin tocar la variable global del proceso.
+///
+/// La metadata del directorio se mira **antes** de leer nada, y distingue tres cosas que
+/// antes eran dos:
+///
+/// - `NotFound`: Heronite no está instalado. `Ausente`.
+/// - Error de acceso (p. ej. `PermissionDenied`) o tipo incorrecto: la fuente existe y no se
+///   pudo consultar. `NoDisponible`, **nunca** `Ausente`: no poder mirar no es no tener.
+/// - Directorio válido: se escanea.
+fn heronite_scan_en(data_dir: &Path) -> crate::cobertura::ResultadoDeEscaneo<ExternalGame> {
+    use crate::cobertura::ResultadoDeEscaneo;
+
+    let fuente = data_dir.display().to_string();
+    match fs::metadata(data_dir) {
+        Ok(m) if m.is_dir() => {}
+        Ok(_) => {
+            println!("[Heronite] ✗ {} no es un directorio", data_dir.display());
+            return ResultadoDeEscaneo::no_disponible(
+                Vec::new(),
+                vec![fuente.clone()],
+                format!("{} no es un directorio", fuente),
+            );
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            println!("[Heronite] ✗ No hay instalación nativa en {}", fuente);
+            return ResultadoDeEscaneo::ausente();
+        }
+        Err(e) => {
+            println!("[Heronite] ✗ {} no consultable: {}", fuente, e);
+            return ResultadoDeEscaneo::no_disponible(
+                Vec::new(),
+                vec![fuente.clone()],
+                format!("{} inaccesible: {}", fuente, e),
+            );
+        }
     }
-    let fuente = home_dir().join(".local/share/heronite").display().to_string();
-    let (juegos, estado) = heronite_scan_con_estado();
-    crate::cobertura::ResultadoDeEscaneo {
+
+    let (juegos, estado) = heronite_scan_con_estado(data_dir);
+    ResultadoDeEscaneo {
         juegos,
         estado,
         fuentes_consultadas: vec![fuente],
     }
 }
 
-/// Adaptador de la API anterior: solo los juegos.
-pub fn scan_heronite_games() -> Vec<ExternalGame> {
-    heronite_scan_con_estado().0
+pub fn scan_heronite_games_con_estado() -> crate::cobertura::ResultadoDeEscaneo<ExternalGame> {
+    heronite_scan_en(&heronite_data_dir())
 }
 
-fn heronite_scan_con_estado() -> (Vec<ExternalGame>, crate::cobertura::EstadoDeFuente) {
+/// Adaptador de la API anterior: solo los juegos.
+///
+/// Pasa por la **misma** ruta que la variante con estado, así que un fallo de acceso produce
+/// cero juegos por la misma razón que allí sería `NoDisponible`, y no por otra.
+pub fn scan_heronite_games() -> Vec<ExternalGame> {
+    scan_heronite_games_con_estado().juegos
+}
+
+fn heronite_scan_con_estado(
+    data_dir: &Path,
+) -> (Vec<ExternalGame>, crate::cobertura::EstadoDeFuente) {
     HERONITE_DESINSTALADOS.store(0, Ordering::Relaxed);
-    let data_dir = home_dir().join(".local/share/heronite");
 
     // Metadata de presentación (título/runner) para los juegos cuyo fichero de
     // tienda no los trae.
-    let meta = heronite_local_meta(&data_dir);
+    let meta = heronite_local_meta(data_dir);
     let removed = heronite_removed_apps(&data_dir.join("local_library"));
 
     let mut games = Vec::new();
     let mut fallos: Vec<String> = Vec::new();
-    for file in heronite_library_files(&data_dir) {
-        println!("[Heronite] Escaneando: {:?}", file);
-        let (entradas, fallo) = heronite_store_entries_con_estado(&file);
-        if let Some(f) = fallo {
-            fallos.push(f);
+    let mut catalogos_presentes = 0usize;
+    let mut catalogos_leidos = 0usize;
+    for catalogo in heronite_library_files(data_dir) {
+        catalogos_presentes += 1;
+        // Un catálogo presente que no se puede ni abrir cuenta como fallo, no como ausencia.
+        if let Some(motivo) = &catalogo.motivo_de_metadata {
+            fallos.push(motivo.clone());
+            continue;
+        }
+        println!("[Heronite] Escaneando: {:?}", catalogo.ruta);
+        let (entradas, fallo) = heronite_store_entries_con_estado(&catalogo.ruta);
+        match fallo {
+            // Estructura y lectura correctas: el catálogo quedó consultado entero.
+            None => catalogos_leidos += 1,
+            Some(f) => fallos.push(f),
         }
         for (key, raw) in entradas {
             // El identificador de la entrada es el mismo en las tres fuentes
@@ -2237,6 +2419,26 @@ fn heronite_scan_con_estado() -> (Vec<ExternalGame>, crate::cobertura::EstadoDeF
                 .and_then(|v| v.as_str())
                 .unwrap_or(&key)
                 .to_string();
+            // [F19.4] Sin identificador utilizable no se construye ni identidad ni ruta de
+            // `GamesConfig`: inventarlo asociaría a este juego la configuración de otro. La
+            // entrada se declara no interpretable.
+            //
+            // [F19.4 r1] Tampoco sirve un identificador que **salga** de `GamesConfig`. El
+            // valor se usa para componer `GamesConfig/<id>.json`, así que `..`, un `/` o un
+            // `NUL` construirían otra ruta. No se sanea ni se normaliza: se rechaza, porque
+            // convertir `a/b` en `a_b` sería inventar un identificador que Heronite no tiene.
+            if !es_identificador_de_games_config(&id_de_heronite) {
+                println!(
+                    "[Heronite] ⚠ identificador no utilizable en {:?}: {:?}",
+                    catalogo.ruta, id_de_heronite
+                );
+                fallos.push(format!(
+                    "{} con un identificador no utilizable: {:?}",
+                    catalogo.ruta.display(),
+                    id_de_heronite
+                ));
+                continue;
+            }
             // La metadata manda para el título: es la que el usuario ve.
             let mut merged = heronite_merge_meta(raw, &meta);
             // `remappedExecutable` vive en `local_library`, no en la entrada de la tienda: se
@@ -2258,10 +2460,15 @@ fn heronite_scan_con_estado() -> (Vec<ExternalGame>, crate::cobertura::EstadoDeF
                     .join(format!("{}.json", id_de_heronite)),
                 &id_de_heronite,
             );
-            if let Some(game) =
-                heronite_game_con_config(&id_de_heronite, merged, &removed, config.as_ref())
-            {
-                games.push(game);
+            match heronite_game_con_config(&id_de_heronite, merged, &removed, config.as_ref()) {
+                // Entrada válida: se conserva aunque **otras** entren mal.
+                Ok(Some(game)) => games.push(game),
+                // Exclusión legítima (desinstalado, carpeta ausente, instalador, retirado):
+                // no oculta nada y no degrada la cobertura.
+                Ok(None) => {}
+                // Entrada que Heronite tiene y no se puede interpretar: falta un juego, así
+                // que la vista deja de ser completa.
+                Err(motivo) => fallos.push(motivo),
             }
         }
     }
@@ -2272,10 +2479,18 @@ fn heronite_scan_con_estado() -> (Vec<ExternalGame>, crate::cobertura::EstadoDeF
         heronite_desinstalados()
     );
 
-    // Si el directorio de datos existe pero ningún catálogo se pudo leer, la fuente no está
-    // disponible; si solo falló alguno, la vista es parcial.
+    // [F19.4] La cobertura sale de **cuántos catálogos presentes se leyeron enteros**, nunca
+    // del número de juegos encontrados: cero juegos con todo leído es un hecho, no una avería.
+    //
+    // - Sin fallos: `Completa`, aunque no hubiera catálogos (instalado sin juegos).
+    // - Con fallos y alguno leído: `Parcial`.
+    // - Con fallos y ningún catálogo leído (o solo fallidos): `NoDisponible`.
     let estado = if fallos.is_empty() {
         crate::cobertura::EstadoDeFuente::Completa
+    } else if catalogos_presentes >= 1 && catalogos_leidos == 0 {
+        crate::cobertura::EstadoDeFuente::NoDisponible {
+            motivo: fallos.join("; "),
+        }
     } else {
         crate::cobertura::EstadoDeFuente::Parcial {
             motivo: fallos.join("; "),
@@ -2399,8 +2614,7 @@ mod tests {
             "install": { "install_path": "/tmp/no-existe-a-proposito" },
             "is_installed": true
         });
-        let juego = heronite_game_from_entry("clave-estable", raw)
-            .expect("la entrada tiene clave, así que debe producir un juego");
+        let juego = heronite_entrada_valida("clave-estable", raw);
 
         // La identidad estructurada es la del contrato existente, no una copia local.
         assert_eq!(
@@ -2514,7 +2728,7 @@ mod tests {
             "is_installed": false
         });
 
-        assert!(heronite_game_from_entry("5WzVLqXjCNJWsvmPCz4M4N", raw).is_none());
+        assert!(heronite_se_excluye("5WzVLqXjCNJWsvmPCz4M4N", raw));
     }
 
     #[test]
@@ -2527,7 +2741,7 @@ mod tests {
             "is_installed": true
         });
 
-        let game = heronite_game_from_entry("steam_2646460", raw).expect("debe listarse");
+        let game = heronite_entrada_valida("steam_2646460", raw);
         assert_eq!(game.name, "Soulmask");
         assert_eq!(game.appid, Some(2646460));
         assert_eq!(game.launcher, "heronite");
@@ -2544,7 +2758,7 @@ mod tests {
             "appName": "abc"
         });
 
-        assert!(heronite_game_from_entry("abc", raw).is_some());
+        heronite_entrada_valida("abc", raw);
     }
 
     #[test]
@@ -2557,7 +2771,7 @@ mod tests {
             "is_installed": true
         });
 
-        let game = heronite_game_from_entry("Fortnite", raw).expect("debe listarse");
+        let game = heronite_entrada_valida("Fortnite", raw);
         assert!(game.runner.is_none());
     }
 
@@ -2572,12 +2786,11 @@ mod tests {
             "is_installed": false
         });
 
-        assert!(heronite_game_from_entry("steam_1091500", raw).is_none());
-        assert!(heronite_game_from_entry(
+        assert!(heronite_se_excluye("steam_1091500", raw));
+        assert!(heronite_se_excluye(
             "steam_1091500",
             serde_json::json!({ "title": "NBA 2K21", "is_installed": false })
-        )
-        .is_none());
+        ));
     }
 
     /// Carpeta temporal única por test: los tests de Rust corren en paralelo.
@@ -2635,7 +2848,11 @@ mod tests {
 
         let listed: Vec<String> = heronite_entries(games)
             .into_iter()
-            .filter_map(|(k, raw)| heronite_game_from_entry(&k, raw).map(|g| g.name))
+            .filter_map(|(k, raw)| match heronite_game_from_entry(&k, raw) {
+                Ok(Some(g)) => Some(g.name),
+                Ok(None) => None,
+                Err(e) => panic!("entrada válida rechazada: {}", e),
+            })
             .collect();
 
         assert_eq!(listed, vec!["Dune Awakening"]);
@@ -2668,7 +2885,10 @@ mod tests {
         assert!(removed.contains("lutris_9"));
 
         let raw = serde_json::json!({ "title": "Heroes III", "appName": "lutris_7", "is_installed": true });
-        assert!(heronite_game_con_config("lutris_7", raw, &removed, None).is_none());
+        assert!(matches!(
+            heronite_game_con_config("lutris_7", raw, &removed, None),
+            Ok(None)
+        ));
 
         let _ = fs::remove_dir_all(&base);
     }
@@ -2690,7 +2910,10 @@ mod tests {
 
         let raw =
             serde_json::json!({ "title": "WoW", "appName": "battlenet_wow", "is_installed": true });
-        assert!(heronite_game_con_config("battlenet_wow", raw, &removed, None).is_none());
+        assert!(matches!(
+            heronite_game_con_config("battlenet_wow", raw, &removed, None),
+            Ok(None)
+        ));
 
         let _ = fs::remove_dir_all(&base);
     }
@@ -2703,7 +2926,7 @@ mod tests {
         assert!(heronite_removed_apps(&base.join("local_library")).is_empty());
 
         let raw = serde_json::json!({ "title": "Soulmask", "appName": "steam_2646460", "is_installed": true });
-        assert!(heronite_game_from_entry("steam_2646460", raw).is_some());
+        heronite_entrada_valida("steam_2646460", raw);
 
         let _ = fs::remove_dir_all(&base);
     }
@@ -2736,7 +2959,7 @@ mod tests {
             "install": { "install_path": "/juegos/que/ya/no/existe/NBA2K21" }
         });
 
-        assert!(heronite_game_from_entry("nba", raw).is_none());
+        assert!(heronite_se_excluye("nba", raw));
     }
 
     #[test]
@@ -2751,7 +2974,7 @@ mod tests {
             "install": { "install_path": base.to_string_lossy() }
         });
 
-        let game = heronite_game_from_entry("Fortnite", raw).expect("debe listarse");
+        let game = heronite_entrada_valida("Fortnite", raw);
         assert_eq!(game.name, "Fortnite");
 
         let _ = fs::remove_dir_all(&base);
@@ -2768,7 +2991,7 @@ mod tests {
             "is_installed": true
         });
 
-        assert!(heronite_game_from_entry("x", raw).is_some());
+        heronite_entrada_valida("x", raw);
     }
 
     #[test]
@@ -2784,7 +3007,7 @@ mod tests {
             "install": { "executable": "steam steam://rungameid/3393110" }
         });
 
-        assert!(heronite_game_from_entry("steam_3393110", raw).is_some());
+        heronite_entrada_valida("steam_3393110", raw);
     }
 
     #[test]
@@ -2852,9 +3075,14 @@ mod tests {
 
         let files = heronite_library_files(&base);
         assert_eq!(files.len(), 1, "solo la fuente que existe");
-        assert!(files[0].ends_with("sideload_apps/library.json"));
+        assert!(files[0].ruta.ends_with("sideload_apps/library.json"));
+        assert!(
+            files[0].motivo_de_metadata.is_none(),
+            "un archivo regular se intenta leer: {:?}",
+            files[0]
+        );
 
-        let entries = heronite_store_entries(&files[0]);
+        let entries = heronite_store_entries(&files[0].ruta);
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].0, "steam_2646460");
 
@@ -2887,7 +3115,7 @@ mod tests {
             .find(|(k, _)| k == "Fortnite")
             .unwrap()
             .1;
-        assert!(heronite_game_from_entry("Fortnite", raw).is_none());
+        assert!(heronite_se_excluye("Fortnite", raw));
 
         let _ = fs::remove_dir_all(&base);
     }
@@ -2954,7 +3182,7 @@ mod tests {
             "is_linux_native": false
         });
 
-        assert!(heronite_game_from_entry("q3iWPNp1GJwvxLb7kovdjo", raw).is_none());
+        assert!(heronite_se_excluye("q3iWPNp1GJwvxLb7kovdjo", raw));
     }
 
     #[test]
@@ -2974,7 +3202,7 @@ mod tests {
                 "install": { "executable": exe }
             });
             assert!(
-                heronite_game_from_entry("x", raw).is_none(),
+                heronite_se_excluye("x", raw),
                 "{exe} debería descartarse"
             );
         }
@@ -3020,7 +3248,7 @@ mod tests {
             "is_installed": true,
             "install": { "executable": "/usr/bin/steam" }
         });
-        assert!(heronite_game_from_entry("steam_1623730", palworld).is_none());
+        assert!(heronite_se_excluye("steam_1623730", palworld));
 
         // Con su ejecutable real sí se lista.
         let real = serde_json::json!({
@@ -3030,7 +3258,7 @@ mod tests {
             "is_installed": true,
             "install": { "executable": "/home/jugador/Games/Palworld/Palworld.exe" }
         });
-        assert!(heronite_game_from_entry("steam_1623730", real).is_some());
+        heronite_entrada_valida("steam_1623730", real);
     }
 
     // ==================== HERONITE: CLAVES SNAKE_CASE ====================
@@ -3048,7 +3276,7 @@ mod tests {
             "install": { "executable": "/home/jugador/Games/Soulmask/Soulmask.exe" }
         });
 
-        let game = heronite_game_from_entry("otra-clave", raw).unwrap();
+        let game = heronite_entrada_valida("otra-clave", raw);
         assert_eq!(
             game.cover_key.as_deref(),
             Some("steam_2646460|otra-clave|Soulmask")
@@ -3066,7 +3294,7 @@ mod tests {
             "install": { "executable": "/home/jugador/Games/Soulmask/Soulmask.exe" }
         });
 
-        let game = heronite_game_from_entry("k", raw).unwrap();
+        let game = heronite_entrada_valida("k", raw);
         assert!(game.cover_key.unwrap().starts_with("steam_2646460|"));
     }
 
@@ -3083,7 +3311,7 @@ mod tests {
         });
 
         assert_eq!(
-            heronite_game_from_entry("k", raw).unwrap().appid,
+            heronite_entrada_valida("k", raw).appid,
             Some(2646460)
         );
     }
@@ -3114,7 +3342,7 @@ mod tests {
             g.executable(),
             Some("/home/jugador/Descargas/EAappInstaller.exe")
         );
-        assert!(heronite_game_from_entry("q3iWPNp1GJwvxLb7kovdjo", raw).is_none());
+        assert!(heronite_se_excluye("q3iWPNp1GJwvxLb7kovdjo", raw));
     }
 
     #[test]
@@ -3131,7 +3359,7 @@ mod tests {
             }
         });
 
-        assert!(heronite_game_from_entry("x", raw).is_some());
+        heronite_entrada_valida("x", raw);
     }
 }
 
@@ -3322,7 +3550,8 @@ mod pruebas_adaptadores_reales {
             &HashSet::new(),
             Some(&config),
         )
-        .unwrap();
+        .expect("la entrada es válida")
+        .expect("no es una exclusión");
 
         assert_eq!(juego.name, "eslabong");
         assert_eq!(
@@ -3366,7 +3595,7 @@ mod pruebas_adaptadores_reales {
         )
         .unwrap();
 
-        let juego = heronite_game_from_entry("abc", entrada).unwrap();
+        let juego = heronite_entrada_valida("abc", entrada);
         assert_eq!(juego.exec.as_deref(), Some("/games/otro.exe"));
     }
 
@@ -3382,7 +3611,7 @@ mod pruebas_adaptadores_reales {
         )
         .unwrap();
 
-        let juego = heronite_game_from_entry("abc", entrada).unwrap();
+        let juego = heronite_entrada_valida("abc", entrada);
         assert_eq!(juego.exec.as_deref(), Some("/games/original.exe"));
     }
 
@@ -3451,17 +3680,27 @@ mod pruebas_integracion_adaptadores {
         fs::write(&f, cuerpo).expect("fichero");
     }
 
-    /// `HOME` propio y exclusivo. Se serializa: es una variable de proceso y dos pruebas en
-    /// paralelo se pisarían.
-    static CANDADO: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-    struct HogarTemporal {
-        ruta: PathBuf,
-        anterior: Option<std::ffi::OsString>,
+    /// `HOME` propio y exclusivo, con su directorio temporal.
+    ///
+    /// [F19.4] Antes esto era un `HogarTemporal` con su **propio** mutex, mientras
+    /// `crate::test_entorno::HomeTemporal` usaba otro: dos candados distintos protegiendo la
+    /// misma variable global, que por tanto no se excluían entre sí. Ahora se reutiliza el
+    /// mecanismo de `test_entorno`, así que hay **un único** candado para todo el proceso.
+    ///
+    /// Orden de la limpieza: el `Drop` de esta estructura corre **antes** que el de sus
+    /// campos, así que borrar el directorio aquí lo haría con `HOME` todavía apuntando a él.
+    /// Por eso el guardián vive en un `Option` y se suelta explícitamente al principio del
+    /// `Drop`: primero se restaura `HOME` (y se libera el candado), y solo después se borra
+    /// el directorio.
+    /// `pub(crate)` para que las pruebas de F19.4 puedan usarlo desde su propio módulo: es el
+    /// mecanismo compartido de `HOME`, y duplicarlo volvería a partir el candado.
+    pub(crate) struct HogarTemporal {
+        pub(crate) ruta: PathBuf,
+        _entorno: Option<crate::test_entorno::HomeTemporal>,
     }
 
     impl HogarTemporal {
-        fn nuevo(nombre: &str) -> Self {
+        pub(crate) fn nuevo(nombre: &str) -> Self {
             let ruta = std::env::temp_dir().join(format!(
                 "thoriapp_home_{}_{}_{}",
                 nombre,
@@ -3472,18 +3711,19 @@ mod pruebas_integracion_adaptadores {
                     .unwrap_or(0)
             ));
             fs::create_dir_all(&ruta).expect("home temporal");
-            let anterior = std::env::var_os("HOME");
-            std::env::set_var("HOME", &ruta);
-            Self { ruta, anterior }
+            // Adquiere el candado global y restaura `HOME` al salir, incluso ante `panic!`.
+            let entorno = crate::test_entorno::HomeTemporal::nuevo(&ruta);
+            Self {
+                ruta,
+                _entorno: Some(entorno),
+            }
         }
     }
 
     impl Drop for HogarTemporal {
         fn drop(&mut self) {
-            match &self.anterior {
-                Some(v) => std::env::set_var("HOME", v),
-                None => std::env::remove_var("HOME"),
-            }
+            // Primero el guardián: restaura `HOME` y libera el candado. Después el directorio.
+            drop(self._entorno.take());
             fs::remove_dir_all(&self.ruta).ok();
         }
     }
@@ -3502,7 +3742,6 @@ mod pruebas_integracion_adaptadores {
     /// se comprueba es que el prefijo y el ejecutable llegan desde la configuración.
     #[test]
     fn heronite_lee_gamesconfig_por_juego_desde_el_directorio_real() {
-        let _guardia = CANDADO.lock().unwrap_or_else(|e| e.into_inner());
         let hogar = HogarTemporal::nuevo("heronite");
         let base = hogar.ruta.join(".local/share/heronite");
 
@@ -3580,7 +3819,6 @@ mod pruebas_integracion_adaptadores {
     /// Heroic Epic con la estructura real: `GamesConfig/<app_name>.json`.
     #[test]
     fn heroic_lee_gamesconfig_desde_el_directorio_real() {
-        let _guardia = CANDADO.lock().unwrap_or_else(|e| e.into_inner());
         let hogar = HogarTemporal::nuevo("heroic");
         let base = hogar.ruta.join(".config/heroic");
 
@@ -4708,5 +4946,638 @@ mod pruebas_heroic_f192 {
             EstadoGogInstalled::Ilegible(_)
         ));
     }
+}
 
+#[cfg(test)]
+mod pruebas_heronite_f194 {
+    //! F19.4 — Cobertura y ausencia del escáner **nativo** de Heronite.
+    //!
+    //! Vive en su propio módulo para no mezclarse con las pruebas de fases anteriores. La
+    //! mayoría llama a `heronite_scan_en(data_dir)`, que recibe la ruta: así no se toca
+    //! `HOME` ni se compite por la variable global del proceso.
+
+    use super::*;
+    use crate::cobertura::EstadoDeFuente;
+    use std::fs;
+
+    /// Datos de Heronite en un directorio temporal propio de la prueba.
+    fn datos_heronite(etiqueta: &str) -> PathBuf {
+        let base = std::env::temp_dir().join(format!(
+            "thoriapp-f194-{}-{}-{}",
+            etiqueta,
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(base.join("store_cache")).unwrap();
+        fs::create_dir_all(base.join("local_library")).unwrap();
+        base
+    }
+
+    fn escribir_catalogo(data_dir: &Path, rel: &str, cuerpo: &str) {
+        let f = data_dir.join(rel);
+        fs::create_dir_all(f.parent().unwrap()).unwrap();
+        fs::write(&f, cuerpo).unwrap();
+    }
+
+    /// Un juego válido de la tienda `sideload` con su carpeta real y un `.exe` dentro.
+    fn juego_sideload(data_dir: &Path, clave: &str, titulo: &str) -> String {
+        let carpeta = data_dir.join(format!("juegos/{}", clave));
+        fs::create_dir_all(&carpeta).unwrap();
+        fs::write(carpeta.join("juego.exe"), b"MZ").unwrap();
+        serde_json::json!({
+            "runner": "sideload",
+            "app_name": clave,
+            "title": titulo,
+            "is_installed": true,
+            "install": {
+                "install_path": carpeta.display().to_string(),
+                "executable": "juego.exe"
+            }
+        })
+        .to_string()
+    }
+
+    /// T1 · Sin instalación nativa: `Ausente`, no un fallo.
+    #[test]
+    fn f194_t1_sin_instalacion_es_ausente() {
+        let base = std::env::temp_dir().join(format!(
+            "thoriapp-f194-inexistente-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&base);
+        let r = heronite_scan_en(&base);
+        assert_eq!(r.estado, EstadoDeFuente::Ausente);
+        assert!(r.juegos.is_empty());
+        assert!(!r.estado.es_fallo());
+    }
+
+    /// T2 · Directorio de datos que **existe** pero no es un directorio.
+    ///
+    /// `fs::metadata` devuelve `Ok` y el fallo se decide por el tipo, que es una rama
+    /// **distinta** de la de `PermissionDenied` (alli `metadata` devuelve `Err`). Ambas
+    /// ramas deben producir el mismo estado esperado —`NoDisponible`, nunca `Ausente`—, pero
+    /// no se recorren por el mismo camino. El caso EACCES real se ejerce en T11.
+    #[test]
+    fn f194_t2_directorio_de_datos_que_no_es_directorio_no_es_ausente() {
+        let base = std::env::temp_dir().join(format!(
+            "thoriapp-f194-archivo-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        fs::create_dir_all(base.parent().unwrap()).unwrap();
+        fs::write(&base, b"no soy un directorio").unwrap();
+
+        // El tipo se decide tras un `Ok`, no tras un `Err`: escenario distinto de EACCES.
+        assert!(fs::metadata(&base).is_ok(), "metadata funciona; falla el tipo");
+
+        let r = heronite_scan_en(&base);
+        assert_ne!(
+            r.estado,
+            EstadoDeFuente::Ausente,
+            "existir y no poder mirarse no es no tener Heronite"
+        );
+        assert!(r.estado.es_fallo());
+        assert!(matches!(r.estado, EstadoDeFuente::NoDisponible { .. }));
+        assert!(r.juegos.is_empty());
+        let _ = fs::remove_file(&base);
+    }
+
+    /// T3 · Instalación sin catálogos: `Completa` con cero juegos. Cero no es avería.
+    #[test]
+    fn f194_t3_sin_catalogos_es_completa_y_vacia() {
+        let dir = datos_heronite("sin-catalogos");
+        let r = heronite_scan_en(&dir);
+        assert_eq!(
+            r.estado,
+            EstadoDeFuente::Completa,
+            "un directorio presente y vacío está consultado, no averiado"
+        );
+        assert!(r.juegos.is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// T4 · Juego válido con su catálogo entero: `Completa`.
+    #[test]
+    fn f194_t4_catalogo_entero_es_completa() {
+        let dir = datos_heronite("completa");
+        let entrada = juego_sideload(&dir, "soulmask", "Soulmask");
+        escribir_catalogo(
+            &dir,
+            "sideload_apps/library.json",
+            &format!("{{\"games\":[{}]}}", entrada),
+        );
+
+        let r = heronite_scan_en(&dir);
+        assert_eq!(r.estado, EstadoDeFuente::Completa);
+        assert_eq!(r.juegos.len(), 1);
+        assert_eq!(r.juegos[0].name, "Soulmask");
+        assert_eq!(r.fuentes_consultadas.len(), 1, "una sola fuente nativa");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// T5 · Un catálogo ilegible y otro entero: `Parcial`, y el juego válido **se conserva**.
+    #[test]
+    fn f194_t5_un_catalogo_roto_y_otro_entero_es_parcial() {
+        let dir = datos_heronite("parcial");
+        let entrada = juego_sideload(&dir, "dune", "Dune Awakening");
+        escribir_catalogo(
+            &dir,
+            "sideload_apps/library.json",
+            &format!("{{\"games\":[{}]}}", entrada),
+        );
+        escribir_catalogo(&dir, "store_cache/gog_library.json", "{ roto");
+
+        let r = heronite_scan_en(&dir);
+        assert!(matches!(r.estado, EstadoDeFuente::Parcial { .. }));
+        assert_eq!(r.juegos.len(), 1, "lo leído no se pierde por lo roto");
+        assert_eq!(r.juegos[0].name, "Dune Awakening");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// T6 · Todos los catálogos presentes fallan: `NoDisponible`, nunca `Ausente`.
+    #[test]
+    fn f194_t6_todos_los_catalogos_rotos_es_no_disponible() {
+        let dir = datos_heronite("no-disponible");
+        escribir_catalogo(&dir, "sideload_apps/library.json", "{ roto");
+        escribir_catalogo(&dir, "store_cache/gog_library.json", "tampoco");
+
+        let r = heronite_scan_en(&dir);
+        assert!(matches!(r.estado, EstadoDeFuente::NoDisponible { .. }));
+        assert!(
+            r.estado.es_fallo(),
+            "Heronite está instalado y no se pudo leer: es un fallo declarado"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// T7 · Catálogo con estructura no reconocida: no es un catálogo vacío.
+    #[test]
+    fn f194_t7_estructura_desconocida_degrada_la_cobertura() {
+        for (etiqueta, cuerpo) in [
+            ("sin-clave", r#"{"otra": []}"#),
+            ("null", r#"{"games": null}"#),
+            ("escalar", r#"{"games": 7}"#),
+            ("library-null", r#"{"library": null}"#),
+        ] {
+            let dir = datos_heronite(etiqueta);
+            escribir_catalogo(&dir, "sideload_apps/library.json", cuerpo);
+            let r = heronite_scan_en(&dir);
+            assert!(
+                matches!(r.estado, EstadoDeFuente::NoDisponible { .. }),
+                "{}: {:?} no es un catálogo vacío",
+                etiqueta,
+                cuerpo
+            );
+            let _ = fs::remove_dir_all(&dir);
+        }
+
+        // Un objeto y un array **vacíos** sí son válidos: catálogo vacío, no roto.
+        for (etiqueta, cuerpo) in [
+            ("games-vacio", r#"{"games": {}}"#),
+            ("library-vacio", r#"{"library": []}"#),
+        ] {
+            let dir = datos_heronite(etiqueta);
+            escribir_catalogo(&dir, "sideload_apps/library.json", cuerpo);
+            let r = heronite_scan_en(&dir);
+            assert_eq!(
+                r.estado,
+                EstadoDeFuente::Completa,
+                "{}: vacío literal es un catálogo consultado",
+                etiqueta
+            );
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// T8 · Catálogo **presente** pero no consultable (directorio): falla, no es ausente.
+    #[test]
+    fn f194_t8_catalogo_que_no_es_archivo_degrada() {
+        let dir = datos_heronite("catalogo-directorio");
+        fs::create_dir_all(dir.join("store_cache/gog_library.json")).unwrap();
+
+        let files = heronite_library_files(&dir);
+        assert_eq!(files.len(), 1, "existe: entra en el inventario");
+        assert!(
+            files[0].motivo_de_metadata.is_some(),
+            "un directorio con nombre de catálogo no se abre"
+        );
+
+        let r = heronite_scan_en(&dir);
+        assert!(matches!(r.estado, EstadoDeFuente::NoDisponible { .. }));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// T9 · Entrada inválida suelta: no tumba las válidas y degrada a `Parcial`.
+    #[test]
+    fn f194_t9_entrada_invalida_conserva_las_validas_y_degrada() {
+        let dir = datos_heronite("entrada-invalida");
+        let buena = juego_sideload(&dir, "buena", "Juego Bueno");
+        // `is_installed` como texto donde se espera booleano: no se puede interpretar.
+        let mala = serde_json::json!({
+            "runner": "sideload",
+            "app_name": "mala",
+            "title": "Juego Malo",
+            "is_installed": "si"
+        })
+        .to_string();
+        escribir_catalogo(
+            &dir,
+            "sideload_apps/library.json",
+            &format!("{{\"games\":[{},{},{}]}}", buena, mala, buena),
+        );
+
+        let r = heronite_scan_en(&dir);
+        assert!(matches!(r.estado, EstadoDeFuente::Parcial { .. }));
+        assert_eq!(
+            r.juegos.len(),
+            2,
+            "una entrada inválida no puede ocultar las válidas"
+        );
+        assert!(
+            r.juegos.iter().all(|j| j.name == "Juego Bueno"),
+            "solo se listan las válidas: {:?}",
+            r.juegos.iter().map(|j| &j.name).collect::<Vec<_>>()
+        );
+        assert!(
+            !r.juegos.iter().any(|j| j.name == "Juego Malo"),
+            "la inválida no se lista"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// T10 · Exclusión legítima no degrada; fallo de lectura sí. Las dos, en el mismo catálogo.
+    #[test]
+    fn f194_t10_exclusion_legitima_no_degrada() {
+        let dir = datos_heronite("exclusion");
+        // Desinstalado: se oculta y no es un fallo de la fuente.
+        let desinstalado = serde_json::json!({
+            "runner": "sideload",
+            "app_name": "viejo",
+            "title": "Viejo",
+            "is_installed": false
+        })
+        .to_string();
+        escribir_catalogo(
+            &dir,
+            "sideload_apps/library.json",
+            &format!("{{\"games\":[{}]}}", desinstalado),
+        );
+
+        let r = heronite_scan_en(&dir);
+        assert_eq!(
+            r.estado,
+            EstadoDeFuente::Completa,
+            "que el usuario tenga un juego desinstalado no es un fallo de Heronite"
+        );
+        assert!(r.juegos.is_empty());
+
+        // Pero un catálogo que existe y no se puede leer sí degrada: se distinguen.
+        escribir_catalogo(&dir, "store_cache/gog_library.json", "{ roto");
+        let r = heronite_scan_en(&dir);
+        assert!(matches!(r.estado, EstadoDeFuente::Parcial { .. }));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// T11 · EACCES real: directorio raíz sin permiso de recorrido y catálogo sin lectura.
+    ///
+    /// Se fuerza con `chmod` sobre directorios temporales propios, como usuario sin
+    /// privilegios. Antes de afirmar nada se comprueba que el sistema **realmente** devuelve
+    /// `PermissionDenied`; si el entorno puede leer igualmente (p. ej. `root`), la prueba se
+    /// declara omitida en lugar de fingir que verificó algo.
+    ///
+    /// Los permisos se restauran siempre, también si una aserción falla a mitad.
+    #[test]
+    #[cfg(unix)]
+    fn f194_t11_permiso_denegado_no_es_ausencia() {
+        use std::os::unix::fs::PermissionsExt;
+
+        // --- Caso A: la raíz de datos no se puede recorrer. ---
+        let base = std::env::temp_dir().join(format!(
+            "thoriapp-f194-eacces-raiz-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let padre = base.join("padre");
+        let datos = padre.join("heronite");
+        fs::create_dir_all(&datos).unwrap();
+        escribir_catalogo(&datos, "sideload_apps/library.json", r#"{"games":[]}"#);
+
+        let modo_padre = fs::metadata(&padre).unwrap().permissions().mode();
+        fs::set_permissions(&padre, fs::Permissions::from_mode(0o000)).unwrap();
+
+        // ¿El entorno devuelve EACCES de verdad? Si no, no hay nada que acreditar.
+        let denegado = matches!(
+            fs::metadata(&datos),
+            Err(ref e) if e.kind() == std::io::ErrorKind::PermissionDenied
+        );
+        if !denegado {
+            fs::set_permissions(&padre, fs::Permissions::from_mode(modo_padre)).unwrap();
+            let _ = fs::remove_dir_all(&base);
+            eprintln!(
+                "OMITIDA f194_t11: el entorno puede recorrer un directorio 000; \
+                 no se reproduce EACCES"
+            );
+            return;
+        }
+
+        let r = heronite_scan_en(&datos);
+        fs::set_permissions(&padre, fs::Permissions::from_mode(modo_padre)).unwrap();
+
+        assert_ne!(
+            r.estado,
+            EstadoDeFuente::Ausente,
+            "sin permiso para mirar, no se puede afirmar que Heronite no está"
+        );
+        assert!(matches!(r.estado, EstadoDeFuente::NoDisponible { .. }));
+        assert!(r.juegos.is_empty());
+        let _ = fs::remove_dir_all(&base);
+
+        // --- Caso B: la raíz se recorre, pero un catálogo no se puede leer. ---
+        let dir = datos_heronite("eacces-catalogo");
+        escribir_catalogo(&dir, "store_cache/gog_library.json", r#"{"games":[]}"#);
+        let cat = dir.join("store_cache/gog_library.json");
+        let modo_cat = fs::metadata(&cat).unwrap().permissions().mode();
+        fs::set_permissions(&cat, fs::Permissions::from_mode(0o000)).unwrap();
+
+        let ilegible = matches!(
+            fs::read_to_string(&cat),
+            Err(ref e) if e.kind() == std::io::ErrorKind::PermissionDenied
+        );
+        if !ilegible {
+            fs::set_permissions(&cat, fs::Permissions::from_mode(modo_cat)).unwrap();
+            let _ = fs::remove_dir_all(&dir);
+            eprintln!(
+                "OMITIDA f194_t11 (caso B): el entorno lee un fichero 000; \
+                 no se reproduce EACCES"
+            );
+            return;
+        }
+
+        let r = heronite_scan_en(&dir);
+        fs::set_permissions(&cat, fs::Permissions::from_mode(modo_cat)).unwrap();
+
+        // Existe y no se pudo leer: no es «no hay juegos», es un fallo declarado.
+        assert!(matches!(r.estado, EstadoDeFuente::NoDisponible { .. }));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // ---------------------------------------------------------------------------------
+    // R1 · Identificadores utilizables para `GamesConfig/<id>.json`.
+    // ---------------------------------------------------------------------------------
+
+    /// Identificadores que **no** pueden usarse para componer una ruta de `GamesConfig`.
+    ///
+    /// Cubre: vacío, solo espacios, separadores, componentes de navegación, absoluto y NUL.
+    const IDS_INVALIDOS: &[(&str, &str)] = &[
+        ("vacio", ""),
+        ("espacios", "   "),
+        ("tabulador", "\t"),
+        ("barra", "a/b"),
+        ("barra-inicial", "/etc/passwd"),
+        ("absoluto", "/tmp/juego"),
+        ("punto", "."),
+        ("punto-punto", ".."),
+        ("navegacion", "../fuera"),
+        ("navegacion-doble", "../../fuera"),
+        ("navegacion-interna", "a/../b"),
+        ("nul", "a\0b"),
+        ("solo-barra", "/"),
+    ];
+
+    /// R1a · La comprobación rechaza lo que no es un único componente de ruta.
+    #[test]
+    fn f194_r1_identificador_invalido_se_rechaza() {
+        for (etiqueta, id) in IDS_INVALIDOS {
+            assert!(
+                !es_identificador_de_games_config(id),
+                "{}: {:?} no debería aceptarse",
+                etiqueta,
+                id
+            );
+        }
+    }
+
+    /// R1b · Los identificadores válidos se aceptan **exactamente**, sin normalizar.
+    #[test]
+    fn f194_r1_identificador_valido_se_conserva() {
+        for id in [
+            "steam_2646460",
+            "5WzVLqXjCNJWsvmPCz4M4N",
+            "lutris_7",
+            "a.b",
+            "..a",
+            "a..",
+            "con espacio dentro",
+            "ñandú",
+        ] {
+            assert!(
+                es_identificador_de_games_config(id),
+                "{:?} es un único componente y debe aceptarse",
+                id
+            );
+        }
+    }
+
+    /// R1c · En el escaneo real: las entradas con identificador inválido se declaran no
+    /// interpretables, **no crean archivos fuera** de `GamesConfig` y no ocultan la válida.
+    #[test]
+    fn f194_r1_identificadores_invalidos_no_escapan_de_gamesconfig() {
+        let dir = datos_heronite("id-invalidos");
+        let buena = juego_sideload(&dir, "buena", "Juego Bueno");
+
+        // Una entrada por cada identificador inválido, más la válida al final.
+        let mut entradas: Vec<String> = IDS_INVALIDOS
+            .iter()
+            .map(|(_, id)| {
+                serde_json::json!({
+                    "runner": "sideload",
+                    "app_name": id,
+                    "title": format!("Malo {:?}", id),
+                    "is_installed": true
+                })
+                .to_string()
+            })
+            .collect();
+        entradas.push(buena);
+        escribir_catalogo(
+            &dir,
+            "sideload_apps/library.json",
+            &format!("{{\"games\":[{}]}}", entradas.join(",")),
+        );
+
+        let r = heronite_scan_en(&dir);
+
+        // La válida sobrevive; ninguna inválida se lista.
+        assert_eq!(r.juegos.len(), 1, "solo la entrada válida es un juego");
+        assert_eq!(r.juegos[0].name, "Juego Bueno");
+        assert!(
+            r.juegos.iter().all(|j| !j.name.starts_with("Malo")),
+            "ninguna entrada con identificador inválido puede listarse"
+        );
+        // Y la cobertura lo declara: hay entradas que no se pudieron interpretar.
+        assert!(
+            matches!(r.estado, EstadoDeFuente::Parcial { .. }),
+            "unas entradas ilegibles dejan la vista incompleta: {:?}",
+            r.estado
+        );
+
+        // Nada se escribió fuera de `GamesConfig`: el escaneo solo lee.
+        assert!(
+            !dir.join("GamesConfig").exists(),
+            "el escaneo no crea configuración"
+        );
+    }
+
+    /// R1d · Entrada de array **sin ningún** identificador: no se inventa uno.
+    ///
+    /// En un array, `heronite_entries` toma la clave de `appName`/`app_name` y, si no hay
+    /// ninguna, deja la cadena **vacía**. Esa cadena vacía es justo lo que R1 rechaza, así
+    /// que la entrada se declara no interpretable en lugar de recibir un identificador
+    /// inventado (el índice, o un nombre derivado de la ruta) que la asociaría a la
+    /// configuración de otro juego. El catálogo queda degradado, no vacío.
+    #[test]
+    fn f194_r1_entrada_de_array_sin_identificador_no_inventa() {
+        let dir = datos_heronite("array-sin-id");
+        let carpeta = dir.join("juegos/sin-id");
+        fs::create_dir_all(&carpeta).unwrap();
+        fs::write(carpeta.join("juego.exe"), b"MZ").unwrap();
+
+        // La entrada no declara `app_name` ni `appName`.
+        escribir_catalogo(
+            &dir,
+            "sideload_apps/library.json",
+            &format!(
+                "{{\"games\":[{}]}}",
+                serde_json::json!({
+                    "runner": "sideload",
+                    "title": "Sin Identificador",
+                    "is_installed": true,
+                    "install": {
+                        "install_path": carpeta.display().to_string(),
+                        "executable": "juego.exe"
+                    }
+                })
+            ),
+        );
+
+        let r = heronite_scan_en(&dir);
+        assert!(
+            r.juegos.is_empty(),
+            "sin identificador no se lista: no se le inventa uno"
+        );
+        assert!(
+            matches!(r.estado, EstadoDeFuente::Parcial { .. }),
+            "la entrada existe y no se pudo interpretar: {:?}",
+            r.estado
+        );
+        // Y nada quedó escrito: no se creó configuración para un id inventado.
+        assert!(!dir.join("GamesConfig").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// R1e · `app_name` y `appName` son el **mismo** campo (`serde` con alias), así que no
+    /// pueden discrepar: enviar los dos es un error de JSON duplicado. Lo que se comprueba
+    /// es que ambos nombres de campo se aceptan indistintamente y se conservan tal cual.
+    #[test]
+    fn f194_r1_ambos_nombres_de_identificador_se_conservan() {
+        for (etiqueta, campo, id) in [
+            ("snake", "app_name", "steam_2646460"),
+            ("camel", "appName", "steam_2646460"),
+        ] {
+            let dir = datos_heronite(&format!("alias-{}", etiqueta));
+            let carpeta = dir.join("juegos/prec");
+            fs::create_dir_all(&carpeta).unwrap();
+            fs::write(carpeta.join("juego.exe"), b"MZ").unwrap();
+
+            let mut entrada = serde_json::json!({
+                "runner": "sideload",
+                "title": "Alias",
+                "is_installed": true,
+                "install": {
+                    "install_path": carpeta.display().to_string(),
+                    "executable": "juego.exe"
+                }
+            });
+            entrada[campo] = serde_json::Value::String(id.to_string());
+            escribir_catalogo(
+                &dir,
+                "sideload_apps/library.json",
+                &format!("{{\"games\":[{}]}}", entrada),
+            );
+
+            let r = heronite_scan_en(&dir);
+            assert_eq!(r.juegos.len(), 1, "{}: el juego debe listarse", etiqueta);
+            assert_eq!(
+                r.juegos[0].id_de_lanzador.as_deref(),
+                Some(id),
+                "{}: el identificador se conserva literal",
+                etiqueta
+            );
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+
+    // ---------------------------------------------------------------------------------
+    // API pública: ambos adaptadores comparten el recorrido.
+    // ---------------------------------------------------------------------------------
+
+    /// Las dos funciones públicas se ejercitan de verdad, con `HOME` apuntando a un hogar
+    /// temporal: `scan_heronite_games_con_estado` y `scan_heronite_games`.
+    #[test]
+    fn f194_api_publica_ambas_usan_el_mismo_escaneo() {
+        let hogar = crate::launchers::pruebas_integracion_adaptadores::HogarTemporal::nuevo("f194-api");
+        let base = hogar.ruta.join(".local/share/heronite");
+        fs::create_dir_all(base.join("store_cache")).unwrap();
+        fs::create_dir_all(base.join("local_library")).unwrap();
+
+        let carpeta = base.join("juegos/api");
+        fs::create_dir_all(&carpeta).unwrap();
+        fs::write(carpeta.join("juego.exe"), b"MZ").unwrap();
+        escribir_catalogo(
+            &base,
+            "sideload_apps/library.json",
+            &format!(
+                "{{\"games\":[{}]}}",
+                serde_json::json!({
+                    "runner": "sideload",
+                    "app_name": "api_1",
+                    "title": "Juego API",
+                    "is_installed": true,
+                    "install": {
+                        "install_path": carpeta.display().to_string(),
+                        "executable": "juego.exe"
+                    }
+                })
+            ),
+        );
+
+        // Con estado.
+        let con_estado = scan_heronite_games_con_estado();
+        assert_eq!(con_estado.estado, EstadoDeFuente::Completa);
+        assert_eq!(con_estado.juegos.len(), 1);
+        assert_eq!(con_estado.juegos[0].name, "Juego API");
+
+        // Sin estado: el mismo resultado, por la misma ruta.
+        let sin_estado = scan_heronite_games();
+        assert_eq!(
+            sin_estado.iter().map(|j| j.name.clone()).collect::<Vec<_>>(),
+            con_estado.juegos.iter().map(|j| j.name.clone()).collect::<Vec<_>>(),
+            "el adaptador sin estado no puede recorrer otra ruta"
+        );
+
+        // Con la raíz ausente, las dos dicen lo mismo: vacío, y `Ausente` con estado.
+        fs::remove_dir_all(&base).unwrap();
+        assert_eq!(scan_heronite_games_con_estado().estado, EstadoDeFuente::Ausente);
+        assert!(scan_heronite_games().is_empty());
+    }
 }

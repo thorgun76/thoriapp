@@ -1,12 +1,14 @@
 # Estado del proyecto
 
-Última actualización: **optimización documental previa a F19.4** (2026-12-10).
+Última actualización: **consolidación documental de F19.4** (2026-12-11).
 Última fase cerrada definitivamente: **6.5.D.3** (baseline `32713bb`).
 
-> **6.5.E.0 está ABIERTA** con diseño general aprobado. **F19.2** (commit `6e32479`) y
-> **F19.3** (commit `0c7752a`) están **consolidadas localmente**, pendientes de **validación
-> integral y CI remoto**; **no se declaran cerradas**. La **siguiente intervención es F19.4
-> (Heronite nativo)**: diagnóstico y diseño focalizados **antes de implementar**. Véase §6.5.E.0.
+> **6.5.E.0 está ABIERTA** con diseño general aprobado. **F19.2** (commit `6e32479`),
+> **F19.3** (commit `0c7752a`) y **F19.4** están **consolidadas localmente**, pendientes de
+> **validación integral y CI remoto**; **no se declaran cerradas**. F19.4 está
+> **implementada y aprobada por auditoría externa**, **pendiente del commit del propietario**.
+> La **siguiente intervención es F19.6** (doble escaneo externo en `refresh_library`), y
+> después **F19.7**. Véase §6.5.E.0.
 
 > **6.5.D.3 CERRADA.** La conversión del modal «Pruebas del juego» en **subvista integrada**
 > está implementada, auditada, validada y **publicada**. Commit de implementación
@@ -5278,8 +5280,8 @@ publicar la versión.** No son opcionales ni se aplazan a 6.5.F.
 |---|---|
 | **F19.2** | **Consolidada localmente en `6e32479`.** Pendiente de validación integral y CI remoto. |
 | **F19.3** | **Consolidada localmente en `0c7752a`.** Pendiente de validación integral y CI remoto. |
-| **F19.4** (Heronite nativo) | **Siguiente intervención.** Diagnóstico y diseño focalizados antes de implementar. |
-| F19.6 / F19.7 | Diagnóstico acotado; pendientes. |
+| **F19.4** (Heronite nativo) | **Implementada y aprobada por auditoría externa.** Pendiente de commit del propietario, de validación integral y de CI remoto. |
+| F19.6 / F19.7 | Diagnóstico acotado; pendientes. **Siguiente intervención: F19.6.** |
 | F19.1 / F19.5 | Pendientes. |
 
 **Ninguna de las dos consolidaciones se declara cerrada**: falta la validación integral y el CI
@@ -5301,6 +5303,46 @@ remoto.
   secundarias no aplicables** en el equipo del propietario: la ruta de biblioteca adicional
   no se ejercitó.
 
+#### F19.4 — Heronite: estados de ausencia/instalación (**implementada; pendiente de commit**)
+
+- **Implementada y aprobada técnicamente por auditoría externa.** Commit **pendiente del
+  propietario**; no se inventa su hash. **No se declara cerrada**: falta la validación real
+  con una instalación nativa de Heronite, la validación integral y el CI remoto de E.0.
+- **Escáner exclusivamente nativo.** Solo `.local/share/heronite`. El **Flatpak de Heronite
+  no se acredita** ni se presenta como soporte.
+- **Ausencia, inaccesibilidad y cobertura.** Se distingue **ausencia** (no hay instalación),
+  **inaccesibilidad** (existe y no se puede mirar) y **cobertura completa o parcial** según
+  cuántos catálogos se consultaron. Un directorio ilegible ya **no** se confunde con «no hay
+  Heronite».
+- **Validación estructural de catálogos.** Clave ausente, `null` o escalar son **fallo
+  estructural**, no «catálogo vacío»; un objeto o array vacíos sí son válidos.
+- **Entradas inválidas y exclusiones legítimas se separan.** Una entrada ilegible degrada la
+  cobertura; una exclusión legítima (desinstalado) **no** degrada nada.
+- **Identificadores no utilizables para `GamesConfig`** se rechazan (vacíos, solo espacios,
+  `.`, `..`, con separador, absolutos, con `NUL`): se registra el fallo y se continúa, sin
+  normalizar ni inventar. Los válidos se conservan con su precedencia.
+- **Ambas API de escaneo centralizadas** en un único recorrido. Se corrigió el `Drop`
+  duplicado de `HOME`: el **candado privado se sustituye por el mecanismo compartido** y la
+  **restauración de `HOME` se hace antes de borrar el directorio temporal**.
+- **17 pruebas focalizadas superadas**. **2018 pruebas superadas, 0 fallidas y 33
+  ignoradas** con **2 hilos, 4 hilos y paralelismo predeterminado**. **Clippy**
+  (`-D warnings`) y **`git diff --check`** satisfactorios.
+- **`PermissionDenied` real acreditado** mediante fixtures aislados, como usuario sin
+  privilegios: raíz sin permiso de recorrido y catálogo sin lectura, con `EACCES` verificado
+  antes de afirmar nada.
+- **Auditoría externa completada** sobre el código y los registros (ZIP
+  `f194-r1-auditoria.zip`, SHA-256 `d4cc224a…892272`, integridad correcta, 16/16 hashes del
+  manifiesto verificados).
+- **Limitaciones pendientes:** validación real con una instalación nativa de Heronite;
+  validación integral y CI remoto de E.0; comportamiento **preexistente** de la metadata
+  auxiliar y de los archivos de exclusiones; **`hay_alguna_biblioteca` conserva su
+  comportamiento anterior**; advertencias de compilación de pruebas (**F19.5**).
+  **Observación menor no bloqueante:** T11 restaura permisos antes de las aserciones, pero no
+  garantiza la restauración si el escáner entra en pánico.
+- La deuda **específica del candado duplicado de `HOME`** queda **resuelta** por esta
+  intervención auditada. **No** se afirma que se hayan eliminado todas las posibles carreras
+  de entorno del proyecto.
+
 #### Defectos confirmados
 
 - **F19.1 — Heroic y Lutris: instalaciones simultáneas.** No consultan adecuadamente las
@@ -5315,7 +5357,8 @@ remoto.
   `libraryfolders.vdf`. **Corregido y consolidado localmente en `0c7752a`; pendiente de
   validación integral y CI remoto.**
 - **F19.4 — Heronite: estados.** No distingue correctamente todos los estados de **ausencia,
-  lectura parcial y fallo total**.
+  lectura parcial y fallo total**. **Corregido y aprobado por auditoría externa; pendiente del
+  commit del propietario, de validación real y de la validación integral y CI remoto de E.0.**
 
 #### Incidencias pendientes de diagnóstico
 

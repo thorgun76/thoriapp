@@ -6,7 +6,8 @@ y no se duplica aquí. Si algo discrepa, **manda el código**; para lo históric
 
 - **Repositorio:** `/workspace/tauri-app` (Rust + React + TypeScript + Tauri 2).
 - **Última fase cerrada definitivamente:** **6.5.D.3** (2026-12-10), commit **`19b4f8d`**.
-- **HEAD de implementación conocido:** **`0c7752a`** (F19.3).
+- **HEAD de implementación conocido:** **`0c7752a`** (F19.3). **F19.4 está implementada y
+  auditada, pendiente del commit del propietario**: su hash **no consta** y no se inventa.
 - **Cualquier hash posterior puede existir.** No inventes hashes ni asumas que `0c7752a` es el
   HEAD actual: comprueba `git log` / `git status` antes de situarte.
 
@@ -17,8 +18,9 @@ y no se duplica aquí. Si algo discrepa, **manda el código**; para lo históric
 | **6.5.E.0** | **ABIERTA.** Diseño general aprobado. |
 | **F19.2** | Consolidada localmente en `6e32479`. Pendiente de validación integral y CI remoto. |
 | **F19.3** | Consolidada localmente en `0c7752a`. Auditoría r2 aprobada por ChatGPT. Pendiente de validación integral y CI remoto. |
-| **Siguiente intervención** | **F19.4 — Heronite nativo.** Diagnóstico y diseño focalizados **antes de implementar**. |
-| Después | F19.6/F19.7 → F19.1/F19.5 → validación integral de E.0. |
+| **F19.4** | **Implementada y aprobada por auditoría externa.** Pendiente del commit del propietario, de validación real y de la validación integral y CI remoto de E.0. |
+| **Siguiente intervención** | **F19.6 — doble escaneo externo en `refresh_library`.** Después **F19.7**. |
+| Después | F19.1/F19.5 → validación integral de E.0. |
 | **6.5.E** | **No comenzar** hasta cerrar E.0. |
 | 6.5.F / 6.5.G | Tras E.0: limpieza UX/UI y validación integral. |
 
@@ -185,7 +187,7 @@ ejecutar `npm audit fix`** sin analizarlo.
 | **F19.1** | Heroic y Lutris: instalaciones simultáneas. **Pendiente.** Dificultad de **identidad multiinstalación**. |
 | **F19.2** | Amazon y Sideload: propagación de errores. **Consolidada localmente (`6e32479`).** |
 | **F19.3** | Steam: acceso frente a ausencia; VDF. **Consolidada localmente (`0c7752a`).** |
-| **F19.4** | Heronite: estados de ausencia/instalación. **Siguiente intervención.** |
+| **F19.4** | Heronite: estados de ausencia/instalación. **Implementada y aprobada por auditoría externa**; pendiente del commit del propietario. |
 | **F19.5** | Advertencias de elementos sin utilizar. **Parcialmente saneada en D.3; NO cerrada.** |
 | **F19.6** | Posibles escaneos redundantes. **Doble escaneo externo demostrado estáticamente dentro de `refresh_library`**; corrección no diseñada. |
 | **F19.7** | Contador de desinstalados de Heronite. **Eliminación del contador aprobada como diseño**, pendiente de implementación. |
@@ -197,6 +199,9 @@ ejecutar `npm audit fix`** sin analizarlo.
   dejar el dato sin asignar que atribuirlo mal.
 - **F19.4 —** **Heronite nativo**, **sin rutas hipotéticas**. Solo instalación nativa: el
   **Flatpak de Heronite no es soporte acreditado ni requisito** de esta intervención.
+  **Implementada:** ausencia, inaccesibilidad y cobertura completa/parcial se distinguen;
+  los identificadores no utilizables para `GamesConfig` se rechazan. **No reabrir** estas
+  decisiones al abordar F19.6/F19.7.
 - **F19.6 —** **eliminar el doble escaneo demostrado**, **sin introducir una nueva caché**.
 - **F19.7 —** **eliminar el contador** **conservando los filtros de juegos**.
 
@@ -219,9 +224,11 @@ excepciones** si con ello se destruyen contratos necesarios: el cierre real exig
 - **`shaders.rs` conserva un lector VDF independiente** (y su propio `steam_roots()`),
   duplicando `steam.rs`. **No ampliar ahora el alcance**: unificarlo es una refactorización con
   pruebas propias.
-- **Prueba de Heronite que modifica `HOME`:** inestabilidad **preexistente** en `launchers::`
-  (carrera sobre variable de entorno global). **No causada por F19.2/F19.3.** Pendiente de
-  aislar o serializar.
+- **Prueba de Heronite que modifica `HOME`:** la **deuda específica del candado duplicado
+  de `HOME`** queda **resuelta** por la intervención auditada de F19.4: se sustituyó el candado
+  privado por el mecanismo compartido de `test_entorno` y se restaura `HOME` **antes** de
+  borrar el directorio temporal. **No** se afirma que se hayan eliminado todas las posibles
+  carreras de entorno del proyecto.
 - **Trazabilidad de dependencias nuevas:** F18-r9 lo detectó y no se automatizó.
 
 No crear deuda nueva sin registrarla; no cerrar deuda sin evidencia.
@@ -276,8 +283,10 @@ cargo audit --file Cargo.lock
    existir commits documentales posteriores.
 2. Lee `STATUS.md` **§6.5.E.0** (no el fichero completo) y `docs/planificacion-fases.md`.
 3. Usa `docs/CODE_MAP.md` antes de cualquier búsqueda amplia.
-4. Presenta **diagnóstico y propuesta de F19.4 (Heronite nativo)** y **espera autorización**
-   antes de implementar nada.
+4. **La intervención F19.4 ya está hecha** (aprobada por auditoría externa, pendiente del
+   commit del propietario); **la fase E.0 no está cerrada**. La siguiente es **F19.6**:
+   presenta diagnóstico y propuesta y **espera autorización**. No inicies F19.6 ni F19.7 por
+   iniciativa propia.
 
 ---
 
