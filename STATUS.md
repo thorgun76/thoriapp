@@ -4,11 +4,11 @@
 Última fase cerrada definitivamente: **6.5.D.3** (baseline `32713bb`).
 
 > **6.5.E.0 está ABIERTA** con diseño general aprobado. **F19.2** (commit `6e32479`),
-> **F19.3** (commit `0c7752a`) y **F19.4** están **consolidadas localmente**, pendientes de
-> **validación integral y CI remoto**; **no se declaran cerradas**. F19.4 está
-> **implementada y aprobada por auditoría externa**, **pendiente del commit del propietario**.
-> La **siguiente intervención es F19.6** (doble escaneo externo en `refresh_library`), y
-> después **F19.7**. Véase §6.5.E.0.
+> **F19.3** (commit `0c7752a`) y **F19.4** (commit `fdf7170`) están **consolidadas
+> localmente**, pendientes de **validación integral y CI remoto**; **no se declaran
+> cerradas**. F19.4 está además pendiente de **validación real**.
+> La **siguiente intervención es F19.7** (eliminar el contador de desinstalados de
+> Heronite). **F19.6 queda aplazada** hasta después de publicar. Véase §6.5.E.0.
 
 > **6.5.D.3 CERRADA.** La conversión del modal «Pruebas del juego» en **subvista integrada**
 > está implementada, auditada, validada y **publicada**. Commit de implementación
@@ -5280,12 +5280,12 @@ publicar la versión.** No son opcionales ni se aplazan a 6.5.F.
 |---|---|
 | **F19.2** | **Consolidada localmente en `6e32479`.** Pendiente de validación integral y CI remoto. |
 | **F19.3** | **Consolidada localmente en `0c7752a`.** Pendiente de validación integral y CI remoto. |
-| **F19.4** (Heronite nativo) | **Implementada y aprobada por auditoría externa.** Pendiente de commit del propietario, de validación integral y de CI remoto. |
-| F19.6 / F19.7 | Diagnóstico acotado; pendientes. **Siguiente intervención: F19.6.** |
+| **F19.4** (Heronite nativo) | **Consolidada localmente en `fdf7170`.** Pendiente de validación real, de validación integral y de CI remoto. |
+| **F19.6** | **APLAZADA por decisión del propietario hasta después de publicar.** Diagnóstico demostrado; **defecto no corregido**. Deuda no bloqueante. |
+| **F19.7** | Diseño de producto aprobado (eliminar el contador de desinstalados conservando los filtros). **Siguiente intervención**; pendiente de diagnóstico técnico. |
 | F19.1 / F19.5 | Pendientes. |
 
-**Ninguna de las dos consolidaciones se declara cerrada**: falta la validación integral y el CI
-remoto.
+**Ninguna consolidación se declara cerrada**: falta la validación integral y el CI remoto.
 
 #### F19.2 — Amazon y Sideload: propagación de errores (**consolidada localmente**)
 
@@ -5367,8 +5367,12 @@ remoto.
 - **F19.5** — Seis advertencias del compilador relativas a **siete elementos sin utilizar**.
   **Parcialmente saneada durante 6.5.D.3; no cerrada.** Véase §F19.5.1.
 - **F19.6** — Posibles **escaneos simultáneos o redundantes** entre consumidores. **Doble
-  escaneo externo demostrado estáticamente dentro de `refresh_library`**; la corrección no
-  está diseñada ni implementada.
+  escaneo externo demostrado estáticamente dentro de `refresh_library`**; **no corregido**.
+  **Aplazada por decisión del propietario hasta después de publicar**: beneficio de
+  rendimiento **no cuantificado**, arquitectura del catálogo sensible, cobertura determinista
+  **insuficientemente acreditada** en los diseños propuestos y prioridad de estabilidad y
+  publicación. **Al retomarla, medir primero el coste real del escaneo duplicado.** Deuda
+  **no bloqueante**; **no dar el defecto por corregido**.
 - **F19.7** — **Contador inconsistente** de juegos desinstalados de Heronite durante escaneos
   concurrentes. **La eliminación del contador está aprobada como diseño**, pendiente de
   implementación. Sin causa raíz reproducida de forma estable.

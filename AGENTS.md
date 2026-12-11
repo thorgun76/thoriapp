@@ -152,3 +152,16 @@ Después: **no avances a la fase siguiente**. Para y espera.
 - **Comunica ruta, tamaño y SHA-256 del ZIP.**
 - **Sin credenciales, datos personales ni artefactos innecesarios.**
 - **La recopilación no autoriza cambios ni el cierre de fases.**
+
+## Temporales y evidencias
+
+- Los temporales de diagnóstico, auditoría y validación van **bajo `/tmp`**, preferentemente
+  creados con `mktemp`.
+- **No se acumulan** copias de código, experimentos, registros ni ZIP de auditoría en
+  `/workspace` ni en la raíz del repositorio.
+- Los temporales propios de una intervención se limpian **selectivamente** cuando el
+  propietario confirme la **recepción y verificación** de sus evidencias.
+- **Respaldos, evidencias históricas y archivos ajenos no se eliminan** sin autorización
+  expresa.
+- **Sin limpiezas globales ni destructivas**, y **sin `sudo`** ni cambios de permisos para
+  resolver problemas ordinarios de validación.

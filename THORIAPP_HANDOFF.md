@@ -6,9 +6,8 @@ y no se duplica aquí. Si algo discrepa, **manda el código**; para lo históric
 
 - **Repositorio:** `/workspace/tauri-app` (Rust + React + TypeScript + Tauri 2).
 - **Última fase cerrada definitivamente:** **6.5.D.3** (2026-12-10), commit **`19b4f8d`**.
-- **HEAD de implementación conocido:** **`0c7752a`** (F19.3). **F19.4 está implementada y
-  auditada, pendiente del commit del propietario**: su hash **no consta** y no se inventa.
-- **Cualquier hash posterior puede existir.** No inventes hashes ni asumas que `0c7752a` es el
+- **HEAD de implementación conocido:** **`fdf7170`** (F19.4 consolidada localmente).
+- **Cualquier hash posterior puede existir.** No inventes hashes ni asumas que `fdf7170` es el
   HEAD actual: comprueba `git log` / `git status` antes de situarte.
 
 ## 1. Estado actual
@@ -18,8 +17,9 @@ y no se duplica aquí. Si algo discrepa, **manda el código**; para lo históric
 | **6.5.E.0** | **ABIERTA.** Diseño general aprobado. |
 | **F19.2** | Consolidada localmente en `6e32479`. Pendiente de validación integral y CI remoto. |
 | **F19.3** | Consolidada localmente en `0c7752a`. Auditoría r2 aprobada por ChatGPT. Pendiente de validación integral y CI remoto. |
-| **F19.4** | **Implementada y aprobada por auditoría externa.** Pendiente del commit del propietario, de validación real y de la validación integral y CI remoto de E.0. |
-| **Siguiente intervención** | **F19.6 — doble escaneo externo en `refresh_library`.** Después **F19.7**. |
+| **F19.4** | **Consolidada localmente en `fdf7170`.** Pendiente de validación real y de la validación integral y CI remoto de E.0. |
+| **F19.6** | **APLAZADA por decisión del propietario hasta después de publicar.** Diagnóstico hecho; **defecto no corregido**. Deuda no bloqueante. |
+| **Siguiente intervención** | **F19.7 — eliminar el contador de desinstalados de Heronite** (diseño de producto aprobado). Pendiente de **diagnóstico técnico**. |
 | Después | F19.1/F19.5 → validación integral de E.0. |
 | **6.5.E** | **No comenzar** hasta cerrar E.0. |
 | 6.5.F / 6.5.G | Tras E.0: limpieza UX/UI y validación integral. |
@@ -187,10 +187,10 @@ ejecutar `npm audit fix`** sin analizarlo.
 | **F19.1** | Heroic y Lutris: instalaciones simultáneas. **Pendiente.** Dificultad de **identidad multiinstalación**. |
 | **F19.2** | Amazon y Sideload: propagación de errores. **Consolidada localmente (`6e32479`).** |
 | **F19.3** | Steam: acceso frente a ausencia; VDF. **Consolidada localmente (`0c7752a`).** |
-| **F19.4** | Heronite: estados de ausencia/instalación. **Implementada y aprobada por auditoría externa**; pendiente del commit del propietario. |
+| **F19.4** | Heronite: estados de ausencia/instalación. **Consolidada localmente (`fdf7170`)**; pendiente de validación real e integral. |
 | **F19.5** | Advertencias de elementos sin utilizar. **Parcialmente saneada en D.3; NO cerrada.** |
-| **F19.6** | Posibles escaneos redundantes. **Doble escaneo externo demostrado estáticamente dentro de `refresh_library`**; corrección no diseñada. |
-| **F19.7** | Contador de desinstalados de Heronite. **Eliminación del contador aprobada como diseño**, pendiente de implementación. |
+| **F19.6** | Posibles escaneos redundantes. **Doble escaneo externo demostrado estáticamente** en `refresh_library`. **APLAZADA hasta después de publicar**; el defecto **no está corregido**. |
+| **F19.7** | Contador de desinstalados de Heronite. **Eliminación del contador aprobada**; **siguiente intervención**, pendiente de diagnóstico técnico. |
 
 #### Decisiones de diseño **aprobadas** para F19.x (**no reinterpretar**)
 
@@ -203,6 +203,11 @@ ejecutar `npm audit fix`** sin analizarlo.
   los identificadores no utilizables para `GamesConfig` se rechazan. **No reabrir** estas
   decisiones al abordar F19.6/F19.7.
 - **F19.6 —** **eliminar el doble escaneo demostrado**, **sin introducir una nueva caché**.
+  **Aplazada hasta después de publicar** por decisión del propietario: beneficio de
+  rendimiento **no cuantificado**, arquitectura del catálogo sensible, cobertura determinista
+  **insuficientemente acreditada** en los diseños propuestos, y prioridad de estabilidad y
+  publicación. **Al retomarla, medir primero el coste real del escaneo duplicado.** Deuda
+  **no bloqueante**; **no dar el defecto por corregido**.
 - **F19.7 —** **eliminar el contador** **conservando los filtros de juegos**.
 
 No ampliar estas decisiones por iniciativa propia: cambiarlas es una decisión de producto.
@@ -247,6 +252,10 @@ No crear deuda nueva sin registrarla; no cerrar deuda sin evidencia.
 - **La recopilación exclusivamente mecánica de ZIP utiliza Flash High**, salvo necesidad
   justificada («High» de razonamiento). Empaquetar, listar y verificar hashes no requiere
   razonamiento profundo; reservarlo para el análisis reduce coste sin perder calidad.
+- **Temporales y evidencias:** aplicar la sección «Temporales y evidencias» de AGENTS.md.
+  Utilizar `/tmp`, evitar acumulaciones en `/workspace` y en la raíz del repositorio, y limpiar
+  selectivamente los temporales propios tras la confirmación de recepción y verificación por el
+  propietario.
 
 ## 12. Procedimiento de validación
 
@@ -283,10 +292,10 @@ cargo audit --file Cargo.lock
    existir commits documentales posteriores.
 2. Lee `STATUS.md` **§6.5.E.0** (no el fichero completo) y `docs/planificacion-fases.md`.
 3. Usa `docs/CODE_MAP.md` antes de cualquier búsqueda amplia.
-4. **La intervención F19.4 ya está hecha** (aprobada por auditoría externa, pendiente del
-   commit del propietario); **la fase E.0 no está cerrada**. La siguiente es **F19.6**:
-   presenta diagnóstico y propuesta y **espera autorización**. No inicies F19.6 ni F19.7 por
-   iniciativa propia.
+4. **F19.4 está consolidada localmente (`fdf7170`)**; **la fase E.0 no está cerrada**.
+   **F19.6 está aplazada** hasta después de publicar: no la implementes. La siguiente es
+   **F19.7**: presenta **diagnóstico técnico** y propuesta y **espera autorización**. No
+   inicies F19.7 por iniciativa propia.
 
 ---
 
