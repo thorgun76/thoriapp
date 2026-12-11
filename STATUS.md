@@ -1,18 +1,21 @@
 # Estado del proyecto
 
-Última actualización: **consolidación documental de F19.7** (2026-12-11).
+Última actualización: **aplazamiento autorizado de F19.1** (2026-12-11).
 Última fase cerrada definitivamente: **6.5.D.3** (baseline `32713bb`).
 
 > **6.5.E.0 está ABIERTA** con diseño general aprobado. **F19.2** (commit `6e32479`),
 > **F19.3** (commit `0c7752a`) y **F19.4** (commit `fdf7170`) están **consolidadas
 > localmente**, pendientes de **validación integral y CI remoto**; **no se declaran
 > cerradas**. F19.4 está además pendiente de **validación real**.
-> **F19.7 está aprobada para consolidación local**: implementada, auditada sin correcciones y
-> validada en el equipo (**12/12**); pendiente del commit del propietario y de la validación
+> **F19.7 está consolidada localmente** en el commit `389bf32`; pendiente de la validación
 > integral y CI remoto de E.0.
-> La **siguiente intervención es F19.1** (Heroic y Lutris: instalaciones simultáneas),
-> pendiente de diagnóstico técnico y diseño. **F19.6 queda aplazada** hasta después de
-> publicar. Véase §6.5.E.0.
+> **F19.1 queda APLAZADA** por decisión del propietario hasta después de la primera
+> publicación: diagnóstico técnico realizado, dos diseños evaluados y **rechazados por el
+> auditor**, **ninguna implementación**. El **defecto de descubrimiento no está corregido** y
+> se acepta como **deuda no bloqueante** para E.0. **F19.6 también queda aplazada**, no
+> corregida.
+> La **siguiente intervención es F19.5**. El orden de trabajo es
+> **F19.5 → validación integral de E.0 → CI remoto**. Véase §6.5.E.0.
 
 > **6.5.D.3 CERRADA.** La conversión del modal «Pruebas del juego» en **subvista integrada**
 > está implementada, auditada, validada y **publicada**. Commit de implementación
@@ -5286,10 +5289,13 @@ publicar la versión.** No son opcionales ni se aplazan a 6.5.F.
 | **F19.3** | **Consolidada localmente en `0c7752a`.** Pendiente de validación integral y CI remoto. |
 | **F19.4** (Heronite nativo) | **Consolidada localmente en `fdf7170`.** Pendiente de validación real, de validación integral y de CI remoto. |
 | **F19.6** | **APLAZADA por decisión del propietario hasta después de publicar.** Diagnóstico demostrado; **defecto no corregido**. Deuda no bloqueante. |
-| **F19.7** (Heronite: contador de desinstalados) | **Aprobada para consolidación local.** Implementada, auditada sin correcciones y validada en el equipo (**12/12**). Pendiente del commit del propietario y de la validación integral y CI remoto de E.0. |
-| F19.1 / F19.5 | Pendientes. **F19.1 es la siguiente intervención** (diagnóstico técnico y diseño). |
+| **F19.7** (Heronite: contador de desinstalados) | **Consolidada localmente en `389bf32`.** Implementada, auditada sin correcciones y validada en el equipo (**12/12**). Pendiente de la validación integral y CI remoto de E.0. |
+| **F19.1** | **APLAZADA por decisión del propietario hasta después de la primera publicación.** Diagnóstico técnico realizado; **dos diseños evaluados y rechazados por el auditor**; **ninguna implementación**. **Defecto no corregido**; deuda **no bloqueante** para E.0. |
+| **F19.5** | Pendiente. **Es la siguiente intervención.** |
 
 **Ninguna consolidación se declara cerrada**: falta la validación integral y el CI remoto.
+
+**Orden de trabajo acordado:** **F19.5 → validación integral de E.0 → CI remoto**.
 
 #### F19.2 — Amazon y Sideload: propagación de errores (**consolidada localmente**)
 
@@ -5307,11 +5313,11 @@ publicar la versión.** No son opcionales ni se aplazan a 6.5.F.
   secundarias no aplicables** en el equipo del propietario: la ruta de biblioteca adicional
   no se ejercitó.
 
-#### F19.4 — Heronite: estados de ausencia/instalación (**implementada; pendiente de commit**)
+#### F19.4 — Heronite: estados de ausencia/instalación (**consolidada localmente en `fdf7170`**)
 
-- **Implementada y aprobada técnicamente por auditoría externa.** Commit **pendiente del
-  propietario**; no se inventa su hash. **No se declara cerrada**: falta la validación real
-  con una instalación nativa de Heronite, la validación integral y el CI remoto de E.0.
+- **Implementada y aprobada técnicamente por auditoría externa.** **Consolidada localmente en
+  `fdf7170`.** **No se declara cerrada**: falta la validación real con una instalación nativa
+  de Heronite, la validación integral y el CI remoto de E.0.
 - **Escáner exclusivamente nativo.** Solo `.local/share/heronite`. El **Flatpak de Heronite
   no se acredita** ni se presenta como soporte.
 - **Ausencia, inaccesibilidad y cobertura.** Se distingue **ausencia** (no hay instalación),
@@ -5347,11 +5353,11 @@ publicar la versión.** No son opcionales ni se aplazan a 6.5.F.
   intervención auditada. **No** se afirma que se hayan eliminado todas las posibles carreras
   de entorno del proyecto.
 
-#### F19.7 — Heronite: contador de desinstalados (**aprobada para consolidación local**)
+#### F19.7 — Heronite: contador de desinstalados (**consolidada localmente en `389bf32`**)
 
-- **Implementada, auditada externamente sin correcciones y validada en el equipo.** Commit
-  **pendiente del propietario**; no se inventa su hash. **No se declara cerrada**: falta la
-  validación integral y el CI remoto de E.0.
+- **Implementada, auditada externamente sin correcciones y validada en el equipo.**
+  **Consolidada localmente en `389bf32`.** **No se declara cerrada**: falta la validación
+  integral y el CI remoto de E.0.
 - **Eliminación completa del contador, de Rust a React, incluido el comando IPC**
   `heronite_uninstalled_count`: se retiraron el estático `HERONITE_DESINSTALADOS` y su
   accesor, las cuatro llamadas `fetch_add`, el reinicio `store(0)`, el comando IPC y su
@@ -5382,9 +5388,10 @@ publicar la versión.** No son opcionales ni se aplazan a 6.5.F.
 
 #### Defectos confirmados
 
-- **F19.1 — Heroic y Lutris: instalaciones simultáneas.** No consultan adecuadamente las
-  instalaciones **nativas y Flatpak** al mismo tiempo. Una instalación presente en una ruta no
-  garantiza que la otra se esté leyendo.
+- **F19.1 — Heroic y Lutris: instalaciones simultáneas.** **APLAZADA; defecto no
+  corregido.** Los escáneres de Heroic y Lutris **seleccionan la primera instalación
+  encontrada**, priorizando la **nativa sobre la Flatpak**. Cuando coexisten ambas versiones de
+  un mismo lanzador, **la segunda puede quedar sin consultar**. Véase §F19.1.
 - **F19.2 — Amazon y Sideload: propagación de errores.** No propagan **todos** los errores
   relevantes de cobertura; un fallo de lectura puede no llegar al estado de la fuente y
   confundirse con ausencia. **Corregido y consolidado localmente en `6e32479`; pendiente de
@@ -5394,8 +5401,8 @@ publicar la versión.** No son opcionales ni se aplazan a 6.5.F.
   `libraryfolders.vdf`. **Corregido y consolidado localmente en `0c7752a`; pendiente de
   validación integral y CI remoto.**
 - **F19.4 — Heronite: estados.** No distingue correctamente todos los estados de **ausencia,
-  lectura parcial y fallo total**. **Corregido y aprobado por auditoría externa; pendiente del
-  commit del propietario, de validación real y de la validación integral y CI remoto de E.0.**
+  lectura parcial y fallo total**. **Corregido y consolidado localmente en `fdf7170`;
+  pendiente de validación real y de la validación integral y CI remoto de E.0.**
 
 #### Incidencias pendientes de diagnóstico
 
@@ -5428,6 +5435,64 @@ publicar la versión.** No son opcionales ni se aplazan a 6.5.F.
   exacta.** La eliminación completa del contador **suprime el comportamiento problemático
   asociado a dicho contador**.
 
+#### F19.1 — Heroic y Lutris: instalaciones simultáneas (**APLAZADA**)
+
+**Decisión del propietario:** aplazada **hasta después de la primera publicación** de
+Thoriapp. Registrada el **2026-12-11** sobre el HEAD `389bf32`.
+
+**Situación.** Diagnóstico técnico **realizado**, evidencias de código **recopiladas** y **dos
+propuestas de diseño evaluadas y rechazadas por el auditor**. **Ninguna implementación
+realizada.** El **defecto de descubrimiento no está corregido**. Se acepta como **deuda no
+bloqueante** para E.0.
+
+**Defecto conocido.** Los escáneres de Heroic y Lutris **seleccionan la primera instalación
+encontrada**, priorizando la **nativa sobre la Flatpak**. Cuando coexisten ambas versiones de
+un mismo lanzador, **la segunda puede quedar sin consultar**.
+
+> **No confundir esta limitación con el uso simultáneo de lanzadores diferentes**, que
+> funciona con normalidad. Se mantiene **íntegramente** el soporte actual de instalaciones
+> **nativas y Flatpak**: cada una por separado se detecta correctamente.
+
+**Motivos del rechazo de los diseños** (corresponden a los **diseños rechazados**; **no**
+son incidentes de pérdida de datos demostrados en producción):
+
+*Primer diseño:*
+
+- **Espacios de identidad propuestos incompatibles** con el contrato actual
+  (`ESPACIOS_DE_IDENTIDAD`: Lutris es de **espacio único** y rechaza cualquier origen).
+- **Riesgo de pérdida de asociaciones históricas.**
+- **Consumidores de identidad insuficientemente contemplados.**
+
+*Segundo diseño:*
+
+- **Conservación de identificadores locales** que pueden **cambiar de propietario** al
+  instalar o desinstalar una segunda versión.
+- **Riesgo de atribución incorrecta** de perfiles y benchmarks.
+- **Descubrimiento mediante `exists()`** que no garantiza distinguir **ausencia** de
+  **inaccesibilidad**.
+- **Deduplicación por nombre insuficiente.**
+- **Protección de asociaciones históricas no resuelta transversalmente.**
+
+**Decisiones de producto conservadas** para cuando se retome F19.1:
+
+- Priorizar la **detección de juegos diferentes** en instalaciones simultáneas.
+- **No** desarrollar un gestor avanzado de múltiples copias del mismo juego.
+- **No** introducir una **identidad universal**.
+- **No** fusionar juegos distintos por coincidencia de **nombre** o **identificador local**.
+- **No** asociar automáticamente datos históricos **ambiguos**.
+- Mantener **Rust como autoridad** de la identidad y las reglas de negocio.
+- **Resolver el diseño de identidad antes de implementar.**
+
+**Evidencias recopiladas:**
+
+| Dato | Valor |
+|---|---|
+| Paquete | `thoriapp-f19.1-diagnostico.zip` |
+| Tamaño | **891340 bytes** |
+| SHA-256 | `b324df8fd0f7b41df384977861cd521b140a2de64274531a064a2b701764b52f` |
+| HEAD de referencia | `389bf32` |
+| Contenido | **24 archivos** fuente y documentación |
+
 #### F19.5.1 — Estado tras el saneamiento de D.3 (**parcial; no cerrada**)
 
 **Qué se corrigió.** Las advertencias que el CI no veía (`cargo clippy --bins` no analiza el
@@ -5441,11 +5506,15 @@ que **no son limpieza**: existen porque esos símbolos **aún no tienen consumid
 | Símbolo | Ubicación | Atributo | Retirada prevista |
 |---|---|---|---|
 | `EstadoDeFuente::etiqueta` | `cobertura.rs:59` | `#[allow(dead_code)]` | Revisar en **E.0** si llega a usarse. |
-| `ResultadoDeEscaneo::combinar` | `cobertura.rs:137` | `#[cfg_attr(not(test), allow(dead_code))]` | **F19.1**, cuando exista integración productiva. |
-| `ResultadoDeEscaneo::fuentes_consultadas` | `cobertura.rs:81` | `#[cfg_attr(not(test), allow(dead_code))]` | **F19.1**, cuando exista integración productiva. |
+| `ResultadoDeEscaneo::combinar` | `cobertura.rs:137` | `#[cfg_attr(not(test), allow(dead_code))]` | **F19.1**, cuando exista integración productiva. **La excepción se mantiene mientras F19.1 esté aplazada.** |
+| `ResultadoDeEscaneo::fuentes_consultadas` | `cobertura.rs:81` | `#[cfg_attr(not(test), allow(dead_code))]` | **F19.1**, cuando exista integración productiva. **La excepción se mantiene mientras F19.1 esté aplazada.** |
 
 **Condición explícita:** las dos últimas **deben revisarse y retirarse durante F19.1**, cuando
-exista integración productiva. `etiqueta` debe reevaluarse en **E.0**.
+exista integración productiva. `etiqueta` debe reevaluarse en **F19.5**.
+
+**Con F19.1 aplazada, esas dos excepciones se mantienen** hasta que se retome la
+intervención. **No se eliminan** los contratos `combinar` ni `fuentes_consultadas`, y **no se
+introducen usos artificiales** para silenciar advertencias.
 
 **No vale cerrar F19.5 eliminando solo las excepciones** si con ello se destruyen contratos
 necesarios: `combinar` implementa la **combinación de cobertura de fuentes**, y borrarla
