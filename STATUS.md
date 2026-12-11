@@ -1,14 +1,18 @@
 # Estado del proyecto
 
-Última actualización: **consolidación documental de F19.4** (2026-12-11).
+Última actualización: **consolidación documental de F19.7** (2026-12-11).
 Última fase cerrada definitivamente: **6.5.D.3** (baseline `32713bb`).
 
 > **6.5.E.0 está ABIERTA** con diseño general aprobado. **F19.2** (commit `6e32479`),
 > **F19.3** (commit `0c7752a`) y **F19.4** (commit `fdf7170`) están **consolidadas
 > localmente**, pendientes de **validación integral y CI remoto**; **no se declaran
 > cerradas**. F19.4 está además pendiente de **validación real**.
-> La **siguiente intervención es F19.7** (eliminar el contador de desinstalados de
-> Heronite). **F19.6 queda aplazada** hasta después de publicar. Véase §6.5.E.0.
+> **F19.7 está aprobada para consolidación local**: implementada, auditada sin correcciones y
+> validada en el equipo (**12/12**); pendiente del commit del propietario y de la validación
+> integral y CI remoto de E.0.
+> La **siguiente intervención es F19.1** (Heroic y Lutris: instalaciones simultáneas),
+> pendiente de diagnóstico técnico y diseño. **F19.6 queda aplazada** hasta después de
+> publicar. Véase §6.5.E.0.
 
 > **6.5.D.3 CERRADA.** La conversión del modal «Pruebas del juego» en **subvista integrada**
 > está implementada, auditada, validada y **publicada**. Commit de implementación
@@ -5282,8 +5286,8 @@ publicar la versión.** No son opcionales ni se aplazan a 6.5.F.
 | **F19.3** | **Consolidada localmente en `0c7752a`.** Pendiente de validación integral y CI remoto. |
 | **F19.4** (Heronite nativo) | **Consolidada localmente en `fdf7170`.** Pendiente de validación real, de validación integral y de CI remoto. |
 | **F19.6** | **APLAZADA por decisión del propietario hasta después de publicar.** Diagnóstico demostrado; **defecto no corregido**. Deuda no bloqueante. |
-| **F19.7** | Diseño de producto aprobado (eliminar el contador de desinstalados conservando los filtros). **Siguiente intervención**; pendiente de diagnóstico técnico. |
-| F19.1 / F19.5 | Pendientes. |
+| **F19.7** (Heronite: contador de desinstalados) | **Aprobada para consolidación local.** Implementada, auditada sin correcciones y validada en el equipo (**12/12**). Pendiente del commit del propietario y de la validación integral y CI remoto de E.0. |
+| F19.1 / F19.5 | Pendientes. **F19.1 es la siguiente intervención** (diagnóstico técnico y diseño). |
 
 **Ninguna consolidación se declara cerrada**: falta la validación integral y el CI remoto.
 
@@ -5343,6 +5347,39 @@ publicar la versión.** No son opcionales ni se aplazan a 6.5.F.
   intervención auditada. **No** se afirma que se hayan eliminado todas las posibles carreras
   de entorno del proyecto.
 
+#### F19.7 — Heronite: contador de desinstalados (**aprobada para consolidación local**)
+
+- **Implementada, auditada externamente sin correcciones y validada en el equipo.** Commit
+  **pendiente del propietario**; no se inventa su hash. **No se declara cerrada**: falta la
+  validación integral y el CI remoto de E.0.
+- **Eliminación completa del contador, de Rust a React, incluido el comando IPC**
+  `heronite_uninstalled_count`: se retiraron el estático `HERONITE_DESINSTALADOS` y su
+  accesor, las cuatro llamadas `fetch_add`, el reinicio `store(0)`, el comando IPC y su
+  entrada en `generate_handler`, el método `api.ts`, el estado y el sufijo de aviso en
+  `useLibrary`, y la prop de `LibraryView`.
+- **Se conservan detección, clasificación, cobertura y filtros.** Las cuatro condiciones de
+  exclusión y sus `return Ok(None)` permanecen **intactas**; tampoco se alteraron identidad,
+  rutas, catálogos, orden de escaneo ni códigos de error. Los registros individuales de
+  exclusión se mantienen.
+- **Balance: 12 archivos, 35 inserciones y 102 eliminaciones**, exactamente los autorizados.
+- **Vitest focalizado: 74 pruebas superadas** en los cuatro archivos afectados.
+- **Rust focalizado: 55 pruebas Heronite y 120 de `launchers`.**
+- **Rust completo: 2018 superadas, 0 fallos y 33 ignoradas** en cada una de las tres
+  configuraciones (**2 hilos, 4 hilos y paralelismo predeterminado**).
+- **TypeScript, build y clippy (`-D warnings`) satisfactorios**; `git diff --check` limpio.
+- **Validación real del propietario: 12/12** — arranque y biblioteca 4/4, reescaneo manual 3/3,
+  filtros y regresiones 5/5.
+- **Auditoría externa aprobada sin correcciones requeridas.**
+- **Limitación de trazabilidad:** los **registros originales completos de las pruebas
+  automatizadas no se conservaron en disco**; los resultados proceden del informe de
+  implementación. **Conservar los registros originales durante la futura validación integral.**
+- El análisis estático identificó una **posible interferencia entre escaneos concurrentes**
+  debido al uso de un **contador global compartido**. Aunque `store` y `fetch_add` eran
+  **operaciones atómicas individualmente**, el conjunto de operaciones de reinicio, incremento
+  y lectura **no estaba aislado por escaneo**. **No se reprodujo de forma estable la causa
+  exacta** de la inconsistencia observada. La eliminación completa del contador **suprime el
+  comportamiento problemático asociado a dicho contador**.
+
 #### Defectos confirmados
 
 - **F19.1 — Heroic y Lutris: instalaciones simultáneas.** No consultan adecuadamente las
@@ -5368,14 +5405,28 @@ publicar la versión.** No son opcionales ni se aplazan a 6.5.F.
   **Parcialmente saneada durante 6.5.D.3; no cerrada.** Véase §F19.5.1.
 - **F19.6** — Posibles **escaneos simultáneos o redundantes** entre consumidores. **Doble
   escaneo externo demostrado estáticamente dentro de `refresh_library`**; **no corregido**.
+  **Observación del propietario en el equipo (evidencia empírica):** durante el arranque en
+  modo desarrollo, **sin interacción manual**, se registraron **840 líneas de log** con
+  **cinco escaneos completos de lanzadores externos**; el **tercero y el cuarto se
+  solaparon**. Los cinco devolvieron **resultados consistentes**: **8 juegos de Lutris, 1 de
+  Heroic y 12 de Heronite**. Se observó además una **elevada verbosidad** de los registros
+  individuales. **No se ha acreditado el origen exacto de cada uno de los cinco escaneos**:
+  **no se atribuyen todos a `refresh_library`**.
   **Aplazada por decisión del propietario hasta después de publicar**: beneficio de
   rendimiento **no cuantificado**, arquitectura del catálogo sensible, cobertura determinista
   **insuficientemente acreditada** en los diseños propuestos y prioridad de estabilidad y
-  publicación. **Al retomarla, medir primero el coste real del escaneo duplicado.** Deuda
-  **no bloqueante**; **no dar el defecto por corregido**.
+  publicación. **Al retomarla: identificar los disparadores de los escaneos, medir el coste
+  real y distinguir el comportamiento en desarrollo y en producción.** Deuda **no
+  bloqueante**; **no dar el defecto por corregido**.
 - **F19.7** — **Contador inconsistente** de juegos desinstalados de Heronite durante escaneos
-  concurrentes. **La eliminación del contador está aprobada como diseño**, pendiente de
-  implementación. Sin causa raíz reproducida de forma estable.
+  concurrentes. **Eliminado de Rust a React, incluido el comando IPC**, conservando
+  detección, clasificación, cobertura y filtros. **Implementada, auditada sin correcciones y
+  validada en el equipo (12/12).** El análisis estático identificó una **posible interferencia
+  entre escaneos concurrentes** por el uso de un **contador global compartido**: `store` y
+  `fetch_add` eran **atómicos individualmente**, pero el conjunto de reinicio, incremento y
+  lectura **no estaba aislado por escaneo**. **No se reprodujo de forma estable la causa
+  exacta.** La eliminación completa del contador **suprime el comportamiento problemático
+  asociado a dicho contador**.
 
 #### F19.5.1 — Estado tras el saneamiento de D.3 (**parcial; no cerrada**)
 

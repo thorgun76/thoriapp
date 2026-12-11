@@ -71,8 +71,6 @@ interface LibraryViewProps {
    * `LibraryView` no lo recalcula: el filtrado es de `App`.
    */
   detectedTotal?: number;
-  /** Juegos de Heronite desinstalados: siguen en su library.json y se ocultan. */
-  heroniteUninstalled?: number;
   showExternalGames: boolean;
   scanningLaunchers: boolean;
   onFilterChange: (filter: LauncherFilter) => void;
@@ -95,9 +93,6 @@ export function LibraryView({
   launcherFilter,
   externalCount,
   hiddenDuplicates = 0,
-  // `heroniteUninstalled` se sigue aceptando (App lo pasa) pero ya no se pinta: el
-  // recuento de juegos desinstalados de Heronite era ruido en la cabecera.
-  heroniteUninstalled: _heroniteUninstalled,
   showExternalGames,
   scanningLaunchers,
   onFilterChange,

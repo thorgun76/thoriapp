@@ -18,9 +18,10 @@ y no se duplica aquí. Si algo discrepa, **manda el código**; para lo históric
 | **F19.2** | Consolidada localmente en `6e32479`. Pendiente de validación integral y CI remoto. |
 | **F19.3** | Consolidada localmente en `0c7752a`. Auditoría r2 aprobada por ChatGPT. Pendiente de validación integral y CI remoto. |
 | **F19.4** | **Consolidada localmente en `fdf7170`.** Pendiente de validación real y de la validación integral y CI remoto de E.0. |
-| **F19.6** | **APLAZADA por decisión del propietario hasta después de publicar.** Diagnóstico hecho; **defecto no corregido**. Deuda no bloqueante. |
-| **Siguiente intervención** | **F19.7 — eliminar el contador de desinstalados de Heronite** (diseño de producto aprobado). Pendiente de **diagnóstico técnico**. |
-| Después | F19.1/F19.5 → validación integral de E.0. |
+| **F19.6** | **APLAZADA por decisión del propietario hasta después de publicar.** Diagnóstico hecho más **evidencia empírica** (5 escaneos al arrancar en desarrollo, 3.º y 4.º solapados). **Defecto no corregido**. Deuda no bloqueante. |
+| **F19.7** | **Aprobada para consolidación local.** Implementada, auditada sin correcciones y validada en el equipo (**12/12**). Pendiente del commit del propietario y de la validación integral y CI remoto de E.0. |
+| **Siguiente intervención** | **F19.1 — Heroic y Lutris: instalaciones simultáneas.** Pendiente de **diagnóstico técnico y diseño**. |
+| Después | F19.5 → validación integral de E.0. |
 | **6.5.E** | **No comenzar** hasta cerrar E.0. |
 | 6.5.F / 6.5.G | Tras E.0: limpieza UX/UI y validación integral. |
 
@@ -184,13 +185,13 @@ ejecutar `npm audit fix`** sin analizarlo.
 
 | Punto | Naturaleza |
 |---|---|
-| **F19.1** | Heroic y Lutris: instalaciones simultáneas. **Pendiente.** Dificultad de **identidad multiinstalación**. |
+| **F19.1** | Heroic y Lutris: instalaciones simultáneas. **Pendiente.** **Siguiente intervención**: diagnóstico técnico y diseño. Dificultad de **identidad multiinstalación**. |
 | **F19.2** | Amazon y Sideload: propagación de errores. **Consolidada localmente (`6e32479`).** |
 | **F19.3** | Steam: acceso frente a ausencia; VDF. **Consolidada localmente (`0c7752a`).** |
 | **F19.4** | Heronite: estados de ausencia/instalación. **Consolidada localmente (`fdf7170`)**; pendiente de validación real e integral. |
 | **F19.5** | Advertencias de elementos sin utilizar. **Parcialmente saneada en D.3; NO cerrada.** |
-| **F19.6** | Posibles escaneos redundantes. **Doble escaneo externo demostrado estáticamente** en `refresh_library`. **APLAZADA hasta después de publicar**; el defecto **no está corregido**. |
-| **F19.7** | Contador de desinstalados de Heronite. **Eliminación del contador aprobada**; **siguiente intervención**, pendiente de diagnóstico técnico. |
+| **F19.6** | Posibles escaneos redundantes. **Doble escaneo externo demostrado estáticamente** en `refresh_library`, más **evidencia empírica del propietario** (5 escaneos al arrancar en desarrollo, 3.º y 4.º solapados; origen exacto de cada uno **sin acreditar**). **APLAZADA hasta después de publicar**; el defecto **no está corregido**. |
+| **F19.7** | Contador de desinstalados de Heronite. **Implementada, auditada sin correcciones y validada en el equipo (12/12)**; **aprobada para consolidación local**, pendiente del commit del propietario. Contador eliminado de Rust a React, incluido el comando IPC. |
 
 #### Decisiones de diseño **aprobadas** para F19.x (**no reinterpretar**)
 
@@ -203,12 +204,21 @@ ejecutar `npm audit fix`** sin analizarlo.
   los identificadores no utilizables para `GamesConfig` se rechazan. **No reabrir** estas
   decisiones al abordar F19.6/F19.7.
 - **F19.6 —** **eliminar el doble escaneo demostrado**, **sin introducir una nueva caché**.
+  **Evidencia empírica del propietario:** en el arranque en modo desarrollo, **sin
+  interacción manual**, un registro de **840 líneas** mostró **cinco escaneos completos de
+  lanzadores externos**, con el **tercero y el cuarto solapados**. Los cinco devolvieron
+  **resultados consistentes** (**8 juegos de Lutris, 1 de Heroic y 12 de Heronite**). Se
+  observó además una **elevada verbosidad** de los registros individuales. **No se ha
+  acreditado el origen exacto de cada uno de los cinco escaneos**: **no se atribuyen todos a
+  `refresh_library`**.
   **Aplazada hasta después de publicar** por decisión del propietario: beneficio de
   rendimiento **no cuantificado**, arquitectura del catálogo sensible, cobertura determinista
   **insuficientemente acreditada** en los diseños propuestos, y prioridad de estabilidad y
-  publicación. **Al retomarla, medir primero el coste real del escaneo duplicado.** Deuda
-  **no bloqueante**; **no dar el defecto por corregido**.
-- **F19.7 —** **eliminar el contador** **conservando los filtros de juegos**.
+  publicación. **Al retomarla: identificar los disparadores, medir el coste real y distinguir
+  el comportamiento en desarrollo y en producción.** Deuda **no bloqueante**; **no dar el
+  defecto por corregido**.
+- **F19.7 —** **eliminar el contador** **conservando los filtros de juegos**. **Implementada:** se eliminó el contador **de Rust a React, incluido el comando IPC**; **se conservan detección, clasificación, cobertura y filtros**. **No reabrir** esta decisión.
+- **F19.1 —** antes de diseñar, **conserva** las decisiones ya aprobadas: **coexistencia de Heroic y Lutris**, **identidad multiinstalación** y **tratamiento conservador de las ambigüedades**.
 
 No ampliar estas decisiones por iniciativa propia: cambiarlas es una decisión de producto.
 
@@ -288,14 +298,16 @@ cargo audit --file Cargo.lock
 
 ## 13. Para empezar
 
-1. Confirma `HEAD` y el árbol con `git log` / `git status`. **No asumas `0c7752a`**: pueden
-   existir commits documentales posteriores.
+1. Confirma `HEAD` y el árbol con `git log` / `git status`. **No asumas ningún hash
+   histórico**: los hashes de consolidación citados en este documento pueden haber quedado
+   atrás por commits documentales posteriores. Comprueba siempre el `HEAD` real.
 2. Lee `STATUS.md` **§6.5.E.0** (no el fichero completo) y `docs/planificacion-fases.md`.
 3. Usa `docs/CODE_MAP.md` antes de cualquier búsqueda amplia.
-4. **F19.4 está consolidada localmente (`fdf7170`)**; **la fase E.0 no está cerrada**.
+4. **F19.7 está aprobada para consolidación local** y pendiente del commit del propietario;
+   **F19.4 está consolidada localmente**; **la fase E.0 no está cerrada**.
    **F19.6 está aplazada** hasta después de publicar: no la implementes. La siguiente es
-   **F19.7**: presenta **diagnóstico técnico** y propuesta y **espera autorización**. No
-   inicies F19.7 por iniciativa propia.
+   **F19.1**: presenta **diagnóstico técnico** y propuesta y **espera autorización**. No
+   inicies F19.1 por iniciativa propia.
 
 ---
 

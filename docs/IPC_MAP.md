@@ -42,7 +42,7 @@ una pareja nunca se manda al motor de grupos. El guardado solo existe para la pa
 (`save_comparison_evaluada`), y recibe la **confirmación exacta** ya presentada, no una
 reevaluación. Contratos cubiertos por `benchmarks.rs::pruebas_contrato_selector_unificado`.
 
-### main.rs (36)
+### main.rs (35)
 
 | Comando | Método en `api.ts` |
 |---|---|
@@ -53,7 +53,6 @@ reevaluación. Contratos cubiertos por `benchmarks.rs::pruebas_contrato_selector
 | `search_store` | `searchStore` |
 | `scan_external_launchers` | `scanExternalLaunchers` |
 | `refresh_library` | `refreshLibrary` |
-| `heronite_uninstalled_count` | `heroniteUninstalledCount` |
 | `get_local_cover` | `getLocalCover` |
 | `diagnose_covers` | `diagnoseCovers` |
 | `steam_launch_options` | `steamLaunchOptions` |

@@ -75,44 +75,52 @@ describe('useLibrary', () => {
     expect(result.current.externalGames.map((g) => g.name)).toEqual(['Star Valor']);
   });
 
-  it('expone cuántos juegos de Heronite se ocultaron por desinstalados', async () => {
-    // Heronite deja los juegos desinstalados en su library.json. Rust los
-    // filtra; aquí solo se comprueba que el conteo llega a la UI, para poder
-    // avisar al usuario en vez de que parezca que faltan juegos.
-    vi.spyOn(api, 'heroniteUninstalledCount').mockResolvedValue(3);
-
-    const { result } = renderHook(() => useLibrary({ getHwTags: () => [] }));
-    await act(async () => {
-      await result.current.loadInitial();
-    });
-
-    await waitFor(() => expect(result.current.heroniteUninstalled).toBe(3));
-  });
-
-  it('si falla el conteo de desinstalados, vale 0 y no rompe el escaneo', async () => {
-    vi.spyOn(api, 'heroniteUninstalledCount').mockRejectedValue(new Error('boom'));
-
-    const { result } = renderHook(() => useLibrary({ getHwTags: () => [] }));
-    await act(async () => {
-      await result.current.loadInitial();
-    });
-
-    await waitFor(() => expect(result.current.externalGames).toHaveLength(1));
-    expect(result.current.heroniteUninstalled).toBe(0);
-  });
-
-  it('menciona los desinstalados en el aviso del re-escaneo', async () => {
-    vi.spyOn(api, 'heroniteUninstalledCount').mockResolvedValue(2);
+  it('el aviso del re-escaneo no menciona desinstalados de Heronite', async () => {
     const onNotify = vi.fn();
 
     const { result } = renderHook(() => useLibrary({ getHwTags: () => [], onNotify }));
     await act(async () => {
       await result.current.loadInitial();
     });
+    onNotify.mockClear();
     await act(async () => {
       await result.current.rescanExternal();
     });
 
-    expect(onNotify).toHaveBeenCalledWith(expect.stringContaining('2 desinstalados de Heronite'));
+    // Mensaje base completo, sin sufijo de desinstalados.
+    expect(onNotify).toHaveBeenCalledWith('✓ Re-escaneo completado: 1 juegos (1 de lutris)');
+    expect(onNotify).not.toHaveBeenCalledWith(expect.stringContaining('desinstalado'));
+  });
+
+  it('avisa cuando el re-escaneo no encuentra juegos', async () => {
+    vi.spyOn(api, 'refreshLibrary').mockResolvedValue([]);
+    const onNotify = vi.fn();
+
+    const { result } = renderHook(() => useLibrary({ getHwTags: () => [], onNotify }));
+    await act(async () => {
+      await result.current.loadInitial();
+    });
+    onNotify.mockClear();
+    await act(async () => {
+      await result.current.rescanExternal();
+    });
+
+    expect(onNotify).toHaveBeenCalledWith('ℹ️ No se encontraron juegos en launchers externos');
+  });
+
+  it('avisa del error del re-escaneo y restaura scanningLaunchers', async () => {
+    const onNotify = vi.fn();
+    const { result } = renderHook(() => useLibrary({ getHwTags: () => [], onNotify }));
+    await act(async () => {
+      await result.current.loadInitial();
+    });
+
+    vi.spyOn(api, 'refreshLibrary').mockRejectedValue(new Error('boom'));
+    await act(async () => {
+      await result.current.rescanExternal();
+    });
+
+    expect(onNotify).toHaveBeenCalledWith('❌ Error al escanear launchers');
+    expect(result.current.scanningLaunchers).toBe(false);
   });
 });

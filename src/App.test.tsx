@@ -157,7 +157,6 @@ vi.mock('./lib/api', () => {
       juego_id: `steam:${p.appid}`,
       id_ambiguo: false,
     })),
-    heroniteUninstalledCount: 0,
     loadComparisons: () => Promise.resolve(COMPARACIONES_GUARDADAS),
     // [F18-r5] La subvista pide la presentación a Rust; aquí no hay datos guardados.
     presentacionDeJuego: (args: Record<string, unknown>) => {

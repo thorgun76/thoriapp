@@ -442,8 +442,6 @@ export const api = {
    * revalidación periódica. Es el botón de actualizar biblioteca.
    */
   refreshLibrary: () => invoke<RawExternalGame[]>('refresh_library'),
-  /** Juegos de Heronite ocultos por estar desinstalados (`is_installed: false`). */
-  heroniteUninstalledCount: () => invoke<number>('heronite_uninstalled_count'),
   searchStore: (term: string) => invoke<Game[]>('search_store', { term }),
 
   /**

@@ -255,7 +255,6 @@ function App() {
     library,
     externalGames,
     hiddenDuplicates,
-    heroniteUninstalled,
     scanningLaunchers,
     query,
     suggestions,
@@ -2168,7 +2167,6 @@ function App() {
                   launcherFilter={launcherFilter}
                   externalCount={externalGames.length}
                   hiddenDuplicates={hiddenDuplicates}
-                  heroniteUninstalled={heroniteUninstalled}
                   // La vista recibe `games` ya filtrada, así que necesita saber si el vacío
                   // viene de la búsqueda, de la plataforma o de que no hay nada instalado.
                   // `detectedTotal` es lo detectado **sin** aplicar visibilidad de launchers:

@@ -569,13 +569,6 @@ async fn refresh_library() -> Result<Vec<launchers::ExternalGame>, String> {
     Ok(refrescado)
 }
 
-/// Juegos de Heronite descartados por estar desinstalados (`is_installed:
-/// false`). La UI los menciona para que no parezca que faltan juegos.
-#[tauri::command]
-fn heronite_uninstalled_count() -> usize {
-    launchers::heronite_desinstalados()
-}
-
 /// Compara dos grupos de grabaciones (la misma configuración repetida varias veces).
 ///
 /// Una sola comparación entre dos grabaciones no distingue una mejora real de la
@@ -946,7 +939,6 @@ fn main() {
             benchmarks::check_mangohud_installed,
             scan_external_launchers,
             refresh_library,
-            heronite_uninstalled_count,
             benchmarks::get_mangohud_log_duration,
             benchmarks::set_mangohud_log_duration,
             benchmarks::restore_mangohud_conf,

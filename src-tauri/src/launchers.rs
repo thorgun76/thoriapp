@@ -3,7 +3,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::profiles::IdentidadDeJuego;
 
@@ -1732,17 +1731,6 @@ fn heronite_removed_apps(local_library: &Path) -> HashSet<String> {
     removed
 }
 
-/// Juegos que Heronite tiene en `library.json` pero marcados como
-/// desinstalados. Se guardan para poder avisar al usuario en vez de que
-/// sospechen que la app les ha perdido juegos.
-static HERONITE_DESINSTALADOS: AtomicUsize = AtomicUsize::new(0);
-
-/// Cuántos juegos de Heronite se descartaron por estar desinstalados en el
-/// último escaneo.
-pub fn heronite_desinstalados() -> usize {
-    HERONITE_DESINSTALADOS.load(Ordering::Relaxed)
-}
-
 /// Convierte una entrada de `library.json` en un juego, o `None` si no debe
 /// listarse.
 ///
@@ -2052,7 +2040,6 @@ fn heronite_game_con_config(
             "[Heronite] - {} descartado: is_installed = false",
             game.title
         );
-        HERONITE_DESINSTALADOS.fetch_add(1, Ordering::Relaxed);
         return Ok(None);
     }
 
@@ -2065,7 +2052,6 @@ fn heronite_game_con_config(
                 "[Heronite] - {} descartado: su carpeta ya no existe ({})",
                 game.title, folder
             );
-            HERONITE_DESINSTALADOS.fetch_add(1, Ordering::Relaxed);
             return Ok(None);
         }
     }
@@ -2078,7 +2064,6 @@ fn heronite_game_con_config(
             "[Heronite] - {} descartado: su ejecutable es un instalador o un launcher",
             game.title
         );
-        HERONITE_DESINSTALADOS.fetch_add(1, Ordering::Relaxed);
         return Ok(None);
     }
 
@@ -2089,7 +2074,6 @@ fn heronite_game_con_config(
             "[Heronite] - {} descartado: quitado de la Colección",
             game.title
         );
-        HERONITE_DESINSTALADOS.fetch_add(1, Ordering::Relaxed);
         return Ok(None);
     }
 
@@ -2383,7 +2367,6 @@ pub fn scan_heronite_games() -> Vec<ExternalGame> {
 fn heronite_scan_con_estado(
     data_dir: &Path,
 ) -> (Vec<ExternalGame>, crate::cobertura::EstadoDeFuente) {
-    HERONITE_DESINSTALADOS.store(0, Ordering::Relaxed);
 
     // Metadata de presentación (título/runner) para los juegos cuyo fichero de
     // tienda no los trae.
@@ -2473,11 +2456,7 @@ fn heronite_scan_con_estado(
         }
     }
 
-    println!(
-        "[Heronite] {} juegos, {} desinstalados ocultos",
-        games.len(),
-        heronite_desinstalados()
-    );
+    println!("[Heronite] {} juegos encontrados", games.len());
 
     // [F19.4] La cobertura sale de **cuántos catálogos presentes se leyeron enteros**, nunca
     // del número de juegos encontrados: cero juegos con todo leído es un hecho, no una avería.

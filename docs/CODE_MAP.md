@@ -124,12 +124,12 @@ Unifica Steam, Lutris, Heroic y Heronite en un solo formato de juego.
   `src-tauri/src/steam_launch.rs` (`localconfig.vdf`, **solo lectura**),
   `src-tauri/src/covers.rs`.
 - **IPC**: `scan_library`, `scan_external_launchers`, `refresh_library`, `search_store`,
-  `steam_launch_options`, `steam_launch_options_para_juego`, `heronite_uninstalled_count`,
+  `steam_launch_options`, `steam_launch_options_para_juego`,
   `get_local_cover`, `diagnose_covers`, `game_info`, `open_url`. En `main.rs`.
 - **Contrato TS**: `src/lib/types.ts::Game`, `OpcionesSteam`, `GameInfo`,
   `LauncherFilter`, `BinaryInfo`.
 - **Cliente**: `api.scanLibrary`, `scanExternalLaunchers`, `refreshLibrary`, `searchStore`,
-  `steamLaunchOptions`, `steamLaunchOptionsParaJuego`, `heroniteUninstalledCount`,
+  `steamLaunchOptions`, `steamLaunchOptionsParaJuego`,
   `getLocalCover`, `diagnoseCovers`, `gameInfo`, `openUrl`.
 - **Cobertura de Steam (F19.3, en `steam.rs`)**: `parsear_vdf_documento` y `tokenizar_vdf`
   (lector VDF estructural; un bloque incompleto se conserva como `NodoVdf::BloqueIncompleto`

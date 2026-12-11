@@ -301,17 +301,4 @@ describe('get_local_cover', () => {
     vi.doUnmock('@tauri-apps/api/core');
     vi.resetModules();
   });
-
-  it('heroniteUninstalledCount llama a su comando', async () => {
-    const invoke = vi.fn().mockResolvedValue(2);
-    vi.doMock('@tauri-apps/api/core', () => ({ invoke }));
-    vi.resetModules();
-
-    const { api: freshApi } = await import('./api');
-    expect(await freshApi.heroniteUninstalledCount()).toBe(2);
-    expect(invoke).toHaveBeenCalledWith('heronite_uninstalled_count');
-
-    vi.doUnmock('@tauri-apps/api/core');
-    vi.resetModules();
-  });
 });

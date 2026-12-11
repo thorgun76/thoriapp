@@ -40,8 +40,6 @@ export function summarizeLaunchers(games: Game[]): string {
 export interface ScanExternalResult {
   games: Game[];
   summary: string;
-  /** Juegos de Heronite ocultos por estar desinstalados. */
-  heroniteUninstalled: number;
 }
 
 interface UseLibraryOptions {
@@ -65,8 +63,6 @@ export function useLibrary({ onNotify }: UseLibraryOptions) {
   const [externalGames, setExternalGames] = useState<Game[]>([]);
   /** Copias externas de juegos que ya están en Steam, ocultas en la vista. */
   const [hiddenDuplicates, setHiddenDuplicates] = useState(0);
-  /** Juegos de Heronite desinstalados (siguen en su library.json). */
-  const [heroniteUninstalled, setHeroniteUninstalled] = useState(0);
   const [scanningLaunchers, setScanningLaunchers] = useState(false);
 
   // Búsqueda en la store
@@ -115,15 +111,11 @@ export function useLibrary({ onNotify }: UseLibraryOptions) {
       // Steam manda: si el juego ya está en Steam, no se repite desde otro
       // launcher. Se usa la `library` del momento del escaneo.
       const games = dedupeAgainstSteam(steamLibrary ?? steamLibraryRef.current, scanned);
-      // Cuántos juegos de Heronite se ocultaron por estar desinstalados. Solo
-      // informativo: la UI lo dice para que no parezca que faltan juegos.
-      const uninstalled = await api.heroniteUninstalledCount().catch(() => 0);
       if (mountedRef.current) {
         setExternalGames(games);
         setHiddenDuplicates(scanned.length - games.length);
-        setHeroniteUninstalled(uninstalled);
       }
-      return { games, summary: summarizeLaunchers(games), heroniteUninstalled: uninstalled };
+      return { games, summary: summarizeLaunchers(games) };
     } finally {
       if (mountedRef.current) setScanningLaunchers(false);
     }
@@ -136,16 +128,10 @@ export function useLibrary({ onNotify }: UseLibraryOptions) {
       // El usuario pudo cambiar una portada desde el launcher: se olvidan las
       // carátulas cacheadas para que el re-escaneo traiga las nuevas.
       clearCoverCache();
-      const { games, summary, heroniteUninstalled } = await scanExternal();
+      const { games, summary } = await scanExternal();
       if (!onNotify) return;
-      // Se menciona aparte: el usuario los sigue viendo en Heronite y si no se
-      // explica, parece que Thoriapp los ha perdido.
-      const avisoHeronite =
-        heroniteUninstalled > 0
-          ? ` · ${heroniteUninstalled} desinstalado${heroniteUninstalled === 1 ? '' : 's'} de Heronite oculto${heroniteUninstalled === 1 ? '' : 's'}`
-          : '';
       if (games.length > 0) {
-        onNotify(`✓ Re-escaneo completado: ${games.length} juegos (${summary})${avisoHeronite}`);
+        onNotify(`✓ Re-escaneo completado: ${games.length} juegos (${summary})`);
       } else {
         onNotify('ℹ️ No se encontraron juegos en launchers externos');
       }
@@ -215,7 +201,6 @@ export function useLibrary({ onNotify }: UseLibraryOptions) {
     externalGames,
     /** Cuántas copias de juegos ya presentes en Steam se han ocultado. */
     hiddenDuplicates,
-    heroniteUninstalled,
     scanningLaunchers,
     // búsqueda
     query,

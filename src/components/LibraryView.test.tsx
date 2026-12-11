@@ -32,25 +32,18 @@ function renderLibrary(props: Partial<Parameters<typeof LibraryView>[0]> = {}) {
 
 describe('LibraryView: avisos de juegos ocultos', () => {
   // Heronite no borra la entrada al desinstalar (guarda las horas jugadas), así que
-  // esos juegos se ocultan de la lista. Antes se avisaba con un recuento («199 juegos
-  // desinstalados en Heronite no se muestran»): era ruido en la cabecera, un número que
-  // no se puede usar para nada. Ya no se dice nada.
+  // esos juegos se ocultan de la lista. El recuento que se mostraba antes era ruido
+  // en la cabecera: no se puede usar para nada. Ya no se dice nada.
   it('no avisa de los juegos de Heronite desinstalados', () => {
-    renderLibrary({ heroniteUninstalled: 199 });
+    renderLibrary();
 
     expect(screen.queryByText(/desinstalado/i)).toBeNull();
     expect(screen.queryByText(/Heronite no se muestran/i)).toBeNull();
   });
 
-  it('no dice nada si no hay desinstalados', () => {
-    renderLibrary({ heroniteUninstalled: 0 });
-
-    expect(screen.queryByText(/desinstalado/i)).toBeNull();
-  });
-
   it('mantiene el aviso de duplicados de Steam', () => {
     // Ese sí se queda: evita que el usuario crea que la app ha perdido juegos.
-    renderLibrary({ hiddenDuplicates: 1, heroniteUninstalled: 4 });
+    renderLibrary({ hiddenDuplicates: 1 });
 
     expect(screen.getByText(/1 juego ya está en Steam/)).toBeTruthy();
     expect(screen.queryByText(/desinstalado/i)).toBeNull();
