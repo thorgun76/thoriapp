@@ -9,10 +9,11 @@ técnicamente completada**: 5.4.0, **5.4.1** y **5.4.2 cerrada en A–E**; **5.4
 **C.1.A–C.1.D cerradas** (C.1.D.5 consolidó la documentación). Queda pendiente **solo** la
 aceptación final y el CI del commit de consolidación.
 
-**6.5.E.0 (auditoría de escáneres) está abierta.** **F19.4** está implementada y aprobada por
-auditoría externa, **pendiente del commit del propietario**; **F19.2** y **F19.3** están
-consolidadas localmente. Ninguna se declara cerrada: falta la validación integral y el CI
-remoto de E.0. La siguiente intervención es **F19.6**. Véase §6.5.E.0 más abajo.
+**6.5.E.0 (auditoría de escáneres) está CERRADA** el **2026-12-13**: commit de consolidación
+**`6a83ea7`**, publicado y con **CI remoto verde** confirmado por el propietario. **F19.2,
+F19.3, F19.4, F19.5 y F19.7 quedaron cerradas** dentro del alcance aprobado. **F19.1 y F19.6
+quedan aplazadas** por decisión del propietario y **no están corregidas**. **La siguiente fase
+es 6.5.E**, **todavía no iniciada**. Véase §6.5.E.0 más abajo.
 
 **La validación empírica de la metodología estadística designada como C–F está aplazada por
 decisión expresa** del usuario y ChatGPT. Ese aplazamiento **deja de bloquear** el cierre
@@ -146,21 +147,25 @@ Recogido en la sección siguiente.
 
 ### Estado de 6.5.E.0 — Auditoría de escáneres (F19.x)
 
-**6.5.E.0 está ABIERTA.** Diseño general aprobado; las intervenciones F19.1–F19.7 se ejecutan
-una a una. **Ninguna consolidación local se declara cerrada**: falta la validación integral y
-el CI remoto de E.0.
+**6.5.E.0 está CERRADA** el **2026-12-13**, con el commit de consolidación **`6a83ea7`**
+publicado y **CI remoto verde** confirmado por el propietario. Las intervenciones del alcance
+aprobado están cerradas; **F19.1 y F19.6 quedan aplazadas**, sin corregir.
 
 | Intervención | Estado |
 |---|---|
-| **F19.2** — Amazon y Sideload: propagación de errores | **Consolidada localmente en `6e32479`.** Pendiente de validación integral y CI remoto. |
-| **F19.3** — Steam: acceso frente a ausencia; VDF | **Consolidada localmente en `0c7752a`.** Auditoría r2 aprobada. Pendiente de validación integral y CI remoto. |
-| **F19.4** — Heronite: estados de ausencia/instalación | **Implementada y aprobada por auditoría externa.** Pendiente del commit del propietario, de validación real y de la validación integral y CI remoto de E.0. |
-| **F19.6** — Doble escaneo externo en `refresh_library` | **Siguiente intervención.** Corrección no diseñada. |
-| **F19.7** — Contador de desinstalados de Heronite | Eliminación aprobada como diseño; pendiente de implementación. |
-| **F19.1** — Heroic y Lutris: instalaciones simultáneas | Pendiente. |
-| **F19.5** — Advertencias de elementos sin utilizar | Parcialmente saneada en 6.5.D.3; **no cerrada**. |
+| **F19.2** — Amazon y Sideload: propagación de errores | **Cerrada en el alcance aprobado** (consolidación `6e32479`). |
+| **F19.3** — Steam: acceso frente a ausencia; VDF | **Cerrada en el alcance aprobado** (consolidación `0c7752a`). Auditoría r2 aprobada. |
+| **F19.4** — Heronite: estados de ausencia/instalación | **Cerrada en el alcance aprobado** (consolidación `fdf7170`). **Validación real del propietario 11/11.** |
+| **F19.6** — Doble escaneo externo en `refresh_library` | **APLAZADA** por decisión del propietario hasta después de publicar. **Defecto no corregido.** |
+| **F19.7** — Contador de desinstalados de Heronite | **Cerrada en el alcance aprobado** (consolidación `389bf32`). **Validación real del propietario 12/12.** |
+| **F19.1** — Heroic y Lutris: instalaciones simultáneas | **APLAZADA** por decisión del propietario hasta después de la primera publicación. **Defecto no corregido**; dos diseños **rechazados por el auditor**. |
+| **F19.5** — Advertencias de elementos sin utilizar | **Cerrada en el alcance aprobado** (consolidación `e733803`). |
 
-#### F19.4 — Heronite (**implementada; pendiente de commit**)
+**Deudas abiertas:** **F19.1 y F19.6** (aplazadas, defectos no corregidos) y **DEP-01 a
+DEP-04** (dependencias), pendientes **antes de la distribución pública**. **6.5.E es la
+siguiente fase y no se ha iniciado.**
+
+#### F19.4 — Heronite (**cerrada en el alcance aprobado; consolidación `fdf7170`**)
 
 **Alcance: escáner exclusivamente nativo de Heronite.** Solo `.local/share/heronite`. El
 **Flatpak de Heronite no se acredita** ni se presenta como soporte: ampliarlo sería una
@@ -180,12 +185,13 @@ ignoradas** con **2 hilos, 4 hilos y paralelismo predeterminado**; **Clippy** (`
 **`git diff --check`** satisfactorios; **`PermissionDenied` real acreditado** con fixtures
 aislados. **Auditoría externa del código y los registros completada.**
 
-**Limitaciones pendientes.** Validación real con una instalación nativa de Heronite;
-validación integral y CI remoto de E.0; comportamiento **preexistente** de la metadata auxiliar
-y de los archivos de exclusiones; **`hay_alguna_biblioteca` conserva su comportamiento
-anterior**; advertencias de compilación de pruebas (**F19.5**). **Observación menor no
-bloqueante:** T11 restaura permisos antes de las aserciones, pero no garantiza la restauración
-si el escáner entra en pánico.
+**Limitaciones pendientes.** Validación integral y CI remoto de E.0 —**superados**: la
+validación integral local fue favorable y el CI remoto quedó verde sobre `6a83ea7`—;
+comportamiento **preexistente** de la metadata auxiliar y de los archivos de exclusiones;
+**`hay_alguna_biblioteca` conserva su comportamiento anterior**; advertencias de compilación de
+pruebas (**F19.5**, cerrada en el alcance aprobado). **Observación menor no bloqueante:** T11
+restaura permisos antes de las aserciones, pero no garantiza la restauración si el escáner entra
+en pánico.
 
 **La deuda específica del candado duplicado de `HOME` queda resuelta** por esta intervención
 auditada. **No se afirma** que se hayan eliminado todas las posibles carreras de entorno del

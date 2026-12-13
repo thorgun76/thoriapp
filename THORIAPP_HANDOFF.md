@@ -5,31 +5,39 @@ qué está abierto y qué no se rompe**. **No es un historial**: el historial vi
 y no se duplica aquí. Si algo discrepa, **manda el código**; para lo histórico, `STATUS.md`.
 
 - **Repositorio:** `/workspace/tauri-app` (Rust + React + TypeScript + Tauri 2).
-- **Última fase cerrada definitivamente:** **6.5.D.3** (2026-12-10), commit **`19b4f8d`**.
-- **HEAD de implementación conocido:** **`e733803`** (F19.5 consolidada localmente).
-- **Cualquier hash posterior puede existir.** No inventes hashes ni asumas que `e733803` es el
-  HEAD actual: comprueba `git log` / `git status` antes de situarte.
+- **Última fase cerrada definitivamente:** **6.5.E.0** (2026-12-13), commit de consolidación
+  **`6a83ea7`** (push del propietario y CI remoto verde).
+- **Fase cerrada anterior:** **6.5.D.3** (2026-12-10), commit **`19b4f8d`**.
+- **HEAD de implementación conocido:** **`6a83ea7`** (consolidación documental de 6.5.E.0).
+- **Cualquier hash posterior puede existir.** No inventes hashes ni asumas que `6a83ea7` es el
+  HEAD actual: comprueba `git log` / `git status` antes de situarte. **Este registro de cierre
+  se publicará en un commit posterior, exclusivamente documental, cuyo hash no existe todavía
+  y no debe inventarse.**
 
 ## 1. Estado actual
 
 | Elemento | Estado |
 |---|---|
-| **6.5.E.0** | **ABIERTA.** Diseño general aprobado. |
-| **F19.2** | Consolidada localmente en `6e32479`. **Validación integral local superada.** Pendiente de CI remoto. |
-| **F19.3** | Consolidada localmente en `0c7752a`. Auditoría r2 aprobada por ChatGPT. **Validación integral local superada.** Pendiente de CI remoto. |
-| **F19.4** | **Consolidada localmente en `fdf7170`.** **Validación real del propietario: 11/11.** **Validación integral local superada.** Pendiente de CI remoto. |
+| **6.5.E.0** | **CERRADA el 2026-12-13.** Commit de consolidación `6a83ea7`, push del propietario y **CI remoto verde**. Auditoría documental aprobada. |
+| **F19.2** | **Cerrada en el alcance aprobado.** Consolidación `6e32479`. Validación integral local superada; CI remoto verde. |
+| **F19.3** | **Cerrada en el alcance aprobado.** Consolidación `0c7752a`. Auditoría r2 aprobada por ChatGPT. Validación integral local superada; CI remoto verde. |
+| **F19.4** | **Cerrada en el alcance aprobado.** Consolidación `fdf7170`. **Validación real del propietario: 11/11**; CI remoto verde. |
 | **F19.6** | **APLAZADA por decisión del propietario hasta después de publicar.** Diagnóstico hecho más **evidencia empírica** (5 escaneos al arrancar en desarrollo, 3.º y 4.º solapados). **Defecto no corregido**. Deuda no bloqueante. |
-| **F19.7** | **Consolidada localmente en `389bf32`.** Implementada, auditada sin correcciones y validada en el equipo (**12/12**). **Validación integral local superada.** Pendiente de CI remoto. |
-| **F19.1** | **APLAZADA por decisión del propietario hasta después de la primera publicación.** Diagnóstico técnico y evidencias hechos; **dos diseños rechazados por el auditor**; **ninguna implementación**. **Defecto no corregido**; deuda **no bloqueante** para E.0. |
-| **F19.5** | **Consolidada localmente en `e733803`.** Implementada, validada técnicamente y auditada externamente sin correcciones. **Validación integral local superada.** Pendiente de CI remoto. |
-| **Siguiente intervención** | **Auditoría de la consolidación documental de E.0 → commit del propietario → push → CI remoto verde → autorización definitiva de cierre de E.0.** |
-| Después | **Actualización final del HANDOFF** y **nueva conversación para 6.5.E**. |
-| **6.5.E** | **No comenzar** hasta cerrar E.0. |
-| 6.5.F / 6.5.G | Tras E.0: limpieza UX/UI y validación integral. |
+| **F19.7** | **Cerrada en el alcance aprobado.** Consolidación `389bf32`. Implementada, auditada sin correcciones y validada en el equipo (**12/12**); CI remoto verde. |
+| **F19.1** | **APLAZADA por decisión del propietario hasta después de la primera publicación.** Diagnóstico técnico y evidencias hechos; **dos diseños rechazados por el auditor**; **ninguna implementación**. **Defecto no corregido**; deuda **no bloqueante**. |
+| **F19.5** | **Cerrada en el alcance aprobado.** Consolidación `e733803`. Implementada, validada técnicamente y auditada externamente sin correcciones; CI remoto verde. |
+| **Siguiente fase** | **6.5.E**, **todavía no iniciada**: su primera tarea es **diagnóstico y diseño**, con autorización previa del propietario. |
+| Después | **6.5.F / 6.5.G**: limpieza UX/UI y validación integral. |
+| **Deudas abiertas** | **F19.1 y F19.6** (aplazadas, defectos no corregidos) y **DEP-01 a DEP-04** (dependencias). Tratamiento **antes de la distribución pública**. |
 
-**Ninguna consolidación local se declara cerrada**: falta **commit, push y CI remoto verde**.
-La **validación integral local está completada con resultados favorables** (2026-12-13, HEAD
-`e733803`), pero **no sustituye al CI remoto** y **no autoriza el cierre de E.0**.
+**6.5.E.0 está cerrada.** Las cinco intervenciones del alcance aprobado lo están; **el CI
+remoto verde sobre `6a83ea7` acredita el commit de consolidación**. Ese CI **no acredita por sí
+solo** la **validación real** del propietario ni la **detección real** de juegos. **F19.1 y
+F19.6 siguen aplazadas y sus defectos no están corregidos.**
+
+El **cierre oficial** se autorizó el **2026-12-13**. **Este registro documental no está todavía
+publicado**: se consolidará en un commit posterior, **exclusivamente documental**, cuyo hash
+**no existe aún** y **no debe inventarse** ni confundirse con `6a83ea7`.
 
 ## 2. Reglas de trabajo
 
@@ -198,12 +206,12 @@ distribución pública** (fase 10).
 | Punto | Naturaleza |
 |---|---|
 | **F19.1** | Heroic y Lutris: instalaciones simultáneas. **APLAZADA hasta después de la primera publicación.** Diagnóstico y evidencias hechos; **dos diseños rechazados por el auditor**; **defecto no corregido**. |
-| **F19.2** | Amazon y Sideload: propagación de errores. **Consolidada localmente (`6e32479`).** |
-| **F19.3** | Steam: acceso frente a ausencia; VDF. **Consolidada localmente (`0c7752a`).** |
-| **F19.4** | Heronite: estados de ausencia/instalación. **Consolidada localmente (`fdf7170`)**; **validación real del propietario 11/11**; validación integral superada; pendiente de CI remoto. |
-| **F19.5** | Advertencias de elementos sin utilizar. **Consolidada localmente en `e733803`**; implementada, validada y auditada externamente sin correcciones; validación integral superada; pendiente de CI remoto. |
+| **F19.2** | Amazon y Sideload: propagación de errores. **Cerrada en el alcance aprobado (`6e32479`)**; CI remoto verde. |
+| **F19.3** | Steam: acceso frente a ausencia; VDF. **Cerrada en el alcance aprobado (`0c7752a`)**; CI remoto verde. |
+| **F19.4** | Heronite: estados de ausencia/instalación. **Cerrada en el alcance aprobado (`fdf7170`)**; **validación real del propietario 11/11**; CI remoto verde. |
+| **F19.5** | Advertencias de elementos sin utilizar. **Cerrada en el alcance aprobado (`e733803`)**; implementada, validada y auditada externamente sin correcciones; CI remoto verde. |
 | **F19.6** | Posibles escaneos redundantes. **Doble escaneo externo demostrado estáticamente** en `refresh_library`, más **evidencia empírica del propietario** (5 escaneos al arrancar en desarrollo, 3.º y 4.º solapados; origen exacto de cada uno **sin acreditar**). **APLAZADA hasta después de publicar**; el defecto **no está corregido**. |
-| **F19.7** | Contador de desinstalados de Heronite. **Consolidada localmente en `389bf32`**; implementada, auditada sin correcciones y validada en el equipo (12/12). Contador eliminado de Rust a React, incluido el comando IPC. |
+| **F19.7** | Contador de desinstalados de Heronite. **Cerrada en el alcance aprobado (`389bf32`)**; implementada, auditada sin correcciones y validada en el equipo (12/12). Contador eliminado de Rust a React, incluido el comando IPC. |
 
 #### Decisiones de diseño **aprobadas** para F19.x (**no reinterpretar**)
 
@@ -288,7 +296,9 @@ introducir usos artificiales**.
 **Deuda restante de Clippy en pruebas:** **126 diagnósticos** en `--all-targets`
 (**21 → 20 `dead_code`**). Es **deuda preexistente registrada**; `AGENTS.md` prohíbe
 **ampliarla**, no exige saldarla. **No se modifican los requisitos de CI**: `--all-targets`
-**no es un requisito obligatorio** y **sigue dando exit 101** por esta deuda.
+**no es un requisito obligatorio** y **sigue dando exit 101** por esta deuda. **El CI remoto
+verde de E.0 no lo ejecutó como requisito**: acredita los comandos de `.github/workflows/verify.yml`,
+**no `--all-targets`**.
 
 **Compilación histórica (evidencia de E.0, posterior a F19.5).** Durante la auditoría original
 de F19.5 **no se hizo compilación histórica**: su antigüedad se apoyaba en **evidencia
@@ -374,17 +384,21 @@ cargo audit --file Cargo.lock
    atrás por commits documentales posteriores. Comprueba siempre el `HEAD` real.
 2. Lee `STATUS.md` **§6.5.E.0** (no el fichero completo) y `docs/planificacion-fases.md`.
 3. Usa `docs/CODE_MAP.md` antes de cualquier búsqueda amplia.
-4. **La validación integral local de E.0 está completada con resultados favorables**
-   (2026-12-13, HEAD `e733803`): **no la repitas sin motivo**. **F19.2, F19.3, F19.4, F19.5 y
-   F19.7 están consolidadas localmente**; **F19.4 (11/11) y F19.7 (12/12) tienen validación
-   real del propietario**. **Falta la auditoría de la consolidación documental, el commit del
-   propietario, el push y el CI remoto verde**: **la fase E.0 no está cerrada**.
-   **F19.1 y F19.6 están aplazadas** hasta después de publicar y **sus defectos no están
-   corregidos**: no las implementes.
-   El orden es: **auditoría de la consolidación documental → commit del propietario → push →
-   CI remoto verde → autorización definitiva de cierre de E.0 → actualización final del
-   HANDOFF → nueva conversación para 6.5.E**. **No inicies 6.5.E ni ninguna otra intervención
-   por iniciativa propia.**
+4. **6.5.E.0 está CERRADA** (2026-12-13, commit de consolidación `6a83ea7`, push del
+   propietario y **CI remoto verde**). **F19.2, F19.3, F19.4, F19.5 y F19.7 quedaron cerradas**
+   en el alcance aprobado; **F19.4 (11/11) y F19.7 (12/12)** tienen además **validación real
+   del propietario**. **No repitas la validación integral** de E.0 sin motivo.
+5. **La siguiente fase es 6.5.E**, **todavía no iniciada**. Su **primera tarea es
+   diagnóstico y diseño**: alcance, riesgos y criterios de aceptación, y **espera autorización**
+   del propietario antes de implementar. **No implementes ni corrijas por iniciativa propia.**
+6. **Deudas abiertas que no deben darse por corregidas:** **F19.1 y F19.6** (aplazadas por el
+   propietario; **sus defectos siguen sin corregir**), **DEP-01 a DEP-04** (dependencias, con
+   **DEP-01 sin causa acreditada**) y la deuda de **Clippy en `--all-targets`**, que **sigue
+   fuera de los requisitos de CI**. Requisitos de tratamiento: antes de la **distribución
+   pública**.
+7. **Este cierre documental aún no está publicado**: se consolidará en un commit
+   **exclusivamente documental**, **sin hash atribuido**. No lo confundas con `6a83ea7`, que es
+   el commit **validado por CI**.
 
 ---
 
