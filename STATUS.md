@@ -1,22 +1,25 @@
 # Estado del proyecto
 
-Última actualización: **aplazamiento autorizado de F19.1** (2026-12-11).
+Última actualización: **consolidación documental de 6.5.E.0 tras la validación integral**
+(2026-12-13).
 Última fase cerrada definitivamente: **6.5.D.3** (baseline `32713bb`).
 
-> **6.5.E.0 está ABIERTA** con diseño general aprobado. **F19.2** (commit `6e32479`),
-> **F19.3** (commit `0c7752a`) y **F19.4** (commit `fdf7170`) están **consolidadas
-> localmente**, pendientes de **validación integral y CI remoto**; **no se declaran
-> cerradas**. F19.4 está además pendiente de **validación real**.
-> **F19.7 está consolidada localmente** en el commit `389bf32`; pendiente de la validación
-> integral y CI remoto de E.0.
+> **6.5.E.0 está ABIERTA.** **F19.2** (commit `6e32479`), **F19.3** (commit `0c7752a`),
+> **F19.4** (commit `fdf7170`, validación real del propietario **11/11**) y **F19.7**
+> (commit `389bf32`, validación real del propietario **12/12**) están **consolidadas
+> localmente**; **F19.5 está consolidada localmente** en `e733803`. **La validación integral
+> local está completada con resultados favorables** (frontend, Rust en tres configuraciones,
+> Clippy de bins y `cargo audit`). **Ninguna consolidación se declara cerrada**: falta la
+> **auditoría de esta consolidación documental, el commit del propietario, el push, el CI
+> remoto verde y la autorización definitiva de cierre de E.0**.
 > **F19.1 queda APLAZADA** por decisión del propietario hasta después de la primera
 > publicación: diagnóstico técnico realizado, dos diseños evaluados y **rechazados por el
 > auditor**, **ninguna implementación**. El **defecto de descubrimiento no está corregido** y
 > se acepta como **deuda no bloqueante** para E.0. **F19.6 también queda aplazada**, no
 > corregida.
-> La **siguiente intervención es el commit de F19.5 por el propietario**. El orden de trabajo es
-> **commit de F19.5 → validación real de F19.4 → validación integral de E.0 → CI remoto →
-> cierre de E.0**. Véase §6.5.E.0.
+> La **siguiente intervención es la auditoría de esta consolidación documental**. El orden de
+> trabajo es **auditoría → commit del propietario → push → CI remoto verde → autorización
+> definitiva de cierre de E.0**. Véase §6.5.E.0.
 
 > **6.5.D.3 CERRADA.** La conversión del modal «Pruebas del juego» en **subvista integrada**
 > está implementada, auditada, validada y **publicada**. Commit de implementación
@@ -65,7 +68,7 @@ separado, sin dar por hecha la siguiente:
 | **5.2 — Instantáneas de configuración** | **Cerrada** (incluye metadatos de MangoHud) |
 | **5.3 — Captura temprana y evidencias de ejecución** | **Cerrada con limitación conocida.** El observador es **experimental y opcional, apagado por defecto**. Compatibilidad **individual validada en el equipo** en Steam, Heroic, Heronite y Lutris (Wine); simultaneidad validada en **Steam + Steam** (Palworld + Deskrawl) y **Lutris + Steam** (Starsector + Deskrawl). **Heroic + Heronite no garantizada** (ver «Limitación conocida»). |
 | 5.4 — Calidad de comparación | **Funcional y técnicamente completada; pendiente de aceptación final y CI del commit de consolidación (C.1.D.5).** 5.4.0 (auditoría estadística) **cerrada**. 5.4.1 dividida en A/B/C; **bloque A cerrado**, **bloque B cerrado** (persistencia de evaluaciones); **C.1 cerrado** (motor puro desconectado de producción); **C.2 cerrado** (integración y persistencia atómica); **C.3 cerrada** (presentación y activación) dentro del alcance acordado, validada en el equipo con datos sintéticos. **5.4.2 (fiabilidad de la comparación de grupos) cerrada en A–E**, con validación visual en cuatro rondas sobre fixtures sintéticos. **5.4.3**: A (auditoría estadística), B.1 (infraestructura experimental), **B.2 (experimentación masiva)**, **B.3 (experimentación definitiva)** y **B.4 (consolidación)** cerradas; **C.1.A (identidad y atribución)**, **C.1.B (configuración registrada y trazabilidad)** y **C.1.C (gate de hardware)** cerradas con validación real; **C.1.D.1.A–C, C.1.D.2, C.1.D.3 y C.1.D.4 cerradas** con commit y CI verde. **La validación empírica de la metodología estadística (C–F) está aplazada por decisión expresa**: no bloquea este cierre, **no se declara ejecutada ni validada** y debe resolverse antes de la distribución pública (fase 10) o antes si afecta a contratos funcionales o interpretativos de otras fases. La metodología **no está validada con juegos reales**. |
-| 6 — Rediseño visual | **En curso (6.5.D.3 cerrada).** 6.1, 6.2, 6.3, 6.4.A–D y **6.5.A, 6.5.B, 6.5.C, 6.5.D.1, 6.5.D.2 y 6.5.D.3** cerradas; **6.5.D.3 cerrada con commit `19b4f8d`, push desde el Linux anfitrión y CI remoto verde** (véase §6.5). A continuación: **6.5.E.0**, obligatoria antes de 6.5.E, **solo diagnóstico y diseño** de **F19.1–F19.7**, sin autorización de implementación. Detalle histórico:  6.1, 6.2, **6.3 (layout y navegación)**, **6.4.A (Biblioteca y ficha de juego)** y **6.4.B (identidad de perfiles e integridad, HEAD de cierre `21c07a5`)** cerradas, con CI verde y repositorio limpio. **6.4.C (Benchmarks: UX/UI)**: implementación auditada y validación real del rediseño superada, **pendiente de commit, publicación y CI verde** — no se declara cerrada. **6.4.D (Benchmarks: datos, terminología y jerarquía)**: implementación, validación real y auditoría **aceptadas** técnica, funcional y visualmente; **pendiente de commit, push y CI final** — no se declara cerrada. Ver §6.3, §6.4.A, §6.4.B, §6.4.C y §6.4.D. |
+| 6 — Rediseño visual | **En curso (6.5.D.3 cerrada).** 6.1, 6.2, 6.3, 6.4.A–D y **6.5.A, 6.5.B, 6.5.C, 6.5.D.1, 6.5.D.2 y 6.5.D.3** cerradas; **6.5.D.3 cerrada con commit `19b4f8d`, push desde el Linux anfitrión y CI remoto verde** (véase §6.5). A continuación: **6.5.E.0**, obligatoria antes de 6.5.E, **abierta**: **cinco intervenciones consolidadas localmente** (F19.2, F19.3, F19.4, F19.5 y F19.7), **F19.1 y F19.6 aplazadas** por decisión del propietario, **validación integral local completada**; pendiente de **auditoría documental definitiva, commit del propietario, push y CI remoto verde**. Detalle histórico:  6.1, 6.2, **6.3 (layout y navegación)**, **6.4.A (Biblioteca y ficha de juego)** y **6.4.B (identidad de perfiles e integridad, HEAD de cierre `21c07a5`)** cerradas, con CI verde y repositorio limpio. **6.4.C (Benchmarks: UX/UI)**: implementación auditada y validación real del rediseño superada, **pendiente de commit, publicación y CI verde** — no se declara cerrada. **6.4.D (Benchmarks: datos, terminología y jerarquía)**: implementación, validación real y auditoría **aceptadas** técnica, funcional y visualmente; **pendiente de commit, push y CI final** — no se declara cerrada. Ver §6.3, §6.4.A, §6.4.B, §6.4.C y §6.4.D. |
 | 7 — (reservada) | Pendiente |
 | **8 — Internacionalización (i18n)** | **Pendiente, no empezada.** Registrada en `docs/planificacion-fases.md`. |
 | **9 — Seguridad y hardening** | **Pendiente, no empezada.** Auditoría avanzada; **no** autoriza a posponer vulnerabilidades conocidas. |
@@ -5285,27 +5288,30 @@ Sección creada al cerrar 6.5.D.1. **Diseño general aprobado.**
 > aprobada**, y su defecto **sigue sin corregir**. Se conserva aquí como registro de lo que se
 > decidió entonces, **no como condición aplicable hoy**.
 
-**Estado vigente:** F19.2, F19.3, F19.4 y F19.7 consolidadas localmente; F19.5 implementada y
-validada, pendiente de commit. **F19.1 y F19.6 aplazadas por el propietario y no corregidas.**
-**Ninguno de los bloques de E.0 se declara cerrado** hasta la validación integral y el CI
-remoto. Véase la tabla siguiente.
+**Estado vigente:** F19.2, F19.3, F19.4, F19.5 y F19.7 consolidadas localmente; **validación
+integral local completada con resultados favorables** (§Validación integral de E.0).
+**F19.1 y F19.6 aplazadas por el propietario y no corregidas.** **Ninguno de los bloques de
+E.0 se declara cerrado** hasta el **commit del propietario, el push, el CI remoto verde y la
+autorización definitiva de cierre**. Véase la tabla siguiente.
 
 #### Estado operativo de E.0
 
 | Bloques | Estado |
 |---|---|
-| **F19.2** | **Consolidada localmente en `6e32479`.** Pendiente de validación integral y CI remoto. |
-| **F19.3** | **Consolidada localmente en `0c7752a`.** Pendiente de validación integral y CI remoto. |
-| **F19.4** (Heronite nativo) | **Consolidada localmente en `fdf7170`.** Pendiente de validación real, de validación integral y de CI remoto. |
+| **F19.2** | **Consolidada localmente en `6e32479`.** Validación integral local superada. Pendiente de CI remoto. |
+| **F19.3** | **Consolidada localmente en `0c7752a`.** Validación integral local superada. Pendiente de CI remoto. |
+| **F19.4** (Heronite nativo) | **Consolidada localmente en `fdf7170`.** **Validación real del propietario: 11/11.** Validación integral local superada. Pendiente de CI remoto. |
 | **F19.6** | **APLAZADA por decisión del propietario hasta después de publicar.** Diagnóstico demostrado; **defecto no corregido**. Deuda no bloqueante. |
-| **F19.7** (Heronite: contador de desinstalados) | **Consolidada localmente en `389bf32`.** Implementada, auditada sin correcciones y validada en el equipo (**12/12**). Pendiente de la validación integral y CI remoto de E.0. |
+| **F19.7** (Heronite: contador de desinstalados) | **Consolidada localmente en `389bf32`.** **Validación real del propietario: 12/12.** Validación integral local superada. Pendiente de CI remoto. |
 | **F19.1** | **APLAZADA por decisión del propietario hasta después de la primera publicación.** Diagnóstico técnico realizado; **dos diseños evaluados y rechazados por el auditor**; **ninguna implementación**. **Defecto no corregido**; deuda **no bloqueante** para E.0. |
-| **F19.5** (Clippy en pruebas) | **Implementada, validada técnicamente y auditada externamente sin correcciones.** **Pendiente de consolidación mediante commit del propietario**, y de la validación integral y CI remoto de E.0. |
+| **F19.5** (Clippy en pruebas) | **Consolidada localmente en `e733803`.** Implementada, validada técnicamente y auditada externamente sin correcciones. **Validación integral local superada.** Pendiente de CI remoto. |
 
-**Ninguna consolidación se declara cerrada**: falta la validación integral y el CI remoto.
+**Ninguna consolidación se declara cerrada**: falta el **commit del propietario, el push y el
+CI remoto verde**, y la **autorización definitiva de cierre de E.0**.
 
-**Orden de trabajo acordado:** **commit de F19.5 → test real de F19.4 → validación integral de E.0
-→ CI remoto**. **No iniciar 6.5.E hasta cerrar E.0.**
+**Orden de trabajo acordado:** **auditoría de la consolidación documental → commit del
+propietario → push → CI remoto verde → autorización definitiva de cierre de E.0**. **No iniciar
+6.5.E hasta cerrar E.0.**
 
 #### F19.2 — Amazon y Sideload: propagación de errores (**consolidada localmente**)
 
@@ -5326,10 +5332,31 @@ remoto. Véase la tabla siguiente.
 #### F19.4 — Heronite: estados de ausencia/instalación (**consolidada localmente en `fdf7170`**)
 
 - **Implementada y aprobada técnicamente por auditoría externa.** **Consolidada localmente en
-  `fdf7170`.** **No se declara cerrada**: falta la validación real con una instalación nativa
-  de Heronite, la validación integral y el CI remoto de E.0.
+  `fdf7170`.** **No se declara cerrada**: falta el CI remoto de E.0.
+- **Validación real del propietario: 11/11, completada satisfactoriamente.** Ejecutada en su
+  equipo sobre la instalación nativa de Heronite. **Resultado comunicado por el propietario**;
+  PI **no la ejecutó** y **no ha inspeccionado sus evidencias originales**. Las once
+  comprobaciones:
+
+  1. Arranque sin errores nuevos.
+  2. Heronite disponible.
+  3. Detección correcta de juegos instalados.
+  4. Exclusión de juegos desinstalados.
+  5. Correspondencia con la biblioteca real de Heronite.
+  6. Conservación de nombres e identidades.
+  7. Reescaneo manual correcto.
+  8. Ausencia de duplicados tras el reescaneo.
+  9. Conservación de asociaciones de perfiles.
+  10. Conservación de asociaciones de grabaciones.
+  11. Ausencia de errores inesperados de Heronite en los registros.
+
+  **Distinción de fuentes:** estas once comprobaciones son **validación real comunicada por el
+  propietario**. No se confunden con las **17 pruebas focalizadas** ni con las **2018 pruebas
+  completas** citadas más abajo, que son resultados **automatizados con fixtures en el
+  contenedor**: acreditan lógica y contratos, **no detección real de juegos**.
 - **Escáner exclusivamente nativo.** Solo `.local/share/heronite`. El **Flatpak de Heronite
-  no se acredita** ni se presenta como soporte.
+  no se acredita** ni se presenta como soporte. **La validación real no amplía el soporte a
+  Flatpak.**
 - **Ausencia, inaccesibilidad y cobertura.** Se distingue **ausencia** (no hay instalación),
   **inaccesibilidad** (existe y no se puede mirar) y **cobertura completa o parcial** según
   cuántos catálogos se consultaron. Un directorio ilegible ya **no** se confunde con «no hay
@@ -5353,10 +5380,9 @@ remoto. Véase la tabla siguiente.
 - **Auditoría externa completada** sobre el código y los registros (ZIP
   `f194-r1-auditoria.zip`, SHA-256 `d4cc224a…892272`, integridad correcta, 16/16 hashes del
   manifiesto verificados).
-- **Limitaciones pendientes:** validación real con una instalación nativa de Heronite;
-  validación integral y CI remoto de E.0; comportamiento **preexistente** de la metadata
-  auxiliar y de los archivos de exclusiones; **`hay_alguna_biblioteca` conserva su
-  comportamiento anterior**; advertencias de compilación de pruebas (**F19.5**).
+- **Limitaciones pendientes:** comportamiento **preexistente** de la metadata auxiliar y de
+  los archivos de exclusiones; **`hay_alguna_biblioteca` conserva su comportamiento
+  anterior**; advertencias de compilación de pruebas (**F19.5**, saneadas en `e733803`).
   **Observación menor no bloqueante:** T11 restaura permisos antes de las aserciones, pero no
   garantiza la restauración si el escáner entra en pánico.
 - La deuda **específica del candado duplicado de `HOME`** queda **resuelta** por esta
@@ -5366,8 +5392,8 @@ remoto. Véase la tabla siguiente.
 #### F19.7 — Heronite: contador de desinstalados (**consolidada localmente en `389bf32`**)
 
 - **Implementada, auditada externamente sin correcciones y validada en el equipo.**
-  **Consolidada localmente en `389bf32`.** **No se declara cerrada**: falta la validación
-  integral y el CI remoto de E.0.
+  **Consolidada localmente en `389bf32`.** **No se declara cerrada**: falta el CI remoto
+  de E.0.
 - **Eliminación completa del contador, de Rust a React, incluido el comando IPC**
   `heronite_uninstalled_count`: se retiraron el estático `HERONITE_DESINSTALADOS` y su
   accesor, las cuatro llamadas `fetch_add`, el reinicio `store(0)`, el comando IPC y su
@@ -5404,23 +5430,24 @@ remoto. Véase la tabla siguiente.
   un mismo lanzador, **la segunda puede quedar sin consultar**. Véase §F19.1.
 - **F19.2 — Amazon y Sideload: propagación de errores.** No propagan **todos** los errores
   relevantes de cobertura; un fallo de lectura puede no llegar al estado de la fuente y
-  confundirse con ausencia. **Corregido y consolidado localmente en `6e32479`; pendiente de
-  validación integral y CI remoto.**
+  confundirse con ausencia. **Corregido y consolidado localmente en `6e32479`; validación
+  integral local superada; pendiente de CI remoto.**
 - **F19.3 — Steam: acceso frente a ausencia.** Podía confundir determinados **errores de
   acceso** con ausencia de biblioteca y **no validaba suficientemente** la estructura de
-  `libraryfolders.vdf`. **Corregido y consolidado localmente en `0c7752a`; pendiente de
-  validación integral y CI remoto.**
+  `libraryfolders.vdf`. **Corregido y consolidado localmente en `0c7752a`; validación integral
+  local superada; pendiente de CI remoto.**
 - **F19.4 — Heronite: estados.** No distingue correctamente todos los estados de **ausencia,
   lectura parcial y fallo total**. **Corregido y consolidado localmente en `fdf7170`;
-  pendiente de validación real y de la validación integral y CI remoto de E.0.**
+  validación real del propietario 11/11; validación integral local superada; pendiente de CI
+  remoto.**
 
 #### Incidencias pendientes de diagnóstico
 
 **No se presentan como defectos confirmados** hasta demostrar su causa:
 
 - **F19.5** — Seis advertencias del compilador relativas a **siete elementos sin utilizar**.
-  **Saneamiento completado** (§F19.5.1): implementado, validado y auditado. **Pendiente del
-  commit del propietario.**
+  **Saneamiento completado y consolidado localmente en `e733803`** (§F19.5.1): implementado,
+  validado, auditado y con **validación integral local superada**. Pendiente de CI remoto.
 - **F19.6** — Posibles **escaneos simultáneos o redundantes** entre consumidores. **Doble
   escaneo externo demostrado estáticamente dentro de `refresh_library`**; **no corregido**.
   **Observación del propietario en el equipo (evidencia empírica):** durante el arranque en
@@ -5504,7 +5531,7 @@ son incidentes de pérdida de datos demostrados en producción):
 | HEAD de referencia | `389bf32` |
 | Contenido | **24 archivos** fuente y documentación |
 
-#### F19.5.1 — Saneamiento de Clippy en pruebas (**implementada y auditada; pendiente de commit**)
+#### F19.5.1 — Saneamiento de Clippy en pruebas (**consolidada localmente en `e733803`**)
 
 **Antecedente histórico (6.5.D.3).** Las advertencias que el CI no veía (`cargo clippy --bins`
 no analiza el código de pruebas) se redujeron de **8 errores a 0** mediante las correcciones
@@ -5553,10 +5580,37 @@ temporales justificadas** que **caducan cuando F19.1 se retome**.
 
 **Deuda restante (fuera del alcance de F19.5).** Los **126 diagnósticos** que quedan en
 `--all-targets` son **deuda preexistente de Clippy en el código de pruebas**. **No se corrigen
-en F19.5**, **no modifican los requisitos de CI** (`AGENTS.md`: «no la amplíes») y **no se
-afirma que hayan sido reproducidos históricamente**: su antigüedad se apoya en **evidencia
-estática** (88 en archivos de bytes intactos, 38 en archivos modificados pero fuera de las
-zonas tocadas), **no en una compilación histórica**, que no se realizó.
+en F19.5**, **no modifican los requisitos de CI** (`AGENTS.md`: «no la amplíes») y **no
+convierten `--all-targets` en un requisito obligatorio**.
+
+**Evidencia de antigüedad: de estática a compilación histórica.** Durante la auditoría original
+de F19.5, su antigüedad se apoyaba **solo en evidencia estática** (88 diagnósticos en archivos
+de bytes intactos, 38 en archivos modificados pero fuera de las zonas tocadas): **no se realizó
+entonces una compilación histórica**. Durante la **validación integral de E.0** (2026-12-13) sí
+se compiló efectivamente el commit **`c3b099d`**, anterior a F19.5, en un worktree auxiliar, con
+el mismo comando `cargo clippy --locked --all-targets -- -D warnings`:
+
+| Referencia | Diagnósticos | `dead_code` | Exit |
+|---|---:|---:|---:|
+| `c3b099d` (anterior a F19.5) | 127 | 21 | 101 |
+| `e733803` (HEAD tras F19.5) | 126 | 20 | 101 |
+
+Comparación por **fichero y mensaje completo conservando multiplicidades** (sin que los
+desplazamientos de línea cuenten como cambios): **un diagnóstico eliminado**
+(`launchers.rs`: helper de pruebas `escribir_bajo`) y **cero nuevos**. El **exit 101** de
+`--all-targets` corresponde a la **deuda restante**, no a una regresión.
+
+**Distinción que se conserva:** el **hecho histórico de F19.5** sigue siendo que su auditoría
+se apoyó en evidencia estática; la **compilación histórica** de `c3b099d` es una **evidencia
+posterior de E.0** que la **confirma**, y no se atribuye retrospectivamente a F19.5. Esta
+compilación amplió el procedimiento autorizado de validación (**INC-02**, §Incidencias de
+procedimiento de E.0).
+
+**Excepciones temporales conservadas.** `ResultadoDeEscaneo::combinar` y
+`ResultadoDeEscaneo::fuentes_consultadas` (`cobertura.rs`) **mantienen su atributo**
+`#[cfg_attr(not(test), allow(dead_code))]` y su contrato. Su **integración productiva
+pertenece a F19.1**, aplazada hasta después de la primera publicación. **No se autorizan usos
+artificiales ni la eliminación de esos contratos.**
 
 **Evidencias de auditoría externa:**
 
@@ -5566,8 +5620,9 @@ zonas tocadas), **no en una compilación histórica**, que no se realizó.
 | `thoriapp-f19.5-implementacion.zip`|**330215 bytes**|`ac48c9ad67efe7d8d76411fd52630070a7975b083dc3267e8dd3c9f6d64b0f4c`|**21/21** |
 
 **HEAD de referencia de ambos paquetes:** `c3b099d`. **Auditoría externa independiente
-favorable, sin correcciones.** **Pendiente de consolidación mediante commit del propietario**
-y de la validación integral y CI remoto de E.0.
+favorable, sin correcciones.** **Consolidada localmente en `e733803`**, con **validación
+integral local superada**. Pendiente de **CI remoto** y de la **autorización definitiva de
+cierre de E.0**.
 
 #### Pruebas reales pendientes con plataformas externas a Steam
 
@@ -5577,7 +5632,103 @@ GOG, Amazon y Sideload), **Lutris** y **Heronite**.
 **Alcance de Heronite en F19.4: instalación nativa.** El **Flatpak de Heronite no se presenta
 como soporte acreditado ni como requisito** de esta intervención; si se amplía, será una
 decisión de producto posterior con su propia validación. Las pruebas con fixtures del
-contenedor **no sustituyen** esta validación.
+contenedor **no sustituyen** esta validación. **La validación real del propietario (11/11)
+corresponde a la instalación nativa** y no modifica este alcance.
+
+#### Validación integral de E.0 — 2026-12-13 sobre HEAD `e733803`
+
+Validación **local, en el contenedor**, ejecutada antes de esta consolidación documental.
+**No equivale a CI remoto verde.** Resultados **favorables**; **ninguna consolidación se
+declara cerrada** por ellos.
+
+**Frontend** (desde la raíz del proyecto):
+
+| Comprobación | Resultado |
+|---|---|
+| `npm ci --include=dev` con caché alternativa bajo `/tmp` | **exit 0** |
+| `npx tsc --noEmit` | **exit 0**, sin errores de tipos |
+| `npx vitest run` | **exit 0** — **97 archivos**, **2128 pruebas superadas**, **0 fallidas**, **0 omitidas** |
+| `npm run build` | **exit 0**; **`dist/` generado** |
+| `npm audit --omit=dev` | **exit 0**, cero vulnerabilidades notificadas |
+| `npm audit` (completa) | **exit 0**, cero vulnerabilidades notificadas |
+
+**Rust** (desde `src-tauri/`), en **las tres configuraciones** —2 hilos, 4 hilos y
+paralelismo predeterminado—:
+
+| Configuración | Superadas | Fallidas | Ignoradas | Exit |
+|---|---:|---:|---:|---:|
+| `cargo test --locked --bins -- --test-threads=2` | 2018 | 0 | 33 | 0 |
+| `cargo test --locked --bins -- --test-threads=4` | 2018 | 0 | 33 | 0 |
+| `cargo test --locked --bins` (predeterminado) | 2018 | 0 | 33 | 0 |
+
+El **conjunto de pruebas ignoradas es idéntico** en las tres ejecuciones, según los registros
+de la intervención.
+
+| Comprobación | Resultado |
+|---|---|
+| `cargo clippy --locked --bins -- -D warnings` | **exit 0**, sin diagnósticos |
+| `cargo audit --file Cargo.lock` | **exit 0**, **siete avisos conocidos** (DEP-02, DEP-03, DEP-04) |
+| `git diff --check` | **exit 0** |
+| `cargo clippy --locked --all-targets -- -D warnings` (diagnóstico) | **exit 101**, deuda preexistente; **no es requisito de CI** |
+
+**Entorno:** `node` v22.23.4 · `npm` 10.9.9 · `rustc`/`cargo` 1.100.0 · `clippy` 0.1.100 ·
+`cargo-audit` 0.23.0 · `NODE_ENV=production` · `RUST_TEST_THREADS` no definida.
+
+**Limitaciones de esta validación:**
+
+- Es **local**: no sustituye al **CI remoto**, **todavía no ejecutado** para la consolidación
+  final de E.0.
+- En el contenedor **no se acredita detección real de juegos**, Hardware, `/proc` del anfitrión
+  ni Steam real.
+- Los resultados de **validación real** de F19.4 y F19.7 fueron **comunicados por el
+  propietario**; PI no los ejecutó ni inspeccionó sus evidencias originales.
+- Las cifras de frontend son **2128 pruebas superadas**, frente a las **2130** registradas en
+  §6.5.D.3. **La suite actual terminó sin fallos.** En fases posteriores se retiraron pruebas,
+  entre ellas las relacionadas con el contador de Heronite en F19.7, pero **no se ha acreditado
+  exhaustivamente el origen de la diferencia neta entre ambos recuentos**.
+
+**Paquete de evidencias:** `thoriapp-e0-validacion-integral.zip`, **427081 bytes**, SHA-256
+`c461423cb70ad1e9f02f3e85fff9e24688eca445d54dcc5dd73e3cafaebaa2c1`, HEAD `e733803`,
+**63 archivos inventariados** y verificados contra su manifiesto. Integridad CRC del ZIP y
+SHA-256 del ZIP y de los lockfiles comprobados externamente. **ZIP conservado por el
+propietario en su equipo anfitrión**; los temporales de la intervención se eliminaron tras su
+confirmación.
+
+**Limitaciones del paquete de evidencias:**
+
+- El manifiesto remite a capturas individuales `meta/*.meta` que **no están incluidas** en el
+  ZIP.
+- Los códigos de salida principales constan en el **informe**, pero **no todos disponen de una
+  captura individual independiente**.
+- `DEP01-INVESTIGACION.md` incluye una afirmación de **lockfile intacto durante toda la
+  intervención** que **contradice** la modificación reconocida en el informe principal
+  (**INC-01**).
+- El **auditor no tiene acceso directo al repositorio vivo**.
+
+#### Incidencias de procedimiento de E.0
+
+Registradas durante la validación integral de E.0. **Ninguna acredita una regresión funcional
+ni una pérdida de datos**; todas están **resueltas o cerradas** en el repositorio.
+
+- **INC-01 — Modificación no autorizada de `package-lock.json`.** Durante el diagnóstico
+  adicional de **DEP-01**, PI ejecutó `npm install --include=dev` y **modificó el lockfile**.
+  El cambio consistió **exclusivamente** en trasladar el bloque `engines` después de
+  `devDependencies`: los dos JSON completos contienen **369 entradas de paquetes** y son
+  **semánticamente idénticos**; **no se modificaron versiones, dependencias, `resolved` ni
+  `integrity`**. SHA-256 modificado
+  `634079421753073bf5455f15ad5ce88bb5455af1012cc690577f8bf90b250a17`; SHA-256 original
+  `ea244d834fe025afc32712af120429f674d773cf40a3f64e9d05f7121b550bba`. El **propietario
+  restauró exclusivamente `package-lock.json`** mediante `git restore`, previa comprobación de
+  HEAD, estado Git y hash, y confirmó después el **SHA-256 original, HEAD intacto y árbol
+  limpio**. **Incidencia resuelta en el repositorio.** El auditor decidió **no repetir las
+  suites completas** por una restauración **semánticamente neutra**.
+- **INC-02 — Ampliación no autorizada del procedimiento.** PI **creó worktrees auxiliares** y
+  ejecutó una **compilación histórica fuera del alcance autorizado**. La creación y eliminación
+  de worktrees **modifica metadatos Git**, aunque **no cambia HEAD ni crea commits**. **No se
+  presenta la actuación como cumplimiento íntegro de la restricción de Git de solo lectura.**
+- **INC-03 — Eliminación prematura de temporales.** PI **eliminó los worktrees auxiliares antes
+  de recibir autorización de limpieza**. La obtención de evidencia adicional **no justifica**
+  el incumplimiento del procedimiento.
 
 ## Deuda técnica registrada
 
@@ -5678,10 +5829,10 @@ distribución pública (fase 10)**.
 
 | Ref. | Contenido |
 |---|---|
-| **DEP-01** | **Dependencias npm de desarrollo.** Se detectaron **seis vulnerabilidades**: **tres críticas, una alta y dos moderadas**. |
-| **DEP-02** | **`glib` 0.18.5** — aviso **`unsound`** `RUSTSEC-2024-0429`. |
-| **DEP-03** | **`chrono`** y **`proc-macro-error`** — avisos de **falta de mantenimiento** (`RUSTSEC-2026-0543`, `RUSTSEC-2024-0370`). |
-| **DEP-04** | **Versiones retiradas (*yanked*)** de **`pin-project-lite`**, **`serde`**, **`serde_core`** y **`serde_derive`**. |
+| **DEP-01** | **Dependencias npm de desarrollo.** Se detectaron **seis vulnerabilidades**: **tres críticas, una alta y dos moderadas**. **ABIERTA**: reproducida en E.0 (2026-12-13), **causa no acreditada**. |
+| **DEP-02** | **`glib` 0.18.5** — aviso **`unsound`** `RUSTSEC-2024-0429`. **ABIERTA.** |
+| **DEP-03** | **`chrono`** y **`proc-macro-error`** — avisos de **falta de mantenimiento** (`RUSTSEC-2026-0543`, `RUSTSEC-2024-0370`). **ABIERTA.** |
+| **DEP-04** | **Versiones retiradas (*yanked*)** de **`pin-project-lite`**, **`serde`**, **`serde_core`** y **`serde_derive`**. **ABIERTA.** |
 
 #### DEP-01 — discrepancia **sin explicar** (no declarar resuelta)
 
@@ -5693,6 +5844,20 @@ Durante la validación integral de **6.5.D.3.10** se observó:
 **La discrepancia no está explicada y no hubo cambios de lockfiles.** El auditor ha comprobado
 ambos registros. **DEP-01 no se declara resuelta**: queda registrada como deuda abierta cuya
 causa debe determinarse en el bloque de dependencias.
+
+**Reproducida en la validación integral de E.0 (2026-12-13), sobre `e733803`:**
+
+- `npm ci --include=dev`: **seis vulnerabilidades notificadas** —**dos moderadas, una alta y
+tres críticas**.
+- `npm audit --omit=dev`: **cero**.
+- `npm audit` completa: **cero**.
+
+**No se ha acreditado la causa de la discrepancia.** **No se declara que las seis
+vulnerabilidades sean falsos positivos** ni que las dependencias estén **libres de riesgos**.
+**DEP-01 permanece ABIERTA** y debe resolverse antes de la distribución pública.
+**Conexión con INC-01:** el diagnóstico adicional de esta discrepancia provocó la modificación
+no autorizada de `package-lock.json` descrita en §Incidencias de procedimiento de E.0; el
+lockfile fue **restaurado por el propietario** a su SHA-256 original.
 
 ### Otras
 
