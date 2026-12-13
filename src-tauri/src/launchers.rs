@@ -3650,15 +3650,6 @@ mod pruebas_integracion_adaptadores {
     use super::*;
     use std::fs;
 
-    /// Escribe `cuerpo` en `base/ruta`, creando las carpetas intermedias.
-    fn escribir_bajo(base: &Path, ruta: &str, cuerpo: &str) {
-        let f = base.join(ruta);
-        if let Some(p) = f.parent() {
-            fs::create_dir_all(p).expect("carpetas");
-        }
-        fs::write(&f, cuerpo).expect("fichero");
-    }
-
     /// `HOME` propio y exclusivo, con su directorio temporal.
     ///
     /// [F19.4] Antes esto era un `HogarTemporal` con su **propio** mutex, mientras

@@ -54,17 +54,6 @@ impl EstadoDeFuente {
         )
     }
 
-    /// Descripción corta para diagnóstico y mensajes.
-    // Pendiente de decidir su uso en 6.5.E.0 (F19.1–F19.4): mensajes de cobertura.
-    #[allow(dead_code)]
-    pub fn etiqueta(&self) -> &'static str {
-        match self {
-            EstadoDeFuente::Ausente => "ausente",
-            EstadoDeFuente::Completa => "completa",
-            EstadoDeFuente::Parcial { .. } => "parcial",
-            EstadoDeFuente::NoDisponible { .. } => "no disponible",
-        }
-    }
 }
 
 /// Lo que devuelve un escáner: los juegos **y** cómo fue la consulta.

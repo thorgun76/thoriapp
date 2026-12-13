@@ -21,8 +21,9 @@ y no se duplica aquí. Si algo discrepa, **manda el código**; para lo históric
 | **F19.6** | **APLAZADA por decisión del propietario hasta después de publicar.** Diagnóstico hecho más **evidencia empírica** (5 escaneos al arrancar en desarrollo, 3.º y 4.º solapados). **Defecto no corregido**. Deuda no bloqueante. |
 | **F19.7** | **Consolidada localmente en `389bf32`.** Implementada, auditada sin correcciones y validada en el equipo (**12/12**). Pendiente de la validación integral y CI remoto de E.0. |
 | **F19.1** | **APLAZADA por decisión del propietario hasta después de la primera publicación.** Diagnóstico técnico y evidencias hechos; **dos diseños rechazados por el auditor**; **ninguna implementación**. **Defecto no corregido**; deuda **no bloqueante** para E.0. |
-| **Siguiente intervención** | **F19.5 — advertencias de elementos sin utilizar.** |
-| Después | **Validación integral de E.0 → CI remoto.** |
+| **F19.5** | **Implementada, validada técnicamente y auditada externamente sin correcciones.** **Pendiente de consolidación mediante commit del propietario**, y de la validación integral y CI remoto de E.0. |
+| **Siguiente intervención** | **Commit de F19.5 por el propietario → test real pendiente de F19.4 → validación integral de E.0 → CI remoto → cierre de E.0.** |
+| Después | **Cierre definitivo de E.0.** |
 | **6.5.E** | **No comenzar** hasta cerrar E.0. |
 | 6.5.F / 6.5.G | Tras E.0: limpieza UX/UI y validación integral. |
 
@@ -190,7 +191,7 @@ ejecutar `npm audit fix`** sin analizarlo.
 | **F19.2** | Amazon y Sideload: propagación de errores. **Consolidada localmente (`6e32479`).** |
 | **F19.3** | Steam: acceso frente a ausencia; VDF. **Consolidada localmente (`0c7752a`).** |
 | **F19.4** | Heronite: estados de ausencia/instalación. **Consolidada localmente (`fdf7170`)**; pendiente de validación real e integral. |
-| **F19.5** | Advertencias de elementos sin utilizar. **Parcialmente saneada en D.3; NO cerrada.** **Siguiente intervención.** |
+| **F19.5** | Advertencias de elementos sin utilizar. **Implementada, validada y auditada externamente sin correcciones**; **pendiente de commit del propietario**. |
 | **F19.6** | Posibles escaneos redundantes. **Doble escaneo externo demostrado estáticamente** en `refresh_library`, más **evidencia empírica del propietario** (5 escaneos al arrancar en desarrollo, 3.º y 4.º solapados; origen exacto de cada uno **sin acreditar**). **APLAZADA hasta después de publicar**; el defecto **no está corregido**. |
 | **F19.7** | Contador de desinstalados de Heronite. **Consolidada localmente en `389bf32`**; implementada, auditada sin correcciones y validada en el equipo (12/12). Contador eliminado de Rust a React, incluido el comando IPC. |
 
@@ -230,8 +231,8 @@ ejecutar `npm audit fix`** sin analizarlo.
   **Excepciones que se mantienen:** `ResultadoDeEscaneo::combinar` y
   `ResultadoDeEscaneo::fuentes_consultadas` **conservan** su excepción `dead_code` mientras
   F19.1 siga aplazada. **No eliminar esos contratos ni introducir usos artificiales** para
-  silenciar advertencias. `EstadoDeFuente::etiqueta` queda **pendiente de evaluación en
-  F19.5**.
+  silenciar advertencias. `EstadoDeFuente::etiqueta` **ya no existe**: F19.5 eliminó ese método
+  por carecer de cualquier consumidor, junto con su atributo `dead_code`.
 - **F19.4 —** **Heronite nativo**, **sin rutas hipotéticas**. Solo instalación nativa: el
   **Flatpak de Heronite no es soporte acreditado ni requisito** de esta intervención.
   **Implementada:** ausencia, inaccesibilidad y cobertura completa/parcial se distinguen;
@@ -256,17 +257,28 @@ ejecutar `npm audit fix`** sin analizarlo.
 
 No ampliar estas decisiones por iniciativa propia: cambiarlas es una decisión de producto.
 
-#### Las tres excepciones `dead_code` de `cobertura.rs` (**temporales**)
+#### Las dos excepciones `dead_code` de `cobertura.rs` (**temporales**)
+
+**Eran tres; F19.5 retiró la primera** por no tener ningún consumidor.
 
 | Símbolo | Atributo | Retirada |
 |---|---|---|
-| `EstadoDeFuente::etiqueta` (`:59`) | `#[allow(dead_code)]` | Revisar en **E.0** si llega a usarse. |
-| `ResultadoDeEscaneo::combinar` (`:137`) | `#[cfg_attr(not(test), allow(dead_code))]` | **F19.1**, con integración productiva. |
-| `ResultadoDeEscaneo::fuentes_consultadas` (`:81`) | `#[cfg_attr(not(test), allow(dead_code))]` | **F19.1**, con integración productiva. |
+| `ResultadoDeEscaneo::combinar` (`:127`)|`#[cfg_attr(not(test), allow(dead_code))]`|**F19.1**, con integración productiva. |
+| `ResultadoDeEscaneo::fuentes_consultadas` (`:71`)|`#[cfg_attr(not(test), allow(dead_code))]`|**F19.1**, con integración productiva. |
 
-**`combinar` sigue sin conectar a producción.** **No cerrar F19.5 suprimiendo estas
-excepciones** si con ello se destruyen contratos necesarios: el cierre real exige
-**conectarla**, no silenciarla.
+Ambas **conservan atributos, contratos y pruebas**; sus pruebas pasan.
+
+**`combinar` sigue sin conectar a producción**, y **eso no es deuda de F19.5**: la
+**integración productiva pertenece a F19.1**, aplazada hasta después de la primera
+publicación. **F19.5 se cierra por saneamiento**, no por conectar esos contratos. **No cerrar
+F19.5 suprimiendo estas excepciones** si con ello se destruyen contratos necesarios, y **no
+introducir usos artificiales**.
+
+**Deuda restante de Clippy en pruebas:** **126 diagnósticos** en `--all-targets`
+(**21 → 20 `dead_code`**). Es **deuda preexistente registrada**; `AGENTS.md` prohíbe
+**ampliarla**, no exige saldarla en F19.5. **No se modifican los requisitos de CI.** No se
+afirma que estos 126 hayan sido **reproducidos históricamente**: no se hizo compilación
+histórica; la antigüedad se apoya en evidencia estática.
 
 ### Otras deudas
 
@@ -337,12 +349,15 @@ cargo audit --file Cargo.lock
    atrás por commits documentales posteriores. Comprueba siempre el `HEAD` real.
 2. Lee `STATUS.md` **§6.5.E.0** (no el fichero completo) y `docs/planificacion-fases.md`.
 3. Usa `docs/CODE_MAP.md` antes de cualquier búsqueda amplia.
-4. **F19.7 está consolidada localmente en `389bf32`**; **F19.4 está consolidada localmente**;
+4. **F19.5 está implementada, validada técnicamente y auditada externamente sin correcciones**;
+   **falta únicamente el commit del propietario**. **F19.7 está consolidada localmente en
+   `389bf32`**. **F19.4 está consolidada localmente**, pero **pendiente de validación real**.
    **la fase E.0 no está cerrada**.
-   **F19.1 y F19.6 están aplazadas** hasta después de publicar: no las implementes. La
-   siguiente es **F19.5**: advertencias de elementos sin utilizar. Después,
-   **validación integral de E.0 → CI remoto**. No inicies F19.5 ni ninguna otra fase por
-   iniciativa propia.
+   **F19.1 y F19.6 están aplazadas** hasta después de publicar y **sus defectos no están
+   corregidos**: no las implementes.
+   El orden es: **commit de F19.5 → validación real de F19.4 → validación integral de E.0 →
+   CI remoto → cierre de E.0**. **No inicies 6.5.E ni ninguna otra intervención por
+   iniciativa propia.**
 
 ---
 

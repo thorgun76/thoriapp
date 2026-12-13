@@ -14,8 +14,9 @@
 > auditor**, **ninguna implementación**. El **defecto de descubrimiento no está corregido** y
 > se acepta como **deuda no bloqueante** para E.0. **F19.6 también queda aplazada**, no
 > corregida.
-> La **siguiente intervención es F19.5**. El orden de trabajo es
-> **F19.5 → validación integral de E.0 → CI remoto**. Véase §6.5.E.0.
+> La **siguiente intervención es el commit de F19.5 por el propietario**. El orden de trabajo es
+> **commit de F19.5 → validación real de F19.4 → validación integral de E.0 → CI remoto →
+> cierre de E.0**. Véase §6.5.E.0.
 
 > **6.5.D.3 CERRADA.** La conversión del modal «Pruebas del juego» en **subvista integrada**
 > está implementada, auditada, validada y **publicada**. Commit de implementación
@@ -5275,11 +5276,19 @@ de permisos/conflicto (`File exists`). Se resuelve con **caché alternativa bajo
 
 ### 6.5.E.0 — Auditoría de escáneres (**ABIERTA; diseño general aprobado**)
 
-Sección creada al cerrar 6.5.D.1. **Diseño general aprobado; F19.2 y F19.3 consolidadas
-localmente. El resto sigue pendiente.**
+Sección creada al cerrar 6.5.D.1. **Diseño general aprobado.**
 
-**Los defectos F19.1–F19.4 son de resolución obligatoria antes de implementar 6.5.E y antes de
-publicar la versión.** No son opcionales ni se aplazan a 6.5.F.
+> **Antecedente histórico — superado.** Al abrirse esta sección, **solo F19.2 y F19.3 estaban
+> consolidadas localmente** y **F19.1–F19.4 se declaraban de resolución obligatoria antes de
+> implementar 6.5.E y antes de publicar la versión**. Aquella declaración **no describe el
+> estado vigente**: **F19.1 fue aplazada después por decisión del propietario, con excepción
+> aprobada**, y su defecto **sigue sin corregir**. Se conserva aquí como registro de lo que se
+> decidió entonces, **no como condición aplicable hoy**.
+
+**Estado vigente:** F19.2, F19.3, F19.4 y F19.7 consolidadas localmente; F19.5 implementada y
+validada, pendiente de commit. **F19.1 y F19.6 aplazadas por el propietario y no corregidas.**
+**Ninguno de los bloques de E.0 se declara cerrado** hasta la validación integral y el CI
+remoto. Véase la tabla siguiente.
 
 #### Estado operativo de E.0
 
@@ -5291,11 +5300,12 @@ publicar la versión.** No son opcionales ni se aplazan a 6.5.F.
 | **F19.6** | **APLAZADA por decisión del propietario hasta después de publicar.** Diagnóstico demostrado; **defecto no corregido**. Deuda no bloqueante. |
 | **F19.7** (Heronite: contador de desinstalados) | **Consolidada localmente en `389bf32`.** Implementada, auditada sin correcciones y validada en el equipo (**12/12**). Pendiente de la validación integral y CI remoto de E.0. |
 | **F19.1** | **APLAZADA por decisión del propietario hasta después de la primera publicación.** Diagnóstico técnico realizado; **dos diseños evaluados y rechazados por el auditor**; **ninguna implementación**. **Defecto no corregido**; deuda **no bloqueante** para E.0. |
-| **F19.5** | Pendiente. **Es la siguiente intervención.** |
+| **F19.5** (Clippy en pruebas) | **Implementada, validada técnicamente y auditada externamente sin correcciones.** **Pendiente de consolidación mediante commit del propietario**, y de la validación integral y CI remoto de E.0. |
 
 **Ninguna consolidación se declara cerrada**: falta la validación integral y el CI remoto.
 
-**Orden de trabajo acordado:** **F19.5 → validación integral de E.0 → CI remoto**.
+**Orden de trabajo acordado:** **commit de F19.5 → test real de F19.4 → validación integral de E.0
+→ CI remoto**. **No iniciar 6.5.E hasta cerrar E.0.**
 
 #### F19.2 — Amazon y Sideload: propagación de errores (**consolidada localmente**)
 
@@ -5409,7 +5419,8 @@ publicar la versión.** No son opcionales ni se aplazan a 6.5.F.
 **No se presentan como defectos confirmados** hasta demostrar su causa:
 
 - **F19.5** — Seis advertencias del compilador relativas a **siete elementos sin utilizar**.
-  **Parcialmente saneada durante 6.5.D.3; no cerrada.** Véase §F19.5.1.
+  **Saneamiento completado** (§F19.5.1): implementado, validado y auditado. **Pendiente del
+  commit del propietario.**
 - **F19.6** — Posibles **escaneos simultáneos o redundantes** entre consumidores. **Doble
   escaneo externo demostrado estáticamente dentro de `refresh_library`**; **no corregido**.
   **Observación del propietario en el equipo (evidencia empírica):** durante el arranque en
@@ -5493,33 +5504,70 @@ son incidentes de pérdida de datos demostrados en producción):
 | HEAD de referencia | `389bf32` |
 | Contenido | **24 archivos** fuente y documentación |
 
-#### F19.5.1 — Estado tras el saneamiento de D.3 (**parcial; no cerrada**)
+#### F19.5.1 — Saneamiento de Clippy en pruebas (**implementada y auditada; pendiente de commit**)
 
-**Qué se corrigió.** Las advertencias que el CI no veía (`cargo clippy --bins` no analiza el
-código de pruebas) se redujeron de **8 errores a 0** mediante las correcciones **CL-01 a CL-09**
-(§6.5.D.3). Verificado sobre el árbol de D.3 y contrastado con una compilación limpia de
-`32713bb`, donde los **8 errores eran preexistentes**.
+**Antecedente histórico (6.5.D.3).** Las advertencias que el CI no veía (`cargo clippy --bins`
+no analiza el código de pruebas) se redujeron de **8 errores a 0** mediante las correcciones
+**CL-01 a CL-09** (§6.5.D.3), verificado sobre el árbol de D.3 y contrastado con una compilación
+limpia de `32713bb`. Aquel saneamiento **dejó tres excepciones temporales** `dead_code` en
+`cobertura.rs`. **Ese era el estado antes de la intervención F19.5 que aquí se registra.**
 
-**Por qué no se cierra.** Quedan **tres excepciones temporales** `dead_code` en `cobertura.rs`
-que **no son limpieza**: existen porque esos símbolos **aún no tienen consumidor productivo**.
+**Qué hizo F19.5.** Saneamiento **mínimo**, sin ampliar el alcance:
+
+| Cambio | Archivo | Contenido |
+|---|---|---|
+| Eliminación de un símbolo huérfano|`cobertura.rs`|`EstadoDeFuente::etiqueta` **y su atributo** `#[allow(dead_code)]`: **sin ningún consumidor** productivo, de prueba ni de frontend. |
+| Eliminación de una auxiliar de pruebas|`launchers.rs`|`escribir_bajo`, **introducida en F19.2** al sustituir el `static CANDADO`; **sin consumidores**. |
+
+**Alcance exacto:** **dos archivos Rust**, **20 eliminaciones**, **ninguna adición**. **No se
+modificaron** pruebas, aserciones, lógica de negocio, persistencia, cobertura ni concurrencia.
+
+**Resultados de validación:**
+
+| Comprobación | Resultado |
+|---|---|
+| `cargo clippy --locked --bins -- -D warnings`|**EXIT 0** |
+| `cargo test --locked --bins`|**EXIT 0** — **2018 aprobadas**, **0 fallidas**, **33 ignoradas** |
+| `cargo clippy --locked --all-targets -- -D warnings`|**EXIT 101** — deuda restante, esperada |
+| Diagnósticos reales en pruebas|**127 → 126** |
+| Diagnósticos `dead_code` en pruebas|**21 → 20** |
+| Comparación individual **conservando multiplicidad**|**un diagnóstico eliminado** (`escribir_bajo`), **ninguno nuevo** |
+
+**Excepciones temporales de `cobertura.rs`: de 3 a 2.** Permanecen **exclusivamente** los dos
+contratos de F19.1:
 
 | Símbolo | Ubicación | Atributo | Retirada prevista |
 |---|---|---|---|
-| `EstadoDeFuente::etiqueta` | `cobertura.rs:59` | `#[allow(dead_code)]` | Revisar en **E.0** si llega a usarse. |
-| `ResultadoDeEscaneo::combinar` | `cobertura.rs:137` | `#[cfg_attr(not(test), allow(dead_code))]` | **F19.1**, cuando exista integración productiva. **La excepción se mantiene mientras F19.1 esté aplazada.** |
-| `ResultadoDeEscaneo::fuentes_consultadas` | `cobertura.rs:81` | `#[cfg_attr(not(test), allow(dead_code))]` | **F19.1**, cuando exista integración productiva. **La excepción se mantiene mientras F19.1 esté aplazada.** |
+| `ResultadoDeEscaneo::combinar`|`cobertura.rs:127`|`#[cfg_attr(not(test), allow(dead_code))]`|**F19.1**, con la integración productiva. **La excepción se mantiene mientras F19.1 esté aplazada.** |
+| `ResultadoDeEscaneo::fuentes_consultadas`|`cobertura.rs:71`|`#[cfg_attr(not(test), allow(dead_code))]`|**F19.1**, con la integración productiva. **La excepción se mantiene mientras F19.1 esté aplazada.** |
 
-**Condición explícita:** las dos últimas **deben revisarse y retirarse durante F19.1**, cuando
-exista integración productiva. `etiqueta` debe reevaluarse en **F19.5**.
+Ambos **conservan sus atributos, contratos y pruebas**; sus pruebas se ejecutan y pasan.
+**No se eliminan contratos necesarios** y **no se introducen usos artificiales**.
 
-**Con F19.1 aplazada, esas dos excepciones se mantienen** hasta que se retome la
-intervención. **No se eliminan** los contratos `combinar` ni `fuentes_consultadas`, y **no se
-introducen usos artificiales** para silenciar advertencias.
+**Armonización de la condición de cierre.** La formulación anterior —«el cierre real exige
+conectarla a producción»— **queda sustituida**: la **integración productiva de `combinar`
+pertenece a F19.1**, aplazada hasta después de la primera publicación. **F19.5 no exige
+resolver F19.1**: se cierra por **saneamiento**, no por conectar esos contratos a producción.
+Por eso `combinar` y `fuentes_consultadas` **no son deuda de F19.5**, sino **excepciones
+temporales justificadas** que **caducan cuando F19.1 se retome**.
 
-**No vale cerrar F19.5 eliminando solo las excepciones** si con ello se destruyen contratos
-necesarios: `combinar` implementa la **combinación de cobertura de fuentes**, y borrarla
-perdería una pieza del contrato de cobertura que F19.1–F19.4 necesitan. El cierre real exige
-**conectarla a producción**, no silenciarla ni suprimirla.
+**Deuda restante (fuera del alcance de F19.5).** Los **126 diagnósticos** que quedan en
+`--all-targets` son **deuda preexistente de Clippy en el código de pruebas**. **No se corrigen
+en F19.5**, **no modifican los requisitos de CI** (`AGENTS.md`: «no la amplíes») y **no se
+afirma que hayan sido reproducidos históricamente**: su antigüedad se apoya en **evidencia
+estática** (88 en archivos de bytes intactos, 38 en archivos modificados pero fuera de las
+zonas tocadas), **no en una compilación histórica**, que no se realizó.
+
+**Evidencias de auditoría externa:**
+
+| Paquete | Tamaño | SHA-256 | Manifiesto verificado |
+|---|---|---|---|
+| `thoriapp-f19.5-diagnostico.zip`|**967648 bytes**|`28d25c0812e22a5b23ad879ddef8ecd6c9669799a64eab055eb61cf84d883010`|**30/30** |
+| `thoriapp-f19.5-implementacion.zip`|**330215 bytes**|`ac48c9ad67efe7d8d76411fd52630070a7975b083dc3267e8dd3c9f6d64b0f4c`|**21/21** |
+
+**HEAD de referencia de ambos paquetes:** `c3b099d`. **Auditoría externa independiente
+favorable, sin correcciones.** **Pendiente de consolidación mediante commit del propietario**
+y de la validación integral y CI remoto de E.0.
 
 #### Pruebas reales pendientes con plataformas externas a Steam
 
