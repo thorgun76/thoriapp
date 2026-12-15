@@ -123,14 +123,17 @@ Unifica Steam, Lutris, Heroic y Heronite en un solo formato de juego.
 - **Rust**: `src-tauri/src/launchers.rs`, `src-tauri/src/steam.rs`,
   `src-tauri/src/steam_launch.rs` (`localconfig.vdf`, **solo lectura**),
   `src-tauri/src/covers.rs`.
-- **IPC**: `scan_library`, `scan_external_launchers`, `refresh_library`, `search_store`,
+- **IPC**: `scan_library`, `scan_external_launchers`, `refresh_library`,
+  `reescaneo_de_biblioteca` (INC-06.B.1), `search_store`,
   `steam_launch_options`, `steam_launch_options_para_juego`,
   `get_local_cover`, `diagnose_covers`, `game_info`, `open_url`. En `main.rs`.
 - **Contrato TS**: `src/lib/types.ts::Game`, `OpcionesSteam`, `GameInfo`,
   `LauncherFilter`, `BinaryInfo`.
-- **Cliente**: `api.scanLibrary`, `scanExternalLaunchers`, `refreshLibrary`, `searchStore`,
-  `steamLaunchOptions`, `steamLaunchOptionsParaJuego`,
-  `getLocalCover`, `diagnoseCovers`, `gameInfo`, `openUrl`.
+- **Cliente**: `api.reescaneoDeBiblioteca` (única vía de la biblioteca instalada desde
+  INC-06.B.2), `searchStore`, `steamLaunchOptions`, `steamLaunchOptionsParaJuego`,
+  `getLocalCover`, `diagnoseCovers`, `gameInfo`, `openUrl`. Conservan wrapper **sin consumidor**
+  en la interfaz `api.scanLibrary`, `scanExternalLaunchers`, `refreshLibrary` (y
+  `inventarioDeDatos`): los comandos Rust siguen registrados con su firma intacta.
 - **Cobertura de Steam (F19.3, en `steam.rs`)**: `parsear_vdf_documento` y `tokenizar_vdf`
   (lector VDF estructural; un bloque incompleto se conserva como `NodoVdf::BloqueIncompleto`
   y **no** se acredita), `NodoVdf::hijos_cualquiera`/`contenedor`, `bibliotecas_declaradas`,
@@ -141,13 +144,75 @@ Unifica Steam, Lutris, Heroic y Heronite en un solo formato de juego.
   `useLocalCover.ts`, `useSteamLaunch.ts` (`usarOpcionesSteam`), `useGameDetails.ts` →
   `src/components/LibraryView.tsx`, `GameSidebar.tsx`, `GameCard.tsx`, `GameBadges.tsx`,
   `GameTabs.tsx`, `AppidPicker.tsx`, `AvisoSteamDesincronizado.tsx`.
+- **Biblioteca histórica (6.5.E.1)**: juegos que **conservan pruebas** y la biblioteca
+  no detecta. Rust decide la selección (`benchmarks.rs::juegos_historicos_de`, pura) e
+  `juegos_historicos` la envía con la cobertura de su escaneo (`CoberturaIpc`, derivada de
+  `CoberturaDeBiblioteca` sin serializar el enum interno). El frontend **no** compara
+  identidades: `LibraryView.tsx` → `GameCardHistorica.tsx`, y `App.tsx` cruza
+  `idsDePruebas` por **id** con el historial (`PruebasHistoricas::proyectarPruebas`) para
+  abrir `DetalleGrabacion` sin volver a pedir la grabación. `inventario_de_datos` no cambia
+  de contrato: ambos comandos comparten `leer_inventario`.
+  **Lectura por ids (6.5.E.1.r1 / A04)**: el inventario cuenta lo que hay **en disco**, pero
+  `load_benchmarks` aplica `trim_history` antes de devolver. En un archivo legado con más
+  grabaciones que `MAX_BENCHMARKS_PER_GAME`, los ids publicados no aparecían nunca. Por eso
+  la vista histórica lee con `load_benchmarks_historicos`, que devuelve **exactamente** los
+  ids pedidos sin recortar, sin reconstruir identidad y propagando el error de lectura. Si
+  dos grabaciones comparten id devuelve ambas y `proyectarPruebas` las detecta. `App.tsx`
+  pide los `idsDePruebas` **ya proyectados** (selección de un juego), no el inventario
+  entero.
+- **Reescaneo integral (INC-06.B.1 + integración B.2)**: `launchers.rs::reescaneo_de_biblioteca`
+  (comando Tauri en `main.rs`, que llama antes a `catalogo_lanzadores::actualizar()`) devuelve
+  `ReescaneoDeBiblioteca`: las **cuatro** fuentes por separado (`steam`, `lutris`, `heroic`,
+  `heronite`), cada una un `ResultadoDeFuenteIpc<T>` con `juegos`, `cobertura`
+  (`CoberturaDeFuenteIpc`: `ausente`, `completa`, `parcial`, `no_disponible`) y `motivo`
+  opcional; sin campo combinado. La cobertura se traduce de `EstadoDeFuente`
+  (`resultado_de_fuente_ipc`) y cada fuente se consulta con su lector productivo
+  (`scan_library_en`, `scan_lutris_games_con_estado_con`, `scan_heroic_games_con_estado_con`,
+  `heronite_scan_en`), todas con el `home` recibido por argumento: la resolución de candidatas
+  de Lutris y Heroic está parametrizada (`localizar_lutris_en(home)`, `localizar_heroic_en(home)`;
+  los envoltorios `localizar_lutris()`/`localizar_heroic()` delegan en ellas con `home_dir()`),
+  y **la ruta productiva no escribe `HOME`**: `reescaneo_de_biblioteca_en_home` no toca
+  variables de entorno ni usa el candado de pruebas. Queda una dependencia residual heredada
+  del lector de Heronite: la expansión de `~/` en rutas de instalación
+  (`expandir_ruta_con_tilde`, vía `estado_de_install_target`), que solo afecta a catálogos
+  Heronite con rutas `~/...`. Aísla fallos por fuente y no convierte errores en ausencia. El orden y
+  dedupe por lanzador se extrajeron de `scan_all_launchers` a `aplicar_orden_y_dedupe_externos`
+  (única implementación, reutilizada por los dos). Contrato cubierto por
+  `launchers.rs::pruebas_reescaneo_biblioteca_inc06b1` (R1–R17).
+- **Integración del reescaneo integral (INC-06.B.2, B.2.1/B.2.2/r1/r2 — corrige C4-A02)**:
+  `src/lib/api.ts::reescaneoDeBiblioteca` invoca el comando; `hooks/useLibrary.ts` define el
+  estado de fuentes (`EstadoDeFuentes`, `FUENTES_INSTALADAS`), transiciones puras
+  (`estadoInicialDeFuentes`, `aplicarReescaneo` —una respuesta válida puede actualizar unas
+  fuentes y conservar otras: la lista aceptada de una fuente **se sustituye** solo con
+  cobertura `completa` o `ausente`; `parcial` o `no_disponible` **conservan** su última lista
+  aceptada—, `aplicarFalloIpc`, `aplicarFalloProcesamiento`, `aplicarFalloPreparacion`),
+  publicación atómica (`PublicacionDeBiblioteca { estado, derivado, resumen }`,
+  `publicarEstado`; una sola derivación **conjunta** `derivaDeBiblioteca` →
+  `dedupeAgainstSteam` sobre las listas aceptadas de las cuatro fuentes) y
+  `reescanearInstalado()` (pide el IPC). Los fallos de preparación, IPC o procesamiento
+  **reutilizan la derivación válida anterior sin recalcularla** (`recomputar: false`) y
+  publican el estado de fallo correspondiente (`falloIpc`, `falloProcesamiento` o
+  `falloPreparacion`), con aviso persistente y sin `vacioConfirmado`. El **vacío confirmado**
+  (`vacioConfirmado`) exige cobertura fiable de las cuatro fuentes (`completa` o `ausente`),
+  ausencia de juegos visibles (`totalVisible === 0`) y ausencia de fallos que invaliden la
+  confirmación. **`App.tsx` es el único coordinador** (`admitirManual`, `despachar`, `liberar`,
+  `lanzarInstalado`, `lanzarHistorico`; refs `instaladoOcupado`, `generacionInstalado`,
+  `generacionHistorico`, `intencionPendiente`; estado `scanningInstalado`): como mucho una
+  operación de biblioteca en vuelo, admisión antes de efectos, desenlace histórico pendiente
+  con prioridad, avisos (`AVISO_FALLO_IPC`, `AVISO_COBERTURA_LIMITADA`,
+  `AVISO_FALLO_PROCESAMIENTO`) emitidos desde `App`. `LibraryView.tsx` recibe
+  `avisoDeCobertura`, `vacioConfirmado` y la bandera de actividad; `Topbar.tsx` refleja la
+  actividad. Pruebas `useLibrary.test.ts` y `App.test.tsx` (`[r2 · R1..R8]`, B47–B62).
 - **Lógica pura TS**: `src/lib/gameView.ts`, `src/lib/appid.ts`,
   `src/lib/appidOverride.ts`, `src/lib/dedupe.ts`, `src/lib/links.ts`,
   `src/lib/navigation.ts`.
 - **Tests**: `launchers.rs::tests`, `pruebas_lutris_yml`, `pruebas_adaptadores_reales`,
   `pruebas_integracion_adaptadores` · `steam.rs::tests`, `pruebas_escaneo_steam`,
-  **`pruebas_f193`** y **`pruebas_f193_r2`** (cobertura de Steam, F19.3), `steam_launch.rs::tests`,
+  **`pruebas_f193`** y **`pruebas_f193_r2`** (cobertura de Steam, F19.3),
+  `pruebas_cobertura_inc06a`, `pruebas_heronite_f194`, `pruebas_heroic_f192`,
+  `pruebas_reescaneo_biblioteca_inc06b1` (INC-06.B.1), `steam_launch.rs::tests`,
   `covers.rs::tests` · `components/LibraryView.test.tsx`, `GameCard.test.tsx`,
+  `GameCardHistorica.test.tsx`, `PruebasHistoricas.test.tsx`,
   `GameSidebar.test.tsx`, `GameBadges.test.tsx`, `GameTabs.test.tsx`,
   `AppidPicker.test.tsx`, `AvisoSteamDesincronizado.test.tsx` · `hooks/useLibrary.test.ts`,
   `useLocalCover.test.ts`, `useSteamLaunch.test.tsx`, `useGameDetails.test.ts` ·
@@ -907,8 +972,8 @@ Afecta a todas las vistas; no pertenece a una funcionalidad.
 
 ## 3. Comandos IPC
 
-**79 comandos declarados y registrados; 75 invocados desde `api.ts`; 4 registrados sin
-invocación TypeScript; 7 wrappers sin consumidor de aplicación.** Índice completo con la
+**84 comandos declarados, 84 registrados y 81 invocados desde `api.ts`; 3 registrados sin
+invocación TypeScript; 10 wrappers sin consumidor de aplicación** (tras INC-06.B.2 / C.5). Índice completo con la
 correspondencia comando → método, el módulo dueño, las excepciones verificadas y el significado
 de cada cifra: **`docs/IPC_MAP.md`**.
 

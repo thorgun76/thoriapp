@@ -77,16 +77,50 @@ interface Diferida<T> {
   promesa: Promise<T>;
   resolver: (v: T) => void;
   rechazar: (e: unknown) => void;
+  /**
+   * [6.5.E.1.r2] Marca que la llamada simulada **consumió** esta promesa.
+   *
+   * Sin esto, un resolutor opcional (`resolver?.(...)`) permitía que el escenario no se
+   * ejecutara en silencio: si nadie había consumido la promesa, la llamada no hacía nada y
+   * la prueba pasaba igual.
+   *
+   * Es **opt-in**: las pruebas anteriores a r2 resuelven sin marcar y siguen funcionando
+   * igual. Solo las pruebas que exigen la garantía estricta llaman a `marcarConsumida` y, a
+   * partir de ahí, resolver o rechazar sin consumo lanza.
+   */
+  marcarConsumida: () => void;
+  readonly consumida: boolean;
 }
 
 function diferida<T>(): Diferida<T> {
   let resolver!: (v: T) => void;
   let rechazar!: (e: unknown) => void;
+  let consumida = false;
+  let estricta = false;
   const promesa = new Promise<T>((res, rej) => {
     resolver = res;
     rechazar = rej;
   });
-  return { promesa, resolver, rechazar };
+  return {
+    promesa,
+    marcarConsumida: () => {
+      consumida = true;
+      estricta = true;
+    },
+    get consumida() {
+      return consumida;
+    },
+    resolver: (v: T) => {
+      // Solo estricto si la prueba ha optado por marcarla: así las pruebas previas a r2,
+      // que resuelven sin marcar, no cambian de comportamiento.
+      if (consumida === false && estricta) throw new Error('Se resolvió una promesa que nadie consumió');
+      resolver(v);
+    },
+    rechazar: (e: unknown) => {
+      if (consumida === false && estricta) throw new Error('Se rechazó una promesa que nadie consumió');
+      rechazar(e);
+    },
+  };
 }
 
 /**
@@ -125,6 +159,18 @@ const borrarPerfil = vi.fn();
 const analizarComando = vi.fn();
 const estadosDelComando = vi.fn();
 const serializarComando = vi.fn();
+/** [6.5.E.1] Peticiones de la biblioteca histórica. */
+const juegosHistoricos = vi.fn();
+/**
+ * [INC-06.B.2.2] Reescaneo integral (`reescaneo_de_biblioteca`). Controlado por prueba: las
+ * pruebas existentes reciben por defecto la biblioteca de `juegos` como respuesta completa de
+ * Steam y fuentes externas vacías completas.
+ */
+const reescaneoDeBiblioteca = vi.fn();
+/** [INC-06.B.2.2] Llamadas al flujo antiguo (`scanLibrary`/`refreshLibrary`/`scanExternalLaunchers`). */
+const llamadasFlujoRetirado: unknown[][] = [];
+/** [6.5.E.1.r1 / A04] Lectura del historial por ids exactos, sin recortar. */
+const loadBenchmarksHistoricos = vi.fn();
 
 let perfiles: ReturnType<typeof perfil>[] = [];
 let juegos: (typeof JUEGO_A)[] = [];
@@ -147,9 +193,22 @@ vi.mock('./lib/api', () => {
   // de `vi.mock` se iza al principio del archivo, así que un literal con `juegos`/`perfiles`
   // chocaría con la TDZ de esos `let`; por eso se resuelven en el momento de la llamada.
   const estaticas = (): Record<string, unknown> => ({
-    scanLibrary: juegos,
-    refreshLibrary: juegos,
-    scanExternalLaunchers: [],
+    // [INC-06.B.2.2] Flujo retirado: ya no debe invocarse. Se registra el intento para
+    // que las pruebas puedan afirmar que no se llama.
+    scanLibrary: (...a: unknown[]) => {
+      llamadasFlujoRetirado.push(['scanLibrary', ...a]);
+      return juegos;
+    },
+    refreshLibrary: (...a: unknown[]) => {
+      llamadasFlujoRetirado.push(['refreshLibrary', ...a]);
+      return juegos;
+    },
+    scanExternalLaunchers: (...a: unknown[]) => {
+      llamadasFlujoRetirado.push(['scanExternalLaunchers', ...a]);
+      return [];
+    },
+    // [INC-06.B.2.2] Único escaneo de biblioteca instalada: lo controla cada prueba.
+    reescaneoDeBiblioteca: () => reescaneoDeBiblioteca(),
     // La búsqueda de la barra superior devuelve la biblioteca como sugerencias.
     searchStore: juegos,
     loadProfiles: perfiles.map((p) => ({
@@ -164,6 +223,10 @@ vi.mock('./lib/api', () => {
       return { sin_resolucion: { motivo: 'sin_datos' } };
     },
     inventarioDeDatos: () => [],
+    // [6.5.E.1] La biblioteca histórica se controla desde cada prueba.
+    juegosHistoricos: () => juegosHistoricos(),
+    // [A04] El historial histórico se lee por ids exactos, no con el lector recortado.
+    loadBenchmarksHistoricos: (ids: string[]) => loadBenchmarksHistoricos(ids),
     loadBenchmarks: [],
     loadBenchmarksForGame: [],
     getRules: { params: [PARAM] },
@@ -200,6 +263,14 @@ vi.mock('./lib/api', () => {
       referencia_vigente: false,
     },
     configurarRecogida: { ok: true },
+    // [INC-06.B.2.2] Sin esto la recogida automática falla al arrancar y su toast de error
+    // (ajeno a la biblioteca) pisa el toast que estas pruebas comprueban.
+    inicializarRecogida: {
+      activo: false,
+      decidido: true,
+      suspendida: null,
+      referencia_vigente: false,
+    },
     scanNewMangohudLogs: [],
     estadoObservador: null,
     // Rust devuelve el perfil confirmado (no un booleano): `cargarPerfilEnJuego` usa
@@ -243,6 +314,8 @@ vi.mock('./lib/api', () => {
           }
           if (prop === 'saveComparisonEvaluada') return saveComparisonEvaluada;
           if (prop === 'loadBenchmarksForGame') return loadBenchmarksForGame;
+          // [6.5.E.1] La vista histórica lee el historial completo y proyecta por id.
+          if (prop === 'loadBenchmarks') return loadBenchmarks;
           if (prop === 'validarCargaDePerfil') {
             // Se valida contra la colección viva: el perfil que Rust «confirmaría».
             return (id: string) =>
@@ -268,6 +341,32 @@ vi.mock('./lib/api', () => {
         },
       }
     ),
+  };
+});
+
+// [INC-06.B.2.2-r1 · B59] Notificador del toast. Normalmente es el real de `useConfirm`;
+// una prueba lo hace lanzar de verdad al notificar para comprobar el fallo de notificación
+// tras aplicar (B41-C/B58-D) sin ganchos de inyección en producción.
+const useToastReal = vi.hoisted(() => ({ lanzarAlNotificar: null as null | (() => Error) }));
+vi.mock('./hooks/useConfirm', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./hooks/useConfirm')>();
+  return {
+    ...actual,
+    useToast: (ms?: number) => {
+      const r = actual.useToast(ms);
+      return {
+        ...r,
+        setToast: (v: string | null) => {
+          // Solo la notificación con texto lanza; la limpieza (`null`) del temporizador no.
+          if (v !== null && useToastReal.lanzarAlNotificar) {
+            const e = useToastReal.lanzarAlNotificar();
+            useToastReal.lanzarAlNotificar = null;
+            throw e;
+          }
+          return r.setToast(v);
+        },
+      };
+    },
   };
 });
 
@@ -457,6 +556,34 @@ beforeEach(() => {
   saveComparisonEvaluada.mockReset();
   loadBenchmarksForGame.mockReset();
   loadBenchmarksForGame.mockResolvedValue([]);
+  // [6.5.E.1] Por defecto el historial está vacío: sin esto el mock devolvería `undefined`
+  // y `useBenchmarks` leería `.length` de la nada.
+  loadBenchmarks.mockReset();
+  loadBenchmarks.mockResolvedValue([]);
+  // [A04] Por defecto no devuelve grabaciones: cada prueba decide las suyas.
+  loadBenchmarksHistoricos.mockReset();
+  loadBenchmarksHistoricos.mockResolvedValue([]);
+  llamadasFlujoRetirado.length = 0;
+  // [INC-06.B.2.2] Respuesta por defecto del reescaneo integral: los juegos de `juegos` como
+  // Steam completo y las tres fuentes externas completas y vacías.
+  reescaneoDeBiblioteca.mockReset();
+  reescaneoDeBiblioteca.mockImplementation(() =>
+    Promise.resolve({
+      steam: {
+        cobertura: 'completa',
+        juegos: juegos.map((g) => ({
+          appid: g.appid,
+          name: g.name,
+          install_dir: null,
+          identidad: g.identidad,
+          juego_id: g.juego_id,
+        })),
+      },
+      lutris: { cobertura: 'completa', juegos: [] },
+      heroic: { cobertura: 'completa', juegos: [] },
+      heronite: { cobertura: 'completa', juegos: [] },
+    })
+  );
 });
 
 afterEach(() => {
@@ -488,6 +615,8 @@ function montar(): ReactElement {
 const compareBenchmarksEvaluada = vi.fn();
 const saveComparisonEvaluada = vi.fn();
 const loadBenchmarksForGame = vi.fn();
+/** [6.5.E.1] Lectura del historial completo para la vista histórica. */
+const loadBenchmarks = vi.fn();
 
 describe('C06.1 · actualizar desde el modal persiste una sola vez', () => {
   it('llama a updateProfile exactamente una vez y no crea perfil', TIMEOUT, async () => {
@@ -1796,4 +1925,1602 @@ describe('6.5.D.3.4 · D3-A1 continuación unificada', () => {
     },
     A1
   );
+});
+
+/**
+ * [6.5.E.1] Integración de la biblioteca de juegos no detectados.
+ *
+ * Lo que se demuestra aquí es el **cableado de `App`**: que no se pide nada al arrancar,
+ * que se pide una sola vez al pulsar, que una respuesta vieja no pisa a una nueva, y que
+ * abrir y cerrar el detalle no vuelve a pedir nada. La selección de los juegos la decide
+ * Rust y se prueba en `benchmarks.rs`; aquí se comprueba el transporte y el estado.
+ */
+describe('6.5.E.1 · biblioteca de juegos no detectados', () => {
+  const JUEGO_HISTORICO = {
+    clave: 'appid:4623570',
+    etiqueta: 'Deskrawl',
+    appid: 4623570,
+    identidad: ['steam:4623570'],
+    fuentes: ['pruebas'],
+    pruebas: 1,
+    comparaciones: 0,
+    perfiles: 0,
+    idsDePruebas: ['h1'],
+    idsDeComparaciones: [],
+    idsDePerfiles: [],
+    asignacionSegura: true,
+    instalacion: 'no_encontrado',
+    aviso: '',
+  };
+
+  const HISTORIAL_HISTORICO = {
+    id: 'h1',
+    profile_id: 'p1',
+    game_name: 'Deskrawl',
+    appid: 4623570,
+    timestamp: '2026-11-01T10:00:00',
+    duration_seconds: 120,
+    duracion_medida: 120,
+    avg_fps: 60,
+    fps_1_percent_low: 50,
+    fps_0_1_percent_low: 40,
+    max_fps: 75,
+    min_fps: 35,
+    frame_time_avg: 16.6,
+    frame_time_1_percent_high: 25,
+    total_frames: 7200,
+    notes: null,
+    launch_command: 'gamemoderun %command%',
+  };
+
+  beforeEach(() => {
+    juegosHistoricos.mockReset();
+    juegosHistoricos.mockResolvedValue({ juegos: [JUEGO_HISTORICO], cobertura: 'completa' });
+  });
+
+  /** Pulsa «Ver no instalados», que es el único punto de lanzamiento. */
+  async function pedirNoInstalados() {
+    const boton = await waitFor(() => {
+      const b = Array.from(document.querySelectorAll('button')).find((n) =>
+        textoBoton(n).includes('Ver no instalados')
+      );
+      if (!b) throw new Error('No hay botón «Ver no instalados»');
+      return b;
+    });
+    fireEvent.click(boton);
+    return boton;
+  }
+
+  /** Pulsa «Volver a instalados» de la vista histórica. */  async function volverAInstalados() {
+    const b = await waitFor(() => {
+      const n = Array.from(document.querySelectorAll('button')).find((x) =>
+        textoBoton(x).includes('Volver a instalados')
+      );
+      if (!n) throw new Error('No hay botón «Volver a instalados»');
+      return n;
+    });
+    fireEvent.click(b);
+  }
+
+  it('no pide nada al arrancar la app', TIMEOUT, async () => {
+    render(montar());
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+    // La biblioteca histórica es una consulta explícita: cero peticiones sin pulsar.
+    expect(juegosHistoricos).not.toHaveBeenCalled();
+  });
+
+  it('una pulsación produce exactamente una petición', TIMEOUT, async () => {
+    render(montar());
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+    await pedirNoInstalados();
+    await waitFor(() => expect(screen.getByText('Deskrawl')).toBeTruthy(), { timeout: 5000 });
+    expect(juegosHistoricos).toHaveBeenCalledTimes(1);
+  });
+
+  it('la rejilla instalada y la histórica no conviven (A01)', TIMEOUT, async () => {
+    render(montar());
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+    await pedirNoInstalados();
+    await waitFor(() => expect(screen.getByText('Deskrawl')).toBeTruthy(), { timeout: 5000 });
+
+    // Vista única: el juego instalado ya no está en pantalla.
+    expect(document.body.textContent).not.toContain('Juego A');
+    // Y no hay forma de volver sin usar el botón explícito.
+    expect(screen.getByRole('button', { name: /Volver a instalados/i })).toBeTruthy();
+  });
+
+  it('«Volver a instalados» devuelve a la rejilla e invalida el inventario (A01, A05, r2)', TIMEOUT, async () => {
+    render(montar());
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+    await pedirNoInstalados();
+    await waitFor(() => expect(screen.getByText('Deskrawl')).toBeTruthy(), { timeout: 5000 });
+
+    await volverAInstalados();
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'), {
+      timeout: 5000,
+    });
+    expect(document.body.textContent).not.toContain('Deskrawl');
+    // [r2] Reentrar **sí** vuelve a consultar: entre la salida y la entrada pudo cambiar
+    // el conjunto instalado. Conservar el resultado era justo el defecto corregido: un
+    // juego reinstalado seguía apareciendo en «no instalados» indefinidamente.
+    await pedirNoInstalados();
+    await waitFor(() => expect(screen.getByText('Deskrawl')).toBeTruthy(), { timeout: 5000 });
+    expect(juegosHistoricos).toHaveBeenCalledTimes(2);
+  });
+
+  it('el buscador de la histórica sobrevive a abrir un juego y volver (A05)', TIMEOUT, async () => {
+    loadBenchmarksHistoricos.mockResolvedValue([HISTORIAL_HISTORICO]);
+    render(montar());
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+    await pedirNoInstalados();
+    await waitFor(() => expect(screen.getByText('Deskrawl')).toBeTruthy(), { timeout: 5000 });
+
+    // Se escribe en el buscador propio.
+    const buscador = screen.getByRole('searchbox', {
+      name: /Buscar entre los juegos no detectados/i,
+    });
+    fireEvent.change(buscador, { target: { value: 'desk' } });
+
+    // Ir a las pruebas del juego y volver.
+    fireEvent.click(screen.getByRole('button', { name: /Deskrawl: 1 prueba guardada/i }));
+    await waitFor(
+      () => expect(screen.getByRole('button', { name: /Volver a los juegos no instalados/i })).toBeTruthy(),
+      { timeout: 5000 }
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Volver a los juegos no instalados/i }));
+
+    // El texto del buscador sigue ahí: el contexto no se pierde al desmontar la vista.
+    await waitFor(
+      () => {
+        const b = screen.getByRole('searchbox', {
+          name: /Buscar entre los juegos no detectados/i,
+        }) as HTMLInputElement;
+        expect(b.value).toBe('desk');
+      },
+      { timeout: 5000 }
+    );
+    expect(juegosHistoricos).toHaveBeenCalledTimes(1);
+  });
+
+  it('dos clics seguidos no lanzan dos peticiones a la vez (A02)', TIMEOUT, async () => {
+    // La primera queda en vuelo a propósito: es justo la ventana del doble clic.
+    let resolver: ((v: unknown) => void) | undefined;
+    juegosHistoricos.mockReturnValueOnce(
+      new Promise((res) => {
+        resolver = res;
+      })
+    );
+    render(montar());
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+
+    const boton = await pedirNoInstalados();
+    // Segundo clic con la petición aún pendiente: debe rebotar en el cerrojo síncrono, no
+    // en el `disabled`, que no surte efecto hasta el siguiente render.
+    fireEvent.click(boton);
+    fireEvent.click(boton);
+
+    await act(async () => {
+      resolver?.({ juegos: [JUEGO_HISTORICO], cobertura: 'completa' });
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    });
+    await waitFor(() => expect(screen.getByText('Deskrawl')).toBeTruthy(), { timeout: 5000 });
+    expect(juegosHistoricos).toHaveBeenCalledTimes(1);
+  });
+
+  it('salir durante la petición y reentrar no solapa escaneos (A02)', TIMEOUT, async () => {
+    let resolver: ((v: unknown) => void) | undefined;
+    juegosHistoricos.mockReturnValueOnce(
+      new Promise((res) => {
+        resolver = res;
+      })
+    );
+    render(montar());
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+    await pedirNoInstalados();
+
+    // Se sale de la vista con la petición todavía en vuelo.
+    await volverAInstalados();
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+
+    // Reentrar mientras sigue pendiente: no arranca un segundo escaneo.
+    await pedirNoInstalados();
+    expect(juegosHistoricos).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolver?.({ juegos: [JUEGO_HISTORICO], cobertura: 'completa' });
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    });
+    await waitFor(() => expect(screen.getByText('Deskrawl')).toBeTruthy(), { timeout: 5000 });
+  });
+
+  it('un fallo libera el cerrojo y se puede reintentar (A02)', TIMEOUT, async () => {
+    juegosHistoricos.mockRejectedValueOnce(new Error('archivo ilegible'));
+    render(montar());
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+    await pedirNoInstalados();
+    await waitFor(() => expect(document.body.textContent).toContain('archivo ilegible'), {
+      timeout: 5000,
+    });
+    // No se afirma que no haya juegos: no se pudo mirar.
+    expect(document.body.textContent).not.toContain('No hay juegos pendientes');
+
+    // El cerrojo se liberó: reintentar sí lanza una petición nueva.
+    juegosHistoricos.mockResolvedValueOnce({
+      juegos: [JUEGO_HISTORICO],
+      cobertura: 'completa',
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^Reintentar$/i }));
+    await waitFor(() => expect(screen.getByText('Deskrawl')).toBeTruthy(), { timeout: 5000 });
+    expect(juegosHistoricos).toHaveBeenCalledTimes(2);
+  });
+
+  it('una respuesta descartada de A no pisa al resultado vigente (A03)', TIMEOUT, async () => {
+    // [r2] Reescrita. En r1 el «viejo» era un mock que ninguna llamada consumía y se
+    // resolvía con `resolverTardia?.(...)`, que si no había consumidor no hacía **nada**.
+    // Aquí la respuesta existe de verdad, se consume, y se comprueba que fue consumida.
+    //
+    // Garantía: A queda obsoleta (sale y reentra mientras sigue en vuelo), B se lanza al
+    // liberarse la guarda, y solo el resultado de B se presenta.
+    const a = diferida<{ juegos: unknown[]; cobertura: string }>();
+    juegosHistoricos.mockImplementationOnce(() => {
+      a.marcarConsumida();
+      return a.promesa;
+    });
+    render(montar());
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+    await pedirNoInstalados();
+    expect(juegosHistoricos).toHaveBeenCalledTimes(1);
+    expect(a.consumida).toBe(true);
+
+    // Salida y reentrada con A todavía pendiente: A queda invalidada, B no arranca aún.
+    await volverAInstalados();
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+    const b = diferida<{ juegos: unknown[]; cobertura: string }>();
+    juegosHistoricos.mockImplementationOnce(() => {
+      b.marcarConsumida();
+      return b.promesa;
+    });
+    await pedirNoInstalados();
+    expect(juegosHistoricos).toHaveBeenCalledTimes(1);
+
+    // A termina: su resultado se descarta y B se lanza **exactamente una vez**.
+    await act(async () => {
+      a.resolver({
+        juegos: [{ ...JUEGO_HISTORICO, etiqueta: 'Viejo', clave: 'appid:1', appid: 1 }],
+        cobertura: 'completa',
+      });
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    });
+    await waitFor(() => expect(juegosHistoricos).toHaveBeenCalledTimes(2), { timeout: 5000 });
+    expect(b.consumida).toBe(true);
+    expect(document.body.textContent).not.toContain('Viejo');
+
+    // Y el resultado vigente (B) sí se presenta.
+    await act(async () => {
+      b.resolver({
+        juegos: [{ ...JUEGO_HISTORICO, etiqueta: 'Nuevo', clave: 'appid:999', appid: 999 }],
+        cobertura: 'completa',
+      });
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    });
+    await waitFor(() => expect(screen.getByText('Nuevo')).toBeTruthy(), { timeout: 5000 });
+    expect(document.body.textContent).not.toContain('Viejo');
+  });
+
+  it('un error descartado de A no pisa al resultado vigente (A03)', TIMEOUT, async () => {
+    // [r2] Reescrita. La versión de r1 rechazaba la primera promesa **cuando todavía era la
+    // vigente**: eso es un error vigente, no uno descartado. Aquí A se rechaza **después**
+    // de quedar obsoleta, y se comprueba que no escribe ni resucita un estado de error.
+    const a = diferida<{ juegos: unknown[]; cobertura: string }>();
+    juegosHistoricos.mockImplementationOnce(() => {
+      a.marcarConsumida();
+      return a.promesa;
+    });
+    render(montar());
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+    await pedirNoInstalados();
+    expect(a.consumida).toBe(true);
+
+    // Sale y vuelve a entrar: A deja de ser vigente pero sigue en vuelo.
+    await volverAInstalados();
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+    const b = diferida<{ juegos: unknown[]; cobertura: string }>();
+    juegosHistoricos.mockImplementationOnce(() => {
+      b.marcarConsumida();
+      return b.promesa;
+    });
+    await pedirNoInstalados();
+    expect(juegosHistoricos).toHaveBeenCalledTimes(1);
+
+    // A falla **ya obsoleta**: el error se descarta y se libera la guarda para lanzar B.
+    await act(async () => {
+      a.rechazar(new Error('error viejo de A'));
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    });
+    await waitFor(() => expect(juegosHistoricos).toHaveBeenCalledTimes(2), { timeout: 5000 });
+    expect(b.consumida).toBe(true);
+    // El error descartado no llegó a pintarse: la vista sigue cargando B, sin ese mensaje.
+    expect(document.body.textContent).not.toContain('error viejo de A');
+
+    await act(async () => {
+      b.resolver({ juegos: [JUEGO_HISTORICO], cobertura: 'completa' });
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    });
+    await waitFor(() => expect(screen.getByText('Deskrawl')).toBeTruthy(), { timeout: 5000 });
+    expect(document.body.textContent).not.toContain('error viejo de A');
+  });
+
+  it('leer las pruebas usa el lector por ids exactos (A04)', TIMEOUT, async () => {
+    loadBenchmarksHistoricos.mockResolvedValue([HISTORIAL_HISTORICO]);
+    render(montar());
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+    await pedirNoInstalados();
+    await waitFor(() => expect(screen.getByText('Deskrawl')).toBeTruthy(), { timeout: 5000 });
+
+    fireEvent.click(screen.getByRole('button', { name: /Deskrawl: 1 prueba guardada/i }));
+    await waitFor(
+      () => expect(screen.getByRole('button', { name: /Volver a los juegos no instalados/i })).toBeTruthy(),
+      { timeout: 5000 }
+    );
+    // Se pidieron exactamente los ids que publicó Rust, y **no** el historial recortado.
+    expect(loadBenchmarksHistoricos).toHaveBeenCalledWith(['h1']);
+    // `loadBenchmarks` sí lo usa `useBenchmarks` para su propio historial general; lo que se
+    // comprueba es que la vista histórica no lo usa como fuente de estas grabaciones.
+    expect(loadBenchmarksHistoricos).toHaveBeenCalledTimes(1);
+    await waitFor(() =>
+      expect(document.body.textContent).toContain('gamemoderun %command%'),
+      { timeout: 5000 }
+    );
+  });
+
+  it('el detalle de una prueba no vuelve a pedir nada', TIMEOUT, async () => {
+    render(montar());
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+    await pedirNoInstalados();
+    await waitFor(() => expect(screen.getByText('Deskrawl')).toBeTruthy(), { timeout: 5000 });
+    fireEvent.click(screen.getByRole('button', { name: /Deskrawl: 1 prueba guardada/i }));
+    await waitFor(() => expect(loadBenchmarksHistoricos).toHaveBeenCalledTimes(1), {
+      timeout: 5000,
+    });
+    expect(juegosHistoricos).toHaveBeenCalledTimes(1);
+  });
+
+  it('reabrir el mismo juego no deja que la respuesta anterior escriba (A03)', TIMEOUT, async () => {
+    // Misma clave de juego en las dos aperturas: es justo el caso que `juego.clave` no
+    // distingue. La identidad tiene que ser la **apertura**, no el juego.
+    //
+    // [r2] Promesa controlada estricta: la primera apertura se consume de verdad y su
+    // resolución se comprueba; antes `resolverPrimera?.(...)` podía no ejecutar nada.
+    const primera = diferida<unknown[]>();
+    loadBenchmarksHistoricos.mockImplementationOnce(() => {
+      primera.marcarConsumida();
+      return primera.promesa;
+    });
+    render(montar());
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+    await pedirNoInstalados();
+    await waitFor(() => expect(screen.getByText('Deskrawl')).toBeTruthy(), { timeout: 5000 });
+
+    // Primera apertura: queda pendiente.
+    fireEvent.click(screen.getByRole('button', { name: /Deskrawl: 1 prueba guardada/i }));
+    expect(loadBenchmarksHistoricos).toHaveBeenCalledTimes(1);
+    expect(primera.consumida).toBe(true);
+
+    // Se vuelve y se reabre el **mismo** juego; esta apertura resuelve antes.
+    const volver = await waitFor(
+      () => screen.getByRole('button', { name: /Volver a los juegos no instalados/i }),
+      { timeout: 5000 }
+    );
+    fireEvent.click(volver);
+    // Se espera a la **lista** histórica, no al título del juego: «Deskrawl» también está en
+    // la vista de pruebas y esperar por él daba por buena una pantalla que no era.
+    await waitFor(
+      () =>
+        expect(
+          screen.getByRole('searchbox', { name: /Buscar entre los juegos no detectados/i })
+        ).toBeTruthy(),
+      { timeout: 5000 }
+    );
+
+    const segunda = diferida<unknown[]>();
+    loadBenchmarksHistoricos.mockImplementationOnce(() => {
+      segunda.marcarConsumida();
+      return segunda.promesa;
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Deskrawl: 1 prueba guardada/i }));
+    await waitFor(() => expect(loadBenchmarksHistoricos).toHaveBeenCalledTimes(2), {
+      timeout: 5000,
+    });
+    expect(segunda.consumida).toBe(true);
+    await act(async () => {
+      segunda.resolver([
+        { ...HISTORIAL_HISTORICO, launch_command: 'SEGUNDA_APERTURA %command%' },
+      ]);
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    });
+    await waitFor(
+      () => expect(document.body.textContent).toContain('SEGUNDA_APERTURA %command%'),
+      { timeout: 5000 }
+    );
+
+    // Ahora llega la respuesta de la primera apertura, con otra grabación: se descarta.
+    await act(async () => {
+      primera.resolver([
+        { ...HISTORIAL_HISTORICO, launch_command: 'PRIMERA_APERTURA %command%' },
+      ]);
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    });
+    expect(document.body.textContent).toContain('SEGUNDA_APERTURA %command%');
+    expect(document.body.textContent).not.toContain('PRIMERA_APERTURA %command%');
+  });
+
+  it('abrir A y luego B solo presenta las grabaciones de B (A03, r2)', TIMEOUT, async () => {
+    // Caso omitido en r1: dos juegos históricos **distintos**, con ids y grabaciones
+    // distintas. La identidad es la apertura, no el nombre ni el AppID, así que A no debe
+    // poder escribir sobre la vista de B.
+    const JUEGO_B = {
+      ...JUEGO_HISTORICO,
+      clave: 'appid:777',
+      etiqueta: 'OtroJuego',
+      appid: 777,
+      idsDePruebas: ['h9'],
+    };
+    juegosHistoricos.mockResolvedValueOnce({
+      juegos: [JUEGO_HISTORICO, JUEGO_B],
+      cobertura: 'completa',
+    });
+
+    render(montar());
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+    await pedirNoInstalados();
+    await waitFor(() => expect(screen.getByText('Deskrawl')).toBeTruthy(), { timeout: 5000 });
+    await waitFor(() => expect(screen.getByText('OtroJuego')).toBeTruthy(), { timeout: 5000 });
+
+    // Abrir A: su lectura queda pendiente.
+    const a = diferida<unknown[]>();
+    loadBenchmarksHistoricos.mockImplementationOnce(() => {
+      a.marcarConsumida();
+      return a.promesa;
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Deskrawl: 1 prueba guardada/i }));
+    await waitFor(() => expect(loadBenchmarksHistoricos).toHaveBeenCalledTimes(1), {
+      timeout: 5000,
+    });
+    expect(a.consumida).toBe(true);
+
+    // Regresar a la rejilla histórica.
+    fireEvent.click(
+      await waitFor(
+        () => screen.getByRole('button', { name: /Volver a los juegos no instalados/i }),
+        { timeout: 5000 }
+      )
+    );
+    await waitFor(
+      () =>
+        expect(
+          screen.getByRole('searchbox', { name: /Buscar entre los juegos no detectados/i })
+        ).toBeTruthy(),
+      { timeout: 5000 }
+    );
+
+    // Abrir B: sus ids son distintos y resuelve primero.
+    const b = diferida<unknown[]>();
+    loadBenchmarksHistoricos.mockImplementationOnce(() => {
+      b.marcarConsumida();
+      return b.promesa;
+    });
+    fireEvent.click(screen.getByRole('button', { name: /OtroJuego: 1 prueba guardada/i }));
+    await waitFor(() => expect(loadBenchmarksHistoricos).toHaveBeenCalledTimes(2), {
+      timeout: 5000,
+    });
+    // Se pidieron los ids de B, no los de A.
+    expect(loadBenchmarksHistoricos).toHaveBeenLastCalledWith(['h9']);
+    expect(b.consumida).toBe(true);
+    await act(async () => {
+      b.resolver([{ ...HISTORIAL_HISTORICO, id: 'h9', launch_command: 'GRABACION_DE_B %command%' }]);
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    });
+    await waitFor(
+      () => expect(document.body.textContent).toContain('GRABACION_DE_B %command%'),
+      { timeout: 5000 }
+    );
+
+    // A llega tarde: se descarta, no se presenta su grabación.
+    await act(async () => {
+      a.resolver([{ ...HISTORIAL_HISTORICO, launch_command: 'GRABACION_DE_A %command%' }]);
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    });
+    expect(document.body.textContent).toContain('GRABACION_DE_B %command%');
+    expect(document.body.textContent).not.toContain('GRABACION_DE_A %command%');
+  });
+
+  it('salir de la biblioteca por la barra lateral cierra la vista histórica (A01)', TIMEOUT, async () => {
+    render(montar());
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+    await pedirNoInstalados();
+    await waitFor(() => expect(screen.getByText('Deskrawl')).toBeTruthy(), { timeout: 5000 });
+
+    // Ir a otra sección por la barra lateral y volver a la biblioteca: no debe reaparecer
+    // la vista histórica como si siguiera abierta.
+    const enSidebar = async (etiqueta: RegExp) => {
+      const aside = document.querySelector('aside');
+      if (!aside) throw new Error('No hay barra lateral');
+      return waitFor(() => {
+        const n = Array.from(aside.querySelectorAll('button')).find((x) =>
+          etiqueta.test(textoBoton(x))
+        );
+        if (!n) throw new Error(`No hay «${etiqueta}» en la barra lateral`);
+        return n;
+      });
+    };
+    fireEvent.click(await enSidebar(/^Benchmarks/i));
+    fireEvent.click(await enSidebar(/^Mi biblioteca/i));
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'), {
+      timeout: 5000,
+    });
+    expect(document.body.textContent).not.toContain('Deskrawl');
+  });
+
+  it('no toca `current`: la biblioteca histórica no abre un juego de la biblioteca', TIMEOUT, async () => {
+    loadBenchmarksHistoricos.mockResolvedValue([HISTORIAL_HISTORICO]);
+    render(montar());
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+    await pedirNoInstalados();
+    await waitFor(() => expect(screen.getByText('Deskrawl')).toBeTruthy(), { timeout: 5000 });
+
+    // Consultar las pruebas de un juego ausente no abre su ficha ni cambia el juego actual:
+    // `current` sigue siendo `null` y la rejilla instalada no se ha tocado.
+    fireEvent.click(screen.getByRole('button', { name: /Deskrawl: 1 prueba guardada/i }));
+    await waitFor(
+      () => expect(screen.getByRole('button', { name: /Volver a los juegos no instalados/i })).toBeTruthy(),
+      { timeout: 5000 }
+    );
+    expect(document.body.textContent).not.toContain('Comando de lanzamiento');
+
+    // Volver devuelve a la vista histórica, sin peticiones nuevas.
+    fireEvent.click(screen.getByRole('button', { name: /Volver a los juegos no instalados/i }));
+    await waitFor(() => expect(screen.getByText('Deskrawl')).toBeTruthy(), { timeout: 5000 });
+    expect(juegosHistoricos).toHaveBeenCalledTimes(1);
+  });
+
+  it('salir sin reentrar no lanza ninguna petición pendiente (r2)', TIMEOUT, async () => {
+    // Si A queda invalidada y el usuario **no** vuelve a la vista, no debe arrancar B.
+    const a = diferida<{ juegos: unknown[]; cobertura: string }>();
+    juegosHistoricos.mockImplementationOnce(() => {
+      a.marcarConsumida();
+      return a.promesa;
+    });
+    render(montar());
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+    await pedirNoInstalados();
+    await volverAInstalados();
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+
+    // A termina ya fuera de la vista: su resultado se descarta y no hay segunda petición.
+    await act(async () => {
+      a.resolver({ juegos: [JUEGO_HISTORICO], cobertura: 'completa' });
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    });
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+    expect(juegosHistoricos).toHaveBeenCalledTimes(1);
+    // No reaparece la vista histórica: seguimos en la rejilla instalada.
+    expect(document.body.textContent).not.toContain('Deskrawl');
+  });
+
+  it('varias entradas y salidas rápidas no acumulan consultas (r2)', TIMEOUT, async () => {
+    // Con A en vuelo, entrar y salir varias veces no encola nada: como mucho queda una
+    // petición más, la B que se lanza al liberarse la guarda.
+    const a = diferida<{ juegos: unknown[]; cobertura: string }>();
+    juegosHistoricos.mockImplementationOnce(() => {
+      a.marcarConsumida();
+      return a.promesa;
+    });
+    render(montar());
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+    await pedirNoInstalados();
+    for (let i = 0; i < 3; i += 1) {
+      await volverAInstalados();
+      await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+      await pedirNoInstalados();
+    }
+    // Sigue habiendo solo A: las reentradas no han lanzado escaneos.
+    expect(juegosHistoricos).toHaveBeenCalledTimes(1);
+
+    // Al terminar A se lanza **una** B, no una por cada intento de entrada.
+    await act(async () => {
+      a.resolver({ juegos: [JUEGO_HISTORICO], cobertura: 'completa' });
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    });
+    await waitFor(() => expect(juegosHistoricos).toHaveBeenCalledTimes(2), { timeout: 5000 });
+    // Estabilizado: no sigue creciendo.
+    await act(async () => {
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    });
+    expect(juegosHistoricos).toHaveBeenCalledTimes(2);
+  });
+
+  it('un juego reinstalado deja de aparecer tras salir y volver a entrar (r2)', TIMEOUT, async () => {
+    // El defecto concreto: conservar el inventario hacía que un juego ya instalado siguiera
+    // en «no instalados». Aquí la segunda consulta devuelve un inventario **distinto**, y es
+    // el nuevo el que se pinta.
+    juegosHistoricos.mockResolvedValueOnce({ juegos: [JUEGO_HISTORICO], cobertura: 'completa' });
+    render(montar());
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+    await pedirNoInstalados();
+    await waitFor(() => expect(screen.getByText('Deskrawl')).toBeTruthy(), { timeout: 5000 });
+
+    await volverAInstalados();
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+
+    // Ya instalado: el inventario vigente ya no lo contiene.
+    juegosHistoricos.mockResolvedValueOnce({ juegos: [], cobertura: 'completa' });
+    await pedirNoInstalados();
+    await waitFor(() => expect(juegosHistoricos).toHaveBeenCalledTimes(2), { timeout: 5000 });
+    await waitFor(() => expect(document.body.textContent).not.toContain('Deskrawl'), {
+      timeout: 5000,
+    });
+  });
+
+  it('re-escanear instalados invalida el inventario histórico (r2)', TIMEOUT, async () => {
+    render(montar());
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+    await pedirNoInstalados();
+    await waitFor(() => expect(screen.getByText('Deskrawl')).toBeTruthy(), { timeout: 5000 });
+    await volverAInstalados();
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+
+    // Re-escanear instalados: el inventario histórico deja de valer.
+    const reescanear = await waitFor(() => {
+      const b = Array.from(document.querySelectorAll('button')).find((n) =>
+        textoBoton(n).includes('Re-escanear')
+      );
+      if (!b) throw new Error('No hay botón «Re-escanear»');
+      return b;
+    });
+    fireEvent.click(reescanear);
+
+    // La siguiente entrada vuelve a consultar: el inventario no se reutilizó.
+    await pedirNoInstalados();
+    await waitFor(() => expect(juegosHistoricos).toHaveBeenCalledTimes(2), { timeout: 5000 });
+  });
+});
+
+
+// ==================== [INC-06.B.2.2] Reescaneo integral: coordinación e integración ====================
+
+/** `JuegoSteamIpc` del reescaneo integral. */
+function steamIpc(appid: number, name: string) {
+  return {
+    appid,
+    name,
+    install_dir: null,
+    identidad: { tipo: 'steam', appid },
+    juego_id: `steam:${appid}`,
+  };
+}
+/** `RawExternalGame` mínima del reescaneo integral. */
+function externoIpc(id: string, name: string, launcher: 'lutris' | 'heroic' | 'heronite') {
+  return { id, name, launcher, path: `/tmp/${id}`, source_file: null, hidden: false, covers: {} };
+}
+type CoberturaIpc = 'completa' | 'ausente' | 'parcial' | 'no_disponible';
+function fuenteReescaneo<T>(cobertura: CoberturaIpc, juegos: T[] = []) {
+  return { cobertura, juegos };
+}
+type RespuestaReescaneo = ReturnType<typeof respuestaReescaneo>;
+/** Respuesta con las partes indicadas; el resto, completas y vacías. */
+function respuestaReescaneo(
+  partes: Partial<Record<'steam' | 'lutris' | 'heroic' | 'heronite', unknown>> = {}
+) {
+  return {
+    steam: fuenteReescaneo<ReturnType<typeof steamIpc>>('completa', []),
+    lutris: fuenteReescaneo<ReturnType<typeof externoIpc>>('completa', []),
+    heroic: fuenteReescaneo<ReturnType<typeof externoIpc>>('completa', []),
+    heronite: fuenteReescaneo<ReturnType<typeof externoIpc>>('completa', []),
+    ...partes,
+  };
+}
+/** Respuesta en la que cada fuente no indicada queda `parcial` (conserva lo aceptado). */
+function respuestaQueConserva(
+  partes: Partial<Record<'steam' | 'lutris' | 'heroic' | 'heronite', unknown>>
+) {
+  return {
+    steam: fuenteReescaneo('parcial', []),
+    lutris: fuenteReescaneo('parcial', []),
+    heroic: fuenteReescaneo('parcial', []),
+    heronite: fuenteReescaneo('parcial', []),
+    ...partes,
+  };
+}
+
+const JUEGO_HISTORICO_B22 = {
+  clave: 'appid:4623570',
+  etiqueta: 'Deskrawl',
+  appid: 4623570,
+  identidad: ['steam:4623570'],
+  nombre: 'Deskrawl',
+  id: 'h1',
+};
+
+describe('[INC-06.B.2.2] Reescaneo integral de la biblioteca', () => {
+  const botones = () => Array.from(document.querySelectorAll('button'));
+  const botonRescan = () =>
+    botones().find((b) => {
+      const t = textoBoton(b);
+      return t === 'Re-escanear' || t === 'Escaneando...';
+    });
+
+  async function pulsarRescan() {
+    const b = await waitFor(() => {
+      const n = botonRescan();
+      if (!n) throw new Error('No hay botón «Re-escanear»');
+      return n;
+    });
+    fireEvent.click(b);
+    return b;
+  }
+  async function pedirNoInstalados() {
+    const b = await waitFor(() => {
+      const n = botones().find((x) => textoBoton(x).includes('Ver no instalados'));
+      if (!n) throw new Error('No hay botón «Ver no instalados»');
+      return n;
+    });
+    fireEvent.click(b);
+    return b;
+  }
+  async function volverAInstalados() {
+    const b = await waitFor(() => {
+      const n = botones().find((x) => textoBoton(x).includes('Volver a instalados'));
+      if (!n) throw new Error('No hay botón «Volver a instalados»');
+      return n;
+    });
+    fireEvent.click(b);
+  }
+  /** Deja drenar microtareas dentro de `act`. */
+  async function micro(veces = 12) {
+    await act(async () => {
+      for (let i = 0; i < veces; i += 1) await Promise.resolve();
+    });
+  }
+  const cuerpo = () => document.body.textContent ?? '';
+
+  it('arranque: una sola consulta integral; indicador real mientras está en vuelo; éxito en silencio', TIMEOUT, async () => {
+    const d = diferida<RespuestaReescaneo>();
+    reescaneoDeBiblioteca.mockImplementationOnce(() => {
+      d.marcarConsumida();
+      return d.promesa;
+    });
+    render(montar());
+    await waitFor(() => expect(cuerpo()).toContain('Escaneando biblioteca…'));
+    // Botón ocupado y deshabilitado mientras el reescaneo inicial está en vuelo.
+    expect(botonRescan()?.textContent).toContain('Escaneando...');
+    expect((botonRescan() as HTMLButtonElement).disabled).toBe(true);
+    // No se consulta el flujo retirado ni Steam por separado.
+    expect(llamadasFlujoRetirado).toEqual([]);
+    expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(1);
+    await liquidar(() =>
+      d.resolver(
+        respuestaReescaneo({
+          steam: fuenteReescaneo('completa', [steamIpc(730, 'Juego A'), steamIpc(570, 'Juego B')]),
+        })
+      )
+    );
+    await waitFor(() => expect(cuerpo()).toContain('Juego A'));
+    expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(1);
+    expect(cuerpo()).not.toContain('Escaneando biblioteca…');
+    expect(botonRescan()?.textContent).toBe('Re-escanear');
+    // Éxito en el arranque: sin toast.
+    expect(cuerpo()).not.toContain('Biblioteca actualizada');
+    expect(cuerpo()).not.toContain('No se pudo');
+  });
+
+  it('un reescaneo manual actualiza Steam y las tres fuentes externas y notifica con el resumen aceptado', TIMEOUT, async () => {
+    render(montar());
+    await waitFor(() => expect(cuerpo()).toContain('Juego A'));
+    reescaneoDeBiblioteca.mockImplementationOnce(() =>
+      Promise.resolve(
+        respuestaReescaneo({
+          steam: fuenteReescaneo('completa', [steamIpc(730, 'Juego A')]),
+          lutris: fuenteReescaneo('completa', [externoIpc('l1', 'Lutris Uno', 'lutris')]),
+          heroic: fuenteReescaneo('completa', [externoIpc('h1', 'Heroic Uno', 'heroic')]),
+          heronite: fuenteReescaneo('completa', [externoIpc('o1', 'Heronite Uno', 'heronite')]),
+        })
+      )
+    );
+    await pulsarRescan();
+    await waitFor(() => expect(cuerpo()).toContain('Heronite Uno'));
+    expect(cuerpo()).toContain('Lutris Uno');
+    expect(cuerpo()).toContain('Heroic Uno');
+    // Juego B ya no está: Steam informó cobertura completa sin él.
+    expect(cuerpo()).not.toContain('Juego B');
+    // Notificación con cantidades del resumen aplicado: 1 de steam, 1 de cada externa.
+    await waitFor(() => expect(cuerpo()).toContain('Biblioteca actualizada: 4 juegos'));
+    expect(cuerpo()).toContain('1 de steam');
+    expect(cuerpo()).toContain('1 de lutris');
+    expect(cuerpo()).toContain('1 de heroic');
+    expect(cuerpo()).toContain('1 de heronite');
+    expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(2);
+    expect(llamadasFlujoRetirado).toEqual([]);
+  });
+
+  it('un juego de Steam desinstalado desaparece con cobertura completa', TIMEOUT, async () => {
+    render(montar());
+    await waitFor(() => expect(cuerpo()).toContain('Juego B'));
+    reescaneoDeBiblioteca.mockImplementationOnce(() =>
+      Promise.resolve(respuestaReescaneo({ steam: fuenteReescaneo('completa', [steamIpc(730, 'Juego A')]) }))
+    );
+    await pulsarRescan();
+    await waitFor(() => expect(cuerpo()).not.toContain('Juego B'));
+    expect(cuerpo()).toContain('Juego A');
+  });
+
+  it('con cobertura parcial conserva lo anterior aunque la respuesta traiga otro juego, y avisa sin afirmar cobertura completa', TIMEOUT, async () => {
+    render(montar());
+    await waitFor(() => expect(cuerpo()).toContain('Juego B'));
+    reescaneoDeBiblioteca.mockImplementationOnce(() =>
+      Promise.resolve(
+        respuestaQueConserva({
+          // Steam parcial (no permite afirmar ausencia) y Lutris completa con un juego nuevo.
+          lutris: fuenteReescaneo('completa', [externoIpc('l1', 'Lutris Uno', 'lutris')]),
+        })
+      )
+    );
+    await pulsarRescan();
+    await waitFor(() => expect(cuerpo()).toContain('Lutris Uno'));
+    // Los juegos de Steam se conservan: la parcial no permite afirmar ausencia.
+    expect(cuerpo()).toContain('Juego A');
+    expect(cuerpo()).toContain('Juego B');
+    // Notificación que no afirma cobertura completa y aviso persistente en la vista.
+    await waitFor(() => expect(cuerpo()).toContain('Biblioteca actualizada parcialmente'));
+    expect(cuerpo()).not.toContain('✓ Biblioteca actualizada');
+    expect(screen.getByRole('status').textContent).toMatch(/podrían faltar/i);
+  });
+
+  it('un doble clic en «Re-escanear» lanza un solo reescaneo', TIMEOUT, async () => {
+    render(montar());
+    await waitFor(() => expect(cuerpo()).toContain('Juego A'));
+    const d = diferida<RespuestaReescaneo>();
+    reescaneoDeBiblioteca.mockImplementationOnce(() => {
+      d.marcarConsumida();
+      return d.promesa;
+    });
+    const b = await pulsarRescan();
+    fireEvent.click(b);
+    // El segundo clic rebota en la admisión síncrona, no en el `disabled`.
+    expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(2); // arranque + un manual
+    await liquidar(() =>
+      d.resolver(respuestaReescaneo({ steam: fuenteReescaneo('completa', [steamIpc(730, 'Juego A')]) }))
+    );
+    await waitFor(() => expect(cuerpo()).toContain('Biblioteca actualizada: 1 juegos'));
+    await micro();
+    expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(2);
+  });
+
+  it('una pulsación manual durante el arranque se ignora: ni IPC ni limpieza de caché', TIMEOUT, async () => {
+    const coberturas = await import('./hooks/useLocalCover');
+    const limpiar = vi.spyOn(coberturas, 'clearCoverCache');
+    const d = diferida<RespuestaReescaneo>();
+    reescaneoDeBiblioteca.mockImplementationOnce(() => {
+      d.marcarConsumida();
+      return d.promesa;
+    });
+    render(montar());
+    await waitFor(() => expect(botonRescan()).toBeTruthy());
+    fireEvent.click(botonRescan()!);
+    expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(1);
+    expect(limpiar).not.toHaveBeenCalled();
+    await liquidar(() =>
+      d.resolver(respuestaReescaneo({ steam: fuenteReescaneo('completa', [steamIpc(730, 'Juego A')]) }))
+    );
+    await waitFor(() => expect(cuerpo()).toContain('Juego A'));
+    // La intención se ignoró: nada pendiente tras liberar.
+    await micro();
+    expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(1);
+    expect(limpiar).not.toHaveBeenCalled();
+    expect(cuerpo()).not.toContain('Biblioteca actualizada');
+    limpiar.mockRestore();
+  });
+
+  it('un reescaneo manual admitido limpia la caché de carátulas exactamente una vez; el arranque no', TIMEOUT, async () => {
+    const coberturas = await import('./hooks/useLocalCover');
+    const limpiar = vi.spyOn(coberturas, 'clearCoverCache');
+    render(montar());
+    await waitFor(() => expect(cuerpo()).toContain('Juego A'));
+    expect(limpiar).not.toHaveBeenCalled();
+    reescaneoDeBiblioteca.mockImplementationOnce(() =>
+      Promise.resolve(respuestaReescaneo({ steam: fuenteReescaneo('completa', [steamIpc(730, 'Juego A')]) }))
+    );
+    await pulsarRescan();
+    await waitFor(() => expect(cuerpo()).toContain('Biblioteca actualizada: 1 juegos'));
+    expect(limpiar).toHaveBeenCalledTimes(1);
+    limpiar.mockRestore();
+  });
+
+  it('entrar en históricos durante el reescaneo instalado espera y no lo solapa', TIMEOUT, async () => {
+    render(montar());
+    await waitFor(() => expect(cuerpo()).toContain('Juego A'));
+    const d = diferida<RespuestaReescaneo>();
+    reescaneoDeBiblioteca.mockImplementationOnce(() => {
+      d.marcarConsumida();
+      return d.promesa;
+    });
+    await pulsarRescan();
+    const dh = diferida<{ juegos: unknown[]; cobertura: string }>();
+    juegosHistoricos.mockImplementationOnce(() => {
+      dh.marcarConsumida();
+      return dh.promesa;
+    });
+    await pedirNoInstalados();
+    // La histórica no ha arrancado: hay una operación de biblioteca en vuelo.
+    expect(juegosHistoricos).not.toHaveBeenCalled();
+    await waitFor(() => expect(cuerpo()).toContain('Buscando juegos no detectados…'));
+    expect(juegosHistoricos).not.toHaveBeenCalled();
+    await liquidar(() =>
+      d.resolver(respuestaReescaneo({ steam: fuenteReescaneo('completa', [steamIpc(730, 'Juego A')]) }))
+    );
+    await waitFor(() => expect(juegosHistoricos).toHaveBeenCalledTimes(1));
+    await liquidar(() => dh.resolver({ juegos: [JUEGO_HISTORICO_B22], cobertura: 'completa' }));
+    await waitFor(() => expect(screen.getByText('Deskrawl')).toBeTruthy(), { timeout: 5000 });
+    expect(juegosHistoricos).toHaveBeenCalledTimes(1);
+  });
+
+  it('salir de históricos antes de que arranque la consulta pendiente la cancela', TIMEOUT, async () => {
+    render(montar());
+    await waitFor(() => expect(cuerpo()).toContain('Juego A'));
+    const d = diferida<RespuestaReescaneo>();
+    reescaneoDeBiblioteca.mockImplementationOnce(() => {
+      d.marcarConsumida();
+      return d.promesa;
+    });
+    await pulsarRescan();
+    await pedirNoInstalados();
+    await volverAInstalados();
+    await waitFor(() => expect(cuerpo()).toContain('Juego A'));
+    await liquidar(() => d.resolver(respuestaReescaneo({ steam: fuenteReescaneo('completa', [steamIpc(730, 'Juego A')]) })));
+    await micro();
+    expect(juegosHistoricos).not.toHaveBeenCalled();
+    expect(cuerpo()).toContain('Juego A');
+  });
+
+  it('salir y reentrar con la histórica previa en vuelo: la nueva espera a que la vieja termine', TIMEOUT, async () => {
+    render(montar());
+    await waitFor(() => expect(cuerpo()).toContain('Juego A'));
+    const a = diferida<{ juegos: unknown[]; cobertura: string }>();
+    juegosHistoricos.mockImplementationOnce(() => {
+      a.marcarConsumida();
+      return a.promesa;
+    });
+    await pedirNoInstalados();
+    await waitFor(() => expect(juegosHistoricos).toHaveBeenCalledTimes(1));
+    await volverAInstalados();
+    await waitFor(() => expect(cuerpo()).toContain('Juego A'));
+    const b = diferida<{ juegos: unknown[]; cobertura: string }>();
+    juegosHistoricos.mockImplementationOnce(() => {
+      b.marcarConsumida();
+      return b.promesa;
+    });
+    await pedirNoInstalados();
+    // La invalidada sigue en vuelo: no se solapa la nueva todavía.
+    expect(juegosHistoricos).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(cuerpo()).toContain('Buscando juegos no detectados…'));
+    await liquidar(() => a.resolver({ juegos: [JUEGO_HISTORICO_B22], cobertura: 'completa' }));
+    await waitFor(() => expect(juegosHistoricos).toHaveBeenCalledTimes(2));
+    // El resultado de la vieja (invalidada) se descarta: sigue la vista en carga.
+    expect(screen.queryByText('Deskrawl')).toBeNull();
+    await waitFor(() => expect(cuerpo()).toContain('Buscando juegos no detectados…'));
+    await liquidar(() => b.resolver({ juegos: [], cobertura: 'completa' }));
+    await waitFor(() => expect(cuerpo()).not.toContain('Deskrawl'));
+    expect(cuerpo()).toContain('Juegos no detectados');
+  });
+
+  it('una histórica invalidada que resuelve tarde no pisa el resultado vigente', TIMEOUT, async () => {
+    render(montar());
+    await waitFor(() => expect(cuerpo()).toContain('Juego A'));
+    const a = diferida<{ juegos: unknown[]; cobertura: string }>();
+    juegosHistoricos.mockImplementationOnce(() => {
+      a.marcarConsumida();
+      return a.promesa;
+    });
+    await pedirNoInstalados();
+    await waitFor(() => expect(juegosHistoricos).toHaveBeenCalledTimes(1));
+    await volverAInstalados();
+    await waitFor(() => expect(cuerpo()).toContain('Juego A'));
+    // La nueva histórica queda pendiente y no arranca hasta que la invalidada termine.
+    await pedirNoInstalados();
+    expect(juegosHistoricos).toHaveBeenCalledTimes(1);
+    juegosHistoricos.mockResolvedValueOnce({ juegos: [], cobertura: 'completa' });
+    await liquidar(() => a.resolver({ juegos: [JUEGO_HISTORICO_B22], cobertura: 'completa' }));
+    await waitFor(() => expect(juegosHistoricos).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(cuerpo()).not.toContain('Deskrawl'));
+    expect(cuerpo()).not.toContain('Buscando juegos no detectados…');
+  });
+
+  it('un rechazo tardío de una histórica invalidada no pisa el resultado vigente', TIMEOUT, async () => {
+    render(montar());
+    await waitFor(() => expect(cuerpo()).toContain('Juego A'));
+    const a = diferida<{ juegos: unknown[]; cobertura: string }>();
+    juegosHistoricos.mockImplementationOnce(() => {
+      a.marcarConsumida();
+      return a.promesa;
+    });
+    await pedirNoInstalados();
+    await waitFor(() => expect(juegosHistoricos).toHaveBeenCalledTimes(1));
+    await volverAInstalados();
+    await waitFor(() => expect(cuerpo()).toContain('Juego A'));
+    await pedirNoInstalados();
+    juegosHistoricos.mockResolvedValueOnce({ juegos: [JUEGO_HISTORICO_B22], cobertura: 'completa' });
+    await liquidar(() => a.rechazar(new Error('vieja')));
+    await waitFor(() => expect(screen.getByText('Deskrawl')).toBeTruthy(), { timeout: 5000 });
+    expect(cuerpo()).not.toContain('vieja');
+    expect(cuerpo()).not.toContain('No se pudieron consultar');
+  });
+
+  it('salir mientras la histórica está en vuelo invalida la histórica pero no bloquea ni afecta al reescaneo instalado', TIMEOUT, async () => {
+    render(montar());
+    await waitFor(() => expect(cuerpo()).toContain('Juego A'));
+    const a = diferida<{ juegos: unknown[]; cobertura: string }>();
+    juegosHistoricos.mockImplementationOnce(() => {
+      a.marcarConsumida();
+      return a.promesa;
+    });
+    await pedirNoInstalados();
+    await waitFor(() => expect(juegosHistoricos).toHaveBeenCalledTimes(1));
+    await volverAInstalados();
+    await waitFor(() => expect(cuerpo()).toContain('Juego A'));
+    // La histórica invalidada sigue reteniendo la exclusión: un manual queda pendiente.
+    reescaneoDeBiblioteca.mockImplementationOnce(() =>
+      Promise.resolve(respuestaReescaneo({ steam: fuenteReescaneo('completa', [steamIpc(730, 'Juego A')]) }))
+    );
+    await pulsarRescan();
+    expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(1); // solo el arranque
+    expect(cuerpo()).not.toContain('Escaneando biblioteca…');
+    // Al terminar la histórica invalidada se despacha el manual pendiente.
+    await liquidar(() => a.resolver({ juegos: [JUEGO_HISTORICO_B22], cobertura: 'completa' }));
+    await waitFor(() => expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(cuerpo()).toContain('Biblioteca actualizada: 1 juegos'));
+    expect(cuerpo()).not.toContain('Deskrawl');
+  });
+
+  it('una entrada en históricos sustituye a un manual pendiente: no se lanza el manual', TIMEOUT, async () => {
+    render(montar());
+    await waitFor(() => expect(cuerpo()).toContain('Juego A'));
+    const a = diferida<{ juegos: unknown[]; cobertura: string }>();
+    juegosHistoricos.mockImplementationOnce(() => {
+      a.marcarConsumida();
+      return a.promesa;
+    });
+    await pedirNoInstalados();
+    await waitFor(() => expect(juegosHistoricos).toHaveBeenCalledTimes(1));
+    await volverAInstalados();
+    await waitFor(() => expect(cuerpo()).toContain('Juego A'));
+    // Con la histórica invalidada en vuelo, el manual queda pendiente.
+    await pulsarRescan();
+    expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(1);
+    // Una nueva entrada en históricos vence al manual pendiente.
+    await pedirNoInstalados();
+    await liquidar(() => a.resolver({ juegos: [JUEGO_HISTORICO_B22], cobertura: 'completa' }));
+    await waitFor(() => expect(juegosHistoricos).toHaveBeenCalledTimes(2));
+    await micro();
+    expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(1);
+    expect(cuerpo()).not.toContain('Biblioteca actualizada');
+  });
+
+  it('desmontar durante una operación no publica nada después', TIMEOUT, async () => {
+    const d = diferida<RespuestaReescaneo>();
+    reescaneoDeBiblioteca.mockImplementationOnce(() => {
+      d.marcarConsumida();
+      return d.promesa;
+    });
+    const { unmount } = render(montar());
+    await waitFor(() => expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(1));
+    unmount();
+    const errores: unknown[] = [];
+    const spy = vi.spyOn(console, 'error').mockImplementation((...a: unknown[]) => errores.push(a));
+    try {
+      await liquidar(() =>
+        d.resolver(respuestaReescaneo({ steam: fuenteReescaneo('completa', [steamIpc(730, 'Juego A')]) }))
+      );
+    } finally {
+      spy.mockRestore();
+    }
+    expect(errores).toEqual([]);
+    expect(cuerpo()).not.toContain('Biblioteca actualizada');
+  });
+
+  it('StrictMode: la carga inicial no se duplica y el manual posterior funciona', TIMEOUT, async () => {
+    const { StrictMode } = await import('react');
+    const d = diferida<RespuestaReescaneo>();
+    reescaneoDeBiblioteca.mockImplementationOnce(() => {
+      d.marcarConsumida();
+      return d.promesa;
+    });
+    render(
+      <StrictMode>
+        <App />
+      </StrictMode>
+    );
+    await waitFor(() => expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(1));
+    await liquidar(() =>
+      d.resolver(respuestaReescaneo({ steam: fuenteReescaneo('completa', [steamIpc(730, 'Juego A')]) }))
+    );
+    await waitFor(() => expect(cuerpo()).toContain('Juego A'));
+    expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(1);
+    reescaneoDeBiblioteca.mockImplementationOnce(() =>
+      Promise.resolve(respuestaReescaneo({ steam: fuenteReescaneo('completa', [steamIpc(730, 'Juego A')]) }))
+    );
+    await pulsarRescan();
+    await waitFor(() => expect(cuerpo()).toContain('Biblioteca actualizada: 1 juegos'));
+    expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(2);
+  });
+
+  it('StrictMode: con la operación inicial en vuelo, el segundo setup no lanza otra carga', TIMEOUT, async () => {
+    const { StrictMode } = await import('react');
+    const d = diferida<RespuestaReescaneo>();
+    reescaneoDeBiblioteca.mockImplementationOnce(() => {
+      d.marcarConsumida();
+      return d.promesa;
+    });
+    render(
+      <StrictMode>
+        <App />
+      </StrictMode>
+    );
+    await waitFor(() => expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(1));
+    await micro();
+    expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(1);
+    await liquidar(() =>
+      d.resolver(respuestaReescaneo({ steam: fuenteReescaneo('completa', [steamIpc(730, 'Juego A')]) }))
+    );
+    await waitFor(() => expect(cuerpo()).toContain('Juego A'));
+    expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(1);
+  });
+
+  it('una excepción síncrona al invocar el IPC libera el cerrojo, avisa y el siguiente reescaneo funciona', TIMEOUT, async () => {
+    render(montar());
+    await waitFor(() => expect(cuerpo()).toContain('Juego A'));
+    reescaneoDeBiblioteca.mockImplementationOnce(() => {
+      throw new Error('invocación rota');
+    });
+    await pulsarRescan();
+    await waitFor(() => expect(cuerpo()).toContain('❌ No se pudo actualizar la biblioteca'));
+    await waitFor(() => expect(botonRescan()?.textContent).toBe('Re-escanear'));
+    // Aviso persistente y biblioteca anterior conservada.
+    expect(screen.getByRole('status').textContent).toMatch(/no se pudo actualizar/i);
+    expect(cuerpo()).toContain('Juego A');
+    // Una respuesta válida recupera y retira el aviso persistente.
+    reescaneoDeBiblioteca.mockImplementationOnce(() =>
+      Promise.resolve(respuestaReescaneo({ steam: fuenteReescaneo('completa', [steamIpc(730, 'Juego A')]) }))
+    );
+    await pulsarRescan();
+    await waitFor(() => expect(cuerpo()).toContain('✓ Biblioteca actualizada: 1 juegos'));
+    await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
+  });
+
+  it('fallo de IPC al arrancar: notificación y aviso persistente; una respuesta válida los limpia', TIMEOUT, async () => {
+    reescaneoDeBiblioteca.mockRejectedValueOnce(new Error('steam caído'));
+    render(montar());
+    await waitFor(() => expect(cuerpo()).toContain('❌ No se pudo actualizar la biblioteca'));
+    expect(screen.getByRole('status').textContent).toMatch(/no se pudo actualizar/i);
+    // No se afirma ausencia ni queda el indicador colgado.
+    expect(cuerpo()).not.toContain('No se encontraron juegos');
+    expect(cuerpo()).not.toContain('Escaneando biblioteca…');
+    reescaneoDeBiblioteca.mockImplementationOnce(() =>
+      Promise.resolve(respuestaReescaneo({ steam: fuenteReescaneo('completa', [steamIpc(730, 'Juego A')]) }))
+    );
+    await pulsarRescan();
+    await waitFor(() => expect(cuerpo()).toContain('Juego A'));
+    await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
+  });
+
+  it('un fallo de procesamiento al arrancar (respuesta malformada): aviso persistente neutro, revoca el vacío confirmado y no deja el cerrojo tomado', TIMEOUT, async () => {
+    // Sin `steam`: la conversión a `EstadoDeFuentes` lanza antes de publicar.
+    reescaneoDeBiblioteca.mockResolvedValueOnce({ steam: null } as unknown as RespuestaReescaneo);
+    render(montar());
+    await waitFor(() =>
+      expect(cuerpo()).toContain('No se pudo procesar la actualización de la biblioteca')
+    );
+    // El fallo de procesamiento es distinto del rechazo IPC y deja aviso persistente.
+    expect(cuerpo()).not.toContain('❌ No se pudo actualizar la biblioteca');
+    const aviso = await waitFor(() => screen.getByRole('status'));
+    expect(aviso.textContent).toBe(
+      'No se pudo procesar la actualización de la biblioteca. Se muestran los últimos datos disponibles.'
+    );
+    expect(cuerpo()).not.toContain('Biblioteca actualizada');
+    expect(cuerpo()).not.toContain('Escaneando biblioteca…');
+    reescaneoDeBiblioteca.mockImplementationOnce(() =>
+      Promise.resolve(respuestaReescaneo({ steam: fuenteReescaneo('completa', [steamIpc(730, 'Juego A')]) }))
+    );
+    await pulsarRescan();
+    await waitFor(() => expect(cuerpo()).toContain('Juego A'));
+    await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
+    expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(2);
+  });
+
+  it('fallo de procesamiento en un manual: conserva el último estado aceptado, revoca el vacío confirmado y la recuperación parcial retira solo el fallo de procesamiento', TIMEOUT, async () => {
+    // Arranque confirmado vacío (cuatro fuentes completas sin juegos).
+    reescaneoDeBiblioteca.mockResolvedValueOnce(respuestaReescaneo());
+    render(montar());
+    await waitFor(() => expect(cuerpo()).toContain('No se encontraron juegos'));
+    expect(screen.queryByRole('status')).toBeNull();
+    // Manual con respuesta malformada: no se procesa nada.
+    reescaneoDeBiblioteca.mockResolvedValueOnce({ steam: null } as unknown as RespuestaReescaneo);
+    await pulsarRescan();
+    await waitFor(() =>
+      expect(screen.getByRole('status').textContent).toBe(
+        'No se pudo procesar la actualización de la biblioteca. Se muestran los últimos datos disponibles.'
+      )
+    );
+    // Se revoca la confirmación de ausencia y no se afirma éxito.
+    expect(cuerpo()).not.toContain('No se encontraron juegos');
+    expect(cuerpo()).not.toContain('no ha detectado ningún juego instalado');
+    expect(cuerpo()).not.toContain('✓ Biblioteca actualizada');
+    await waitFor(() => expect(botonRescan()?.textContent).toBe('Re-escanear'));
+    // Recuperación parcial: quita el fallo de procesamiento y deja solo la limitación.
+    reescaneoDeBiblioteca.mockResolvedValueOnce(
+      respuestaQueConserva({ steam: fuenteReescaneo('completa', [steamIpc(730, 'Juego A')]) })
+    );
+    await pulsarRescan();
+    await waitFor(() => expect(cuerpo()).toContain('Juego A'));
+    await waitFor(() => expect(screen.getByRole('status').textContent).toMatch(/podrían faltar/i));
+    expect(screen.getByRole('status').textContent).not.toMatch(/No se pudo procesar/);
+    // Recuperación completa: sin aviso.
+    reescaneoDeBiblioteca.mockResolvedValueOnce(
+      respuestaReescaneo({ steam: fuenteReescaneo('completa', [steamIpc(730, 'Juego A')]) })
+    );
+    await pulsarRescan();
+    await waitFor(() => expect(cuerpo()).toContain('Biblioteca actualizada: 1 juegos'));
+    await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
+  });
+
+  it('un fallo de preparación (clearCoverCache lanza) no atribuye el fallo al IPC, conserva datos y avisa', TIMEOUT, async () => {
+    render(montar());
+    await waitFor(() => expect(cuerpo()).toContain('Juego A'));
+    expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(1);
+    const coberturas = await import('./hooks/useLocalCover');
+    const limpiar = vi.spyOn(coberturas, 'clearCoverCache').mockImplementationOnce(() => {
+      throw new Error('caché rota');
+    });
+    try {
+      await pulsarRescan();
+      await waitFor(() =>
+        expect(screen.getByRole('status').textContent).toBe(
+          'No se pudo procesar la actualización de la biblioteca. Se muestran los últimos datos disponibles.'
+        )
+      );
+      // No se invocó el IPC (ni se afirma que Rust respondiera), no se habla de fallo de IPC.
+      expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(1);
+      expect(cuerpo()).not.toContain('❌ No se pudo actualizar la biblioteca');
+      expect(cuerpo()).not.toContain('Biblioteca actualizada');
+      // Datos anteriores conservados y el cerrojo libre para el siguiente reescaneo.
+      expect(cuerpo()).toContain('Juego A');
+      await waitFor(() => expect(botonRescan()?.textContent).toBe('Re-escanear'));
+      reescaneoDeBiblioteca.mockImplementationOnce(() =>
+        Promise.resolve(respuestaReescaneo({ steam: fuenteReescaneo('completa', [steamIpc(730, 'Juego A')]) }))
+      );
+      await pulsarRescan();
+      await waitFor(() => expect(cuerpo()).toContain('Biblioteca actualizada: 1 juegos'));
+      expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(2);
+      await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
+    } finally {
+      limpiar.mockRestore();
+    }
+  });
+
+  it('un fallo de notificación tras aplicar (el notificador lanza de verdad) no revierte datos, no marca fallo persistente y deja ejecutar el siguiente reescaneo', TIMEOUT, async () => {
+    render(montar());
+    await waitFor(() => expect(cuerpo()).toContain('Juego A'));
+    expect(useToastReal.lanzarAlNotificar).toBeNull();
+    let lanzamientos = 0;
+    useToastReal.lanzarAlNotificar = () => {
+      lanzamientos += 1;
+      return new Error('notificador roto');
+    };
+    reescaneoDeBiblioteca.mockImplementationOnce(() =>
+      Promise.resolve(
+        respuestaReescaneo({
+          steam: fuenteReescaneo('completa', [steamIpc(730, 'Juego A'), steamIpc(570, 'Juego B')]),
+        })
+      )
+    );
+    await pulsarRescan();
+    await micro();
+    // La notificación del resultado manual lanzó de verdad.
+    expect(lanzamientos).toBe(1);
+    // El nuevo resultado es visible: no se revirtió.
+    await waitFor(() => expect(cuerpo()).toContain('Juego B'));
+    expect(cuerpo()).toContain('Juego A');
+    // Sin fallo persistente ni notificación de fallo.
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(cuerpo()).not.toContain('No se pudo');
+    // Indicador apagado y cerrojo liberado: el siguiente reescaneo se ejecuta.
+    await waitFor(() => expect(botonRescan()?.textContent).toBe('Re-escanear'));
+    expect(cuerpo()).not.toContain('Escaneando biblioteca…');
+    reescaneoDeBiblioteca.mockImplementationOnce(() =>
+      Promise.resolve(respuestaReescaneo({ steam: fuenteReescaneo('completa', [steamIpc(730, 'Juego A')]) }))
+    );
+    await pulsarRescan();
+    await waitFor(() => expect(cuerpo()).not.toContain('Juego B'));
+    expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(3);
+    // El siguiente resultado sí notifica con normalidad (el fallo no se quedó pegado).
+    await waitFor(() => expect(cuerpo()).toContain('✓ Biblioteca actualizada: 1 juegos'));
+  });
+
+  it('biblioteca vacía confirmada y luego fallo de IPC: el mensaje de ausencia se retira y queda el aviso', TIMEOUT, async () => {
+    reescaneoDeBiblioteca.mockResolvedValueOnce(respuestaReescaneo());
+    render(montar());
+    await waitFor(() => expect(cuerpo()).toContain('No se encontraron juegos'));
+    expect(cuerpo()).toContain('no ha detectado ningún juego instalado');
+    expect(screen.queryByRole('status')).toBeNull();
+    reescaneoDeBiblioteca.mockRejectedValueOnce(new Error('caído'));
+    await pulsarRescan();
+    await waitFor(() => expect(screen.getByRole('status').textContent).toMatch(/no se pudo actualizar/i));
+    expect(cuerpo()).not.toContain('no ha detectado ningún juego instalado');
+  });
+
+  it('cobertura limitada en el arranque: aviso persistente y ninguna notificación de éxito', TIMEOUT, async () => {
+    reescaneoDeBiblioteca.mockResolvedValueOnce(
+      respuestaReescaneo({
+        steam: fuenteReescaneo('completa', [steamIpc(730, 'Juego A')]),
+        lutris: fuenteReescaneo('no_disponible'),
+      })
+    );
+    render(montar());
+    await waitFor(() => expect(cuerpo()).toContain('Juego A'));
+    await waitFor(() => expect(cuerpo()).toContain('No se pudo consultar toda la biblioteca'));
+    expect(cuerpo()).not.toContain('Biblioteca actualizada:');
+    expect(screen.getByRole('status').textContent).toMatch(/podrían faltar/i);
+  });
+
+  it('fallo de IPC al arrancar con biblioteca vacía: no afirma ausencia confirmada', TIMEOUT, async () => {
+    reescaneoDeBiblioteca.mockRejectedValueOnce(new Error('caído'));
+    render(montar());
+    await waitFor(() => expect(screen.getByRole('status').textContent).toMatch(/no se pudo actualizar/i));
+    expect(cuerpo()).toContain('No hay juegos que mostrar');
+    expect(cuerpo()).not.toContain('No se encontraron juegos');
+  });
+
+  it('la barra superior anuncia el reescaneo instalado y la consulta histórica, y apaga al terminar', TIMEOUT, async () => {
+    render(montar());
+    await waitFor(() => expect(cuerpo()).toContain('Juego A'));
+    expect(cuerpo()).not.toContain('Escaneando biblioteca…');
+    const a = diferida<{ juegos: unknown[]; cobertura: string }>();
+    juegosHistoricos.mockImplementationOnce(() => {
+      a.marcarConsumida();
+      return a.promesa;
+    });
+    await pedirNoInstalados();
+    await waitFor(() => expect(cuerpo()).toContain('Escaneando biblioteca…'));
+    await liquidar(() => a.resolver({ juegos: [JUEGO_HISTORICO_B22], cobertura: 'completa' }));
+    await waitFor(() => expect(cuerpo()).not.toContain('Escaneando biblioteca…'));
+  });
+
+  it('el indicador de la barra superior no sale durante la consulta histórica pendiente si hay reescaneo instalado', TIMEOUT, async () => {
+    render(montar());
+    await waitFor(() => expect(cuerpo()).toContain('Juego A'));
+    const d = diferida<RespuestaReescaneo>();
+    reescaneoDeBiblioteca.mockImplementationOnce(() => {
+      d.marcarConsumida();
+      return d.promesa;
+    });
+    await pulsarRescan();
+    // La vista instalada muestra el botón ocupado y la barra superior el indicador.
+    expect(cuerpo()).toContain('Escaneando biblioteca…');
+    expect(botonRescan()?.textContent).toContain('Escaneando...');
+    await liquidar(() =>
+      d.resolver(respuestaReescaneo({ steam: fuenteReescaneo('completa', [steamIpc(730, 'Juego A')]) }))
+    );
+    await waitFor(() => expect(cuerpo()).not.toContain('Escaneando biblioteca…'));
+  });
+
+  it('contadores y notificación salen del dato aceptado, sin contar los duplicados ocultos', TIMEOUT, async () => {
+    render(montar());
+    await waitFor(() => expect(cuerpo()).toContain('Juego A'));
+    reescaneoDeBiblioteca.mockImplementationOnce(() =>
+      Promise.resolve(
+        respuestaReescaneo({
+          steam: fuenteReescaneo('completa', [steamIpc(730, 'Juego A'), steamIpc(570, 'Juego B')]),
+          // Mismo nombre que Juego B en Steam: duplicado oculto por dedupe contra Steam.
+          lutris: fuenteReescaneo('completa', [
+            externoIpc('l1', 'Juego B', 'lutris'),
+            externoIpc('l2', 'Lutris Único', 'lutris'),
+          ]),
+        })
+      )
+    );
+    await pulsarRescan();
+    // 2 Steam + 1 externo visible = 3 visibles; el duplicado no cuenta.
+    await waitFor(() => expect(cuerpo()).toContain('✓ Biblioteca actualizada: 3 juegos'));
+    expect(cuerpo()).toContain('2 de steam');
+    expect(cuerpo()).toContain('1 de lutris');
+    expect(cuerpo()).toContain('Lutris Único');
+    expect(cuerpo()).toContain('1 juego ya está en Steam');
+  });
+});
+
+describe('[INC-06.B.2.2-r1] Admisión antes de efectos (B51/B52)', () => {
+  const botones = () => Array.from(document.querySelectorAll('button'));
+  const botonRescan = () =>
+    botones().find((b) => {
+      const t = textoBoton(b);
+      return t === 'Re-escanear' || t === 'Escaneando...';
+    });
+  async function pulsarRescan() {
+    const b = await waitFor(() => {
+      const n = botonRescan();
+      if (!n) throw new Error('No hay botón «Re-escanear»');
+      return n;
+    });
+    fireEvent.click(b);
+    return b;
+  }
+  async function pedirNoInstalados() {
+    const b = await waitFor(() => {
+      const n = botones().find((x) => textoBoton(x).includes('Ver no instalados'));
+      if (!n) throw new Error('No hay botón «Ver no instalados»');
+      return n;
+    });
+    fireEvent.click(b);
+    return b;
+  }
+  async function volverAInstalados() {
+    const b = await waitFor(() => {
+      const n = botones().find((x) => textoBoton(x).includes('Volver a instalados'));
+      if (!n) throw new Error('No hay botón «Volver a instalados»');
+      return n;
+    });
+    fireEvent.click(b);
+  }
+  async function micro(veces = 12) {
+    await act(async () => {
+      for (let i = 0; i < veces; i += 1) await Promise.resolve();
+    });
+  }
+  const cuerpo = () => document.body.textContent ?? '';
+
+  it('B51: una pulsación ignorada durante el reescaneo inicial no invalida el inventario histórico, no limpia la caché ni cambia intenciones pendientes', TIMEOUT, async () => {
+    const coberturas = await import('./hooks/useLocalCover');
+    const limpiar = vi.spyOn(coberturas, 'clearCoverCache');
+    const d = diferida<RespuestaReescaneo>();
+    reescaneoDeBiblioteca.mockImplementationOnce(() => {
+      d.marcarConsumida();
+      return d.promesa;
+    });
+    render(montar());
+    await waitFor(() => expect(botonRescan()).toBeTruthy());
+    fireEvent.click(botonRescan()!);
+    // Ignorada: ni IPC, ni limpieza de caché, ni invalidación del inventario histórico.
+    expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(1);
+    expect(limpiar).not.toHaveBeenCalled();
+    // El inventario histórico sigue vigente: una consulta histórica encolada durante el
+    // reescaneo inicial no la invalida. (Tras el arranque, «Ver no instalados» funciona.)
+    const dh = diferida<{ juegos: unknown[]; cobertura: string }>();
+    juegosHistoricos.mockImplementationOnce(() => {
+      dh.marcarConsumida();
+      return dh.promesa;
+    });
+    await liquidar(() =>
+      d.resolver(respuestaReescaneo({ steam: fuenteReescaneo('completa', [steamIpc(730, 'Juego A')]) }))
+    );
+    await waitFor(() => expect(cuerpo()).toContain('Juego A'));
+    expect(limpiar).not.toHaveBeenCalled();
+    expect(cuerpo()).not.toContain('Biblioteca actualizada');
+    await pedirNoInstalados();
+    await waitFor(() => expect(juegosHistoricos).toHaveBeenCalledTimes(1));
+    await liquidar(() => dh.resolver({ juegos: [JUEGO_HISTORICO_B22], cobertura: 'completa' }));
+    await waitFor(() => expect(screen.getByText('Deskrawl')).toBeTruthy(), { timeout: 5000 });
+    expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(1);
+    limpiar.mockRestore();
+  });
+
+  it('B51: una pulsación ignorada durante un reescaneo manual en vuelo no toca caché ni inventario histórico', TIMEOUT, async () => {
+    const coberturas = await import('./hooks/useLocalCover');
+    const limpiar = vi.spyOn(coberturas, 'clearCoverCache');
+    render(montar());
+    await waitFor(() => expect(cuerpo()).toContain('Juego A'));
+    const d = diferida<RespuestaReescaneo>();
+    reescaneoDeBiblioteca.mockImplementationOnce(() => {
+      d.marcarConsumida();
+      return d.promesa;
+    });
+    const b = await pulsarRescan();
+    expect(limpiar).toHaveBeenCalledTimes(1);
+    // Segunda pulsación mientras el manual está en vuelo: ignorada.
+    fireEvent.click(b);
+    expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(2); // arranque + manual admitido
+    expect(limpiar).toHaveBeenCalledTimes(1);
+    await liquidar(() =>
+      d.resolver(respuestaReescaneo({ steam: fuenteReescaneo('completa', [steamIpc(730, 'Juego A')]) }))
+    );
+    await waitFor(() => expect(cuerpo()).toContain('Biblioteca actualizada: 1 juegos'));
+    await micro();
+    expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(2);
+    expect(limpiar).toHaveBeenCalledTimes(1);
+    limpiar.mockRestore();
+  });
+
+  it('B52: con una histórica vigente en vuelo, un manual no la sustituye ni queda pendiente', TIMEOUT, async () => {
+    render(montar());
+    await waitFor(() => expect(cuerpo()).toContain('Juego A'));
+    const h = diferida<{ juegos: unknown[]; cobertura: string }>();
+    juegosHistoricos.mockImplementationOnce(() => {
+      h.marcarConsumida();
+      return h.promesa;
+    });
+    await pedirNoInstalados();
+    await waitFor(() => expect(juegosHistoricos).toHaveBeenCalledTimes(1));
+    // Histórica vigente en vuelo: la pulsación manual se ignora (ni sustituye ni encola).
+    fireEvent.click(botonRescan()!);
+    expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(1); // solo el arranque
+    await liquidar(() => h.resolver({ juegos: [JUEGO_HISTORICO_B22], cobertura: 'completa' }));
+    await waitFor(() => expect(screen.getByText('Deskrawl')).toBeTruthy(), { timeout: 5000 });
+    await micro();
+    // Al liberarse no hay manual pendiente: no se lanza nada.
+    expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(1);
+    expect(juegosHistoricos).toHaveBeenCalledTimes(1);
+  });
+
+  it('B52 alcanzable: en la vista de históricos (sin salir de ella) el manual no vence a la histórica vigente, y al salir de históricos se cancela el manual pendiente', TIMEOUT, async () => {
+    render(montar());
+    await waitFor(() => expect(cuerpo()).toContain('Juego A'));
+    const h = diferida<{ juegos: unknown[]; cobertura: string }>();
+    juegosHistoricos.mockImplementationOnce(() => {
+      h.marcarConsumida();
+      return h.promesa;
+    });
+    await pedirNoInstalados();
+    await waitFor(() => expect(juegosHistoricos).toHaveBeenCalledTimes(1));
+    // Histórica vigente en vuelo: el manual no se admite (ni se encola para después).
+    fireEvent.click(botonRescan()!);
+    // Al salir de históricos a instalados, la histórica queda invalidada pero sigue en vuelo.
+    await volverAInstalados();
+    await waitFor(() => expect(cuerpo()).toContain('Juego A'));
+    // Ahora sí es admisible como intención pendiente única (no hay histórica pendiente).
+    fireEvent.click(botonRescan()!);
+    expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(1);
+    await liquidar(() => h.resolver({ juegos: [JUEGO_HISTORICO_B22], cobertura: 'completa' }));
+    await waitFor(() => expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(2));
+  });
+
+  it('B52: con la histórica invalidada en vuelo, un manual pendiente no sustituye a una nueva histórica pendiente (prioridad histórica)', TIMEOUT, async () => {
+    render(montar());
+    await waitFor(() => expect(cuerpo()).toContain('Juego A'));
+    const a = diferida<{ juegos: unknown[]; cobertura: string }>();
+    juegosHistoricos.mockImplementationOnce(() => {
+      a.marcarConsumida();
+      return a.promesa;
+    });
+    await pedirNoInstalados();
+    await waitFor(() => expect(juegosHistoricos).toHaveBeenCalledTimes(1));
+    await volverAInstalados();
+    await waitFor(() => expect(cuerpo()).toContain('Juego A'));
+    // Manual pendiente con la histórica invalidada aún en vuelo.
+    fireEvent.click(botonRescan()!);
+    expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(1);
+    // Nueva histórica: vence al manual pendiente (la histórica tiene prioridad).
+    await pedirNoInstalados();
+    await liquidar(() => a.resolver({ juegos: [JUEGO_HISTORICO_B22], cobertura: 'completa' }));
+    await waitFor(() => expect(juegosHistoricos).toHaveBeenCalledTimes(2));
+    await micro();
+    // La histórica era la intención vigente: el manual no se ejecutó.
+    expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.getByText('Deskrawl')).toBeTruthy(), { timeout: 5000 });
+  });
+
+  it('B51/B52: pulsación ignorada durante la carga inicial no deja intención pendiente que se ejecute al liberar', TIMEOUT, async () => {
+    const d = diferida<RespuestaReescaneo>();
+    reescaneoDeBiblioteca.mockImplementationOnce(() => {
+      d.marcarConsumida();
+      return d.promesa;
+    });
+    render(montar());
+    await waitFor(() => expect(botonRescan()).toBeTruthy());
+    fireEvent.click(botonRescan()!);
+    fireEvent.click(botonRescan()!);
+    await liquidar(() =>
+      d.resolver(respuestaReescaneo({ steam: fuenteReescaneo('completa', [steamIpc(730, 'Juego A')]) }))
+    );
+    await waitFor(() => expect(cuerpo()).toContain('Juego A'));
+    await micro();
+    expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(1);
+    expect(cuerpo()).not.toContain('Biblioteca actualizada');
+  });
 });

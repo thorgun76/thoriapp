@@ -5,20 +5,27 @@ qué está abierto y qué no se rompe**. **No es un historial**: el historial vi
 y no se duplica aquí. Si algo discrepa, **manda el código**; para lo histórico, `STATUS.md`.
 
 - **Repositorio:** `/workspace/tauri-app` (Rust + React + TypeScript + Tauri 2).
-- **Última fase cerrada definitivamente:** **6.5.E.0** (2026-12-13), commit de consolidación
-  **`6a83ea7`** (push del propietario y CI remoto verde).
+- **Última fase cerrada definitivamente:** **6.5.E.0** (2026-12-13): commit de consolidación
+  **`6a83ea7`** (push del propietario y CI remoto verde) y **cierre documental definitivo
+  `bb7883b`** (ya existente, con CI verde acreditado por el propietario).
 - **Fase cerrada anterior:** **6.5.D.3** (2026-12-10), commit **`19b4f8d`**.
-- **HEAD de implementación conocido:** **`6a83ea7`** (consolidación documental de 6.5.E.0).
-- **Cualquier hash posterior puede existir.** No inventes hashes ni asumas que `6a83ea7` es el
-  HEAD actual: comprueba `git log` / `git status` antes de situarte. **Este registro de cierre
-  se publicará en un commit posterior, exclusivamente documental, cuyo hash no existe todavía
-  y no debe inventarse.**
+- **Fase en curso:** **6.5.E** — **6.5.E.1** (biblioteca histórica) implementada y **abierta**
+  (validación real integral incompleta); **INC-06** (reescaneo integral) con **aceptación técnica
+  y real local**, **pendiente de commit, push del propietario y CI remoto verde**. Estado
+  consolidado en el apartado 1.1; el historial detallado está en `STATUS.md` (§6.5.E.1, §INC-06).
+- **HEAD de partida de la intervención actual:** **`bb7883b`** (`bb7883b9…`), cierre
+  documental definitivo de 6.5.E.0; el árbol de trabajo contiene además los cambios de 6.5.E.1
+  e INC-06 aún sin commitear.
+- **Cualquier hash posterior puede existir.** No inventes hashes ni asumas que `bb7883b` es el
+  HEAD actual: comprueba `git log` / `git status` antes de situarte. **El commit de consolidación
+  del árbol actual (código, pruebas y documentación de 6.5.E.1 e INC-06) no existe todavía:
+  su hash no debe inventarse ni confundirse con `bb7883b`.**
 
 ## 1. Estado actual
 
 | Elemento | Estado |
 |---|---|
-| **6.5.E.0** | **CERRADA el 2026-12-13.** Commit de consolidación `6a83ea7`, push del propietario y **CI remoto verde**. Auditoría documental aprobada. |
+| **6.5.E.0** | **CERRADA el 2026-12-13.** Commit de consolidación `6a83ea7`, push del propietario y **CI remoto verde**; **cierre documental definitivo `bb7883b`** (CI verde acreditado por el propietario). Auditoría documental aprobada. |
 | **F19.2** | **Cerrada en el alcance aprobado.** Consolidación `6e32479`. Validación integral local superada; CI remoto verde. |
 | **F19.3** | **Cerrada en el alcance aprobado.** Consolidación `0c7752a`. Auditoría r2 aprobada por ChatGPT. Validación integral local superada; CI remoto verde. |
 | **F19.4** | **Cerrada en el alcance aprobado.** Consolidación `fdf7170`. **Validación real del propietario: 11/11**; CI remoto verde. |
@@ -26,18 +33,96 @@ y no se duplica aquí. Si algo discrepa, **manda el código**; para lo históric
 | **F19.7** | **Cerrada en el alcance aprobado.** Consolidación `389bf32`. Implementada, auditada sin correcciones y validada en el equipo (**12/12**); CI remoto verde. |
 | **F19.1** | **APLAZADA por decisión del propietario hasta después de la primera publicación.** Diagnóstico técnico y evidencias hechos; **dos diseños rechazados por el auditor**; **ninguna implementación**. **Defecto no corregido**; deuda **no bloqueante**. |
 | **F19.5** | **Cerrada en el alcance aprobado.** Consolidación `e733803`. Implementada, validada técnicamente y auditada externamente sin correcciones; CI remoto verde. |
-| **Siguiente fase** | **6.5.E**, **todavía no iniciada**: su primera tarea es **diagnóstico y diseño**, con autorización previa del propietario. |
-| Después | **6.5.F / 6.5.G**: limpieza UX/UI y validación integral. |
-| **Deudas abiertas** | **F19.1 y F19.6** (aplazadas, defectos no corregidos) y **DEP-01 a DEP-04** (dependencias). Tratamiento **antes de la distribución pública**. |
+| **6.5.E** | **EN CURSO, no cerrada.** 6.5.E.1 e INC-06 (véase 1.1). **6.5.E.2 no iniciada.** |
+| **Siguiente intervención inmediata** | **Commit y push del propietario** del árbol actual, **CI remoto verde** y **cierre oficial de INC-06**; después, diagnóstico y diseño de **INC-08** con autorización previa (véase 1.3). |
+| **Siguiente subfase planificada** | **6.5.E.2** (no iniciada): solo cuando se autorice; no es la siguiente intervención inmediata. Después, **6.5.F / 6.5.G**. |
+| **Deudas abiertas** | **F19.1 y F19.6** (aplazadas, defectos no corregidos), **DEP-01 a DEP-04** (dependencias) e **INC-01 a INC-05, INC-07, INC-08, INC-09** (incidencias de 6.5.E, véase 1.2). Tratamiento **antes de la distribución pública**, salvo INC-08/INC-09 según lo que decida el propietario. |
+
+### 1.1 6.5.E — 6.5.E.1 e INC-06
+
+- **6.5.E.1 — Biblioteca histórica**: **implementada** y auditada (r1, r2). Selección e identidad
+  bajo **autoridad de Rust** (`juegos_historicos_de`); lectura por **ids exactos** sin recorte ni
+  escritura (`load_benchmarks_historicos`); **vista histórica separada** de las acciones de juegos
+  instalados (`GameCardHistorica`, `PruebasHistoricas`). **Validación real integral incompleta:
+  la fase sigue ABIERTA**; no se declara cerrada.
+- **INC-06 — Reescaneo integral de la biblioteca**: **aceptación técnica local y real**;
+  **no cerrada oficialmente** hasta commit, push del propietario y CI remoto verde.
+  - Diagnóstico (INC-06.C, solo lectura): el reescaneo manual solo actualizaba fuentes externas
+    (Steam no se reflejaba sin reiniciar) y Heronite 2.2.0 aparecía con 0 juegos por sus
+    catálogos vacíos `{}`.
+  - **A**: cobertura y tratamiento de errores (`cobertura.rs`).
+  - **B.1**: IPC `reescaneo_de_biblioteca` — cuatro fuentes independientes (`steam`, `lutris`,
+    `heroic`, `heronite`), cada una con `juegos`, `cobertura` y `motivo`.
+  - **B.2** (B.2.1, B.2.2, r1/r2): `api.reescaneoDeBiblioteca`; `App` es el único coordinador
+    (admisión antes de efectos, una operación de biblioteca en vuelo, generaciones, intención
+    pendiente); `useLibrary` publica **atómicamente** (una sola `PublicacionDeBiblioteca
+    { estado, derivado, resumen }`, una sola derivación); ante fallo (IPC, preparación,
+    procesamiento) **conserva la última lista aceptada** con aviso neutro persistente; avisos de
+    cobertura; `AVISO_FALLO_IPC`, `AVISO_COBERTURA_LIMITADA`, `AVISO_FALLO_PROCESAMIENTO`.
+  - **C.1** (C.1, r1, revisión r2): compatibilidad acreditada con **Heronite 2.2.0**. Un único
+    predicado `es_catalogo_heronite_vacio_autorizado(data_dir, path)` acepta `{}` solo en las
+    cuatro rutas exactas de catálogo bajo el `data_dir` del escaneo y solo con contexto de
+    `data_dir`. Véase la referencia externa abajo.
+  - **C.2**: validación real del propietario — desinstalación y reinstalación de Steam detectadas
+    por reescaneo manual **sin reiniciar**; 8/8 comprobaciones; resultados reales: **Steam 10,
+    Lutris 8, Heroic 1, Heronite 12** juegos, las cuatro con cobertura **completa** y sin motivo
+    de degradación.
+  - **C.3**: validación integral local — 99 archivos / 2283 pruebas frontend; Rust 2140
+    superadas, 0 fallidas, 33 ignoradas (2 hilos, 4 hilos y predeterminada); clippy limpio;
+    `npm audit --omit=dev` 0; `cargo audit` 7 avisos conocidos; `git diff --check` limpio.
+  - **C.4**: ZIP de consolidación auditado favorablemente por ChatGPT (93 archivos, 92/92
+    huellas). **C.5**: esta consolidación documental.
+
+**Referencia externa Heronite:** <https://github.com/RafaelGoulartB/Heronite>, versión instalada
+**2.2.0**, etiqueta `v2.2.0`, SHA `98c02f333db25e9047c0986691f7488964e8949b`; revisión de
+referencia auditada **`f02fcc2`**; los nueve archivos relevantes comparados por el propietario
+sin diferencias entre ambas. **Escritura** de `{}` acreditada para **GOG, Amazon y Epic**;
+**lectura** de `{}` acreditada para **Sideload**. Aceptación **restringida a las cuatro rutas
+conocidas**. **Un catálogo vacío no acredita ausencia física de ejecutables.**
+
+### 1.2 Incidencias pendientes (6.5.E, no resueltas)
+
+| Ref. | Contenido |
+|---|---|
+| **INC-01** | Diálogo de cambios pendientes: guardar y salir. |
+| **INC-02** | Detección duplicada de sesiones. |
+| **INC-03** | Detección y grabaciones de Dungeons And Dynasties. |
+| **INC-04** | Exclusión de juegos instalados de la biblioteca histórica. |
+| **INC-05** | Portadas históricas. |
+| **INC-07** | Atribución de grabaciones sin identidad acreditada. **El intento D0 fue rechazado y retirado.** No se autorizan atribuciones retrospectivas ni inferencias débiles de identidad. |
+| **INC-08** | Navegación desde la biblioteca histórica. **No iniciada.** |
+| **INC-09** | Recogida automática, **pendiente de reevaluación**. |
+
+**6.5.E.2 no iniciada.**
+
+### 1.3 Orden inmediato
+
+1. Finalizar la consolidación documental (esta: INC-06.C.5-r1).
+2. **Commit y push** del árbol actual por el propietario.
+3. **CI remoto verde** sobre ese commit.
+4. **Cierre oficial de INC-06** (solo con el CI remoto verde).
+5. **Diagnóstico y diseño de INC-08**, previa autorización.
+6. Resolución o reevaluación de las **incidencias restantes** (INC-01 a INC-05, INC-07, INC-09) y
+   **validación integral de 6.5.E.1**.
+7. **Inicio de 6.5.E.2** cuando se autorice.
+
+**Observación de procedimiento (C4-A01, no corregida):** el script de validación de INC-06.C.3
+captura los códigos de salida originales pero **no interrumpe automáticamente la secuencia ante
+un fallo inesperado**. No se modificó el script ni se repitió la validación. **C4-A02** (CODE_MAP
+describía INC-06.B.1 como «solo backend») queda corregida en esta consolidación.
 
 **6.5.E.0 está cerrada.** Las cinco intervenciones del alcance aprobado lo están; **el CI
-remoto verde sobre `6a83ea7` acredita el commit de consolidación**. Ese CI **no acredita por sí
-solo** la **validación real** del propietario ni la **detección real** de juegos. **F19.1 y
-F19.6 siguen aplazadas y sus defectos no están corregidos.**
+remoto verde sobre `6a83ea7` acredita el commit de consolidación** y **`bb7883b` es su cierre
+documental definitivo, ya publicado y con CI verde acreditado por el propietario**. Ese CI **no
+acredita por sí solo** la **validación real** del propietario ni la **detección real** de
+juegos. **F19.1 y F19.6 siguen aplazadas y sus defectos no están corregidos.**
 
-El **cierre oficial** se autorizó el **2026-12-13**. **Este registro documental no está todavía
-publicado**: se consolidará en un commit posterior, **exclusivamente documental**, cuyo hash
-**no existe aún** y **no debe inventarse** ni confundirse con `6a83ea7`.
+El **cierre oficial de E.0** se autorizó el **2026-12-13** y **ya está publicado** (`bb7883b`).
+Lo que **no está publicado todavía** es la consolidación documental de **6.5.E.1 + INC-06**
+(intervención de PI **exclusivamente documental**, C.5/C.5-r1): forma parte del árbol actual
+sin commitear, que se publicará en un **commit de consolidación del árbol** con **código,
+pruebas y documentación** de 6.5.E.1 e INC-06, cuyo hash no existe aún y **no debe inventarse
+ni confundirse con `bb7883b`**.
 
 ## 2. Reglas de trabajo
 
@@ -382,23 +467,30 @@ cargo audit --file Cargo.lock
 1. Confirma `HEAD` y el árbol con `git log` / `git status`. **No asumas ningún hash
    histórico**: los hashes de consolidación citados en este documento pueden haber quedado
    atrás por commits documentales posteriores. Comprueba siempre el `HEAD` real.
-2. Lee `STATUS.md` **§6.5.E.0** (no el fichero completo) y `docs/planificacion-fases.md`.
+2. Lee `STATUS.md` **§6.5.E.0**, **§6.5.E.1** e **§INC-06** (no el fichero completo) y `docs/planificacion-fases.md` (§6.5.E vigente).
 3. Usa `docs/CODE_MAP.md` antes de cualquier búsqueda amplia.
 4. **6.5.E.0 está CERRADA** (2026-12-13, commit de consolidación `6a83ea7`, push del
-   propietario y **CI remoto verde**). **F19.2, F19.3, F19.4, F19.5 y F19.7 quedaron cerradas**
+   propietario y **CI remoto verde**; cierre documental definitivo `bb7883b`, ya publicado). **F19.2, F19.3, F19.4, F19.5 y F19.7 quedaron cerradas**
    en el alcance aprobado; **F19.4 (11/11) y F19.7 (12/12)** tienen además **validación real
    del propietario**. **No repitas la validación integral** de E.0 sin motivo.
-5. **La siguiente fase es 6.5.E**, **todavía no iniciada**. Su **primera tarea es
-   diagnóstico y diseño**: alcance, riesgos y criterios de aceptación, y **espera autorización**
-   del propietario antes de implementar. **No implementes ni corrijas por iniciativa propia.**
+5. **6.5.E está EN CURSO y no cerrada** (véase 1.1): **6.5.E.1** (biblioteca histórica)
+   implementada, auditada (r1, r2) y **abierta** (validación real integral incompleta);
+   **INC-06** (reescaneo integral) con **aceptación técnica y real local**, **pendiente de
+   commit, push del propietario y CI remoto verde** — **no cerrada oficialmente**. **6.5.E.2
+   no iniciada**, como siguiente subfase planificada y **no** como intervención inmediata: el
+   orden inmediato es el de **1.3** (commit, push y CI remoto; cierre oficial de INC-06;
+   diagnóstico y diseño de INC-08 previa autorización). **No implementes ni corrijas por
+   iniciativa propia.**
 6. **Deudas abiertas que no deben darse por corregidas:** **F19.1 y F19.6** (aplazadas por el
    propietario; **sus defectos siguen sin corregir**), **DEP-01 a DEP-04** (dependencias, con
-   **DEP-01 sin causa acreditada**) y la deuda de **Clippy en `--all-targets`**, que **sigue
-   fuera de los requisitos de CI**. Requisitos de tratamiento: antes de la **distribución
-   pública**.
-7. **Este cierre documental aún no está publicado**: se consolidará en un commit
-   **exclusivamente documental**, **sin hash atribuido**. No lo confundas con `6a83ea7`, que es
-   el commit **validado por CI**.
+   **DEP-01 sin causa acreditada**), las incidencias **INC-01 a INC-05, INC-07, INC-08 e
+   INC-09** (1.2) y la deuda de **Clippy en `--all-targets`**, que **sigue fuera de los
+   requisitos de CI**. Requisitos de tratamiento: antes de la **distribución pública**.
+7. **La consolidación documental de 6.5.E.1 + INC-06 (C.5 / C.5-r1) aún no está publicada**:
+   es la parte documental del árbol actual y se publicará junto con el código y las pruebas en
+   un **commit de consolidación del árbol**, **sin hash atribuido** y con CI remoto por
+   confirmar. No lo confundas con `bb7883b` (cierre documental de 6.5.E.0, último commit
+   validado por CI).
 
 ---
 

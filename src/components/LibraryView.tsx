@@ -1,11 +1,35 @@
 import { useState } from 'react';
-import { ArrowDownAZ, ArrowUpAZ, Filter, Gamepad2, Home, RefreshCw, Stethoscope } from 'lucide-react';
+import { ArrowDownAZ, ArrowLeft, ArrowUpAZ, Archive, Filter, Gamepad2, Home, RefreshCw, Stethoscope } from 'lucide-react';
 import { api } from '../lib/api';
+import type { CoberturaDeBibliotecaIpc, JuegoConDatos } from '../lib/api';
 import type { Game, LauncherFilter } from '../lib/types';
 import { matchesSearch } from '../lib/format';
 import { GameCard } from './GameCard';
+import { GameCardHistorica } from './GameCardHistorica';
 
 const matchesQuery = (g: Game, query: string) => matchesSearch(g.name, query);
+
+/**
+ * Juegos históricos filtrados por el **buscador de la sección**.
+ *
+ * Se reutiliza `matchesSearch`, la misma comparación sin acentos que usa la biblioteca
+ * instalada, pero sobre `etiqueta`, que es el nombre que resolvió Rust. No hay filtro por
+ * plataforma: el inventario no trae un lanzador fiable para un juego ausente, y ofrecer ese
+ * filtro obligaría a deducirlo del nombre o inventarlo.
+ */
+export function filterJuegosHistoricos(juegos: JuegoConDatos[], query: string): JuegoConDatos[] {
+  if (!query.trim()) return juegos;
+  return juegos.filter((j) => matchesSearch(j.etiqueta, query));
+}
+
+/** Mismo orden alfabético que la rejilla instalada, sobre `etiqueta`. */
+export function sortJuegosHistoricos(juegos: JuegoConDatos[], order: SortOrder): JuegoConDatos[] {
+  const collator = new Intl.Collator('es', { sensitivity: 'base', numeric: true });
+  return [...juegos].sort((a, b) => {
+    const cmp = collator.compare(a.etiqueta, b.etiqueta);
+    return order === 'az' ? cmp : -cmp;
+  });
+}
 
 /**
  * Orden de la rejilla. Solo alfabético: la biblioteca no trae horas jugadas ni
@@ -72,7 +96,23 @@ interface LibraryViewProps {
    */
   detectedTotal?: number;
   showExternalGames: boolean;
+  /**
+   * [INC-06.B.2.2] Reescaneo integral en vuelo (bandera de `App`): deshabilita «Re-escanear»
+   * y muestra «Escaneando...» en el botón. La barra superior es la que anuncia el escaneo.
+   */
   scanningLaunchers: boolean;
+  /**
+   * [INC-06.B.2.2] Aviso persistente de cobertura limitada o de fallo IPC, calculado por la
+   * derivación común (`derivaDeBiblioteca` en `useLibrary`). `null` si no hay nada que decir.
+   */
+  avisoDeCobertura?: string | null;
+  /**
+   * [INC-06.B.2.2] El último resultado válido acreditó que no hay ningún juego instalado
+   * (cuatro fuentes completas o ausentes, cero visibles y ningún fallo posterior). Solo con
+   * esto se puede decir «no hay juegos instalados»; sin ello (p. ej. carga inicial pendiente,
+   * cobertura limitada o fallo) el vacío no afirma ausencia.
+   */
+  vacioConfirmado?: boolean;
   onFilterChange: (filter: LauncherFilter) => void;
   onToggleExternal: () => void;
   onRescan: () => void;
@@ -84,6 +124,175 @@ interface LibraryViewProps {
    */
   quickCommands?: Record<string, string>;
   onCopyCommand?: (command: string) => void;
+  /**
+   * [6.5.E.1] Pide la biblioteca histórica. `App` es la única que arranca la petición:
+   * aquí solo se avisa del clic, para que no haya dos puntos de lanzamiento ni peticiones
+   * al montar la vista.
+   */
+  onVerNoInstalados?: () => void;
+}
+
+/**
+ * Estado de la biblioteca histórica. `listo` con `juegos: []` significa «no hay ninguno»,
+ * que es distinto de `inactivo` (nadie lo ha pedido) y de `error` (no se pudo leer).
+ */
+export type EstadoBibliotecaHistorica =
+  | { estado: 'inactivo' }
+  | { estado: 'cargando' }
+  | {
+      estado: 'listo';
+      juegos: JuegoConDatos[];
+      cobertura: CoberturaDeBibliotecaIpc;
+    }
+  | { estado: 'error'; mensaje: string };
+
+/** Texto de la advertencia de cobertura. `null` cuando no hay nada que advertir. */
+export function avisoDeCobertura(c: CoberturaDeBibliotecaIpc): string | null {
+  switch (c) {
+    case 'completa':
+      return null;
+    case 'parcial':
+      return 'No se pudo consultar toda la biblioteca. Algunos juegos podrían seguir instalados.';
+    case 'no_disponible':
+      return 'No se pudo consultar la biblioteca. Estos juegos conservan sus pruebas, pero no se puede confirmar que falten.';
+  }
+}
+
+/**
+ * Vista de la biblioteca histórica (juegos no detectados que conservan pruebas).
+ *
+ * [6.5.E.1.r1 / A01, A05] Es una **vista propia**, no una sección dentro de la rejilla
+ * instalada: `App` la monta en lugar de `LibraryView`, nunca a la vez. Antes vivía bajo la
+ * rejilla con un botón que la desplegaba, así que las dos rejillas coexistían y el botón
+ * quedaba al final de la lista, inalcanzable con muchos juegos o con la biblioteca vacía.
+ *
+ * Mantiene su propio estado de búsqueda y orden: al volver de las pruebas de un juego se
+ * vuelve a montar con el contexto que `App` conserva en `historicosContexto`.
+ *
+ * No pide nada al montarse salvo que no haya resultados: `App` es la única que arranca la
+ * petición y decide cuándo.
+ */
+export function BibliotecaHistoricaView({
+  estado,
+  query,
+  sortOrder,
+  onQueryChange,
+  onSortOrderChange,
+  onVolver,
+  onAbrir,
+  onReintentar,
+}: {
+  estado: EstadoBibliotecaHistorica;
+  query: string;
+  sortOrder: SortOrder;
+  onQueryChange: (query: string) => void;
+  onSortOrderChange: (order: SortOrder) => void;
+  onVolver: () => void;
+  onAbrir: (juego: JuegoConDatos) => void;
+  onReintentar: () => void;
+}) {
+  const visibles =
+    estado.estado === 'listo'
+      ? sortJuegosHistoricos(filterJuegosHistoricos(estado.juegos, query), sortOrder)
+      : [];
+
+  const aviso = estado.estado === 'listo' ? avisoDeCobertura(estado.cobertura) : null;
+
+  return (
+    <section aria-labelledby="no-instalados">
+      <div className="flex flex-wrap items-start justify-between gap-3 mb-5">
+        <div className="min-w-0">
+          <h2 id="no-instalados" className="text-2xl font-bold">
+            Juegos no detectados
+          </h2>
+          <p className="text-xs text-[var(--text-dim)] mt-1">
+            Juegos que conservan pruebas guardadas y no aparecen en tu biblioteca.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onVolver}
+          className="px-4 py-2 rounded-lg text-sm font-semibold bg-[var(--surface)] text-[var(--text-muted)] border border-[var(--border)] hover:bg-[var(--card-hover)] transition-colors flex items-center gap-2"
+        >
+          <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+          Volver a instalados
+        </button>
+      </div>
+
+      {estado.estado === 'cargando' && (
+        <p className="text-sm text-[var(--text-dim)]">Buscando juegos no detectados…</p>
+      )}
+
+      {estado.estado === 'error' && (
+        <div className="space-y-3">
+          <p
+            role="alert"
+            className="p-3 rounded-lg bg-[var(--caution-bg)] border border-[var(--caution)] text-sm"
+          >
+            No se pudieron consultar los juegos no detectados: {estado.mensaje}
+          </p>
+          <button
+            type="button"
+            onClick={onReintentar}
+            className="px-4 py-2 rounded-lg text-sm font-semibold bg-[var(--surface)] text-[var(--text-muted)] border border-[var(--border)] hover:bg-[var(--card-hover)]"
+          >
+            Reintentar
+          </button>
+        </div>
+      )}
+
+      {aviso && (
+        <p className="p-3 mb-4 rounded-lg bg-[var(--caution-bg)] border border-[var(--caution)] text-sm">
+          {aviso}
+        </p>
+      )}
+
+      {estado.estado === 'listo' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => onQueryChange(e.target.value)}
+              placeholder="Buscar entre los no detectados"
+              aria-label="Buscar entre los juegos no detectados"
+              className="flex-1 min-w-[12rem] px-3 py-2 rounded-lg text-sm bg-[var(--surface)] border border-[var(--border)]"
+            />
+            <button
+              type="button"
+              onClick={() => onSortOrderChange(sortOrder === 'az' ? 'za' : 'az')}
+              className="px-3 py-2 rounded-lg text-sm bg-[var(--surface)] text-[var(--text-muted)] border border-[var(--border)] hover:bg-[var(--card-hover)] flex items-center gap-1.5"
+              aria-label={sortOrder === 'az' ? 'Ordenar de la Z a la A' : 'Ordenar de la A a la Z'}
+            >
+              {sortOrder === 'az' ? (
+                <ArrowDownAZ className="w-4 h-4" aria-hidden="true" />
+              ) : (
+                <ArrowUpAZ className="w-4 h-4" aria-hidden="true" />
+              )}
+              {sortOrder === 'az' ? 'A–Z' : 'Z–A'}
+            </button>
+          </div>
+
+          {visibles.length === 0 ? (
+            <div className="text-center py-10">
+              <Archive className="w-10 h-10 text-[var(--text-dim)] mx-auto mb-3" />
+              <p className="text-[var(--text-muted)]">
+                {estado.juegos.length === 0
+                  ? 'No hay juegos pendientes de la biblioteca que conserven pruebas.'
+                  : 'Ningún juego coincide con la búsqueda.'}
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
+              {visibles.map((j) => (
+                <GameCardHistorica key={j.clave} juego={j} onVerPruebas={onAbrir} />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
 }
 
 /** Rejilla de juegos instalados con filtros por plataforma. */
@@ -103,6 +312,9 @@ export function LibraryView({
   onCopyCommand,
   queryActive = false,
   detectedTotal = 0,
+  avisoDeCobertura = null,
+  vacioConfirmado = false,
+  onVerNoInstalados,
 }: LibraryViewProps) {
   // Diagnóstico de carátulas: muestra en un modal qué archivos hay realmente en
   // cada launcher, para depurar sin adivinar nombres.
@@ -113,32 +325,55 @@ export function LibraryView({
   // Por qué la rejilla está vacía. `games` llega ya filtrada, así que la longitud sola no
   // distingue los casos: hay que decir la causa con el contexto que pasa `App`. El orden
   // importa — el vacío real manda sobre cualquier filtro, porque no depende de ellos.
-  const motivoVacio =
-    detectedTotal === 0
-      ? ({
+  // Se calcula con una función y no con una cadena de ternarios: hay cinco causas y el orden
+  // importa. El vacío confirmado (la última respuesta acreditó ausencia de juegos en las
+  // cuatro fuentes) manda sobre cualquier filtro, porque no depende de ellos. Sin vacío
+  // confirmado no se afirma que no haya juegos instalados: puede faltar la carga inicial,
+  // haber cobertura limitada o un fallo. El resto del orden es el de siempre.
+  const motivoVacio = (): { titulo: string; detalle: string } => {
+    if (detectedTotal === 0) {
+      if (vacioConfirmado) {
+        return {
           titulo: 'No se encontraron juegos',
           detalle:
             'Thoriapp no ha detectado ningún juego instalado. Re-escanea si has instalado alguno con la app abierta.',
-        } as const)
-      : queryActive && launcherFilter !== 'all'
-        ? ({
-            titulo: 'Ningún juego coincide',
-            detalle:
-              'Quita la búsqueda o cambia el filtro de plataforma para ver los juegos detectados.',
-          } as const)
-        : queryActive
-          ? ({ titulo: 'Ningún juego coincide', detalle: 'Prueba con otro texto en el buscador.' } as const)
-          : launcherFilter !== 'all'
-            ? ({
-                titulo: 'Ningún juego coincide',
-                detalle:
-                  'El filtro de plataforma no deja ningún juego a la vista. Cámbialo para ver los demás.',
-              } as const)
-            : ({
-                titulo: 'Ningún juego coincide',
-                detalle:
-                  'Los juegos detectados son de launchers externos y ahora están ocultos. Muéstralos para verlos.',
-              } as const);
+        };
+      }
+      if (avisoDeCobertura !== null) {
+        return {
+          titulo: 'No hay juegos que mostrar',
+          detalle:
+            'La última consulta de la biblioteca no se pudo completar del todo. Re-escanea para volver a intentarlo.',
+        };
+      }
+      return {
+        titulo: 'No hay juegos que mostrar',
+        detalle: 'La biblioteca todavía no está disponible.',
+      };
+    }
+    if (queryActive && launcherFilter !== 'all') {
+      return {
+        titulo: 'Ningún juego coincide',
+        detalle:
+          'Quita la búsqueda o cambia el filtro de plataforma para ver los juegos detectados.',
+      };
+    }
+    if (queryActive) {
+      return { titulo: 'Ningún juego coincide', detalle: 'Prueba con otro texto en el buscador.' };
+    }
+    if (launcherFilter !== 'all') {
+      return {
+        titulo: 'Ningún juego coincide',
+        detalle:
+          'El filtro de plataforma no deja ningún juego a la vista. Cámbialo para ver los demás.',
+      };
+    }
+    return {
+      titulo: 'Ningún juego coincide',
+      detalle:
+        'Los juegos detectados son de launchers externos y ahora están ocultos. Muéstralos para verlos.',
+    };
+  };
 
   const runDiagnostic = async () => {
     try {
@@ -191,6 +426,11 @@ export function LibraryView({
                 : `${hiddenDuplicates} juegos ya están en Steam, así que no se repiten desde otros launchers`}
             </p>
           )}
+          {avisoDeCobertura !== null && (
+            <p role="status" className="text-xs text-[var(--caution)] mt-1">
+              {avisoDeCobertura}
+            </p>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {externalCount > 0 && (
@@ -206,8 +446,22 @@ export function LibraryView({
               {showExternalGames ? 'Ocultar' : 'Mostrar'} launchers externos ({externalCount})
             </button>
           )}
-          <button
-            onClick={onRescan}
+      {/* [6.5.E.1.r1 / A01] El acceso a los no detectados vive en la **cabecera** de la
+          biblioteca, no al final de la rejilla: con muchos juegos o con la biblioteca vacía
+          quedaba fuera de alcance. No añade sección en la barra lateral ni filtros de
+          plataforma; sigue siendo una consulta sobre el inventario propio. */}
+      {onVerNoInstalados && (
+        <button
+          type="button"
+          onClick={onVerNoInstalados}
+          className="px-4 py-2 rounded-lg text-sm font-semibold bg-[var(--surface)] text-[var(--text-muted)] border border-[var(--border)] hover:bg-[var(--card-hover)] transition-colors flex items-center gap-2"
+        >
+          <Archive className="w-4 h-4" aria-hidden="true" />
+          Ver no instalados
+        </button>
+      )}
+      <button
+        onClick={onRescan}
             disabled={scanningLaunchers}
             className="px-4 py-2 rounded-lg text-sm font-semibold bg-[var(--surface)] text-[var(--text-muted)] border border-[var(--border)] hover:bg-[var(--card-hover)] transition-colors flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
           >
@@ -289,8 +543,8 @@ export function LibraryView({
       {games.length === 0 ? (
         <div className="text-center py-16">
           <Home className="w-12 h-12 text-[var(--text-dim)] mx-auto mb-4" />
-          <p className="text-[var(--text-muted)]">{motivoVacio.titulo}</p>
-          <p className="text-xs text-[var(--text-dim)] mt-2">{motivoVacio.detalle}</p>
+          <p className="text-[var(--text-muted)]">{motivoVacio().titulo}</p>
+          <p className="text-xs text-[var(--text-dim)] mt-2">{motivoVacio().detalle}</p>
         </div>
       ) : (
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">

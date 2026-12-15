@@ -4,20 +4,33 @@ Frontera Rust ↔ interfaz de Thoriapp. **Completo pero sin firmas**: dice qué 
 dónde se registra y qué método lo invoca, no cómo se usa. Consulta este fichero solo cuando
 toques la frontera IPC; para navegar por funcionalidad usa `docs/CODE_MAP.md`.
 
-**Recuentos verificados sobre `5071755`.** El código es la fuente de verdad: si algo no
-coincide, gana el código y se corrige aquí en el mismo cambio.
+**Recuentos verificados sobre el árbol de trabajo de INC-06.C.5** (cambios de 6.5.E.1 e INC-06
+sin commitear sobre `bb7883b`; recuento rehecho en C.5). El código es la fuente de verdad: si
+algo no coincide, gana el código y se corrige aquí en el mismo cambio.
 
 | Concepto | Cifra | Definición exacta |
 |---|---|---|
-| Comandos **declarados** | **79** | Funciones con `#[tauri::command]` en `src-tauri/src/` |
-| Comandos **registrados** | **79** | Entradas de `main.rs::generate_handler!` |
-| Comandos **invocados desde TypeScript** | **75** | Nombres distintos pasados a `invoke(...)` en `src/lib/api.ts` |
-| Registrados **sin invocación** TypeScript | **4** | Excepciones verificadas más abajo |
-| Wrappers de `api.ts` **sin consumidor de aplicación** | **7** | Métodos de nivel superior de `api.ts` que ninguna otra parte de `src/` usa fuera de un comentario |
+| Comandos **declarados** | **84** | Funciones con `#[tauri::command]` en `src-tauri/src/` |
+| Comandos **registrados** | **84** | Entradas de `main.rs::generate_handler!` |
+| Comandos **invocados desde TypeScript** | **81** | Nombres distintos pasados a `invoke(...)` en `src/lib/api.ts` |
+| Registrados **sin invocación** TypeScript | **3** | Excepciones verificadas más abajo |
+| Wrappers de `api.ts` **sin consumidor de aplicación** | **10** | Métodos de nivel superior de `api.ts` que ninguna otra parte de `src/` usa fuera de un comentario |
 
-Las cifras cuadran de dos formas independientes: **79 = 75 + 4** y **75 llamadas a `invoke`
-= 75 comandos invocados** (`api.ts` tiene exactamente 76 líneas con `invoke`: 1 import y 75
-llamadas).
+**Recuento sobre el código (INC-06.B.1-r1 · B27), verificado con dos métodos.** Declarados:
+`#[tauri::command]` por fichero → `main.rs` 36, `benchmarks.rs` 26, `profiles.rs` 11,
+`log_watcher.rs` 7, `anticheat.rs` 1, `preflight.rs` 1, `proton_pulse.rs` 1, `shaders.rs` 1 =
+**84**. Registrados: entradas de `generate_handler!` → 36 de `main.rs` + 26 `benchmarks::` + 11
+`profiles::` + 7 `log_watcher::` + 1 cada uno de `anticheat::`, `preflight::`,
+`proton_pulse::`, `shaders::` = **84**; el mismo conjunto de nombres que los declarados.
+Invocados: `src/lib/api.ts` tiene 81 llamadas `invoke(...)` con 81 nombres distintos → **81**.
+Las cifras cuadran: **84 = 81 + 3** (las tres excepciones listadas abajo) y **81 llamadas =
+81 comandos invocados**, ninguno invocado sin estar registrado. El incremento de 79/75 a 84/81
+desde `5071755` son cinco comandos: `reescaneo_de_biblioteca` (INC-06.B.1, **con método desde
+INC-06.B.2**: `api.reescaneoDeBiblioteca`) y los cuatro de 6.5.E.1 (`juegos_historicos`,
+`load_benchmarks_historicos`, y los dos comandos históricos que ya tenían método).
+**Corrección de INC-06.C.5 (C4-A02):** el recuento de B.1-r1 («80 invocados, 4 excepciones»,
+con `reescaneo_de_biblioteca` como excepción sin método) describía solo el backend; con la
+integración B.2 el comando tiene wrapper y deja de ser excepción.
 
 **Corrección de un recuento anterior.** Durante C.1.D.5 se documentó «74 invocados, 5
 excepciones» incluyendo `identidades_del_historial` entre ellas. Era **falso**: ese comando
@@ -26,10 +39,10 @@ registrado en `main.rs`. El error vino de una regex que se detenía en el primer
 `invoke<Record<string, IdentidadParaFicha>>(...)`, con genéricos anidados. El conjunto correcto
 es **75 / 4**, verificado con dos métodos distintos.
 
-**No se confunden dos cosas distintas**: que un comando **no tenga wrapper** en `api.ts` (4
-casos) no es lo mismo que un wrapper **sin consumidor** en la aplicación (7 casos). Los
-primeros nunca se invocan desde TypeScript; los segundos existen y pueden invocarse, pero hoy
-ninguna pantalla los usa.
+**No se confunden dos cosas distintas**: que un comando **no tenga wrapper** en `api.ts` (**3**
+casos: las tres excepciones listadas) no es lo mismo que un wrapper **sin consumidor** en la
+aplicación (**10** casos, listados en la sección final). Los primeros nunca se invocan desde
+TypeScript; los segundos existen y pueden invocarse, pero hoy ninguna pantalla los usa.
 
 Un comando nuevo requiere tocar **tres** sitios: la función con `#[tauri::command]`, la lista
 de `generate_handler!` en `main.rs`, y un método en `src/lib/api.ts`.
@@ -42,7 +55,7 @@ una pareja nunca se manda al motor de grupos. El guardado solo existe para la pa
 (`save_comparison_evaluada`), y recibe la **confirmación exacta** ya presentada, no una
 reevaluación. Contratos cubiertos por `benchmarks.rs::pruebas_contrato_selector_unificado`.
 
-### main.rs (35)
+### main.rs (36)
 
 | Comando | Método en `api.ts` |
 |---|---|
@@ -82,7 +95,7 @@ reevaluación. Contratos cubiertos por `benchmarks.rs::pruebas_contrato_selector
 | `fijar_pista_de_juego` | `fijarPistaDeJuego` |
 | `fijar_configuracion_de_sesion` | `fijarConfiguracionDeSesion` |
 
-### benchmarks.rs (24)
+### benchmarks.rs (26)
 
 | Comando | Método en `api.ts` |
 |---|---|
@@ -92,6 +105,8 @@ reevaluación. Contratos cubiertos por `benchmarks.rs::pruebas_contrato_selector
 | `benchmarks_del_mismo_juego` | `benchmarksDelMismoJuego` |
 | `juegos_del_historial` | `juegosDelHistorial` |
 | `inventario_de_datos` | `inventarioDeDatos` |
+| `juegos_historicos` | `juegosHistoricos` |
+| `load_benchmarks_historicos` | `loadBenchmarksHistoricos` |
 | `presentacion_de_juego` | `presentacionDeJuego` |
 | `is_log_already_saved` | `isLogAlreadySaved` |
 | `delete_benchmark` | `deleteBenchmark` |
@@ -236,14 +251,21 @@ que el recuento global de arriba **no se toca**.
 | `get_engine_recommendations` | Registrado, **sin método**. El frontend usa la variante `_for_gpu`. | `api.ts` solo invoca `get_engine_recommendations_for_gpu` |
 | `escape_launch_value` | Registrado, **sin método ni consumidor**. Wrapper de `launch_command`. | `rg 'escape_launch_value'` en `src/` → 0 |
 
-**Sólo hay tres excepciones.** `identidades_del_historial` **no** es una de ellas: tiene
+**Sólo hay tres excepciones.** `reescaneo_de_biblioteca` **ya no es excepción** desde
+INC-06.B.2: `api.ts` lo invoca en `reescaneoDeBiblioteca` y `useLibrary` (`reescanearInstalado`)
+lo pide, coordinado por `App`. `identidades_del_historial` **no** es una de ellas: tiene
 wrapper (`identidadesDelHistorial`, `api.ts:565-566`), invoca el comando con ese mismo nombre y
 consta en la tabla de `benchmarks.rs` de arriba.
 
-**Métodos de `api.ts` declarados sin consumidor** (no son comandos): `asignarJuegoASesion`,
-`knownWrappers`, `listMangohudLogs`, `listarSesiones`, `processedLogsCount`,
-`scanExternalLaunchers`, `validateLaunchCommand`. Verificado con `rg` sobre `src/` descontando
-comentarios: 0 usos reales en cada caso. `scanExternalLaunchers` aparece sólo en un comentario
-de `hooks/useLibrary.ts` y no cuenta como consumidor.
+**Métodos de `api.ts` declarados sin consumidor** (no son comandos; 10 tras INC-06.B.2):
+`asignarJuegoASesion`, `inventarioDeDatos`, `knownWrappers`, `listarSesiones`, `listMangohudLogs`,
+`processedLogsCount`, `refreshLibrary`, `scanExternalLaunchers`, `scanLibrary`,
+`validateLaunchCommand`. Verificado con `rg` sobre `src/` (sin pruebas ni comentarios): 0 usos
+reales en cada caso. `scanExternalLaunchers` aparece sólo en un comentario de
+`hooks/useLibrary.ts` y no cuenta como consumidor. Ya **no** los consumen `scanLibrary`,
+`scanExternalLaunchers`, `refreshLibrary` ni `inventarioDeDatos`: la biblioteca instalada se
+pide con `reescaneoDeBiblioteca` (los comandos Rust antiguos siguen registrados y con su firma
+intacta). **La retirada de los wrappers heredados no se ha hecho** y no forma parte de esta
+consolidación.
 
 ---

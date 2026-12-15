@@ -569,6 +569,25 @@ async fn refresh_library() -> Result<Vec<launchers::ExternalGame>, String> {
     Ok(refrescado)
 }
 
+/// Reescaneo integral de la biblioteca: las cuatro fuentes (Steam, Lutris, Heroic y
+/// Heronite), cada una con su propia cobertura.
+///
+/// [INC-06.B.1] Comando **nuevo**: no sustituye a `scan_library`, `scan_external_launchers`
+/// ni `refresh_library`, que conservan su firma y su comportamiento. Como
+/// `refresh_library`, actualiza la caché del catálogo del observador
+/// (`catalogo_lanzadores::actualizar`, que sustituye las entradas por la lectura nueva o
+/// conserva las anteriores solo si la lectura falla), y además devuelve los juegos de
+/// **esta** consulta con la cobertura de cada fuente. No escribe ficheros del usuario.
+#[tauri::command]
+async fn reescaneo_de_biblioteca() -> Result<launchers::ReescaneoDeBiblioteca, String> {
+    spawn_blocking(|| {
+        crate::catalogo_lanzadores::actualizar();
+        launchers::reescaneo_de_biblioteca()
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 /// Compara dos grupos de grabaciones (la misma configuración repetida varias veces).
 ///
 /// Una sola comparación entre dos grabaciones no distingue una mejora real de la
@@ -927,6 +946,8 @@ fn main() {
             benchmarks::benchmarks_del_mismo_juego,
             benchmarks::juegos_del_historial,
             benchmarks::inventario_de_datos,
+            benchmarks::juegos_historicos,
+            benchmarks::load_benchmarks_historicos,
             benchmarks::presentacion_de_juego,
             benchmarks::identidades_del_historial,
             benchmarks::is_log_already_saved,
@@ -939,6 +960,7 @@ fn main() {
             benchmarks::check_mangohud_installed,
             scan_external_launchers,
             refresh_library,
+            reescaneo_de_biblioteca,
             benchmarks::get_mangohud_log_duration,
             benchmarks::set_mangohud_log_duration,
             benchmarks::restore_mangohud_conf,

@@ -10,10 +10,13 @@ técnicamente completada**: 5.4.0, **5.4.1** y **5.4.2 cerrada en A–E**; **5.4
 aceptación final y el CI del commit de consolidación.
 
 **6.5.E.0 (auditoría de escáneres) está CERRADA** el **2026-12-13**: commit de consolidación
-**`6a83ea7`**, publicado y con **CI remoto verde** confirmado por el propietario. **F19.2,
+**`6a83ea7`**, publicado y con **CI remoto verde** confirmado por el propietario; cierre
+documental definitivo `bb7883b` (CI verde acreditado por el propietario). **F19.2,
 F19.3, F19.4, F19.5 y F19.7 quedaron cerradas** dentro del alcance aprobado. **F19.1 y F19.6
-quedan aplazadas** por decisión del propietario y **no están corregidas**. **La siguiente fase
-es 6.5.E**, **todavía no iniciada**. Véase §6.5.E.0 más abajo.
+quedan aplazadas** por decisión del propietario y **no están corregidas**. **6.5.E está EN
+CURSO y no cerrada** (véase §6.5.E vigente más abajo): **6.5.E.1** implementada, auditada y
+**abierta** (validación real integral incompleta); **INC-06** con aceptación técnica local y
+real, pendiente de commit, push y CI remoto verde; **6.5.E.2 no iniciada**.
 
 **La validación empírica de la metodología estadística designada como C–F está aplazada por
 decisión expresa** del usuario y ChatGPT. Ese aplazamiento **deja de bloquear** el cierre
@@ -148,7 +151,8 @@ Recogido en la sección siguiente.
 ### Estado de 6.5.E.0 — Auditoría de escáneres (F19.x)
 
 **6.5.E.0 está CERRADA** el **2026-12-13**, con el commit de consolidación **`6a83ea7`**
-publicado y **CI remoto verde** confirmado por el propietario. Las intervenciones del alcance
+publicado y **CI remoto verde** confirmado por el propietario (cierre documental definitivo
+`bb7883b`, CI verde acreditado por el propietario). Las intervenciones del alcance
 aprobado están cerradas; **F19.1 y F19.6 quedan aplazadas**, sin corregir.
 
 | Intervención | Estado |
@@ -162,8 +166,29 @@ aprobado están cerradas; **F19.1 y F19.6 quedan aplazadas**, sin corregir.
 | **F19.5** — Advertencias de elementos sin utilizar | **Cerrada en el alcance aprobado** (consolidación `e733803`). |
 
 **Deudas abiertas:** **F19.1 y F19.6** (aplazadas, defectos no corregidos) y **DEP-01 a
-DEP-04** (dependencias), pendientes **antes de la distribución pública**. **6.5.E es la
-siguiente fase y no se ha iniciado.**
+DEP-04** (dependencias), pendientes **antes de la distribución pública**. **6.5.E está en curso**
+(véase §6.5.E vigente más abajo).
+
+### Estado de 6.5.E — 6.5.E.1 e INC-06 (vigente)
+
+**6.5.E está EN CURSO y no cerrada.**
+
+- **6.5.E.1 — Biblioteca histórica**: **implementada** y auditada (r1, r2). Selección e
+  identidad bajo autoridad de Rust; lectura histórica por ids exactos, sin recorte ni
+  escritura; vista histórica separada de las acciones de juegos instalados. **Validación real
+  integral incompleta: la subfase sigue ABIERTA** y no se declara cerrada.
+- **INC-06 — Reescaneo integral de la biblioteca**: **aceptación técnica local y real**;
+  **pendiente de commit, push del propietario y CI remoto verde** (no cerrada oficialmente).
+  Bloques A, B.1, B.2 (con r1/r2), C.1 (con r1 y revisión r2, compatibilidad con Heronite
+  2.2.0), C.2 (validación real del propietario), C.3 (validación integral local), C.4
+  (consolidación auditada) y C.5 (consolidación documental). Detalle en `STATUS.md` §INC-06.
+- **Incidencias pendientes, no resueltas**: INC-01 (guardar y salir en el diálogo de cambios
+  pendientes), INC-02 (detección duplicada de sesiones), INC-03 (detección y grabaciones de
+  Dungeons And Dynasties), INC-04 (exclusión de juegos instalados de la biblioteca histórica),
+  INC-05 (portadas históricas), INC-07 (atribución de grabaciones sin identidad acreditada;
+  el intento D0 fue rechazado y retirado), INC-08 (navegación desde biblioteca histórica) e
+  INC-09 (recogida automática, pendiente de reevaluación).
+- **6.5.E.2 no iniciada.** Solo cuando se autorice.
 
 #### F19.4 — Heronite (**cerrada en el alcance aprobado; consolidación `fdf7170`**)
 

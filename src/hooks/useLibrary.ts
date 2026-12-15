@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, type RawExternalGame } from '../lib/api';
+import {
+  api,
+  type CoberturaDeFuenteIpc,
+  type RawExternalGame,
+  type ReescaneoDeBibliotecaIpc,
+} from '../lib/api';
 import type { Game } from '../lib/types';
-import { clearCoverCache } from './useLocalCover';
 import { dedupeAgainstSteam } from '../lib/dedupe';
 
 /** Convierte lo que devuelve Rust en el `Game` que usa la UI. */
@@ -37,14 +41,13 @@ export function summarizeLaunchers(games: Game[]): string {
     .join(', ');
 }
 
-export interface ScanExternalResult {
-  games: Game[];
-  summary: string;
-}
-
 interface UseLibraryOptions {
   getHwTags: () => string[];
-  /** Avisos opcionales (toast). Se llama solo en el escaneo manual. */
+  /**
+   * [INC-06.B.2.2] Ya no lo usa este hook: los avisos del reescaneo integral los emite
+   * `App` a partir del resumen que devuelven las acciones. Se conserva en la firma para no
+   * romper a los llamadores durante la transición.
+   */
   onNotify?: (message: string) => void;
 }
 
@@ -52,18 +55,101 @@ const SEARCH_DEBOUNCE_MS = 500;
 const MIN_QUERY_LENGTH = 2;
 
 /**
- * Biblioteca de juegos: escaneo de Steam al arrancar, escaneo bajo demanda de
- * Lutris/Heroic/HeroNite, y búsqueda en la Steam Store con debounce.
+ * Biblioteca de juegos: estado del reescaneo integral y búsqueda en la Steam Store con
+ * debounce.
+ *
+ * [INC-06.B.2.2] El escaneo de Steam y de launchers externos ya no vive aquí: la única vía
+ * es `reescaneo_de_biblioteca` (IPC `reescaneoDeBiblioteca`), que `App` coordina y cuyo
+ * resultado se aplica con `aplicarInstalado` o `registrarFalloInstalado`. La biblioteca que
+ * se muestra (`library`, `externalGames`, `hiddenDuplicates`) es **derivada** del estado de
+ * fuentes con la derivación común; este hook no guarda listas propias, no notifica por
+ * escaneos, no programa escaneos y no tiene banderas de actividad: `scanningLaunchers` es de
+ * `App`.
  *
  * `getHwTags` se pasa como getter (no como valor) para que los callbacks no se
  * recreen cada vez que cambia el hardware y no se disparen efectos de más.
  */
 export function useLibrary({ onNotify }: UseLibraryOptions) {
-  const [library, setLibrary] = useState<Game[]>([]);
-  const [externalGames, setExternalGames] = useState<Game[]>([]);
-  /** Copias externas de juegos que ya están en Steam, ocultas en la vista. */
-  const [hiddenDuplicates, setHiddenDuplicates] = useState(0);
-  const [scanningLaunchers, setScanningLaunchers] = useState(false);
+  void onNotify;
+  // [INC-06.B.2.2-r2 · B54] Única publicación vigente: un estado React y una ref de la
+  // **misma** publicación completa (estado aceptado, derivación ya calculada y resumen).
+  // No hay estado/ref separados para fuentes y derivación: `fuentes` y `derivado` salen de
+  // aquí. La ref avanza solo en la misma transición que el estado React.
+  const [publicacion, setPublicacion] = useState<PublicacionDeBiblioteca>(() =>
+    publicarEstado(estadoInicialDeFuentes())
+  );
+  const publicacionRef = useRef<PublicacionDeBiblioteca>(publicacion);
+  // `fuentes` publicadas (las de la ref/estado vigentes).
+  const fuentes = publicacion.estado;
+  const derivado = publicacion.derivado;
+
+  /**
+   * Publica una transición ya calculada: ref y estado React avanzan con la **misma**
+   * publicación coherente. No se llama si el cálculo del estado, la derivación o el resumen
+   * ha lanzado (la publicación vigente no cambia).
+   */
+  const publicarFuentes = useCallback((siguiente: PublicacionDeBiblioteca) => {
+    publicacionRef.current = siguiente;
+    setPublicacion(siguiente);
+    return siguiente.resumen;
+  }, []);
+
+  const reescanearInstalado = useCallback(() => api.reescaneoDeBiblioteca(), []);
+
+  /**
+   * Aplica una respuesta válida: todo se calcula (estado, derivación, resumen) **antes** de
+   * publicar. Si la conversión, la derivación o el resumen lanzan, nada queda a medias.
+   */
+  const aplicarInstalado = useCallback(
+    (r: ReescaneoDeBibliotecaIpc): ResumenInstalado => {
+      const siguiente = aplicarReescaneo(publicacionRef.current.estado, r);
+      return publicarFuentes(publicarEstado(siguiente));
+    },
+    [publicarFuentes]
+  );
+
+  /**
+   * [B41-A] Rechazo del IPC: conserva las listas y la última cobertura. Conserva también la
+   * derivación válida anterior y solo ajusta los metadatos de fallo y aviso (B54).
+   */
+  const registrarFalloInstalado = useCallback((): ResumenInstalado => {
+    const vigente = publicacionRef.current;
+    const siguiente = aplicarFalloIpc(vigente.estado);
+    return publicarFuentes(
+      publicarEstado(siguiente, { derivado: vigente.derivado, recomputar: false })
+    );
+  }, [publicarFuentes]);
+
+  /**
+   * [INC-06.B.2.2-r1 · B41-B / B53 / B60] Fallo de procesamiento antes de publicar: la
+   * respuesta llegó pero no se pudo convertir o derivar. Conserva las cuatro listas, la
+   * última cobertura y el último resultado derivado válido; no repite la derivación que
+   * acaba de fallar (solo ajusta los metadatos de fallo, aviso y vacío confirmado), y marca
+   * el fallo de forma distinta a `falloIpc`.
+   */
+  const registrarFalloProcesamiento = useCallback((): ResumenInstalado => {
+    const vigente = publicacionRef.current;
+    const siguiente = aplicarFalloProcesamiento(vigente.estado);
+    return publicarFuentes(
+      publicarEstado(siguiente, { derivado: vigente.derivado, recomputar: false })
+    );
+  }, [publicarFuentes]);
+
+  /**
+   * [B41-B / B58-A / B61] Fallo de preparación (p. ej. `clearCoverCache` lanza antes de
+   * invocar el IPC): no se atribuye al IPC ni afirma que Rust respondiera. Conserva los
+   * datos y la última cobertura válida, revoca el vacío confirmado y deja un aviso coherente
+   * con que no se pudo completar la actualización. [B61] Reutiliza la derivación válida
+   * anterior y solo ajusta los metadatos de fallo, aviso y vacío confirmado: no vuelve a
+   * ejecutar `dedupeAgainstSteam` porque los datos aceptados no han cambiado.
+   */
+  const registrarFalloPreparacion = useCallback((): ResumenInstalado => {
+    const vigente = publicacionRef.current;
+    const siguiente = aplicarFalloPreparacion(vigente.estado);
+    return publicarFuentes(
+      publicarEstado(siguiente, { derivado: vigente.derivado, recomputar: false })
+    );
+  }, [publicarFuentes]);
 
   // Búsqueda en la store
   const [query, setQuery] = useState('');
@@ -71,17 +157,7 @@ export function useLibrary({ onNotify }: UseLibraryOptions) {
   const [showSug, setShowSug] = useState(false);
   const searchTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  /**
-   * Biblioteca de Steam actual, sin pasar por el estado de React.
-   *
-   * `scanExternal` la necesita para ocultar duplicados, pero si dependiera de
-   * `library` cambiaría de identidad en cada escaneo y `loadInitial` (que hace
-   * `setLibrary`) también: el efecto de arranque en App.tsx volvería a
-   * ejecutarse y se entraría en un bucle infinito de escaneos.
-   */
-  const steamLibraryRef = useRef<Game[]>([]);
-
-  // Evita setState tras desmontar
+  // Evita setState tras desmontar (búsqueda).
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
@@ -90,82 +166,6 @@ export function useLibrary({ onNotify }: UseLibraryOptions) {
       if (searchTimeoutRef.current) clearTimeout(searchTimeoutRef.current);
     };
   }, []);
-
-  /**
-   * Escanea launchers externos. Devuelve el resultado; no muestra avisos.
-   *
-   * `steamLibrary` se pasa explícitamente porque en `loadInitial` se llama justo
-   * después de `setLibrary`, y el estado de este render todavía tiene la
-   * biblioteca de Steam vacía. Por eso mismo el callback no depende de `library`
-   * (ver `steamLibraryRef`): así su identidad es estable y no realimenta el
-   * efecto de arranque.
-   */
-  const scanExternal = useCallback(async (steamLibrary?: Game[]): Promise<ScanExternalResult> => {
-    setScanningLaunchers(true);
-    try {
-      // `refreshLibrary` es el mismo escaneo, pero además invalida la caché del
-      // catálogo que usa el observador de procesos. Con `scanExternalLaunchers` un
-      // juego recién instalado tardaba hasta cinco minutos en reconocerse.
-      const raw = await api.refreshLibrary();
-      const scanned = raw.map(toGame);
-      // Steam manda: si el juego ya está en Steam, no se repite desde otro
-      // launcher. Se usa la `library` del momento del escaneo.
-      const games = dedupeAgainstSteam(steamLibrary ?? steamLibraryRef.current, scanned);
-      if (mountedRef.current) {
-        setExternalGames(games);
-        setHiddenDuplicates(scanned.length - games.length);
-      }
-      return { games, summary: summarizeLaunchers(games) };
-    } finally {
-      if (mountedRef.current) setScanningLaunchers(false);
-    }
-    // Sin dependencias: usa `steamLibraryRef`, así mantiene una identidad estable.
-  }, []);
-
-  /** Re-escaneo manual (botón "Re-escanear"), con avisos de resultado. */
-  const rescanExternal = useCallback(async () => {
-    try {
-      // El usuario pudo cambiar una portada desde el launcher: se olvidan las
-      // carátulas cacheadas para que el re-escaneo traiga las nuevas.
-      clearCoverCache();
-      const { games, summary } = await scanExternal();
-      if (!onNotify) return;
-      if (games.length > 0) {
-        onNotify(`✓ Re-escaneo completado: ${games.length} juegos (${summary})`);
-      } else {
-        onNotify('ℹ️ No se encontraron juegos en launchers externos');
-      }
-    } catch (e) {
-      console.error('Error re-escaneando launchers:', e);
-      onNotify?.('❌ Error al escanear launchers');
-    }
-  }, [scanExternal, onNotify]);
-
-  /**
-   * Carga inicial: biblioteca de Steam y, después, launchers externos.
-   * Orden deliberado: el `get_rules` previo en el arranque da tiempo al backend
-   * Rust a cargar games.json (ver App.tsx).
-   */
-  const loadInitial = useCallback(async () => {
-    try {
-      const lib = await api.scanLibrary();
-      if (!mountedRef.current) return;
-      steamLibraryRef.current = lib;
-      setLibrary(lib);
-
-      try {
-        const { games, summary } = await scanExternal();
-        if (games.length > 0) {
-          onNotify?.(`✓ Detectados ${games.length} juegos externos (${summary})`);
-        }
-      } catch (e) {
-        // Un fallo de launchers externos no debe tumbar la biblioteca de Steam
-        console.warn('Error cargando juegos de launchers externos:', e);
-      }
-    } catch (e) {
-      console.error(e);
-    }
-  }, [scanExternal, onNotify]);
 
   /** Búsqueda inmediata en la Steam Store. */
   const search = useCallback(async (term: string) => {
@@ -195,28 +195,345 @@ export function useLibrary({ onNotify }: UseLibraryOptions) {
     [search]
   );
 
+  /** Limpia el input y el desplegable (al abrir un juego). Identidad estable. */
+  const clearSearch = useCallback(() => {
+    setQuery('');
+    setSuggestions([]);
+    setShowSug(false);
+  }, []);
+
   return {
-    // datos
-    library,
-    externalGames,
+    // datos derivados del estado de fuentes (única fuente de verdad)
+    library: fuentes.aceptado.steam,
+    externalGames: derivado.externosVisibles,
     /** Cuántas copias de juegos ya presentes en Steam se han ocultado. */
-    hiddenDuplicates,
-    scanningLaunchers,
+    hiddenDuplicates: derivado.duplicadosOcultos,
+    /** Contadores por fuente sobre lo aprobado y visible (misma derivación que el total). */
+    counts: derivado.porLauncher,
+    /** Derivación completa (externos aceptados, visibles, contadores, aviso, vacío). */
+    derivado,
     // búsqueda
     query,
     suggestions,
     showSug,
     setShowSug,
     search,
-    /** Limpia el input y el desplegable (al abrir un juego). */
-    clearSearch: () => {
-      setQuery('');
-      setSuggestions([]);
-      setShowSug(false);
-    },
+    clearSearch,
     handleQueryChange,
-    // acciones
-    loadInitial,
-    rescanExternal,
+    // [INC-06.B.2.1] estado y acciones del reescaneo integral
+    fuentes,
+    reescanearInstalado,
+    aplicarInstalado,
+    registrarFalloInstalado,
+    registrarFalloProcesamiento,
+    registrarFalloPreparacion,
   };
+}
+
+// ==================== [INC-06.B.2.1] Estado de fuentes y transiciones puras ====================
+//
+// Contrato del reescaneo integral (`reescaneo_de_biblioteca`, INC-06.B.1) del lado del
+// frontend. Estas funciones son **puras**: no tocan React, no notifican y no leen el reloj
+// ni el entorno. La coordinación (exclusión, generaciones, intenciones pendientes y la
+// bandera de actividad) es de `App` (INC-06.B.2.2).
+//
+// La regla de aplicación es la aprobada en B.18:
+//   - `completa` o `ausente`: sustituye la lista aceptada de esa fuente (aunque venga vacía).
+//   - `parcial` o `no_disponible`: conserva la lista aceptada anterior; sus `juegos` no se
+//     incorporan (pueden estar leídos a medias).
+//   - Un rechazo IPC conserva las cuatro listas y la última cobertura, y marca `falloIpc`.
+//   - Una respuesta válida posterior actualiza la cobertura de las cuatro y limpia `falloIpc`.
+
+/** Las cuatro fuentes del reescaneo integral, en el orden aprobado para concatenar externas. */
+export type FuenteInstalada = 'steam' | 'lutris' | 'heroic' | 'heronite';
+export const FUENTES_INSTALADAS: readonly FuenteInstalada[] = ['steam', 'lutris', 'heroic', 'heronite'];
+const FUENTES_EXTERNAS = ['lutris', 'heroic', 'heronite'] as const;
+
+/**
+ * Lo que el frontend sabe de la biblioteca instalada.
+ *
+ * - `aceptado`: último resultado **aceptado** por fuente (lo que se muestra).
+ * - `ultima`: cobertura de la **última respuesta válida**, de las cuatro fuentes a la vez;
+ *   `null` mientras no haya habido ninguna. Es lo que decide el aviso y el vacío confirmado.
+ * - `falloIpc`: el último intento instalado fue rechazado por el IPC.
+ */
+export interface EstadoDeFuentes {
+  aceptado: Record<FuenteInstalada, Game[]>;
+  ultima: Record<FuenteInstalada, CoberturaDeFuenteIpc> | null;
+  falloIpc: boolean;
+  /**
+   * [INC-06.B.2.2-r1 · B41-B / B53] La última respuesta llegó pero no se pudo procesar
+   * (convertir o derivar) antes de publicar. Distinto de `falloIpc`.
+   */
+  falloProcesamiento: boolean;
+  /**
+   * [INC-06.B.2.2-r1 · B58-A] Falló la preparación de un reescaneo manual (p. ej. la
+   * limpieza de caché) antes de invocar el IPC. No es un fallo del IPC.
+   */
+  falloPreparacion: boolean;
+}
+
+/**
+ * Resumen síncrono de los datos **aceptados** de un `EstadoDeFuentes`.
+ *
+ * Se calcula siempre con `derivaDeBiblioteca` (misma deduplicación, mismos contadores,
+ * mismo vacío confirmado), nunca a partir de la respuesta cruda: una respuesta parcial no
+ * puede contar los juegos que se han descartado.
+ */
+export interface ResumenInstalado {
+  /** Juegos de Steam aceptados. */
+  steam: number;
+  /** Juegos externos visibles tras `dedupeAgainstSteam`. */
+  externosVisibles: number;
+  /** Contadores por fuente: Steam aceptado y externos visibles por lanzador. */
+  porLauncher: Record<FuenteInstalada, number>;
+  /** `steam + externosVisibles`. */
+  totalVisible: number;
+  /** Verdadero solo si las cuatro fuentes acreditaron ausencia o biblioteca completa sin juegos. */
+  vacioConfirmado: boolean;
+  /** Alguna de las cuatro fuentes quedó `parcial` o `no_disponible` en la última respuesta válida. */
+  coberturaLimitada: boolean;
+  falloIpc: boolean;
+  /** [B41-B] Fallo de procesamiento antes de publicar (distinto de `falloIpc`). */
+  falloProcesamiento: boolean;
+  /** [B58-A] Fallo de preparación antes de invocar el IPC. */
+  falloPreparacion: boolean;
+  /** Externos aceptados antes de deduplicar contra Steam (aviso de la carga inicial). */
+  externosAceptados: number;
+}
+
+/** Derivación común: deduplica una sola vez y calcula contadores, vacío y aviso. */
+export interface DerivadoDeBiblioteca {
+  /** Externos aceptados concatenados en orden de fuente (`lutris`, `heroic`, `heronite`). */
+  externosAceptados: Game[];
+  /** Externos aceptados que no están en Steam (dedupe por appid y título). */
+  externosVisibles: Game[];
+  /** Externos ocultos por estar ya en Steam. */
+  duplicadosOcultos: number;
+  /** Contadores por fuente sobre lo visible (Steam aceptado + externos visibles). */
+  porLauncher: Record<FuenteInstalada, number>;
+  totalVisible: number;
+  vacioConfirmado: boolean;
+  coberturaLimitada: boolean;
+  /** Aviso persistente de cobertura limitada, fallo IPC o fallo de procesamiento; `null` si no hay nada que decir. */
+  avisoDeCobertura: string | null;
+}
+
+export const AVISO_FALLO_IPC =
+  'No se pudo actualizar la biblioteca. Se muestran los últimos datos disponibles.';
+export const AVISO_COBERTURA_LIMITADA =
+  'No se pudo consultar toda la biblioteca. Algunos juegos podrían faltar o no estar actualizados.';
+/**
+ * [B41-B / B53 / B58-A] Aviso persistente de un fallo antes de publicar (procesamiento o
+ * preparación). Neutro: no afirma que la biblioteca se actualizara.
+ */
+export const AVISO_FALLO_PROCESAMIENTO =
+  'No se pudo procesar la actualización de la biblioteca. Se muestran los últimos datos disponibles.';
+
+/** Estado inicial: nada aceptado, ninguna consulta hecha, sin fallo. */
+export function estadoInicialDeFuentes(): EstadoDeFuentes {
+  return {
+    aceptado: { steam: [], lutris: [], heroic: [], heronite: [] },
+    ultima: null,
+    falloIpc: false,
+    falloProcesamiento: false,
+    falloPreparacion: false,
+  };
+}
+
+/** ¿Sustituye esta cobertura la lista aceptada de su fuente? */
+function sustituye(cobertura: CoberturaDeFuenteIpc): boolean {
+  return cobertura === 'completa' || cobertura === 'ausente';
+}
+
+/** Convierte un juego de Steam del reescaneo (`LibGame`) al `Game` que usa la UI. */
+function juegoSteamDesdeIpc(g: ReescaneoDeBibliotecaIpc['steam']['juegos'][number]): Game {
+  return {
+    appid: g.appid,
+    name: g.name,
+    installed: true,
+    launcher: 'steam',
+    juego_id: g.juego_id ?? undefined,
+    identidad: g.identidad,
+  };
+}
+
+/**
+ * Única transición de datos de una respuesta válida del reescaneo integral.
+ *
+ * Devuelve un estado nuevo; no modifica `p`. La conversión de cada fuente que sustituye se
+ * hace antes de publicar nada: quien aplica (ver `aplicarRespuestaInstalada`) calcula el
+ * siguiente estado y su resumen antes de publicarlos.
+ */
+export function aplicarReescaneo(p: EstadoDeFuentes, r: ReescaneoDeBibliotecaIpc): EstadoDeFuentes {
+  const aceptado: Record<FuenteInstalada, Game[]> = {
+    steam: p.aceptado.steam,
+    lutris: p.aceptado.lutris,
+    heroic: p.aceptado.heroic,
+    heronite: p.aceptado.heronite,
+  };
+  if (sustituye(r.steam.cobertura)) aceptado.steam = r.steam.juegos.map(juegoSteamDesdeIpc);
+  for (const f of FUENTES_EXTERNAS) {
+    if (sustituye(r[f].cobertura)) aceptado[f] = r[f].juegos.map(toGame);
+  }
+  const ultima: Record<FuenteInstalada, CoberturaDeFuenteIpc> = {
+    steam: r.steam.cobertura,
+    lutris: r.lutris.cobertura,
+    heroic: r.heroic.cobertura,
+    heronite: r.heronite.cobertura,
+  };
+  return { aceptado, ultima, falloIpc: false, falloProcesamiento: false, falloPreparacion: false };
+}
+
+/**
+ * Rechazo del IPC: conserva las cuatro listas aceptadas y la última cobertura, y marca
+ * `falloIpc`. Nunca convierte un fallo de transporte en ausencia.
+ */
+export function aplicarFalloIpc(p: EstadoDeFuentes): EstadoDeFuentes {
+  return { aceptado: p.aceptado, ultima: p.ultima, falloIpc: true, falloProcesamiento: false, falloPreparacion: false };
+}
+
+/**
+ * [B41-B / B53] Fallo de procesamiento antes de publicar: conserva las listas y la última
+ * cobertura, y marca `falloProcesamiento` (no `falloIpc`). El vacío confirmado deja de
+ * valer: no se puede afirmar ausencia cuando la última respuesta no se pudo procesar.
+ */
+export function aplicarFalloProcesamiento(p: EstadoDeFuentes): EstadoDeFuentes {
+  return { aceptado: p.aceptado, ultima: p.ultima, falloIpc: false, falloProcesamiento: true, falloPreparacion: false };
+}
+
+/**
+ * [B58-A] Fallo de preparación antes de invocar el IPC: conserva las listas y la última
+ * cobertura, revoca el vacío confirmado y deja un aviso coherente con que no se pudo
+ * completar la actualización.
+ */
+export function aplicarFalloPreparacion(p: EstadoDeFuentes): EstadoDeFuentes {
+  return { aceptado: p.aceptado, ultima: p.ultima, falloIpc: false, falloProcesamiento: false, falloPreparacion: true };
+}
+
+/**
+ * [B54] Publicación atómica de una transición: el estado aceptado, la derivación ya
+ * calculada y el resumen correspondiente, todo junto. El render consume `derivado` tal cual.
+ */
+export interface PublicacionDeBiblioteca {
+  estado: EstadoDeFuentes;
+  derivado: DerivadoDeBiblioteca;
+  resumen: ResumenInstalado;
+}
+
+/**
+ * [B54] Indica cómo obtener la derivación de una transición:
+ * - ausente o `{ recomputar: true }`: se calcula ahora con `derivaDeBiblioteca`.
+ * - `{ derivado, recomputar: false }`: la transición solo cambia metadatos de fallo; se
+ *   reutiliza la derivación válida anterior y solo se ajustan aviso y vacío confirmado,
+ *   sin volver a ejecutar la derivación que acaba de fallar (B60).
+ */
+export type OpcionesDeDerivacion =
+  | undefined
+  | { recomputar: true }
+  | { derivado: DerivadoDeBiblioteca; recomputar: false };
+
+/** Ajusta los metadatos dependientes del fallo sobre una derivación válida anterior (B54). */
+function derivadoConFallo(
+  p: EstadoDeFuentes,
+  d: DerivadoDeBiblioteca
+): DerivadoDeBiblioteca {
+  let avisoDeCobertura: string | null = null;
+  if (p.falloIpc) avisoDeCobertura = AVISO_FALLO_IPC;
+  else if (p.falloProcesamiento || p.falloPreparacion) avisoDeCobertura = AVISO_FALLO_PROCESAMIENTO;
+  else if (d.coberturaLimitada) avisoDeCobertura = AVISO_COBERTURA_LIMITADA;
+  const vacioConfirmado =
+    d.vacioConfirmado && !p.falloIpc && !p.falloProcesamiento && !p.falloPreparacion;
+  return { ...d, avisoDeCobertura, vacioConfirmado };
+}
+
+/**
+ * [B54] Calcula la publicación completa (estado, derivación, resumen) **antes** de publicar.
+ * Con `recomputar !== false` deriva con `derivaDeBiblioteca` una única vez; el resumen sale
+ * de esa misma derivación, nunca de una segunda deduplicación.
+ */
+export function publicarEstado(
+  p: EstadoDeFuentes,
+  opciones?: OpcionesDeDerivacion
+): PublicacionDeBiblioteca {
+  if (opciones && opciones.recomputar === false && opciones.derivado) {
+    const derivado = derivadoConFallo(p, opciones.derivado);
+    return { estado: p, derivado, resumen: resumenDeDerivado(p, derivado) };
+  }
+  const derivado = derivaDeBiblioteca(p);
+  return { estado: p, derivado, resumen: resumenDeDerivado(p, derivado) };
+}
+
+/**
+ * Derivación común de la biblioteca a partir de un estado.
+ *
+ * `dedupeAgainstSteam` se ejecuta **una vez** y de su resultado salen a la vez los externos
+ * visibles, los duplicados ocultos, los contadores por lanzador, el total visible y el vacío
+ * confirmado. No ordena nada: el orden por fuente de Rust se conserva tal cual.
+ */
+export function derivaDeBiblioteca(p: EstadoDeFuentes): DerivadoDeBiblioteca {
+  const externosAceptados = [
+    ...p.aceptado.lutris,
+    ...p.aceptado.heroic,
+    ...p.aceptado.heronite,
+  ];
+  const externosVisibles = dedupeAgainstSteam(p.aceptado.steam, externosAceptados);
+  const porLauncher: Record<FuenteInstalada, number> = {
+    steam: p.aceptado.steam.length,
+    lutris: 0,
+    heroic: 0,
+    heronite: 0,
+  };
+  for (const g of externosVisibles) {
+    const l = g.launcher;
+    if (l === 'lutris' || l === 'heroic' || l === 'heronite') porLauncher[l] += 1;
+  }
+  const coberturaLimitada =
+    p.ultima !== null &&
+    FUENTES_INSTALADAS.some(
+      (f) => p.ultima![f] === 'parcial' || p.ultima![f] === 'no_disponible'
+    );
+  const totalVisible = porLauncher.steam + externosVisibles.length;
+  const vacioConfirmado =
+    p.ultima !== null &&
+    !p.falloIpc &&
+    !p.falloProcesamiento &&
+    !p.falloPreparacion &&
+    !coberturaLimitada &&
+    totalVisible === 0;
+  let avisoDeCobertura: string | null = null;
+  if (p.falloIpc) avisoDeCobertura = AVISO_FALLO_IPC;
+  else if (p.falloProcesamiento || p.falloPreparacion) avisoDeCobertura = AVISO_FALLO_PROCESAMIENTO;
+  else if (coberturaLimitada) avisoDeCobertura = AVISO_COBERTURA_LIMITADA;
+  return {
+    externosAceptados,
+    externosVisibles,
+    duplicadosOcultos: externosAceptados.length - externosVisibles.length,
+    porLauncher,
+    totalVisible,
+    vacioConfirmado,
+    coberturaLimitada,
+    avisoDeCobertura,
+  };
+}
+
+/** Resumen síncrono a partir de una derivación **ya calculada** (una sola deduplicación). */
+export function resumenDeDerivado(p: EstadoDeFuentes, d: DerivadoDeBiblioteca): ResumenInstalado {
+  return {
+    steam: d.porLauncher.steam,
+    externosVisibles: d.externosVisibles.length,
+    porLauncher: d.porLauncher,
+    totalVisible: d.totalVisible,
+    vacioConfirmado: d.vacioConfirmado,
+    coberturaLimitada: d.coberturaLimitada,
+    falloIpc: p.falloIpc,
+    falloProcesamiento: p.falloProcesamiento,
+    falloPreparacion: p.falloPreparacion,
+    externosAceptados: d.externosAceptados.length,
+  };
+}
+
+/** Resumen síncrono de los datos aceptados, calculado con la derivación común. */
+export function resumenDeEstado(p: EstadoDeFuentes): ResumenInstalado {
+  return resumenDeDerivado(p, derivaDeBiblioteca(p));
 }

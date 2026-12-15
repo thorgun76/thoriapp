@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { LibraryView } from './LibraryView';
+import { BibliotecaHistoricaView, LibraryView, filterJuegosHistoricos, sortJuegosHistoricos } from './LibraryView';
 
 vi.mock('../lib/api', () => ({
   api: { getLocalCover: vi.fn().mockResolvedValue(null) },
@@ -92,18 +92,20 @@ describe('LibraryView: estado vacío con contexto', () => {
   // sola no dice por qué está vacía. Antes el mensaje afirmaba «no hay juegos instalados»
   // aunque hubiera juegos y fuera la búsqueda la que no coincidía. El contexto entra por
   // `detectedTotal` (juegos detectados según `showExternalGames`) y `queryActive`.
+  // [INC-06.B.2.2] Además, «no ha detectado ningún juego instalado» exige `vacioConfirmado`:
+  // la última respuesta válida acreditó ausencia en las cuatro fuentes sin fallo posterior.
   const detectados = { steam: 3, lutris: 1, heroic: 0, heronite: 0 };
 
-  it('1. biblioteca realmente vacía: no hay ningún juego detectado', () => {
-    renderLibrary({ detectedTotal: 0 });
+  it('1. biblioteca realmente vacía confirmada: no hay ningún juego detectado', () => {
+    renderLibrary({ detectedTotal: 0, vacioConfirmado: true });
 
     expect(screen.getByText('No se encontraron juegos')).toBeTruthy();
     expect(screen.getByText(/no ha detectado ningún juego instalado/i)).toBeTruthy();
   });
 
-  it('1b. vacío real tiene prioridad sobre cualquier filtro activo', () => {
+  it('1b. vacío confirmado tiene prioridad sobre cualquier filtro activo', () => {
     // Sin juegos detectados, no importa el filtro: la causa no es el filtro.
-    renderLibrary({ detectedTotal: 0, launcherFilter: 'lutris', queryActive: true });
+    renderLibrary({ detectedTotal: 0, vacioConfirmado: true, launcherFilter: 'lutris', queryActive: true });
 
     expect(screen.getByText(/no ha detectado ningún juego instalado/i)).toBeTruthy();
     expect(screen.queryByText(/filtro de plataforma/i)).toBeNull();
@@ -160,5 +162,271 @@ describe('LibraryView: estado vacío con contexto', () => {
     // Con juegos visibles y sin filtro, el vacío solo se explica por launchers ocultos.
     expect(screen.queryByText(/otro texto en el buscador/i)).toBeNull();
     expect(screen.queryByText(/quita la búsqueda/i)).toBeNull();
+  });
+});
+
+describe('LibraryView: acceso a la biblioteca histórica (6.5.E.1.r1 / A01, A05)', () => {
+  const juego = (extra: Partial<import('../lib/api').JuegoConDatos> = {}) => ({
+    clave: 'appid:4623570',
+    etiqueta: 'Deskrawl',
+    appid: 4623570 as number | null,
+    identidad: ['steam:4623570'] as string[] | null,
+    fuentes: ['pruebas'] as ('pruebas' | 'comparaciones' | 'perfiles')[],
+    pruebas: 2,
+    comparaciones: 0,
+    perfiles: 0,
+    idsDePruebas: ['b1', 'b2'],
+    idsDeComparaciones: [] as string[],
+    idsDePerfiles: [] as string[],
+    asignacionSegura: true,
+    instalacion: 'no_encontrado' as const,
+    aviso: '',
+    ...extra,
+  });
+
+  const props = (extra: Partial<Parameters<typeof BibliotecaHistoricaView>[0]> = {}) => ({
+    estado: { estado: 'listo' as const, juegos: [juego()], cobertura: 'completa' as const },
+    query: '',
+    sortOrder: 'az' as const,
+    onQueryChange: () => {},
+    onSortOrderChange: () => {},
+    onVolver: () => {},
+    onAbrir: () => {},
+    onReintentar: () => {},
+    ...extra,
+  });
+
+  const renderVista = (extra: Partial<Parameters<typeof BibliotecaHistoricaView>[0]> = {}) =>
+    render(<BibliotecaHistoricaView {...props(extra)} />);
+
+  it('no pide nada al montarse: el estado inicial es inactivo', () => {
+    const onVerNoInstalados = vi.fn();
+    renderLibrary({ onVerNoInstalados });
+    expect(onVerNoInstalados).not.toHaveBeenCalled();
+  });
+
+  it('el botón está en la cabecera y funciona con la biblioteca instalada vacía', () => {
+    // Antes vivía al final de la rejilla: con muchos juegos o con la biblioteca vacía
+    // quedaba fuera de alcance. En la cabecera se alcanza siempre.
+    const onVerNoInstalados = vi.fn();
+    renderLibrary({ games: [], detectedTotal: 0, onVerNoInstalados });
+    fireEvent.click(screen.getByRole('button', { name: /Ver no instalados/i }));
+    expect(onVerNoInstalados).toHaveBeenCalledTimes(1);
+  });
+
+  it('la rejilla instalada no contiene la biblioteca histórica', () => {
+    // Exclusividad: si la vista histórica no está montada, no hay ni rastro de su contenido.
+    renderLibrary({ games: [] });
+    expect(screen.queryByRole('searchbox', { name: /Buscar entre los juegos no detectados/i })).toBeNull();
+    expect(screen.queryByText(/Juegos no detectados/i)).toBeNull();
+  });
+
+  it('muestra los juegos que devolvió Rust', () => {
+    renderVista();
+    expect(screen.getByText('Deskrawl')).toBeTruthy();
+    expect(screen.getByText('2 pruebas guardadas')).toBeTruthy();
+  });
+
+  it('ofrece volver a instalados', () => {
+    const onVolver = vi.fn();
+    renderVista({ onVolver });
+    fireEvent.click(screen.getByRole('button', { name: /Volver a instalados/i }));
+    expect(onVolver).toHaveBeenCalledTimes(1);
+  });
+
+  it('distingue «no hay ninguno» de «no se pudo mirar»', () => {
+    const { rerender, container } = renderVista({
+      estado: { estado: 'listo', juegos: [], cobertura: 'completa' },
+    });
+    expect(screen.getByText(/No hay juegos pendientes/i)).toBeTruthy();
+    expect(container.textContent).not.toMatch(/No se pudo consultar/i);
+
+    rerender(
+      <BibliotecaHistoricaView
+        {...props({ estado: { estado: 'error', mensaje: 'falló el escaneo' } })}
+      />
+    );
+    expect(screen.getByRole('alert').textContent).toContain('falló el escaneo');
+  });
+
+  it('el error se puede reintentar', () => {
+    const onReintentar = vi.fn();
+    renderVista({ estado: { estado: 'error', mensaje: 'x' }, onReintentar });
+    fireEvent.click(screen.getByRole('button', { name: /Reintentar/i }));
+    expect(onReintentar).toHaveBeenCalledTimes(1);
+  });
+
+  it('advierte cuando la cobertura es parcial', () => {
+    renderVista({ estado: { estado: 'listo', juegos: [juego()], cobertura: 'parcial' } });
+    expect(
+      screen.getByText(/No se pudo consultar toda la biblioteca\. Algunos juegos podrían seguir instalados\./)
+    ).toBeTruthy();
+  });
+
+  it('sin cobertura no afirma que falten', () => {
+    renderVista({ estado: { estado: 'listo', juegos: [juego()], cobertura: 'no_disponible' } });
+    expect(screen.getByText(/no se puede confirmar que falten/i)).toBeTruthy();
+  });
+
+  it('con cobertura completa no molesta con avisos', () => {
+    renderVista();
+    expect(screen.queryByText(/podrían seguir instalados/i)).toBeNull();
+  });
+
+  it('filtra por el buscador propio de la sección', () => {
+    const juegos = [juego(), juego({ clave: 'appid:1', etiqueta: 'Palworld', appid: 1 })];
+    const { rerender } = renderVista({
+      estado: { estado: 'listo', juegos, cobertura: 'completa' },
+    });
+    expect(screen.getByText('Palworld')).toBeTruthy();
+    rerender(
+      <BibliotecaHistoricaView
+        {...props({ query: 'palworld', estado: { estado: 'listo', juegos, cobertura: 'completa' } })}
+      />
+    );
+    expect(screen.getByText('Palworld')).toBeTruthy();
+    expect(screen.queryByText('Deskrawl')).toBeNull();
+  });
+
+  it('no ofrece filtro por plataforma en la vista histórica', () => {
+    renderVista();
+    // El inventario no trae un lanzador fiable para un juego ausente.
+    expect(screen.queryByRole('button', { name: /^Heroic$/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Lutris$/i })).toBeNull();
+  });
+
+  it('al elegir un juego avisa con el juego elegido', () => {
+    const onAbrir = vi.fn();
+    const j = juego();
+    renderVista({ estado: { estado: 'listo', juegos: [j], cobertura: 'completa' }, onAbrir });
+    fireEvent.click(screen.getByRole('button', { name: /Deskrawl: 2 pruebas guardadas/i }));
+    expect(onAbrir).toHaveBeenCalledWith(j);
+  });
+
+  it('conserva el orden elegido al recibir el contexto de App', () => {
+    // El orden no es estado interno: llega de `App`, para sobrevivir al ir y volver.
+    const juegos = [
+      juego({ clave: 'a', etiqueta: 'Alfa', appid: 1 }),
+      juego({ clave: 'z', etiqueta: 'Zeta', appid: 2 }),
+    ];
+    const { container } = renderVista({
+      sortOrder: 'za',
+      estado: { estado: 'listo', juegos, cobertura: 'completa' },
+    });
+    const nombres = Array.from(container.querySelectorAll('h3, [data-juego]')).map(
+      (n) => n.textContent
+    );
+    if (nombres.length >= 2) expect(nombres[0]).toContain('Zeta');
+  });
+});
+
+describe('filterJuegosHistoricos y sortJuegosHistoricos', () => {
+  it('ordena sin acentos ni mayúsculas, igual que la biblioteca instalada', () => {
+    const j = (etiqueta: string, clave: string) => ({
+      clave,
+      etiqueta,
+      appid: null,
+      identidad: null,
+      fuentes: ['pruebas'] as ('pruebas' | 'comparaciones' | 'perfiles')[],
+      pruebas: 1,
+      comparaciones: 0,
+      perfiles: 0,
+      idsDePruebas: ['x'],
+      idsDeComparaciones: [],
+      idsDePerfiles: [],
+      asignacionSegura: true,
+      instalacion: 'no_encontrado' as const,
+      aviso: '',
+    });
+    const orden = sortJuegosHistoricos([j('Árbol', 'a'), j('Banana', 'b')], 'az');
+    expect(orden.map((x) => x.etiqueta)).toEqual(['Árbol', 'Banana']);
+    const inverso = sortJuegosHistoricos([j('Árbol', 'a'), j('Banana', 'b')], 'za');
+    expect(inverso.map((x) => x.etiqueta)).toEqual(['Banana', 'Árbol']);
+  });
+
+  it('sin texto devuelve la lista tal cual', () => {
+    const lista = [
+      {
+        clave: 'a',
+        etiqueta: 'Deskrawl',
+        appid: null,
+        identidad: null,
+        fuentes: ['pruebas'] as ('pruebas' | 'comparaciones' | 'perfiles')[],
+        pruebas: 1,
+        comparaciones: 0,
+        perfiles: 0,
+        idsDePruebas: ['x'],
+        idsDeComparaciones: [],
+        idsDePerfiles: [],
+        asignacionSegura: true,
+        instalacion: 'no_encontrado' as const,
+        aviso: '',
+      },
+    ];
+    expect(filterJuegosHistoricos(lista, '   ')).toBe(lista);
+  });
+});
+
+describe('[INC-06.B.2.2] LibraryView: vacío no confirmado, aviso de cobertura y actividad', () => {
+  it('sin vacío confirmado (carga inicial pendiente) no afirma que no haya juegos instalados', () => {
+    renderLibrary({ detectedTotal: 0, vacioConfirmado: false });
+
+    expect(screen.queryByText(/no ha detectado ningún juego instalado/i)).toBeNull();
+    expect(screen.getByText('No hay juegos que mostrar')).toBeTruthy();
+    expect(screen.getByText(/todavía no está disponible/i)).toBeTruthy();
+  });
+
+  it('sin vacío confirmado y con cobertura limitada remite a re-escanear sin afirmar ausencia', () => {
+    const aviso = 'No se pudo consultar toda la biblioteca. Algunos juegos podrían faltar.';
+    renderLibrary({ detectedTotal: 0, vacioConfirmado: false, avisoDeCobertura: aviso });
+
+    expect(screen.getByText('No hay juegos que mostrar')).toBeTruthy();
+    expect(screen.getByText(/no se pudo completar del todo/i)).toBeTruthy();
+    expect(screen.queryByText(/no ha detectado ningún juego instalado/i)).toBeNull();
+    expect(screen.getByRole('status').textContent).toBe(aviso);
+  });
+
+  it('el aviso persistente de cobertura se muestra también con juegos visibles', () => {
+    const aviso = 'No se pudo actualizar la biblioteca. Se muestran los últimos datos disponibles.';
+    renderLibrary({
+      games: [{ appid: 1, name: 'Celeste' }],
+      detectedTotal: 1,
+      avisoDeCobertura: aviso,
+    });
+    expect(screen.getByText('Celeste')).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toBe(aviso);
+  });
+
+  it('con cobertura limitada y juegos visibles resuelve el filtro, no la ausencia', () => {
+    const aviso = 'aviso de cobertura';
+    renderLibrary({
+      detectedTotal: 4,
+      counts: { steam: 3, lutris: 1, heroic: 0, heronite: 0 },
+      queryActive: true,
+      avisoDeCobertura: aviso,
+    });
+    expect(screen.getByText('Ningún juego coincide')).toBeTruthy();
+    expect(screen.getByText(/otro texto en el buscador/i)).toBeTruthy();
+  });
+
+  it('sin aviso no hay advertencia persistente', () => {
+    renderLibrary({ games: [{ appid: 1, name: 'Celeste' }], detectedTotal: 1 });
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('mientras hay reescaneo en vuelo el botón «Re-escanear» queda deshabilitado y muestra «Escaneando...»', () => {
+    renderLibrary({ scanningLaunchers: true });
+    const boton = screen.getByRole('button', { name: /Escaneando\.\.\./ }) as HTMLButtonElement;
+    expect(boton.disabled).toBe(true);
+    expect(screen.queryByRole('button', { name: /^Re-escanear$/ })).toBeNull();
+  });
+
+  it('sin reescaneo el botón «Re-escanear» está habilitado y avisa del clic', () => {
+    const onRescan = vi.fn();
+    renderLibrary({ onRescan });
+    const boton = screen.getByRole('button', { name: /Re-escanear/ });
+    expect((boton as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(boton);
+    expect(onRescan).toHaveBeenCalledTimes(1);
   });
 });

@@ -21,7 +21,7 @@ Para *dónde* está cada cosa se consulta `docs/CODE_MAP.md`. Para el estado de 
                             │  ← única frontera de datos
 ┌───────────────────────────▼─────────────────────────────────┐
 │ Rust (src-tauri/src/)                                       │
-│   main.rs  → 79 comandos #[tauri::command] registrados      │
+│   main.rs  → 84 comandos #[tauri::command] registrados      │
 │   Dominio  → engine, rules, benchmarks, evaluacion, profiles│
 │   Infra    → hw, proceso_linux, steam*, net, covers, log*   │
 └───────────────────────────┬─────────────────────────────────┘
@@ -70,15 +70,42 @@ toda la superficie pública hacia la interfaz son los comandos.
 ### 2.1 Abrir la biblioteca y un juego
 
 ```
-scan_library / scan_external_launchers        (launchers.rs, steam.rs)
-  → api.scanLibrary / api.scanExternalLaunchers
-  → useLibrary  → toGame(), summarizeLaunchers()      (hooks/useLibrary.ts)
-  → LibraryView / GameSidebar / GameCard
+reescaneo_de_biblioteca                      (launchers.rs; comando en main.rs)
+  → api.reescaneoDeBiblioteca
+  → App (coordinación: admisión, una operación en vuelo, generaciones)
+  → useLibrary: toGame() por fuente → aplicarReescaneo / aplicarFallo*
+       → PublicacionDeBiblioteca { estado, derivado, resumen } (una derivación)
+  → LibraryView (GameCard, GameCardHistorica) / GameSidebar
   → al elegir: game_info, get_rules, get_requirements, steam_launch_options
   → useGameDetails → GameTabs → OptimizeTab / CompatTab
 ```
 
-Sin persistencia: se recalcula en cada arranque y en `refresh_library`.
+Sin persistencia: se recalcula en cada arranque y en cada reescaneo manual. Los comandos
+heredados `scan_library`, `scan_external_launchers` y `refresh_library` siguen registrados con su
+firma, pero la interfaz ya no los invoca (desde INC-06.B.2 la única vía es
+`reescaneo_de_biblioteca`). **Coordinación (INC-06.B.2.2)**: `App` es el único coordinador —como
+mucho una operación de biblioteca en vuelo (instalada o histórica), admisión **antes** de
+cualquier efecto, generaciones que invalidan respuestas obsoletas, y como mucho una intención
+pendiente (la histórica tiene prioridad). **Publicación (B.2.2-r2 · B54/B61)**: `useLibrary`
+guarda una única `PublicacionDeBiblioteca { estado, derivado, resumen }` en estado React y ref
+que avanzan juntas; hay una sola derivación, **conjunta** sobre las listas aceptadas de las
+cuatro fuentes (`derivaDeBiblioteca` → `dedupeAgainstSteam`), y el resumen sale de ella. Una
+respuesta válida puede actualizar unas fuentes y conservar otras; la derivación conjunta se
+recalcula siempre sobre el resultado combinado de la respuesta.
+**Fallo (IPC, preparación o procesamiento)** [B41-B, B54, B58-A, B60, B61]:
+`useLibrary` **conserva** la última lista aceptada de las cuatro fuentes, su última cobertura y la
+**derivación válida anterior**, y **publica** el estado de fallo correspondiente
+(`falloIpc`, `falloProcesamiento` o `falloPreparacion`) en una nueva `PublicacionDeBiblioteca`
+cuya derivación no se recalcula (`recomputar: false`, se reutiliza la anterior y solo se ajustan
+aviso y vacío confirmado; **no** se vuelve a ejecutar `dedupeAgainstSteam`), con un **aviso
+neutro persistente** (`AVISO_FALLO_IPC` o `AVISO_FALLO_PROCESAMIENTO`, según el caso) y
+**revoca `vacioConfirmado`**. **Cobertura**: cada fuente llega con la suya
+(`CoberturaDeFuenteIpc`); la lista aceptada de una fuente **se sustituye** solo con `completa`
+o `ausente`, mientras que `parcial` y `no_disponible` **conservan** su última lista aceptada y
+muestran aviso (`AVISO_COBERTURA_LIMITADA`). El **vacío confirmado** (`vacioConfirmado`) exige
+cobertura fiable de las **cuatro** fuentes (`completa` o `ausente`), ausencia de juegos
+(`totalVisible === 0`) y ningún fallo pendiente (`falloIpc`, `falloProcesamiento`,
+`falloPreparacion`) que lo invalide.
 
 ### 2.2 Analizar un comando y guardar un perfil
 
@@ -176,10 +203,52 @@ puede re-derivar el dato.
 | Hardware actual | `hw.rs` (`detect()`) | memoria | Sí |
 | Presentación de una evaluación | `presentacionEvaluacion.ts` | memoria | **Es del frontend** |
 | Operación a pedir según cardinalidad (1+1 / 1+n) | `useComparacionUnificada.ts` (`operacionDeSeleccion`) | memoria | **Es del frontend** |
+| Selección de la biblioteca histórica (6.5.E.1) | `benchmarks.rs` (`juegos_historicos_de`, pura) | derivado | Sí |
+| Biblioteca instalada tras el reescaneo (INC-06.B.2) | `launchers.rs` (`reescaneo_de_biblioteca`) → `useLibrary` (`EstadoDeFuentes`) | memoria; sin persistencia | Rust escanea y clasifica la cobertura; **`App` coordina**; `useLibrary` aplica y deriva (única `derivaDeBiblioteca`) |
 
 **Dos bloques de hardware independientes, a propósito.** `hardware_grabacion` (lo que escribió
 MangoHud) y `entorno` (lo detectado al analizar) no se rellenan mutuamente. Si difieren, la
 interfaz avisa y no corrige nada.
+
+**Heronite 2.2.0: `{}` es «catálogo sin entradas» (INC-06.C.1).** Los catálogos de tienda de
+Heronite se escriben como objeto vacío `{}` al quedar sin instalaciones (escritura acreditada
+para GOG, Amazon y Epic; lectura acreditada para Sideload). `launchers.rs` acepta `{}` solo en
+las **cuatro rutas exactas** de catálogo bajo el `data_dir` del escaneo
+(`es_catalogo_heronite_vacio_autorizado(data_dir, path)`: `store_cache/gog_library.json`,
+`store_cache/nile_library.json`, `store_cache/legendary_library.json`,
+`sideload_apps/library.json`), con un único predicado y un único punto de excepción; sin
+contexto de `data_dir`, en otras rutas o con cualquier otra forma (`{"games":null}`, `[]`,
+escalares, objetos no vacíos sin clave reconocida) la estructura sigue rechazada. Un catálogo
+vacío acredita ausencia de entradas en ese catálogo, **no ausencia física de ejecutables**. La
+excepción no altera el filtrado de instalación, la cobertura ni la degradación ante JSON
+corrupto o archivo ilegible. Referencia: <https://github.com/RafaelGoulartB/Heronite>, versión
+instalada 2.2.0 (`v2.2.0`, SHA `98c02f333db25e9047c0986691f7488964e8949b`), revisión auditada
+`f02fcc2`.
+
+**«No detectado» no es «desinstalado».** La biblioteca histórica selecciona en Rust con tres
+condiciones acumulativas sobre el inventario: `pruebas >= 1`,
+`instalacion == NoEncontrado` y `asignacion_segura`. `NoEncontrado` solo dice que la
+biblioteca se pudo leer y el juego no estaba; un lanzador ausente, una lectura parcial o un
+permiso denegado producen lo mismo. Por eso el IPC devuelve junto a la lista la **cobertura
+del escaneo del que salió** (`CoberturaIpc`, derivada de `CoberturaDeBiblioteca`) y la vista
+advierte cuando no fue completa. `SinEvidencia` nunca entra: sin clave estructurada no hay
+nada que buscar, y afirmar una ausencia sería convertir un fallo en un hecho.
+
+**La pertenencia de la lista no se reconstruye en React.** `juego.idsDePruebas` lo calcula
+Rust; el frontend solo proyecta esos ids exactos sobre el historial ya leído
+(`proyectarPruebas`). Un id repetido en la petición no duplica filas y uno repetido en el
+historial no se pinta —no se elige uno al azar—; las discrepancias se dicen en vez de
+cuadrar el contador por la fuerza.
+
+**El lector de la vista histórica no recorta.** El inventario cuenta lo que hay **en disco**,
+pero `load_benchmarks` aplica `trim_history` antes de devolver. En un archivo legado con más
+grabaciones que `MAX_BENCHMARKS_PER_GAME` esa asimetría publicaba ids que el lector habitual
+nunca entregaba, y la vista los daba por desaparecidos. La vista histórica lee por tanto con
+`load_benchmarks_historicos`, que devuelve **exactamente** los ids pedidos, sin recortar, sin
+reconstruir identidad (no mira nombre, AppID ni `game_key`) y propagando el error de lectura:
+un archivo corrupto falla y no se convierte en historial vacío. `trim_history`, `game_key`,
+`load_benchmarks` e `inventario_de_datos` conservan su comportamiento; el ajuste es del
+lector, no de la política de retención.
 
 **Comparabilidad: la ausencia de evidencia no acredita.** `comparabilidad_global` exige la
 lista **completa** de las cuatro condiciones (`CONDICIONES_DE_COMPARABILIDAD`). Una lista

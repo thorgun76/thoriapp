@@ -1,8 +1,10 @@
 # Estado del proyecto
 
-Última actualización: **cierre oficial de 6.5.E.0** (2026-12-13).
+Última actualización: **consolidación documental previa al commit de 6.5.E** (INC-06.C.5, 2026-12-15).
 Última fase cerrada definitivamente: **6.5.E.0** (commit de consolidación `6a83ea7`).
 Precedente cerrado: **6.5.D.3** (baseline `32713bb`).
+
+> **6.5.E en curso: 6.5.E.1 implementada (fase ABIERTA, validación real integral incompleta) e INC-06 con aceptación técnica local y real; pendiente de commit, push del propietario y CI remoto verde.** INC-06 **no está cerrada oficialmente**. Incidencias INC-01 a INC-05, INC-07, INC-08 y INC-09 pendientes (D0 de INC-07 rechazado y retirado). F19.1, F19.6 y DEP-01 a DEP-04 abiertas. **6.5.E.2 no iniciada.** Véase §6.5.E.1 e §INC-06.
 
 > **6.5.E.0 CERRADA el 2026-12-13.** Auditada externamente en su consolidación documental,
 > **publicada** en `origin/main` con el commit de consolidación **`6a83ea7`** y **CI remoto
@@ -5024,7 +5026,7 @@ tipada (C; C.2 implementado, C.3 pendiente).
 | **6.5.D.2** | **Cerrada.** Guardar comparaciones desde las pruebas del juego (2026-12-09). |
 | **6.5.D.3** | **CERRADA.** Pruebas del juego: de modal a subvista integrada. Commit `19b4f8d`, push desde Linux anfitrión y CI remoto verde (véase §6.5.D.3). |
 | **6.5.E.0** | **CERRADA.** Auditoría y corrección de escáneres (2026-12-13). Commit de consolidación `6a83ea7`, push desde Linux anfitrión y CI remoto verde (véase §6.5.E.0). F19.1 y F19.6 aplazadas. |
-| 6.5.E | Juegos no instalados y datos conservados. **Siguiente fase, no iniciada.** |
+| 6.5.E | Juegos no instalados y datos conservados. **En curso**: 6.5.E.1 (biblioteca histórica) implementada, **fase abierta** (validación real integral incompleta); INC-06 con aceptación técnica y real, **pendiente de commit, push y CI remoto verde** (no cerrada oficialmente). 6.5.E.2 no iniciada. |
 | 6.5.F | Limpieza UX/UI. **Pendiente.** |
 | 6.5.G | Validación integral. **Pendiente.** |
 
@@ -5730,6 +5732,108 @@ ni una pérdida de datos**; todas están **resueltas o cerradas** en el reposito
 - **INC-03 — Eliminación prematura de temporales.** PI **eliminó los worktrees auxiliares antes
   de recibir autorización de limpieza**. La obtención de evidencia adicional **no justifica**
   el incumplimiento del procedimiento.
+
+### 6.5.E.1 — Biblioteca histórica (**implementada; fase ABIERTA**)
+
+Biblioteca histórica: juegos con **pruebas conservadas** que la biblioteca instalada no detecta.
+**Implementada**, con auditorías externas y correcciones **r1** y **r2** (6.5.E.1.r1 / A04 y
+6.5.E.1.r2). **La validación real integral de la fase sigue incompleta**: la fase **no se
+declara cerrada**. Es la primera parte de 6.5.E; el resto es INC-06.
+
+- **Selección e identidad bajo autoridad de Rust**: `benchmarks.rs::juegos_historicos_de` (pura)
+  decide qué juegos entran (`pruebas >= 1`, `instalacion == NoEncontrado`,
+  `asignacion_segura`; `SinEvidencia` nunca entra) y devuelve `idsDePruebas` ya calculados; el
+  frontend **no** compara identidades. El IPC `juegos_historicos` viaja con la cobertura del
+  escaneo (`CoberturaIpc`).
+- **Lectura histórica por ids exactos**: `load_benchmarks_historicos` devuelve exactamente los
+  ids pedidos, **sin recortar** (`trim_history` no aplica) y **sin escribir**; propaga el error
+  de lectura (un archivo corrupto falla, no se convierte en historial vacío).
+- **Vista histórica separada** de las acciones de juegos instalados: `LibraryView.tsx` →
+  `GameCardHistorica.tsx` y `PruebasHistoricas.tsx`; `App.tsx` proyecta por id
+  (`proyectarPruebas`) para abrir `DetalleGrabacion` sin volver a pedir la grabación.
+- Detalle de símbolos y decisiones: `docs/ARCHITECTURE.md` §3 y `docs/CODE_MAP.md`
+  («Biblioteca, lanzadores externos y carátulas»).
+- **Estado**: implementada, auditada (r1, r2); **validación real integral incompleta**;
+  **fase abierta**. Véase INC-06 para la otra mitad de 6.5.E.
+
+### INC-06 — Reescaneo integral de la biblioteca (**aceptación técnica y real; pendiente de CI remoto**)
+
+**Diagnóstico original (INC-06.C, solo lectura):** el reescaneo manual («Re-escanear»)
+actualizaba únicamente las fuentes externas: lo hecho desde Steam (p. ej. desinstalar o
+reinstalar) no se reflejaba sin reiniciar. Además, Heronite 2.2.0 mostraba **0 juegos** porque
+sus catálogos vacíos `{}` se rechazaban como estructura desconocida y la cobertura quedaba
+parcial. La interfaz conservaba la última lista aceptada ante `parcial`/`no_disponible` (no la
+sustituía por vacía).
+
+| Bloque | Contenido | Estado |
+|---|---|---|
+| **A** | Fiabilidad de la cobertura y tratamiento de errores (`cobertura.rs`; pruebas `pruebas_cobertura_inc06a`). | Implementado. |
+| **B.1** | IPC integral `reescaneo_de_biblioteca`: las **cuatro** fuentes por separado (`steam`, `lutris`, `heroic`, `heronite`), cada una `ResultadoDeFuenteIpc<T>` con `juegos`, `cobertura` (`CoberturaDeFuenteIpc`: `ausente`, `completa`, `parcial`, `no_disponible`) y `motivo`; sin campo combinado; lectores productivos con el `home` recibido. Pruebas R1–R17 (`pruebas_reescaneo_biblioteca_inc06b1`). | Implementado. |
+| **B.2** (B.2.1, B.2.2 + r1/r2) | Integración frontend: `api.reescaneoDeBiblioteca`; `App` coordina (admisión antes de efectos, una operación de biblioteca en vuelo, generaciones, intención pendiente) y `useLibrary` aplica con **publicación atómica** (un único `PublicacionDeBiblioteca { estado, derivado, resumen }` en estado y ref; una sola derivación); ante fallo de IPC, de preparación o de procesamiento se **conserva la última lista aceptada** y su derivación, con aviso persistente neutro y sin re-ejecutar la derivación fallida; advertencias de cobertura; `AVISO_FALLO_IPC`, `AVISO_COBERTURA_LIMITADA`, `AVISO_FALLO_PROCESAMIENTO`. Hallazgos B47–B50, B51–B54, B58–B62. | Implementado; auditado (r1/r2). |
+| **C.1** (C.1 + r1, revisión r2) | Compatibilidad acreditada con **Heronite 2.2.0**: `{}` en las cuatro rutas exactas (`store_cache/gog_library.json`, `store_cache/nile_library.json`, `store_cache/legendary_library.json`, `sideload_apps/library.json`) con contexto de `data_dir` se acepta como catálogo sin entradas (`es_catalogo_heronite_vacio_autorizado`); el resto de estructuras, archivos ausentes, errores de lectura, JSON corrupto, filtros y cobertura quedan intactos. Pruebas C1–C10 y R1–R13. | Implementado; auditado; `launchers.rs` SHA-256 `b1ad01fc871ed4cd1827d4fd92b8f5f27ceb903d58f3e91fa978577f9b213f8f`. |
+| **C.2** | Validación real del propietario: desinstalación y reinstalación de juegos de Steam detectadas mediante reescaneo manual **sin reiniciar** Thoriapp; Heronite 2.2.0 recuperado; 8/8 comprobaciones superadas. | Superada (propietario). |
+| **C.3** | Validación integral automatizada local: 99 archivos / **2283** pruebas frontend; Rust **2140 superadas, 0 fallidas, 33 ignoradas** en 2 hilos, 4 hilos y predeterminada; clippy limpio; `npm audit --omit=dev` 0; `cargo audit` 7 avisos conocidos; `git diff --check` limpio. `npm ci` falló (exit 243, caché de root) y se completó con caché alternativa en `/tmp`. | Superada. |
+| **C.4** | Consolidación de evidencias: ZIP `/tmp/thoriapp-6.5.E-inc06-consolidacion-auditoria.zip` (993 287 bytes, SHA-256 `da8de4a08ea8ea06a0e9ac1e70c213ce0d2f9a247400d680646e8cea14e566c7`, 93 archivos); **auditoría independiente favorable** de ChatGPT (92/92 huellas del manifiesto, 18/18 archivos coincidentes). | Auditada. |
+| **C.5** | Consolidación documental (esta): historial detallado en `STATUS.md`, estado consolidado en `THORIAPP_HANDOFF.md`, correcciones en `docs/CODE_MAP.md`, `docs/ARCHITECTURE.md` y `docs/IPC_MAP.md`. | Realizada. |
+
+**Validación real del propietario (comunicada por él, no ejecutada por PI):** respuesta real de
+`reescaneo_de_biblioteca` — **Steam 10 juegos, Lutris 8, Heroic 1, Heronite 12**, las cuatro con
+**cobertura completa** y **sin motivos de degradación**; sin advertencias de cobertura.
+
+**Estado de INC-06:** **aceptación técnica local y real**. **No está cerrada oficialmente**:
+queda pendiente el **commit, push del propietario y CI remoto verde**. No se declara CI verde
+para cambios aún sin commitear.
+
+#### Referencia externa — Heronite 2.2.0
+
+- Repositorio: <https://github.com/RafaelGoulartB/Heronite>.
+- Versión instalada: **2.2.0**; etiqueta `v2.2.0`; SHA
+  `98c02f333db25e9047c0986691f7488964e8949b`.
+- Revisión de referencia auditada: **`f02fcc2`**. Los **nueve** archivos relevantes fueron
+  comparados por el propietario entre ambas revisiones **sin diferencias**.
+- Evidencia de **escritura de `{}`** (al quedar sin instalaciones) acreditada en Heronite para
+  **GOG, Amazon y Epic** (`crates/gog|amazon|epic/src/ops.rs`, `crates/epic/src/cache_store.rs`);
+  **lectura de `{}`** acreditada para **Sideload** (`crates/data/src/models/stores.rs`) y modelo
+  `RawStore` con `serde(default)` (`crates/data/src/library.rs`).
+- La aceptación de `{}` está **restringida a las cuatro rutas conocidas** de Heronite 2.2.0, con
+  contexto de `data_dir`; no se generaliza a otras rutas, lanzadores ni estructuras.
+- **Un catálogo vacío acredita ausencia de entradas en ese catálogo, no ausencia física de
+  ejecutables en disco.** El filtrado de instalación y la cobertura siguen aplicando.
+
+#### Incidencias pendientes (no resueltas)
+
+| Ref. | Contenido | Estado |
+|---|---|---|
+| **INC-01** | Diálogo de cambios pendientes: guardar y salir. | Pendiente. |
+| **INC-02** | Detección duplicada de sesiones. | Pendiente. |
+| **INC-03** | Detección y grabaciones de Dungeons And Dynasties. | Pendiente. |
+| **INC-04** | Exclusión de juegos instalados de la biblioteca histórica. | Pendiente. |
+| **INC-05** | Portadas históricas. | Pendiente. |
+| **INC-07** | Atribución de grabaciones sin identidad acreditada. **El intento D0 fue rechazado y retirado.** No se autorizan atribuciones retrospectivas ni inferencias débiles de identidad. | Pendiente. |
+| **INC-08** | Navegación desde la biblioteca histórica. | Pendiente, no iniciado. |
+| **INC-09** | Recogida automática, pendiente de reevaluación. | Pendiente. |
+
+Se mantienen además **F19.1**, **F19.6** (aplazadas) y **DEP-01 a DEP-04** (abiertas), y las
+restantes deudas previas registradas en este documento. **6.5.E.2 no iniciada.**
+
+#### Observaciones del procedimiento de validación (INC-06.C.3/C.4)
+
+- **C4-A01 — observación del procedimiento, no corregida**: el script de validación de C.3
+  captura **todos** los códigos de salida originales, pero **no interrumpe automáticamente la
+  secuencia ante un fallo inesperado**; el informe se emite tras revisar los códigos. El script
+  **no se modificó** ni la validación se repitió.
+- **C4-A02 — corregida en C.5**: `docs/CODE_MAP.md` describía INC-06.B.1 como «solo backend»;
+  actualizado a la integración B.2 realmente existente (contrato IPC, `api.ts`, coordinación en
+  `App` y publicación en `useLibrary`). Revisadas las descripciones del contrato IPC
+  (`docs/IPC_MAP.md`) y de la coordinación frontend (`docs/ARCHITECTURE.md`).
+
+#### Naturaleza de la evidencia
+
+Resultados **comprobados directamente por PI** en este contenedor (pruebas automatizadas,
+clippy, auditorías, diff-check, hashes, ZIP) · **informes de auditoría independiente** de
+ChatGPT sobre los ZIP y los logs · **validaciones del propietario** en el equipo real
+(comunicadas por él). Un fixture en verde no acredita detección real.
+
 
 ## Deuda técnica registrada
 

@@ -15,7 +15,10 @@ const PruebasJuego = lazy(() =>
   import('./components/PruebasJuego').then((m) => ({ default: m.PruebasJuego }))
 );
 import { Sidebar } from './components/Sidebar';
-import { LibraryView } from './components/LibraryView';
+import { BibliotecaHistoricaView, LibraryView } from './components/LibraryView';
+import type { EstadoBibliotecaHistorica } from './components/LibraryView';
+import { PruebasHistoricas, proyectarPruebas } from './components/PruebasHistoricas';
+import { DetalleGrabacion } from './components/DetalleGrabacion';
 // Mismo resolutor de carátula que usa la Biblioteca: no se construye una URL nueva aquí.
 import { coverUrl } from './components/GameCard';
 import { SaveProfileModal } from './components/SaveProfileModal';
@@ -29,6 +32,7 @@ import { Topbar } from './components/Topbar';
 import { CompatTab } from './components/CompatTab';
 import { OptimizeTab } from './components/OptimizeTab';
 import { api, claveDeJuegoDeLaBiblioteca } from './lib/api';
+import type { JuegoConDatos, ReescaneoDeBibliotecaIpc } from './lib/api';
 
 /**
  * Carpeta vigilada por la recogida automática.
@@ -38,6 +42,7 @@ import { api, claveDeJuegoDeLaBiblioteca } from './lib/api';
  */
 const CARPETA_VIGILADA_KEY = 'mangohud_carpeta_vigilada';
 import type {
+  Benchmark,
   EstadoObservador,
   Game,
   IdentidadDeJuego,
@@ -51,7 +56,13 @@ import type {
 } from './lib/types';
 import { useCatalogoDeAjustes } from './hooks/useCatalogoDeAjustes';
 import { useHardware } from './hooks/useHardware';
-import { useLibrary } from './hooks/useLibrary';
+import {
+  useLibrary,
+  FUENTES_INSTALADAS,
+  type FuenteInstalada,
+  type ResumenInstalado,
+} from './hooks/useLibrary';
+import { clearCoverCache } from './hooks/useLocalCover';
 import { useProfiles } from './hooks/useProfiles';
 import { useGameDetails } from './hooks/useGameDetails';
 import { useRuntimeEnv } from './hooks/useRuntimeEnv';
@@ -191,6 +202,82 @@ function App() {
    */
   const [subvistaDeJuego, setSubvistaDeJuego] = useState<SubvistaDeJuego>('ficha');
   /**
+   * [6.5.E.1] Estado de la biblioteca histórica (juegos no detectados con pruebas).
+   *
+   * Arranca en `inactivo`: **no se pide nada al iniciar la app**. La petición la dispara el
+   * botón de «Mi biblioteca», y solo él, así que hay un único punto de lanzamiento.
+   */
+  const [historicos, setHistoricos] = useState<EstadoBibliotecaHistorica>({ estado: 'inactivo' });
+  /**
+   * [6.5.E.1] Juego histórico abierto y las grabaciones ya cruzadas por id.
+   *
+   * Se guardan las pruebas resueltas y no un identificador del juego: `DetalleGrabacion`
+   * recibe la grabación completa y nunca la vuelve a pedir por id. Volver a la rejilla no
+   * pide nada al backend.
+   */
+  const [historicoAbierto, setHistoricoAbierto] = useState<{
+    juego: JuegoConDatos;
+    /**
+     * [6.5.E.1.r1 / A03] Identidad de **esta** apertura, no del juego.
+     *
+     * Identificar la respuesta por `juego.clave` no bastaba: abrir el mismo juego dos veces
+     * hace que la respuesta de la primera apertura pase el filtro de la segunda. Con un
+     * número que solo crece, una respuesta vieja —de error o de éxito— no puede escribir
+     * sobre una apertura posterior aunque sea el mismo juego.
+     */
+    apertura: number;
+    pruebas: Benchmark[];
+    faltan: number;
+    duplicados: string[];
+    cargando: boolean;
+    error: string | null;
+    detalle: Benchmark | null;
+  } | null>(null);
+  /**
+   * [6.5.E.1.r1 / A02 / INC-06.B.2.2] Exclusión histórica y numeración de peticiones.
+   *
+   * Antes eran `peticionHistorica` (número) y `peticionHistoricaEnVuelo` (cerrojo). Ahora
+   * las cubren la exclusión única de biblioteca (`instaladoOcupado`) y la numeración
+   * `generacionHistorico`, compartidas con el reescaneo integral.
+   */
+  /**
+   * [6.5.E.1.r1 / A01] ¿Se está mostrando la biblioteca histórica?
+   *
+   * Es la **autoridad de navegación** de esta pantalla: instalados, históricos, pruebas
+   * históricas y detalle son cuatro vistas excluyentes, y `App` decide cuál se monta. Antes
+   * la sección vivía dentro de la rejilla instalada y ambas coexistían.
+   */
+  const [historicoVisible, setHistoricoVisible] = useState(false);
+  /**
+   * [6.5.E.1.r2] Espejo de `historicoVisible` legible desde el `finally` de la petición.
+   *
+   * El `finally` corre en una clausura vieja, así que el estado de React que ve puede estar
+   * desfasado. Para decidir si hay que completar una reentrada pendiente hay que leer el
+   * valor **actual**, y eso exige un ref. Se mantiene sincronizado en el único sitio que lo
+   * cambia.
+   */
+  const historicoVisibleRef = useRef(false);
+  // [INC-06.B.2.2] `pedirJuegosHistoricosRef` desaparece: la reentrada pendiente la despacha
+  // `liberar` a través de `despacharRef`, con el estado vigente.
+  /**
+   * [6.5.E.1.r1 / A05] Buscador y orden de la biblioteca histórica.
+   *
+   * Viven en `App` y no en el componente para sobrevivir a ir a las pruebas de un juego y
+   * volver: desmontar la rejilla no debe borrar el contexto de búsqueda ni de orden.
+   */
+  const [historicosContexto, setHistoricosContexto] = useState<{
+    query: string;
+    orden: 'az' | 'za';
+  }>({ query: '', orden: 'az' });
+  /**
+   * [6.5.E.1.r1 / A03] Número de apertura de pruebas históricas, monótono.
+   *
+   * Se incrementa al abrir **y** al cerrar: cerrar invalida la respuesta que estuviera en
+   * vuelo, para que no escriba sobre una vista que ya no existe.
+   */
+  const aperturaHistorica = useRef(0);
+
+  /**
    * [D3-F1] ¿Hay un guardado de comparación en vuelo dentro de Pruebas del juego?
    *
    * El modal impedía físicamente tocar el menú lateral y el buscador; sin él, esas rutas
@@ -250,21 +337,395 @@ function App() {
   const { confirmState, ask, close } = useConfirm();
   const [launcherFilter, setLauncherFilter] = useState<LauncherFilter>('all');
 
-  // Biblioteca + busqueda: escaneo de Steam/launchers y debounce del buscador
+  // Biblioteca + busqueda: estado del reescaneo integral (INC-06.B.2.2) y debounce del
+  // buscador. El escaneo (Steam y launchers externos) lo coordina `App` más abajo con
+  // `reescanearInstalado`/`aplicarInstalado`/`registrarFalloInstalado`; aquí no hay avisos
+  // ni bandera de actividad.
   const {
     library,
     externalGames,
     hiddenDuplicates,
-    scanningLaunchers,
+    counts: launcherCounts,
+    derivado,
     query,
     suggestions,
     showSug,
     setShowSug,
     clearSearch,
     handleQueryChange,
-    loadInitial,
-    rescanExternal,
-  } = useLibrary({ getHwTags: () => hw?.tags || [], onNotify: setToast });
+    reescanearInstalado,
+    aplicarInstalado,
+    registrarFalloInstalado,
+    registrarFalloProcesamiento,
+    registrarFalloPreparacion,
+  } = useLibrary({ getHwTags: () => hw?.tags || [] });
+
+  // ==================== [INC-06.B.2.2] Coordinación del reescaneo integral ====================
+  //
+  // `App` es el único coordinador: decide admisión, exclusion, generaciones e intenciones
+  // pendientes; `useLibrary` solo aplica (y deriva) cuando se le entrega una respuesta. Hay
+  // como mucho **una** operación de biblioteca en vuelo (instalados o históricos), y el
+  // cerrojo es un ref síncrono (`instaladoOcupado`) para que dos clics en el mismo tick no
+  // se cuelen antes del render.
+  //
+  // - `instaladoOcupado`: hay una operación de biblioteca en vuelo (la que sea).
+  // - `generacionInstalado` / `generacionHistorico`: numeran cada operación. Cambiar de
+  //   generación invalida la respuesta en vuelo de ese tipo, que se descarta al llegar.
+  // - `intencionPendiente`: como mucho una intención admitida esperando turno
+  //   ('manual' | 'historicos' | null).
+  // - `scanningInstalado` (estado): bandera visible de actividad; solo la activan el
+  //   arranque y el reescaneo manual, y solo la apaga `liberar`.
+  //
+  // [INC-06.B.2.2-r1 · B51/B52] Admisión **antes** de efectos: `admitirManual()` decide si
+  // una pulsación manual es admisible sin tocar nada (ni generaciones, ni caché, ni
+  // inventario histórico, ni la intención pendiente). Solo un manual admitido (arranca ya
+  // o queda pendiente) produce efectos. La intención histórica vigente tiene prioridad:
+  // un manual pendiente nunca la sustituye, y una nueva entrada en históricos sí sustituye
+  // a un manual pendiente.
+  const instaladoOcupado = useRef(false);
+  const generacionInstalado = useRef(0);
+  const generacionHistorico = useRef(0);
+  /** Generación de la última consulta histórica lanzada; su respuesta es vigente si no cambió. */
+  const generacionHistoricoVigente = useRef(0);
+  const intencionPendiente = useRef<'manual' | 'historicos' | null>(null);
+  const [scanningInstalado, setScanningInstalado] = useState(false);
+  /** Montado: se sigue en efectos y promesas para no publicar tras desmontar. */
+  const montadoRef = useRef(true);
+  /** La carga inicial de instalados se pidió una vez (StrictMode no la repite). */
+  const cargaIniciada = useRef(false);
+  /**
+   * Últimos parámetros admitidos de una operación instalada, para identificar cuál terminó
+   * cuando su `finally` libera. No es una cola: solo guarda el número de generación.
+   */
+  const generacionEnVuelo = useRef<'inicial' | 'manual' | 'historico' | null>(null);
+
+  // Las acciones se referencian entre sí (dispatch ↔ lanzadores ↔ liberar) y desde el
+  // `finally` de una promesa antigua: se guardan las versiones vigentes en refs, como
+  // `pedirJuegosHistoricosRef`. No son un estado de React.
+  const despacharRef = useRef<(d: 'manual' | 'historicos', desdeLiberacion?: boolean) => boolean>(() => false);
+  const notificarInstaladoRef = useRef<(r: ResumenInstalado, esInicial: boolean) => void>(() => {});
+  // El toast vive en un hook que se recrea en cada render: se lee por ref desde el flujo
+  // asíncrono para que las funciones coordinadoras sigan siendo estables.
+  const setToastRef = useRef(setToast);
+  setToastRef.current = setToast;
+  // [B58-D] Notificador único tolerante a fallos: si el toast lanza al notificar (aunque se
+  // haya aplicado ya el resultado), la excepción se absorbe aquí, **después** de aplicar,
+  // para que no revierta datos, no registre un fallo y no impida liberar el cerrojo.
+  const notificarToast = useCallback((texto: string) => {
+    try {
+      setToastRef.current(texto);
+    } catch {
+      // B58-D: fallo de notificación posterior a aplicar; se absorbe.
+    }
+  }, []);
+  // Las operaciones que arrancan de `liberar` (asíncrono) también se leen por ref: así todas
+  // las funciones coordinadoras tienen identidad estable y ningún efecto las re-ejecuta.
+  const lanzarInstaladoRef = useRef<(tipo: 'inicial' | 'manual') => void>(() => {});
+  const liberarRef = useRef<(gen: number, tipo: 'instalado' | 'historico') => void>(() => {});
+  /** [B51] Invalidación del inventario histórico al empezar un manual admitido (identidad estable por ref). */
+  const invalidarInventarioHistoricoRef = useRef<() => void>(() => {});
+
+  /**
+   * Aviso breve a partir del resumen **síncrono** que devuelve `useLibrary` al aplicar (B33,
+   * B36): nunca se cuentan los juegos de la respuesta cruda ni se filtra Steam.
+   */
+  const textoDeResultado = (r: ResumenInstalado): string => {
+    const total = r.totalVisible;
+    const desglose = FUENTES_INSTALADAS.filter((f) => r.porLauncher[f] > 0)
+      .map((f: FuenteInstalada) => `${r.porLauncher[f]} de ${f}`)
+      .join(', ');
+    const cuerpo =
+      total > 0
+        ? `${total} juegos (${desglose || '0 de steam'})`
+        : 'no se encontró ningún juego instalado';
+    if (r.falloIpc) return '❌ No se pudo actualizar la biblioteca';
+    // [INC-06.B.2.2-r1 · B41-B/B58-A] Neutro: no afirma que se actualizara.
+    if (r.falloProcesamiento || r.falloPreparacion) {
+      return 'No se pudo procesar la actualización de la biblioteca. Se muestran los últimos datos disponibles.';
+    }
+    if (r.coberturaLimitada) {
+      return `⚠️ Biblioteca actualizada parcialmente: ${cuerpo}. Algunos juegos podrían faltar o no estar actualizados.`;
+    }
+    return `✓ Biblioteca actualizada: ${cuerpo}`;
+  };
+
+  const notificarInstalado = useCallback((r: ResumenInstalado, esInicial: boolean) => {
+    // B41-C: un fallo al notificar ocurre después de aplicar; no se revierte nada ni se
+    // registra como fallo del IPC o de procesamiento.
+    try {
+      if (esInicial) {
+        // Arranque correcto en silencio (también con biblioteca confirmada vacía). Con
+        // cobertura limitada se informa una vez sin afirmar cobertura completa; el aviso
+        // persistente de la vista sigue puesto mientras dure la limitación. Un fallo en el
+        // arranque sí avisa (error IPC neutro o fallo de procesamiento/preparación).
+        if (r.falloIpc) notificarToast('❌ No se pudo actualizar la biblioteca');
+        else if (r.falloProcesamiento || r.falloPreparacion) {
+          notificarToast(
+            'No se pudo procesar la actualización de la biblioteca. Se muestran los últimos datos disponibles.'
+          );
+        } else if (r.coberturaLimitada) {
+          notificarToast('⚠️ No se pudo consultar toda la biblioteca. Algunos juegos podrían faltar.');
+        }
+        return;
+      }
+      notificarToast(textoDeResultado(r));
+    } catch {
+      // Un notificador que lanza no puede tumbar el `finally` ni la liberación.
+    }
+  }, [notificarToast]);
+  notificarInstaladoRef.current = notificarInstalado;
+
+  /**
+   * B41-A: rechazo del IPC. Conserva las cuatro listas y la última cobertura, registra el
+   * fallo (aviso persistente) y, si es una operación manual visible, avisa. Devuelve el
+   * resumen aplicado.
+   */
+  const notificarSinFallar = useCallback((r: ResumenInstalado, esInicial: boolean) => {
+    // B58-D: el notificador puede lanzar; ya está protegido en `notificarInstalado`, y
+    // aquí se envuelve de nuevo para que ninguna ruta de fallo tumbe la liberación.
+    try {
+      notificarInstaladoRef.current(r, esInicial);
+    } catch {
+      // absorbido
+    }
+  }, []);
+
+  const registrarFalloConAviso = useCallback(
+    (esInicial: boolean) => {
+      const r = registrarFalloInstalado();
+      notificarSinFallar(r, esInicial);
+      return r;
+    },
+    [registrarFalloInstalado, notificarSinFallar]
+  );
+
+  /**
+   * [B41-B / B53 / B60] Fallo de procesamiento antes de publicar: registra el fallo
+   * persistente (conservando la derivación anterior, sin repetirla) y avisa de forma neutra.
+   */
+  const registrarFalloDeProcesamiento = useCallback(
+    (esInicial: boolean) => {
+      const r = registrarFalloProcesamiento();
+      notificarSinFallar(r, esInicial);
+      return r;
+    },
+    [registrarFalloProcesamiento, notificarSinFallar]
+  );
+
+  /**
+   * [B58-A] Fallo de preparación (antes de invocar el IPC): no se atribuye al IPC.
+   */
+  const registrarFalloDePreparacion = useCallback(
+    (esInicial: boolean) => {
+      const r = registrarFalloPreparacion();
+      notificarSinFallar(r, esInicial);
+      return r;
+    },
+    [registrarFalloPreparacion, notificarSinFallar]
+  );
+
+  /** Apunta la actividad visible (solo instalados: arranque o manual). */
+  const marcarActividad = useCallback((tipo: 'inicial' | 'manual') => {
+    if (!montadoRef.current) return;
+    if (tipo === 'inicial' || tipo === 'manual') {
+      try {
+        setScanningInstalado(true);
+      } catch {
+        // sin efecto visible
+      }
+    }
+  }, []);
+
+  /**
+   * Lanza una operación de instalados (`inicial` o `manual`). Precondición: el cerrojo está
+   * libre y la admisión ya está decidida. Toda la operación va en un `try/finally` externo
+   * (B39): cualquier excepción síncrona —preparar, invocar, convertir, derivar o notificar—
+   * pasa por `finally` y libera el cerrojo.
+   */
+  const lanzarInstalado = useCallback((tipo: 'inicial' | 'manual') => {
+    instaladoOcupado.current = true;
+    generacionEnVuelo.current = tipo === 'inicial' ? 'inicial' : 'manual';
+    const gen = ++generacionInstalado.current;
+    marcarActividad(tipo);
+    const esInicial = tipo === 'inicial';
+    void (async () => {
+      try {
+        // [B40 / B51] El manual admitido empieza de verdad: invalida el inventario
+        // histórico (los instalados pueden cambiar) y limpia la caché de carátulas una sola
+        // vez. Solo aquí: ni el arranque, ni los históricos, ni una pulsación ignorada o
+        // una intención sustituida llegan a este punto.
+        if (!esInicial) {
+          invalidarInventarioHistoricoRef.current();
+          try {
+            clearCoverCache();
+          } catch {
+            // B58-A: fallo de preparación; no se atribuye al IPC ni se invoca `reescanear`.
+            if (!montadoRef.current) return;
+            if (gen !== generacionInstalado.current) return;
+            registrarFalloDePreparacion(esInicial);
+            return;
+          }
+        }
+        let r: ReescaneoDeBibliotecaIpc;
+        try {
+          r = await reescanearInstalado();
+        } catch {
+          // B41-A: rechazo del IPC (o excepción síncrona al invocar).
+          if (!montadoRef.current) return;
+          if (gen !== generacionInstalado.current) return;
+          registrarFalloConAviso(esInicial);
+          return;
+        }
+        if (!montadoRef.current) return;
+        if (gen !== generacionInstalado.current) return; // invalidada: se descarta
+        // B41-B / B53 / B60: procesar (convertir, derivar, aplicar) puede lanzar antes de
+        // publicar. Un fallo de procesamiento NO es un fallo de IPC.
+        let resumen: ResumenInstalado;
+        try {
+          resumen = aplicarInstalado(r);
+        } catch {
+          registrarFalloDeProcesamiento(esInicial);
+          return;
+        }
+        notificarInstaladoRef.current(resumen, esInicial);
+      } finally {
+        // B38/B39: liberación garantizada, también si se ha desmontado.
+        liberarRef.current(gen, 'instalado');
+      }
+    })();
+  }, [marcarActividad, reescanearInstalado, aplicarInstalado, registrarFalloDeProcesamiento, registrarFalloDePreparacion, registrarFalloConAviso]);
+  lanzarInstaladoRef.current = lanzarInstalado;
+
+  /**
+   * Lanza la consulta de históricos. Precondición: cerrojo libre, admisión decidida.
+   * La petición histórica no toca `scanningInstalado` (B32) ni la biblioteca instalada.
+   */
+  const lanzarHistoricoRef = useRef<() => void>(() => {});
+  const lanzarHistorico = useCallback(() => {
+    instaladoOcupado.current = true;
+    generacionEnVuelo.current = 'historico';
+    const gen = ++generacionHistorico.current;
+    generacionHistoricoVigente.current = gen;
+    void (async () => {
+      try {
+        if (!montadoRef.current) return;
+        setHistoricos({ estado: 'cargando' });
+        const r = await api.juegosHistoricos();
+        if (!montadoRef.current) return;
+        if (gen !== generacionHistoricoVigente.current) return;
+        setHistoricos({ estado: 'listo', juegos: r.juegos, cobertura: r.cobertura });
+      } catch (e) {
+        if (!montadoRef.current) return;
+        if (gen !== generacionHistoricoVigente.current) return;
+        setHistoricos({
+          estado: 'error',
+          mensaje: e instanceof Error ? e.message : String(e),
+        });
+      } finally {
+        liberarRef.current(gen, 'historico');
+      }
+    })();
+  }, []);
+  lanzarHistoricoRef.current = lanzarHistorico;
+
+  /**
+   * Único lugar que apaga el cerrojo (B35). Al hacerlo, si hay una intención pendiente
+   * admitida, se despacha **una** vez: la intención pendiente solo existe si su tipo sigue
+   * vigente (una entrada en históricos se deduplica si ya hay una histórica en vuelo; un
+   * manual pendiente solo se registra con una operación histórica en vuelo). Una operación
+   * invalidada que termina libera el cerrojo y despacha lo que siga pendiente; si no hay
+   * nada pendiente, no arranca nada.
+   */
+  const liberar = useCallback((gen: number, tipo: 'instalado' | 'historico') => {
+    // El cerrojo se libera siempre, aunque no se esté montado: no hay nadie más que lo use.
+    // La operación que termina lo posee si `instaladoOcupado` sigue marcado: `liberar` es su
+    // único lugar de liberación y solo se libera o se reasigna dentro de `despachar` (que
+    // marca de nuevo), nunca se deja libre mientras otra operación esté en vuelo.
+    if (!instaladoOcupado.current) return;
+    instaladoOcupado.current = false;
+    generacionEnVuelo.current = null;
+    if (!montadoRef.current) return;
+    if (tipo === 'instalado') {
+      // La actividad visible solo se apaga cuando termina el trabajo de instalados vigente.
+      if (gen === generacionInstalado.current) {
+        try {
+          setScanningInstalado(false);
+        } catch {
+          // sin efecto
+        }
+      }
+    }
+    const pendiente = intencionPendiente.current;
+    if (!pendiente) return;
+    intencionPendiente.current = null;
+    // `despachar` decide si la intención sigue siendo válida y arranca o no (admisión
+    // antes de efectos, también aquí: B51/B52). Una histórica pendiente que llegue aquí
+    // arranca: no había nada en vuelo por construcción.
+    despacharRef.current(pendiente, true);
+  }, []);
+
+  /**
+   * [B51/B52] ¿Es admisible una pulsación manual ahora mismo? **Sin efectos**: solo lee el
+   * cerrojo y el tipo en vuelo.
+   * - En vuelo un instalado (inicial o manual): no (se ignora; nunca se encola otro manual).
+   * - Libre: sí (arranca ya).
+   * - En vuelo un histórico: la decisión final (pendiente o ignorada por prioridad de la
+   *   histórica vigente) la toma `despachar`, que es el único punto de admisión.
+   */
+  const admitirManual = useCallback((): boolean => {
+    if (!instaladoOcupado.current) return true;
+    const enVuelo = generacionEnVuelo.current;
+    if (enVuelo === 'inicial' || enVuelo === 'manual') return false;
+    // En vuelo hay una operación histórica en curso: el manual puede quedar pendiente.
+    return true;
+  }, []);
+
+  /**
+   * Admite y arranca una intención de biblioteca (`manual` o `historicos`). Única entrada
+   * de la exclusión: decide admisión **antes** de cualquier efecto (B40/B51) y nunca deja
+   * dos operaciones en vuelo. Devuelve si la intención se admitió (arranca o queda
+   * pendiente); una intención no admitida no produce ningún efecto.
+   */
+  const despachar = useCallback((d: 'manual' | 'historicos', desdeLiberacion = false): boolean => {
+    if (d === 'manual') {
+      if (!desdeLiberacion && !admitirManual()) return false;
+      if (instaladoOcupado.current) {
+        // En vuelo hay una operación histórica: la intención histórica vigente (en vuelo o
+        // pendiente) tiene prioridad. Un manual solo queda pendiente si no la hay; una
+        // pulsación repetida no duplica la intención.
+        const enVuelo = generacionEnVuelo.current;
+        const historicoVigente =
+          enVuelo === 'historico' && generacionHistoricoVigente.current === generacionHistorico.current;
+        if (historicoVigente || intencionPendiente.current === 'historicos') return false;
+        intencionPendiente.current = 'manual';
+        return true;
+      }
+      intencionPendiente.current = null;
+      lanzarInstaladoRef.current('manual');
+      return true;
+    }
+    // d === 'historicos'
+    if (instaladoOcupado.current) {
+      const enVuelo = generacionEnVuelo.current;
+      if (
+        enVuelo === 'historico' &&
+        generacionHistoricoVigente.current === generacionHistorico.current &&
+        intencionPendiente.current === null
+      ) {
+        // Ya hay una histórica vigente en vuelo y nada pendiente: dos clics seguidos no
+        // lanzan dos peticiones.
+        return true;
+      }
+      // La intención histórica tiene prioridad y sustituye a un manual pendiente (B52).
+      intencionPendiente.current = 'historicos';
+      return true;
+    }
+    intencionPendiente.current = null;
+    lanzarHistoricoRef.current();
+    return true;
+  }, [admitirManual]);
+  despacharRef.current = despachar;
+  liberarRef.current = liberar;
 
   // Perfiles: carga, comandos reconstruidos, guardar/borrar/reordenar/import-export
   const {
@@ -452,7 +913,23 @@ function App() {
 
 
   // ==================== EFECTOS ====================
-  useEffect(() => { loadInitial(); }, [loadInitial]);
+  // [INC-06.B.2.2] Arranque y StrictMode (B34). El montaje real (setup) marca `montado`,
+  // y la limpieza (cleanup) solo desmarca y olvida la intención pendiente: **no** incrementa
+  // generaciones ni libera el cerrojo, para que una operación de arranque aún en vuelo no
+  // se publique tras el cleanup pero tampoco se duplique en el segundo setup. `cargaIniciada`
+  // garantiza una sola carga inicial. Si al segundo setup la operación de arranque sigue en
+  // vuelo, no se lanza otra: su `liberar` despachará lo que quede pendiente.
+  useEffect(() => {
+    montadoRef.current = true;
+    if (!cargaIniciada.current) {
+      cargaIniciada.current = true;
+      lanzarInstalado('inicial');
+    }
+    return () => {
+      montadoRef.current = false;
+      intencionPendiente.current = null;
+    };
+  }, []);
 
   // Los comandos de los perfiles dependen de los tags de hardware: si el
   // hardware llega DESPUÉS de la primera carga, hay que reconstruirlos.
@@ -1424,13 +1901,9 @@ function App() {
     return labels[evidence] || labels.heuristica;
   };
 
-  // NUEVO: Contadores por launcher (ANTES de filtrar para que no cambien)
-  const launcherCounts = {
-    steam: library.length,
-    lutris: externalGames.filter(g => g.launcher === 'lutris').length,
-    heroic: externalGames.filter(g => g.launcher === 'heroic').length,
-    heronite: externalGames.filter(g => g.launcher === 'heronite').length,
-  };
+  // [INC-06.B.2.2] Contadores por launcher: `launcherCounts` sale de la derivación común de
+  // `useLibrary` (Steam aceptado + externos visibles por lanzador tras dedupe), no se
+  // recuenta aquí.
 
   // NUEVO: Filtrar por launcher
   const filteredLib = library.filter(g => {
@@ -1828,6 +2301,118 @@ function App() {
     );
   };
 
+  /**
+   * [6.5.E.1 / INC-06.B.2.2] Entra en la biblioteca histórica y pide el inventario.
+   *
+   * Único punto de lanzamiento: la navegación es inmediata; la petición la admite y coordina
+   * `despachar('historicos')` (exclusión con el reescaneo instalado, como mucho una
+   * intención pendiente, una sola petición en vuelo). Si ya hay una petición histórica en
+   * vuelo, no se duplica; si hay un reescaneo instalado en vuelo, queda pendiente y se
+   * lanzará al liberarse.
+   */
+  const pedirJuegosHistoricos = () => {
+    setHistoricoVisible(true);
+    historicoVisibleRef.current = true;
+    // [INC-06.B.2.2] La vista muestra carga mientras la consulta está admitida, aunque
+    // todavía espere turno detrás de un reescaneo instalado en vuelo.
+    setHistoricos({ estado: 'cargando' });
+    despacharRef.current('historicos');
+  };
+
+  /**
+   * [6.5.E.1.r2 / INC-06.B.2.2] Invalida el inventario histórico: deja de ser un resultado
+   * usable y su petición en vuelo, si la hay, se descarta al llegar (se incrementa la
+   * generación y se deja terminar). Si había una intención histórica pendiente, se olvida.
+   * **No** toca la biblioteca instalada ni su generación.
+   */
+  const invalidarInventarioHistorico = () => {
+    // Invalida la consulta en vuelo (si la hay) sin tocar el cerrojo: se dejará terminar y
+    // su respuesta o error se descartarán al llegar.
+    generacionHistoricoVigente.current = 0;
+    if (historicos.estado !== 'inactivo') setHistoricos({ estado: 'inactivo' });
+  };
+  invalidarInventarioHistoricoRef.current = invalidarInventarioHistorico;
+
+  /**
+   * [6.5.E.1.r1 / A05] Vuelve de la biblioteca histórica a la instalada.
+   *
+   * No borra los resultados ya cargados: al reentrar se muestran sin repetir el escaneo, y
+   * el buscador y el orden se conservan porque viven en `historicosContexto`. Lo que sí se
+   * cierra es el juego abierto, para no volver a una vista que ya no se está mirando.
+   */
+  const volverAInstalados = () => {
+    aperturaHistorica.current += 1;
+    setHistoricoAbierto(null);
+    setHistoricoVisible(false);
+    historicoVisibleRef.current = false;
+    // [INC-06.B.2.2] Salir de la vista histórica invalida la petición en vuelo (su respuesta
+    // se descartará) y **cancela** una histórica pendiente que aún no haya arrancado.
+    generacionHistoricoVigente.current = 0;
+    if (intencionPendiente.current === 'historicos') intencionPendiente.current = null;
+    // [6.5.E.1.r2] Volver a la rejilla instalada puede cambiar el conjunto instalado (el
+    // usuario pudo instalar o desinstalar algo mientras estaba aquí), así que el inventario
+    // histórico deja de valer. La petición en vuelo, si la hay, se deja terminar y se descarta.
+    invalidarInventarioHistorico();
+  };
+
+  /**
+   * [6.5.E.1.r1 / A05] Vuelve de las pruebas de un juego histórico a la **lista** histórica.
+   *
+   * No es lo mismo que «Volver a instalados»: aquí se sigue dentro de la biblioteca
+   * histórica y hay que conservar su búsqueda y su orden, que viven en `historicosContexto`.
+   * Solo se cierra el juego abierto, invalidando su respuesta si siguiera en vuelo.
+   */
+  const volverALaListaHistorica = () => {
+    aperturaHistorica.current += 1;
+    setHistoricoAbierto(null);
+  };
+
+  /**
+   * [6.5.E.1] Abre las pruebas de un juego histórico.
+   *
+   * Los ids que pintó Rust se cruzan aquí con una lectura del historial completo, igual
+   * que `PruebasJuego` cruza los de comparaciones: no se reconstruye la pertenencia. Si la
+   * lectura falla se abre igualmente la vista con el error, para no dejar el clic sin
+   * respuesta.
+   */
+  const abrirPruebasHistoricas = async (juego: JuegoConDatos) => {
+    // [A03] Cada apertura tiene su número. Es lo que distingue «esta apertura» de «el mismo
+    // juego abierto antes», que `juego.clave` no puede distinguir.
+    const apertura = ++aperturaHistorica.current;
+    setHistoricoAbierto({
+      juego,
+      apertura,
+      pruebas: [],
+      faltan: 0,
+      duplicados: [],
+      cargando: true,
+      error: null,
+      detalle: null,
+    });
+    try {
+      // [A04] Se leen **por los ids exactos** que publicó Rust, sin recortar: el lector
+      // habitual aplica `trim_history` y, en archivos legados, no devolvería grabaciones
+      // que el inventario sí cuenta.
+      const historial = await api.loadBenchmarksHistoricos(juego.idsDePruebas);
+      const { pruebas, faltan, duplicados } = proyectarPruebas(
+        juego.idsDePruebas,
+        historial
+      );
+      setHistoricoAbierto((prev) =>
+        prev && prev.apertura === apertura
+          ? { ...prev, pruebas, faltan, duplicados, cargando: false }
+          : prev
+      );
+    } catch (e) {
+      const mensaje = e instanceof Error ? e.message : String(e);
+      setHistoricoAbierto((prev) =>
+        prev && prev.apertura === apertura
+          ? { ...prev, cargando: false, error: mensaje }
+          : prev
+      );
+    }
+  };
+
   const copyQuickCommand = async (command: string) => {
     try {
       await navigator.clipboard.writeText(command);
@@ -2120,6 +2705,28 @@ function App() {
         */
         onNavigate={(v) => {
           if (bloqueoDeNavegacion.current) { setToast(BLOQUEO_POR_GUARDADO); return; }
+          // [6.5.E.1.r1 / A01] Salir de la biblioteca por la barra lateral **invalida** el
+          // contexto histórico: al volver se entra en la rejilla instalada, no en una vista
+          // que el usuario ya había abandonado. El caché de resultados se conserva (reentrar
+          // no escanea), pero la vista abierta y el juego abierto se cierran. Pulsar
+          // «Mi biblioteca» estando ya en ella no debe cerrar nada.
+          if (v !== 'library') {
+            aperturaHistorica.current += 1;
+            setHistoricoAbierto(null);
+            setHistoricoVisible(false);
+            historicoVisibleRef.current = false;
+            // [INC-06.B.2.2] Igual que «Volver a instalados»: se invalida la histórica en
+            // vuelo y se cancela una histórica pendiente.
+            generacionHistoricoVigente.current = 0;
+            if (intencionPendiente.current === 'historicos') intencionPendiente.current = null;
+            // [6.5.E.1.r2] Abandonar la biblioteca por la barra lateral invalida también
+            // el inventario: al volver se consulta de nuevo, no se resucita la vista
+            // abandonada ni su resultado.
+            invalidarInventarioHistorico();
+            // [INC-06.B.2.2] Si había un reescaneo manual esperando turno, abandonar la
+            // biblioteca lo cancela: no se ejecuta un reescaneo que el usuario ya no espera.
+            if (intencionPendiente.current === 'manual') intencionPendiente.current = null;
+          }
           abandonarFicha(() => { setSidebarView(v); setSubvistaDeJuego('ficha'); cerrarFicha(); });
         }}
         observador={estadoObservador}
@@ -2134,7 +2741,7 @@ function App() {
           showSuggestions={showSug}
           gameCount={libraryTotal}
           matchedCount={combinedLibrary.length}
-          scanningLaunchers={scanningLaunchers}
+          scanningLaunchers={scanningInstalado || historicos.estado === 'cargando'}
           hardware={hw}
           onQueryChange={handleQueryChange}
           onFocus={() => suggestions.length > 0 && setShowSug(true)}
@@ -2158,8 +2765,11 @@ function App() {
             que el scroll ocurre aquí y no en su cuerpo. */}
         <div ref={contenidoRef} className="flex-1 overflow-y-auto">
           <AnimatePresence mode="wait">
-            {/* LIBRARY VIEW */}
-            {sidebarView === 'library' && !current && (
+            {/* LIBRARY VIEW — [6.5.E.1.r1 / A01] Solo se monta cuando **no** está abierta la
+                biblioteca histórica ni sus pruebas: son vistas excluyentes, no secciones
+                apiladas. Antes la histórica vivía dentro de esta y las dos rejillas
+                convivían. */}
+            {sidebarView === 'library' && !current && !historicoVisible && !historicoAbierto && (
               <motion.div key="library" initial={false} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="p-4 lg:p-6 xl:p-8">
                 <LibraryView
                   games={combinedLibrary}
@@ -2175,14 +2785,109 @@ function App() {
                   queryActive={query.trim() !== ''}
                   detectedTotal={library.length + externalGames.length}
                   showExternalGames={showExternalGames}
-                  scanningLaunchers={scanningLaunchers}
+                  scanningLaunchers={scanningInstalado}
+                  avisoDeCobertura={derivado.avisoDeCobertura}
+                  vacioConfirmado={derivado.vacioConfirmado}
                   onFilterChange={setLauncherFilter}
                   onToggleExternal={() => setShowExternalGames(!showExternalGames)}
-                  onRescan={rescanExternal}
+                  // [6.5.E.1.r2] Un reescaneo puede haber instalado o desinstalado juegos,
+                  // así que el inventario histórico queda obsoleto. Se invalida **aquí**,
+                  // en el punto local que ya envuelve el reescaneo, sin tocar
+                  // `rescanExternal` ni su comportamiento.
+                  onRescan={() => {
+                    // [INC-06.B.2.2-r1 · B51] Admisión antes de efectos: una pulsación
+                    // ignorada no invalida el inventario histórico, no limpia la caché de
+                    // carátulas ni cambia intenciones pendientes. La invalidación del
+                    // inventario y la limpieza de caché ocurren cuando el manual admitido
+                    // empieza de verdad (`lanzarInstalado`).
+                    despacharRef.current('manual');
+                  }}
                   onOpenGame={pedirAbrirJuego}
                   quickCommands={quickCommands}
                   onCopyCommand={copyQuickCommand}
+                  /* [6.5.E.1] La biblioteca histórica solo avisa del clic: la petición la
+                     arranca `pedirJuegosHistoricos`, que es el único punto de lanzamiento. */
+                  onVerNoInstalados={pedirJuegosHistoricos}
                 />
+              </motion.div>
+            )}
+
+            {/* [6.5.E.1.r1 / A01, A05] Biblioteca histórica como vista propia, con vuelta
+                explícita a instalados. No coexiste con la rejilla instalada. */}
+            {sidebarView === 'library' &&
+              !current &&
+              historicoVisible &&
+              !historicoAbierto && (
+                <motion.div
+                  key="biblioteca-historica"
+                  initial={false}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  className="p-4 lg:p-6 xl:p-8"
+                >
+                  <BibliotecaHistoricaView
+                    estado={historicos}
+                    query={historicosContexto.query}
+                    sortOrder={historicosContexto.orden}
+                    onQueryChange={(q) =>
+                      setHistoricosContexto((prev) => ({ ...prev, query: q }))
+                    }
+                    onSortOrderChange={(orden) =>
+                      setHistoricosContexto((prev) => ({ ...prev, orden }))
+                    }
+                    onVolver={volverAInstalados}
+                    onAbrir={abrirPruebasHistoricas}
+                    onReintentar={pedirJuegosHistoricos}
+                  />
+                </motion.div>
+              )}
+
+            {/* [6.5.E.1] Pruebas de un juego que la biblioteca no detecta. Sustituye a la
+                biblioteca mientras dura, igual que la ficha oculta la rejilla: no se monta
+                ningún contexto instalado (`current` no se toca). */}
+            {sidebarView === 'library' && historicoAbierto && (
+              <motion.div
+                key="pruebas-historicas"
+                initial={false}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                className="p-4 lg:p-6 xl:p-8"
+              >
+                <div className="max-w-6xl mx-auto">
+                  {historicoAbierto.detalle ? (
+                    /* Se reutiliza el detalle de siempre con la grabación completa: no se
+                       vuelve a pedir por id y se conservan comando, configuración, métricas
+                       y la copia del comando. Sin «Medir» ni «Optimizar».
+
+                       `identidad` y `estadoIdentidad` se omiten: esta superficie no
+                       consulta la ficha de identidad, así que no puede declarar
+                       `pendiente` ni `resuelta`. El detalle ya enseña la evidencia
+                       registrada que trae la propia grabación. */
+                    <DetalleGrabacion
+                      bench={historicoAbierto.detalle}
+                      procedencia="historial"
+                      onCopy={copyQuickCommand}
+                      onVolver={() =>
+                        setHistoricoAbierto((prev) =>
+                          prev ? { ...prev, detalle: null } : prev
+                        )
+                      }
+                    />
+                  ) : (
+                    <PruebasHistoricas
+                      juego={historicoAbierto.juego}
+                      pruebas={historicoAbierto.pruebas}
+                      faltan={historicoAbierto.faltan}
+                      duplicados={historicoAbierto.duplicados}
+                      cargando={historicoAbierto.cargando}
+                      error={historicoAbierto.error}
+                      onAbrirDetalle={(b) =>
+                        setHistoricoAbierto((prev) => (prev ? { ...prev, detalle: b } : prev))
+                      }
+                      onVolver={volverALaListaHistorica}
+                    />
+                  )}
+                </div>
               </motion.div>
             )}
 

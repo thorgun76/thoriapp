@@ -7317,6 +7317,89 @@ pub fn presentacion_de_juego(
 /// distinguirlo de un lanzador ausente.
 #[tauri::command]
 pub fn inventario_de_datos() -> Result<Vec<JuegoConDatos>, String> {
+    Ok(leer_inventario()?.0)
+}
+
+/// [6.5.E.1] Cobertura de la biblioteca en la forma mínima que viaja por IPC.
+///
+/// Se declara aquí, y no se serializa `CoberturaDeBiblioteca`, por dos motivos:
+///
+/// - `cobertura.rs` describe cómo fue **un** escaneo y no se toca para no alterar el
+///   contrato interno de F18-r8.
+/// - El frontend necesita distinguir tres situaciones y nada más: biblioteca leída entera,
+///   leída a medias, o no leída. Nombrarlas aquí deja el vocabulario explícito y en
+///   `snake_case`, igual que `FuenteDeDatos` y `EstadoDeInstalacion`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CoberturaIpc {
+    /// Todas las fuentes presentes se leyeron enteras.
+    Completa,
+    /// Alguna fuente quedó sin leer del todo: puede faltar un juego instalado.
+    Parcial,
+    /// No se pudo leer ninguna fuente presente.
+    NoDisponible,
+}
+
+impl From<crate::cobertura::CoberturaDeBiblioteca> for CoberturaIpc {
+    fn from(c: crate::cobertura::CoberturaDeBiblioteca) -> Self {
+        use crate::cobertura::CoberturaDeBiblioteca as C;
+        match c {
+            C::Completa => CoberturaIpc::Completa,
+            C::Parcial => CoberturaIpc::Parcial,
+            C::NoDisponible => CoberturaIpc::NoDisponible,
+        }
+    }
+}
+
+/// Respuesta de [`juegos_historicos`]: los grupos seleccionados **y** la cobertura del
+/// escaneo del que salieron.
+///
+/// Los dos campos proceden de la **misma** consulta de biblioteca. Enviarlos juntos es lo
+/// que permite que la vista distinga «no hay juegos» de «no se pudo mirar», sin repetir el
+/// escaneo ni deducir la cobertura en el frontend.
+#[derive(Debug, Clone, Serialize)]
+pub struct JuegosHistoricos {
+    pub juegos: Vec<JuegoConDatos>,
+    pub cobertura: CoberturaIpc,
+}
+
+/// [6.5.E.1] Selecciona los juegos que forman la biblioteca histórica.
+///
+/// Función **pura**: no lee, no escribe, no escanea y no compara identidades. Aplica tres
+/// condiciones acumulativas sobre campos que `inventario_de_datos_conservados` ya calculó:
+///
+/// 1. `pruebas >= 1` — tiene al menos una grabación del historial. Las comparaciones y los
+///    perfiles por sí solos no la cumplen: la vista es de **pruebas** guardadas.
+/// 2. `instalacion == NoEncontrado` — la biblioteca se pudo leer y el juego no apareció en
+///    ella. Ni `Instalado` (está, se ve en la biblioteca normal) ni `SinEvidencia` (no
+///    consta: sin AppID acreditado ni clave estructurada no hay nada que buscar).
+/// 3. `asignacion_segura` — ninguna fuente quedó sin asignar. Los grupos
+///    `sin_asignar:*` nacen con `segura = false`, así que esta condición los excluye sin
+///    necesidad de mirar el prefijo de la clave: no se añade una segunda regla de
+///    identidad.
+///
+/// **`NoEncontrado` no significa desinstalado.** Significa que la biblioteca se consultó y
+/// ese juego no estaba. Un lanzador ausente o una lectura a medias producen lo mismo, y de
+/// ahí que la vista enseñe la cobertura junto a la lista.
+///
+/// **Una identidad externa acreditada entra sin AppID de Steam.** La condición se apoya en
+/// `instalacion`, que se resolvió comparando las claves estructuradas
+/// (`IdentidadDeJuego::clave`) contra la biblioteca; no en `appid.is_some()`.
+pub(crate) fn juegos_historicos_de(inventario: &[JuegoConDatos]) -> Vec<JuegoConDatos> {
+    inventario
+        .iter()
+        .filter(|j| {
+            j.pruebas >= 1
+                && j.instalacion == EstadoDeInstalacion::NoEncontrado
+                && j.asignacion_segura
+        })
+        .cloned()
+        .collect()
+}
+
+/// Lee las tres fuentes con los lectores que **propagan error** y consulta la biblioteca
+/// **una sola vez**, devolviendo el inventario y la cobertura de ese mismo escaneo.
+fn leer_inventario() -> Result<(Vec<JuegoConDatos>, CoberturaIpc), String> {
     // F17: se lee con el lector que **propaga** el error. `load_benchmarks_data` devuelve un
     // historial vacío cuando el archivo está roto, y eso convertía un fallo de lectura en un
     // inventario «válido» con cero pruebas, que es peor que no enseñar nada: el usuario
@@ -7338,13 +7421,70 @@ pub fn inventario_de_datos() -> Result<Vec<JuegoConDatos>, String> {
     // que ya calcula el backend (`IdentidadDeJuego::clave`), no se compara por nombre.
     let biblioteca = consultar_biblioteca();
     let instalados = biblioteca.claves();
+    // La cobertura sale de **esta** consulta, no de un segundo escaneo.
+    let cobertura = CoberturaIpc::from(biblioteca.estado);
 
-    Ok(inventario_de_datos_conservados(
-        &historial,
-        &comparaciones,
-        &perfiles,
-        instalados,
+    Ok((
+        inventario_de_datos_conservados(&historial, &comparaciones, &perfiles, instalados),
+        cobertura,
     ))
+}
+
+/// IPC de 6.5.E.1: los juegos **no detectados en la biblioteca** que conservan pruebas.
+///
+/// Devuelve la selección ya decidida por Rust junto a la cobertura del escaneo del que
+/// salió. No escribe nada y no añade escaneos: reutiliza `leer_inventario`, la misma
+/// lectura que sirve a `inventario_de_datos`, cuyo contrato queda intacto.
+///
+/// **Cobertura parcial no acredita desinstalación.** Si el escaneo quedó a medias, un juego
+/// instalado en la fuente no leída aparecerá aquí; por eso `cobertura` viaja en la respuesta
+/// y la vista lo advierte en vez de presentar la lista como un hecho cerrado.
+#[tauri::command]
+pub fn juegos_historicos() -> Result<JuegosHistoricos, String> {
+    let (inventario, cobertura) = leer_inventario()?;
+    Ok(JuegosHistoricos {
+        juegos: juegos_historicos_de(&inventario),
+        cobertura,
+    })
+}
+
+/// Lectura del historial **por identificadores exactos**, para la biblioteca histórica.
+///
+/// Existe porque el inventario cuenta lo que hay **en disco** y `load_benchmarks` recorta
+/// con `trim_history` antes de devolver: en un archivo legado con más grabaciones que
+/// `MAX_BENCHMARKS_PER_GAME` el inventario publica ids que el lector habitual nunca entrega,
+/// y la vista los daría por desaparecidos. Este lector devuelve exactamente los registros
+/// conservados que se le piden, **sin recortar**, para que inventario y grabaciones no
+/// discrepen.
+///
+/// No es un motor de identidad: recibe ids que ya resolvió Rust (los de `ids_de_pruebas`) y
+/// los compara por igualdad de id. No mira nombre, AppID ni `game_key`.
+///
+/// **No escribe, no escanea lanzadores y no altera las grabaciones.** Lee con
+/// `cargar_benchmarks`, que propaga el error: un archivo corrupto o ilegible falla aquí y
+/// **no** se convierte en una lista vacía, que se leería como «no hay pruebas».
+///
+/// Si dos grabaciones persistidas comparten id, se devuelven **ambas**: no se elige una al
+/// azar ni se sobrescribe la otra. La detección de esa inconsistencia vive en el frontend
+/// (`proyectarPruebas`), que las excluye de la presentación y lo avisa.
+///
+/// Los ids repetidos en la petición no duplican registros: se recorre el historial una vez y
+/// se consulta pertenencia contra un conjunto, así que el orden en disco se conserva.
+#[tauri::command]
+pub fn load_benchmarks_historicos(ids: Vec<String>) -> Result<Vec<Benchmark>, String> {
+    // Sin ids no hay nada que devolver, pero si el archivo está roto hay que decirlo
+    // igualmente: callar el error convertiría la corrupción en «no hay pruebas».
+    if ids.is_empty() {
+        cargar_benchmarks()?;
+        return Ok(Vec::new());
+    }
+    let pedidos: std::collections::HashSet<&str> = ids.iter().map(|s| s.as_str()).collect();
+    let data = cargar_benchmarks()?;
+    Ok(data
+        .benchmarks
+        .into_iter()
+        .filter(|b| pedidos.contains(b.id.as_str()))
+        .collect())
 }
 
 /// Claves de identidad de los juegos que la biblioteca puede ver.
@@ -15231,6 +15371,589 @@ mod pruebas_quinta_correccion {
         assert!(appids.contains(&1623730));
         // Y las claves son distintas, que es lo que impide agruparlos por error.
         assert_ne!(del_nombre[0].clave, del_nombre[1].clave);
+    }
+
+    // ---------------------------------------------------------------------------------
+    // 6.5.E.1 — Biblioteca de juegos no detectados
+    // ---------------------------------------------------------------------------------
+
+    /// Claves instaladas tal como las devuelve la biblioteca, para marcar `NoEncontrado`.
+    ///
+    /// `Some(vacío)` = la biblioteca se leyó y no tenía ese juego (→ `NoEncontrado`).
+    /// `None` = no se pudo consultar (→ `SinEvidencia`).
+    fn biblioteca_sin(juegos: &[&str]) -> Option<std::collections::HashSet<String>> {
+        Some(juegos.iter().map(|s| s.to_string()).collect())
+    }
+
+    /// Un juego de Steam ausente de la biblioteca, con una prueba, **entra**.
+    #[test]
+    fn e1_steam_ausente_con_pruebas_entra() {
+        let historial = vec![con_appid_declarado(4623570, "Deskrawl")];
+        // La biblioteca se pudo leer y no contiene ese AppID.
+        let instalados = biblioteca_sin(&["steam:1623730"]);
+        let inv = inventario_de_datos_conservados(&historial, &[], &[], instalados.as_ref());
+        let j = buscar(&inv, "deskrawl").expect("aparece en el inventario");
+        assert_eq!(j.instalacion, EstadoDeInstalacion::NoEncontrado);
+
+        let sel = juegos_historicos_de(&inv);
+        assert_eq!(sel.len(), 1, "el juego ausente con pruebas entra");
+        assert_eq!(sel[0].clave, "appid:4623570");
+    }
+
+    /// Un juego **instalado** sencillamente está en la otra biblioteca: no entra.
+    #[test]
+    fn e1_instalado_se_excluye() {
+        let historial = vec![con_appid_declarado(4623570, "Deskrawl")];
+        let instalados = biblioteca_sin(&["steam:4623570"]);
+        let inv = inventario_de_datos_conservados(&historial, &[], &[], instalados.as_ref());
+        assert_eq!(buscar(&inv, "deskrawl").unwrap().instalacion, EstadoDeInstalacion::Instalado);
+        assert!(juegos_historicos_de(&inv).is_empty(), "lo instalado no es histórico");
+    }
+
+    /// Sin biblioteca consultada nada se afirma: `SinEvidencia` **no** entra.
+    ///
+    /// Es el caso que impide convertir un fallo de escaneo en una desinstalación.
+    #[test]
+    fn e1_sin_evidencia_se_excluye() {
+        let historial = vec![con_appid_declarado(4623570, "Deskrawl")];
+        let inv = inventario_de_datos_conservados(&historial, &[], &[], None);
+        assert_eq!(
+            buscar(&inv, "deskrawl").unwrap().instalacion,
+            EstadoDeInstalacion::SinEvidencia
+        );
+        assert!(
+            juegos_historicos_de(&inv).is_empty(),
+            "no consta que falte: SinEvidencia no es histórico"
+        );
+    }
+
+    /// Una identidad **exclusivamente nominal** sigue siendo `SinEvidencia`.
+    ///
+    /// Sin AppID acreditado no hay clave estructurada que buscar, así que una biblioteca
+    /// legible no basta para afirmar que el juego no está. No se fuerza `NoEncontrado`.
+    #[test]
+    fn e1_identidad_nominal_sin_appid_queda_sin_evidencia() {
+        // `bench(0, …)` no acredita AppID: queda agrupado por nombre.
+        let historial = vec![bench(0, "7 Days to Die")];
+        let instalados = biblioteca_sin(&["steam:1623730"]);
+        let inv = inventario_de_datos_conservados(&historial, &[], &[], instalados.as_ref());
+        let j = buscar(&inv, "7 days to die").expect("aparece agrupado por nombre");
+        assert!(j.clave.starts_with("name:"));
+        assert_eq!(j.instalacion, EstadoDeInstalacion::SinEvidencia);
+        assert!(
+            juegos_historicos_de(&inv).is_empty(),
+            "nominal sin evidencia de instalación no entra"
+        );
+    }
+
+    /// Una identidad **externa estructurada** puede ser `NoEncontrado` **sin AppID**.
+    ///
+    /// El perfil acredita el juego por su id de lanzador; ahí no hay AppID de Steam y no
+    /// hace falta: la instalación se comprueba con la clave estructurada.
+    #[test]
+    fn e1_externo_estructurado_sin_appid_puede_entrar() {
+        let mut perfil = perfil_de_steam("p-lutris", 0, "Vintage Story");
+        perfil.identidad = Some(crate::profiles::IdentidadDeJuego::Externo {
+            lanzador: "lutris".to_string(),
+            espacio: None,
+            id: "vintage-story-123".to_string(),
+        });
+        // La biblioteca se leyó y ese id no está.
+        let instalados = biblioteca_sin(&["lutris:otro-juego"]);
+        let inv = inventario_de_datos_conservados(&[], &[], &[perfil], instalados.as_ref());
+        let j = buscar(&inv, "vintage story").expect("aparece por su perfil");
+        assert_eq!(
+            j.appid, None,
+            "un juego externo no inventa un AppID de Steam"
+        );
+        assert_eq!(j.instalacion, EstadoDeInstalacion::NoEncontrado);
+
+        // No entra igualmente porque la vista exige pruebas, y aquí solo hay un perfil:
+        // la condición `pruebas >= 1` es la que lo deja fuera, no la falta de AppID.
+        assert!(juegos_historicos_de(&inv).is_empty());
+    }
+
+    /// Solo perfiles: no entra, la vista es de **pruebas** guardadas.
+    #[test]
+    fn e1_solo_perfiles_se_excluye() {
+        let perfiles = vec![perfil_de_steam("p1", 1623730, "Palworld")];
+        let instalados = biblioteca_sin(&[]);
+        let inv = inventario_de_datos_conservados(&[], &[], &perfiles, instalados.as_ref());
+        let j = buscar(&inv, "palworld").unwrap();
+        assert_eq!(j.instalacion, EstadoDeInstalacion::NoEncontrado);
+        assert!(j.asignacion_segura);
+        assert_eq!(j.pruebas, 0);
+        assert!(
+            juegos_historicos_de(&inv).is_empty(),
+            "sin pruebas no hay biblioteca histórica"
+        );
+    }
+
+    /// Solo comparaciones: tampoco entra.
+    ///
+    /// Las comparaciones son independientes de las pruebas: se conservan, pero la vista
+    /// histórica de E.1 es una lista de juegos con grabaciones del historial.
+    #[test]
+    fn e1_solo_comparaciones_se_excluye() {
+        let a = con_appid_declarado(4623570, "Deskrawl");
+        let comparaciones = vec![comparacion_de("c1", &a, &a)];
+        let instalados = biblioteca_sin(&[]);
+        let inv = inventario_de_datos_conservados(&[], &comparaciones, &[], instalados.as_ref());
+        let j = buscar(&inv, "deskrawl").expect("aparece por su comparación");
+        assert_eq!(j.comparaciones, 1);
+        assert_eq!(j.pruebas, 0);
+        assert!(juegos_historicos_de(&inv).is_empty());
+    }
+
+    /// Una asignación **insegura** se excluye aunque tenga pruebas y esté ausente.
+    #[test]
+    fn e1_asignacion_insegura_se_excluye() {
+        // Identidad contradictoria: la grabación no se coloca en el grupo de nadie.
+        let mut contradictoria = con_appid_declarado(4623570, "Deskrawl");
+        if let Some(s) = contradictoria.snapshot.as_mut() {
+            s.identidad.appid_real = Some(999999);
+            s.identidad.appid_procedencia = Procedencia::ObservadoEnProceso;
+        }
+        let instalados = biblioteca_sin(&[]);
+        let inv = inventario_de_datos_conservados(&[contradictoria], &[], &[], instalados.as_ref());
+        let con_pruebas: Vec<_> = inv.iter().filter(|j| j.pruebas == 1).collect();
+        assert_eq!(con_pruebas.len(), 1);
+        assert!(!con_pruebas[0].asignacion_segura);
+        assert!(
+            juegos_historicos_de(&inv).is_empty(),
+            "un registro sin asignación segura no entra en la rejilla"
+        );
+    }
+
+    /// Los grupos `sin_asignar:*` no satisfacen las condiciones por sí mismos.
+    ///
+    /// Se llega a ellos por el camino **real** del dominio: una grabación sin AppID cuya
+    /// asociación de sesión se intentó y quedó **ambigua**. No basta con «sin snapshot»:
+    /// eso es un juego externo o una grabación histórica y se identifica legítimamente por
+    /// nombre (`PorNombre`), como comprueba `e1_identidad_nominal_sin_appid_queda_sin_evidencia`.
+    ///
+    /// No se mira el prefijo de la clave para decidir: se comprueba que `asignacion_segura`
+    /// ya los excluye, que es la razón de que no haga falta una segunda regla de identidad.
+    #[test]
+    fn e1_grupos_sin_asignar_no_cumplen_las_condiciones() {
+        let mut dudosa = bench(0, "Juego Misterioso");
+        dudosa.id = "dudosa".to_string();
+        // Se intentó asociar y no se pudo acreditar: no autoriza pertenencia por nombre.
+        dudosa.asociacion_sesion = Some("ambigua".to_string());
+        let instalados = biblioteca_sin(&[]);
+        let inv = inventario_de_datos_conservados(&[dudosa], &[], &[], instalados.as_ref());
+        let j = buscar(&inv, "juego misterioso").expect("se conserva, no desaparece");
+        assert!(
+            j.clave.starts_with("sin_asignar:"),
+            "la clave deja constancia de que no se asignó: {}",
+            j.clave
+        );
+        assert!(!j.asignacion_segura, "y la asignación no es segura");
+        assert!(
+            juegos_historicos_de(&inv).is_empty(),
+            "asignacion_segura ya lo excluye; no se añade otra política"
+        );
+    }
+
+    /// Homónimos externos con identidades estructuradas distintas siguen separados.
+    #[test]
+    fn e1_homonimos_externos_con_identidades_distintas_siguen_separados() {
+        let mut a = perfil_de_steam("pa", 0, "Juego");
+        a.identidad = Some(crate::profiles::IdentidadDeJuego::Externo {
+            lanzador: "lutris".to_string(),
+            espacio: None,
+            id: "id-a".to_string(),
+        });
+        let mut b = perfil_de_steam("pb", 0, "Juego");
+        b.identidad = Some(crate::profiles::IdentidadDeJuego::Externo {
+            lanzador: "lutris".to_string(),
+            espacio: None,
+            id: "id-b".to_string(),
+        });
+        let instalados = biblioteca_sin(&[]);
+        let inv = inventario_de_datos_conservados(&[], &[], &[a, b], instalados.as_ref());
+        let del_nombre: Vec<_> = inv.iter().filter(|j| j.etiqueta == "juego").collect();
+        assert_eq!(
+            del_nombre.len(), 2,
+            "mismo nombre, identidad distinta: dos juegos"
+        );
+        assert_ne!(del_nombre[0].clave, del_nombre[1].clave);
+    }
+
+    /// El contador y los ids concuerdan en toda entrada que la vista vaya a usar.
+    #[test]
+    fn e1_contador_e_ids_concuerdan() {
+        let historial = vec![
+            con_appid_declarado(4623570, "Deskrawl"),
+            con_appid_declarado(1623730, "Palworld"),
+        ];
+        let instalados = biblioteca_sin(&[]);
+        let inv = inventario_de_datos_conservados(&historial, &[], &[], instalados.as_ref());
+        let sel = juegos_historicos_de(&inv);
+        assert_eq!(sel.len(), 2);
+        for j in &sel {
+            assert_eq!(
+                j.ids_de_pruebas.len(),
+                j.pruebas,
+                "el contador debe describir los ids enviados"
+            );
+        }
+        // Y los ids son los de las grabaciones reales, no reconstruidos.
+        let todos: Vec<&String> = sel.iter().flat_map(|j| j.ids_de_pruebas.iter()).collect();
+        for b in &historial {
+            assert!(todos.contains(&&b.id), "falta el id {}", b.id);
+        }
+    }
+
+    /// Cobertura: la biblioteca leída entera y vacía sí permite afirmar ausencia.
+    #[test]
+    fn e1_cobertura_completa_con_biblioteca_vacia() {
+        use crate::cobertura::{cobertura_de, EstadoDeFuente};
+        let c = cobertura_de(&[EstadoDeFuente::Completa, EstadoDeFuente::Ausente]);
+        assert_eq!(c, CoberturaDeBiblioteca::Completa);
+        assert_eq!(CoberturaIpc::from(c), CoberturaIpc::Completa);
+        // Y una clave vacía con cobertura completa deja los juegos en `NoEncontrado`.
+        let historial = vec![con_appid_declarado(4623570, "Deskrawl")];
+        let vacia: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let inv = inventario_de_datos_conservados(&historial, &[], &[], Some(&vacia));
+        assert_eq!(
+            buscar(&inv, "deskrawl").unwrap().instalacion,
+            EstadoDeInstalacion::NoEncontrado
+        );
+        assert_eq!(juegos_historicos_de(&inv).len(), 1);
+    }
+
+    /// Cobertura parcial con alguna clave encontrada: el inventario se calcula igual y la
+    /// cobertura lo delata.
+    ///
+    /// Es la limitación real: `consultar_biblioteca` devuelve `Some(claves)` cuando encontró
+    /// algo, aunque otra fuente quedara sin leer. Un juego instalado en la fuente no leída
+    /// aparecerá como `NoEncontrado`; la vista lo advierte con `cobertura`.
+    #[test]
+    fn e1_cobertura_parcial_con_alguna_clave() {
+        use crate::cobertura::{cobertura_de, EstadoDeFuente};
+        let c = cobertura_de(&[
+            EstadoDeFuente::Completa,
+            EstadoDeFuente::Parcial {
+                motivo: "json inválido".to_string(),
+            },
+        ]);
+        assert_eq!(c, CoberturaDeBiblioteca::Parcial);
+        assert_eq!(CoberturaIpc::from(c), CoberturaIpc::Parcial);
+        assert!(!c.permite_afirmar_ausencia());
+        // Con una clave encontrada, los demás juegos quedan `NoEncontrado`.
+        let historial = vec![con_appid_declarado(4623570, "Deskrawl")];
+        let instalados = biblioteca_sin(&["steam:1623730"]);
+        let inv = inventario_de_datos_conservados(&historial, &[], &[], instalados.as_ref());
+        assert_eq!(
+            buscar(&inv, "deskrawl").unwrap().instalacion,
+            EstadoDeInstalacion::NoEncontrado
+        );
+    }
+
+    /// Cobertura no disponible: la biblioteca no se pudo leer y nada se afirma.
+    #[test]
+    fn e1_cobertura_no_disponible_no_afirma_nada() {
+        use crate::cobertura::{cobertura_de, EstadoDeFuente};
+        let c = cobertura_de(&[EstadoDeFuente::NoDisponible {
+            motivo: "permiso denegado".to_string(),
+        }]);
+        assert_eq!(c, CoberturaDeBiblioteca::NoDisponible);
+        assert_eq!(CoberturaIpc::from(c), CoberturaIpc::NoDisponible);
+        // Sin biblioteca, todos quedan `SinEvidencia`: la lista histórica está vacía.
+        let historial = vec![con_appid_declarado(4623570, "Deskrawl")];
+        let inv = inventario_de_datos_conservados(&historial, &[], &[], None);
+        assert!(juegos_historicos_de(&inv).is_empty());
+    }
+
+    /// La selección **no modifica** el inventario del que sale.
+    #[test]
+    fn e1_seleccion_no_altera_el_inventario() {
+        let historial = vec![con_appid_declarado(4623570, "Deskrawl")];
+        let instalados = biblioteca_sin(&[]);
+        let inv = inventario_de_datos_conservados(&historial, &[], &[], instalados.as_ref());
+        let antes = inv.clone();
+        let _ = juegos_historicos_de(&inv);
+        assert_eq!(inv.len(), antes.len());
+        for (a, b) in inv.iter().zip(antes.iter()) {
+            assert_eq!(a.clave, b.clave);
+            assert_eq!(a.pruebas, b.pruebas);
+            assert_eq!(a.instalacion, b.instalacion);
+        }
+    }
+
+    /// La cobertura no se inventa: se deriva del estado real de la consulta.
+    #[test]
+    fn e1_cobertura_se_deriva_del_estado() {
+        use crate::cobertura::CoberturaDeBiblioteca as C;
+        assert_eq!(CoberturaIpc::from(C::Completa), CoberturaIpc::Completa);
+        assert_eq!(CoberturaIpc::from(C::Parcial), CoberturaIpc::Parcial);
+        assert_eq!(CoberturaIpc::from(C::NoDisponible), CoberturaIpc::NoDisponible);
+    }
+
+    /// [6.5.E.1.r1 / §5] Lo que **no** entra en la biblioteca histórica sigue siendo
+    /// accesible por el camino de siempre.
+    ///
+    /// La exclusión de `SinEvidencia`, de la identidad nominal y de la asignación insegura
+    /// es una regla de **esta** lista, no una pérdida de datos: esas grabaciones siguen
+    /// estando en `benchmarks.json` y `load_benchmarks` las entrega. Este test fija la
+    /// distinción para que «no aparece en la histórica» no se lea como «sus pruebas se han
+    /// perdido».
+    #[test]
+    fn e1_lo_excluido_de_la_historica_sigue_siendo_accesible() {
+        // Tres grabaciones que la selección histórica deja fuera por tres motivos distintos.
+        let sin_evidencia = con_appid_declarado(4623570, "Deskrawl");
+        let nominal = bench(0, "7 Days to Die");
+        let insegura = con_appid_declarado(9999, "Huerfano");
+        let _almacen = sembrar(
+            "accesibilidad",
+            vec![sin_evidencia.clone(), nominal.clone(), insegura.clone()],
+        );
+
+        // 1) La selección histórica no las publica.
+        let historial = vec![sin_evidencia, nominal, insegura];
+        let inv = inventario_de_datos_conservados(&historial, &[], &[], None);
+        assert!(
+            juegos_historicos_de(&inv).is_empty(),
+            "premisa: ninguna de las tres cumple las condiciones de la lista histórica"
+        );
+
+        // 2) Pero el lector habitual las devuelve todas: no se han perdido.
+        let leidas = load_benchmarks().expect("el lector habitual lee el archivo sembrado");
+        assert_eq!(leidas.len(), 3, "las tres grabaciones siguen en disco");
+
+        // 3) Y el lector por ids que estrena la histórica también las encuentra si se piden.
+        let ids: Vec<String> = historial.iter().map(|b| b.id.clone()).collect();
+        let pedidas = load_benchmarks_historicos(ids).expect("el lector por ids no falla");
+        assert_eq!(pedidas.len(), 3, "pedirlas por id también las devuelve");
+    }
+
+    // ---- 6.5.E.1.r1 · A04: inventario y lector histórico por ids exactos ----
+
+    /// Grabación con fecha e id deterministas, para que el recorte por antigüedad sea
+    /// comprobable. El id incluye el día a propósito: dos grabaciones del mismo juego nunca
+    /// comparten id en la app real (lleva la hora con milisegundos).
+    fn bench_del_dia(appid: u32, name: &str, day: u32) -> Benchmark {
+        let mut b = bench(appid, name);
+        b.timestamp = format!("2026-01-{:02} 10:00:00", day);
+        b.id = format!("{}-{}", b.id, day);
+        b
+    }
+
+    /// Siembra `benchmarks.json` en el almacén aislado con las grabaciones dadas, **sin
+    /// recortar**: es el archivo legado que puede tener más de `MAX_BENCHMARKS_PER_GAME`
+    /// grabaciones por juego. `guardar` recortaría, así que se escribe el volcado tal cual.
+    fn sembrar(clave: &str, grabaciones: Vec<Benchmark>) -> super::tests::AlmacenAislado {
+        let almacen = super::tests::AlmacenAislado::nuevo("thoriapp-e1r1-", clave);
+        let data = BenchmarksData {
+            version: None,
+            benchmarks: grabaciones,
+            counters: HashMap::new(),
+        };
+        save_benchmarks_data(&data).expect("sembrar benchmarks.json");
+        almacen
+    }
+
+    /// Catorce grabaciones del **mismo** juego, con ids y fechas distintas.
+    fn catorce_de_un_juego(appid: u32, nombre: &str) -> Vec<Benchmark> {
+        (1..=14).map(|dia| bench_del_dia(appid, nombre, dia)).collect()
+    }
+
+    /// **El caso legado.** El inventario publica los 14 ids porque cuenta lo que hay en
+    /// disco; el lector habitual solo entrega 10 porque `trim_history` recorta. Antes de
+    /// A04 esa discrepancia aparecía como cuatro pruebas «desaparecidas».
+    #[test]
+    fn a04_legado_de_catorce_el_inventario_publica_los_catorce() {
+        let grabaciones = catorce_de_un_juego(440, "TF2");
+        let _almacen = sembrar("legado-inventario", grabaciones.clone());
+
+        // El inventario se calcula con el historial completo, sin recortar.
+        let conservado = try_load_benchmarks_data().expect("leer").benchmarks;
+        assert_eq!(conservado.len(), 14, "en disco siguen los 14");
+        let inv = inventario_de_datos_conservados(&conservado, &[], &[], None);
+        assert_eq!(inv.len(), 1, "un solo juego");
+        assert_eq!(inv[0].pruebas, 14, "el inventario cuenta los 14 conservados");
+        assert_eq!(inv[0].ids_de_pruebas.len(), 14);
+    }
+
+    /// El lector habitual **conserva su límite** de 10: A04 no lo toca.
+    #[test]
+    fn a04_el_lector_habitual_sigue_recortando_a_diez() {
+        let _almacen = sembrar("legado-habitual", catorce_de_un_juego(440, "TF2"));
+        let habitual = load_benchmarks().expect("cargar");
+        assert_eq!(habitual.len(), MAX_BENCHMARKS_PER_GAME);
+        // Y son las diez **más recientes**, no diez cualesquiera.
+        assert!(habitual.iter().all(|b| b.timestamp >= "2026-01-05".to_string()));
+    }
+
+    /// El lector histórico devuelve **las 14** que se le piden por id, sin recortar.
+    #[test]
+    fn a04_el_lector_historico_devuelve_las_catorce_pedidas() {
+        let grabaciones = catorce_de_un_juego(440, "TF2");
+        let ids: Vec<String> = grabaciones.iter().map(|b| b.id.clone()).collect();
+        let _almacen = sembrar("legado-historico", grabaciones);
+
+        let leidas = load_benchmarks_historicos(ids.clone()).expect("leer por ids");
+        assert_eq!(leidas.len(), 14, "no aplica trim_history");
+        assert_eq!(
+            leidas.iter().map(|b| b.id.clone()).collect::<Vec<_>>(),
+            ids,
+            "conserva el orden en disco"
+        );
+    }
+
+    /// **Correspondencia exacta**: todo id que publica el inventario lo entrega el lector
+    /// histórico. Es la invariante que A04 restablece.
+    #[test]
+    fn a04_inventario_y_lector_historico_concuerdan_exactamente() {
+        let _almacen = sembrar("legado-concordancia", catorce_de_un_juego(440, "TF2"));
+        let conservado = try_load_benchmarks_data().expect("leer").benchmarks;
+        let inv = inventario_de_datos_conservados(&conservado, &[], &[], None);
+        let publicados: std::collections::BTreeSet<String> =
+            inv[0].ids_de_pruebas.iter().cloned().collect();
+
+        let leidas = load_benchmarks_historicos(inv[0].ids_de_pruebas.clone()).expect("leer");
+        let entregados: std::collections::BTreeSet<String> =
+            leidas.iter().map(|b| b.id.clone()).collect();
+
+        assert_eq!(
+            publicados, entregados,
+            "ni un id publicado se queda sin grabación, ni se entrega uno no publicado"
+        );
+        // Y la proyección del frontend, con estas grabaciones, no inventa faltantes.
+        assert_eq!(leidas.len(), publicados.len());
+    }
+
+    /// Un subconjunto: solo se devuelve lo pedido, no el historial completo.
+    #[test]
+    fn a04_peticion_de_un_subconjunto_devuelve_solo_eso() {
+        let grabaciones = catorce_de_un_juego(440, "TF2");
+        let pedidos: Vec<String> = grabaciones.iter().take(3).map(|b| b.id.clone()).collect();
+        let _almacen = sembrar("legado-subconjunto", grabaciones);
+
+        let leidas = load_benchmarks_historicos(pedidos.clone()).expect("leer");
+        assert_eq!(leidas.len(), 3);
+        assert_eq!(leidas.iter().map(|b| b.id.clone()).collect::<Vec<_>>(), pedidos);
+    }
+
+    /// Los registros de **otro** juego no se cuelan aunque existan en el archivo.
+    #[test]
+    fn a04_registros_de_otro_juego_se_excluyen() {
+        let mut grabaciones = catorce_de_un_juego(440, "TF2");
+        // Otro juego con el mismo nombre incluso: manda el id, no el nombre.
+        grabaciones.extend((1..=3).map(|dia| bench_del_dia(730, "TF2", dia)));
+        let pedidos: Vec<String> = grabaciones[..14].iter().map(|b| b.id.clone()).collect();
+        let _almacen = sembrar("legado-otro-juego", grabaciones);
+
+        let leidas = load_benchmarks_historicos(pedidos).expect("leer");
+        assert_eq!(leidas.len(), 14);
+        assert!(
+            leidas.iter().all(|b| b.appid == 440),
+            "no se cuela un juego homónimo de otro AppID"
+        );
+    }
+
+    /// Ids repetidos en la petición no duplican registros.
+    #[test]
+    fn a04_ids_repetidos_en_la_peticion_no_duplican() {
+        let grabaciones = catorce_de_un_juego(440, "TF2");
+        let uno = grabaciones[0].id.clone();
+        let pedidos = vec![uno.clone(), uno.clone(), uno.clone()];
+        let _almacen = sembrar("legado-repetidos", grabaciones);
+
+        let leidas = load_benchmarks_historicos(pedidos).expect("leer");
+        assert_eq!(leidas.len(), 1, "el id repetido se devuelve una vez");
+    }
+
+    /// Dos grabaciones persistidas con el **mismo** id se devuelven ambas: no se elige una
+    /// al azar ni se sobrescribe la otra. Descartarlas es cosa de `proyectarPruebas`.
+    #[test]
+    fn a04_ids_persistidos_duplicados_se_devuelven_ambos() {
+        let mut grabaciones = catorce_de_un_juego(440, "TF2");
+        // Duplicado exacto del primero, con otro timestamp para que no sean idénticos.
+        let mut copia = grabaciones[0].clone();
+        copia.timestamp = "2026-02-01 10:00:00".to_string();
+        grabaciones.push(copia);
+        let id = grabaciones[0].id.clone();
+        let _almacen = sembrar("legado-duplicados", grabaciones);
+
+        let leidas = load_benchmarks_historicos(vec![id]).expect("leer");
+        assert_eq!(leidas.len(), 2, "las dos coincidencias, sin elegir");
+        assert_ne!(leidas[0].timestamp, leidas[1].timestamp);
+    }
+
+    /// Un id inexistente simplemente no aparece: la discrepancia la cuenta la proyección.
+    #[test]
+    fn a04_id_inexistente_no_se_inventa() {
+        let _almacen = sembrar("legado-inexistente", catorce_de_un_juego(440, "TF2"));
+        let leidas = load_benchmarks_historicos(vec!["no-existe".to_string()]).expect("leer");
+        assert!(leidas.is_empty());
+    }
+
+    /// Un archivo corrupto **falla**; no se convierte en historial vacío.
+    #[test]
+    fn a04_archivo_corrupto_da_error_explicito() {
+        let almacen = super::tests::AlmacenAislado::nuevo("thoriapp-e1r1-", "corrupto");
+        fs::write(get_benchmarks_file(), b"{ esto no es json valido").expect("sembrar basura");
+        let ruta = almacen.ruta().to_path_buf();
+
+        let err = load_benchmarks_historicos(vec!["x".to_string()])
+            .expect_err("un archivo corrupto no puede leerse como vacío");
+        assert!(!err.is_empty(), "el error explica qué pasó: {err}");
+        assert!(ruta.exists());
+    }
+
+    /// Archivo inexistente: misma semántica que los demás lectores, lista vacía sin error.
+    #[test]
+    fn a04_archivo_inexistente_devuelve_vacio_sin_error() {
+        let _almacen = super::tests::AlmacenAislado::nuevo("thoriapp-e1r1-", "ausente");
+        let leidas = load_benchmarks_historicos(vec!["a".to_string()])
+            .expect("un almacén vacío no es un error");
+        assert!(leidas.is_empty());
+    }
+
+    /// Petición vacía: no devuelve nada, y tampoco se traga un archivo corrupto.
+    #[test]
+    fn a04_peticion_vacia_devuelve_vacio() {
+        let _almacen = sembrar("legado-vacia", catorce_de_un_juego(440, "TF2"));
+        assert!(load_benchmarks_historicos(Vec::new()).expect("leer").is_empty());
+    }
+
+    /// **No escribe.** El contenido persistido es idéntico antes y después de leer.
+    #[test]
+    fn a04_el_lector_historico_no_modifica_el_archivo() {
+        let grabaciones = catorce_de_un_juego(440, "TF2");
+        let ids: Vec<String> = grabaciones.iter().take(14).map(|b| b.id.clone()).collect();
+        let _almacen = sembrar("legado-sin-escritura", grabaciones);
+
+        let antes = fs::read(get_benchmarks_file()).expect("leer antes");
+        let _ = load_benchmarks_historicos(ids).expect("leer por ids");
+        let despues = fs::read(get_benchmarks_file()).expect("leer después");
+        assert_eq!(antes, despues, "la lectura no reescribe benchmarks.json");
+    }
+
+    /// `inventario_de_datos` conserva su contrato: sigue contando **lo que hay en disco**.
+    #[test]
+    fn a04_inventario_de_datos_conserva_su_contrato() {
+        let _almacen = sembrar("legado-contrato", catorce_de_un_juego(440, "TF2"));
+        let inv = inventario_de_datos().expect("el inventario real debe poder leerse");
+        // Depende de la biblioteca real del entorno, así que no se afirma instalación:
+        // se comprueba que el conteo no se ha recortado a 10 por efecto de A04.
+        assert!(
+            inv.iter().all(|j| j.pruebas == 0 || j.pruebas >= MAX_BENCHMARKS_PER_GAME),
+            "el inventario no aplica trim_history"
+        );
+        assert!(inv.iter().any(|j| j.pruebas == 14), "siguen contándose las 14");
+    }
+
+    /// `trim_history` no se ha tocado: su comportamiento sigue siendo el de siempre.
+    #[test]
+    fn a04_trim_history_sigue_recortando_a_diez() {
+        let mut lista = catorce_de_un_juego(440, "TF2");
+        trim_history(&mut lista);
+        assert_eq!(lista.len(), MAX_BENCHMARKS_PER_GAME);
+        assert_eq!(lista[0].timestamp, "2026-01-05 10:00:00");
+        assert_eq!(lista[9].timestamp, "2026-01-14 10:00:00");
     }
 
     /// 6. Los datos ambiguos o contradictorios siguen accesibles, marcados como no seguros.

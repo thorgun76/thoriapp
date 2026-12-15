@@ -10,6 +10,10 @@ interface TopbarProps {
   gameCount: number;
   /** Juegos que quedan tras filtrar por la búsqueda actual. */
   matchedCount?: number;
+  /**
+   * [INC-06.B.2.2] Hay un reescaneo integral de la biblioteca instalada en vuelo (arranque
+   * o «Re-escanear»). La bandera es de `App`, que es la única autoridad de la actividad.
+   */
   scanningLaunchers: boolean;
   hardware: Hardware | null;
   onQueryChange: (value: string) => void;
@@ -152,7 +156,7 @@ export function Topbar({
         {scanningLaunchers && (
           <span className="text-xs px-2 py-1 rounded bg-[var(--caution-bg)] text-[var(--caution)] border border-caution/30 flex items-center gap-1">
             <div className="w-3 h-3 border-2 border-caution/30 border-t-[var(--caution)] rounded-full animate-spin"></div>
-            Escaneando launchers...
+            Escaneando biblioteca…
           </span>
         )}
         {hardware && (

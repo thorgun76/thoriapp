@@ -152,6 +152,80 @@ export interface JuegoConDatos {
   aviso: string;
 }
 
+/**
+ * Cómo fue el escaneo de biblioteca que acompaña a la biblioteca histórica (6.5.E.1).
+ *
+ * Existe porque `no_encontrado` **no** acredita una desinstalación: con la lectura a medias
+ * un juego instalado puede aparecer en la lista. La cobertura permite advertirlo en vez de
+ * presentar la ausencia como un hecho.
+ *
+ * Llega en `snake_case` desde Rust (`CoberturaIpc`, en `benchmarks.rs`).
+ */
+export type CoberturaDeBibliotecaIpc = 'completa' | 'parcial' | 'no_disponible';
+
+/**
+ * Cobertura de **una** fuente en el reescaneo integral (INC-06.B.2).
+ *
+ * Espejo de `CoberturaDeFuenteIpc` en `launchers.rs`, que serializa en `snake_case` y
+ * conserva los **cuatro** estados: `ausente` (la fuente no existe) es distinto de
+ * `completa` con cero juegos. No es `CoberturaDeBibliotecaIpc` (la de los históricos) ni
+ * la `CoberturaDeBiblioteca` interna de `cobertura.rs`: son contratos distintos.
+ */
+export type CoberturaDeFuenteIpc = 'ausente' | 'completa' | 'parcial' | 'no_disponible';
+
+/**
+ * Resultado de **una** fuente en el reescaneo integral (`ResultadoDeFuenteIpc<T>` en
+ * `launchers.rs`): los juegos de esta consulta y su cobertura.
+ *
+ * `motivo` solo viene cuando la cobertura es `parcial` o `no_disponible` (`skip_serializing_if`
+ * en Rust). En `parcial`/`no_disponible` puede haber juegos leídos a medias: quien consume
+ * decide si los incorpora (la interfaz los descarta y conserva los aceptados anteriores).
+ */
+export interface ResultadoDeFuenteIpc<T> {
+  juegos: T[];
+  cobertura: CoberturaDeFuenteIpc;
+  motivo?: string;
+}
+
+/**
+ * Un juego de Steam tal como lo devuelve el reescaneo integral (`LibGame` en `steam.rs`).
+ *
+ * No trae `launcher` ni `install_path` (sí `install_dir`, la carpeta dentro de
+ * `steamapps/common`); `identidad` y `juego_id` los calcula Rust.
+ */
+export interface JuegoSteamIpc {
+  appid: number;
+  name: string;
+  install_dir?: string | null;
+  identidad: IdentidadDeJuego;
+  juego_id?: string | null;
+}
+
+/**
+ * Respuesta de `reescaneo_de_biblioteca` (INC-06.B.2, `ReescaneoDeBiblioteca` en `launchers.rs`).
+ *
+ * Las **cuatro** fuentes por separado, cada una con su cobertura; sin campos combinados ni
+ * lista única. Las externas usan `RawExternalGame`, la misma forma que `scan_external_launchers`
+ * y `refresh_library` (`ExternalGame` en `launchers.rs`). El orden de cada lista lo fija Rust
+ * dentro de su fuente; la interfaz no lo reordena ni deduce nada de él.
+ */
+export interface ReescaneoDeBibliotecaIpc {
+  steam: ResultadoDeFuenteIpc<JuegoSteamIpc>;
+  lutris: ResultadoDeFuenteIpc<RawExternalGame>;
+  heroic: ResultadoDeFuenteIpc<RawExternalGame>;
+  heronite: ResultadoDeFuenteIpc<RawExternalGame>;
+}
+
+/**
+ * Respuesta de `juegos_historicos` (6.5.E.1): la selección de Rust y la cobertura de su
+ * escaneo. Los dos campos salen de la **misma** consulta de biblioteca.
+ */
+export interface JuegosHistoricos {
+  /** Grupos con `pruebas >= 1`, `instalacion === 'no_encontrado'` y asignación segura. */
+  juegos: JuegoConDatos[];
+  cobertura: CoberturaDeBibliotecaIpc;
+}
+
 /** Motivo por el que la presentación de un juego no se pudo resolver. */
 export type MotivoSinResolucion =
   | 'sin_datos'
@@ -442,6 +516,12 @@ export const api = {
    * revalidación periódica. Es el botón de actualizar biblioteca.
    */
   refreshLibrary: () => invoke<RawExternalGame[]>('refresh_library'),
+  /**
+   * Reescaneo integral (INC-06.B.2): las cuatro fuentes con su cobertura. Sustituye a la
+   * pareja `scan_external_launchers`/`refresh_library` en la interfaz cuando se conecte el
+   * nuevo flujo; los comandos anteriores se conservan.
+   */
+  reescaneoDeBiblioteca: () => invoke<ReescaneoDeBibliotecaIpc>('reescaneo_de_biblioteca'),
   searchStore: (term: string) => invoke<Game[]>('search_store', { term }),
 
   /**
@@ -894,6 +974,31 @@ export const api = {
    * pudieron asignar (`asignacionSegura: false`), para que ninguno quede inalcanzable.
    */
   inventarioDeDatos: () => invoke<JuegoConDatos[]>('inventario_de_datos'),
+  /**
+   * [6.5.E.1] Juegos **no detectados en la biblioteca** que conservan pruebas guardadas.
+   *
+   * La selección la decide Rust (`juegos_historicos_de`); el frontend no filtra ni compara
+   * identidades. `cobertura` describe el escaneo del que salió la lista: `parcial` avisa de
+   * que un juego instalado podría estar ahí, `no_disponible` de que no se pudo mirar.
+   *
+   * Realiza **un** escaneo de biblioteca. No se llama al arrancar.
+   */
+  juegosHistoricos: () => invoke<JuegosHistoricos>('juegos_historicos'),
+  /**
+   * [6.5.E.1.r1 / A04] Grabaciones **concretas** del historial de un grupo histórico.
+   *
+   * La biblioteca cuenta lo que hay en disco, pero `load_benchmarks` recorta con
+   * `trim_history` antes de devolver. En un archivo legado con más grabaciones que el límite
+   * de retención, los ids que publica el inventario no aparecerían nunca y la vista los daría
+   * por desaparecidos. Este lector devuelve exactamente los ids pedidos, **sin recortar**.
+   *
+   * No resuelve identidad: los ids vienen ya decididos por Rust (`idsDePruebas`). Si dos
+   * grabaciones persistidas comparten id, devuelve **ambas**; `proyectarPruebas` detecta la
+   * inconsistencia y no la pinta. Propaga el error de lectura: nunca devuelve `[]` ante un
+   * archivo corrupto. No escribe ni escanea.
+   */
+  loadBenchmarksHistoricos: (ids: string[]) =>
+    invoke<Benchmark[]>('load_benchmarks_historicos', { ids }),
   /** [F18-r4] Resolución de presentación del juego abierto. La decide Rust. */
   presentacionDeJuego: (args: {
     appid: number;
