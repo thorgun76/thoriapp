@@ -5,21 +5,25 @@ qué está abierto y qué no se rompe**. **No es un historial**: el historial vi
 y no se duplica aquí. Si algo discrepa, **manda el código**; para lo histórico, `STATUS.md`.
 
 - **Repositorio:** `/workspace/tauri-app` (Rust + React + TypeScript + Tauri 2).
+- **Último bloque cerrado oficialmente:** **INC-06** (reescaneo integral de la biblioteca),
+  **CERRADA el 2026-12-15**: commit de consolidación **`20e86e5`** (`feat: implementar
+  biblioteca histórica y consolidar reescaneo integral INC-06`), realizado y publicado (push)
+  por el propietario, con **CI remoto verde confirmado por el propietario**; 21 archivos
+  consolidados.
 - **Última fase cerrada definitivamente:** **6.5.E.0** (2026-12-13): commit de consolidación
   **`6a83ea7`** (push del propietario y CI remoto verde) y **cierre documental definitivo
-  `bb7883b`** (ya existente, con CI verde acreditado por el propietario).
+  `bb7883b`** (con CI verde acreditado por el propietario).
 - **Fase cerrada anterior:** **6.5.D.3** (2026-12-10), commit **`19b4f8d`**.
 - **Fase en curso:** **6.5.E** — **6.5.E.1** (biblioteca histórica) implementada y **abierta**
-  (validación real integral incompleta); **INC-06** (reescaneo integral) con **aceptación técnica
-  y real local**, **pendiente de commit, push del propietario y CI remoto verde**. Estado
-  consolidado en el apartado 1.1; el historial detallado está en `STATUS.md` (§6.5.E.1, §INC-06).
-- **HEAD de partida de la intervención actual:** **`bb7883b`** (`bb7883b9…`), cierre
-  documental definitivo de 6.5.E.0; el árbol de trabajo contiene además los cambios de 6.5.E.1
-  e INC-06 aún sin commitear.
-- **Cualquier hash posterior puede existir.** No inventes hashes ni asumas que `bb7883b` es el
-  HEAD actual: comprueba `git log` / `git status` antes de situarte. **El commit de consolidación
-  del árbol actual (código, pruebas y documentación de 6.5.E.1 e INC-06) no existe todavía:
-  su hash no debe inventarse ni confundirse con `bb7883b`.**
+  (validación real integral incompleta); **INC-06 cerrada** (véase arriba). Estado consolidado en
+  el apartado 1.1; el historial detallado está en `STATUS.md` (§6.5.E.1, §INC-06).
+- **HEAD de partida de la intervención actual:** **`20e86e5`** (`20e86e5a…`), commit de
+  consolidación de 6.5.E.1 e INC-06; el árbol de trabajo solo contiene los cambios documentales
+  del cierre de INC-06 (C.6), aún sin commitear.
+- **Cualquier hash posterior puede existir.** No inventes hashes ni asumas que `20e86e5` es el
+  HEAD actual: comprueba `git log` / `git status` antes de situarte. **El commit del cierre
+  documental de INC-06 (C.6) no existe todavía: su hash no debe inventarse ni confundirse con
+  `20e86e5`.**
 
 ## 1. Estado actual
 
@@ -33,8 +37,9 @@ y no se duplica aquí. Si algo discrepa, **manda el código**; para lo históric
 | **F19.7** | **Cerrada en el alcance aprobado.** Consolidación `389bf32`. Implementada, auditada sin correcciones y validada en el equipo (**12/12**); CI remoto verde. |
 | **F19.1** | **APLAZADA por decisión del propietario hasta después de la primera publicación.** Diagnóstico técnico y evidencias hechos; **dos diseños rechazados por el auditor**; **ninguna implementación**. **Defecto no corregido**; deuda **no bloqueante**. |
 | **F19.5** | **Cerrada en el alcance aprobado.** Consolidación `e733803`. Implementada, validada técnicamente y auditada externamente sin correcciones; CI remoto verde. |
-| **6.5.E** | **EN CURSO, no cerrada.** 6.5.E.1 e INC-06 (véase 1.1). **6.5.E.2 no iniciada.** |
-| **Siguiente intervención inmediata** | **Commit y push del propietario** del árbol actual, **CI remoto verde** y **cierre oficial de INC-06**; después, diagnóstico y diseño de **INC-08** con autorización previa (véase 1.3). |
+| **INC-06** | **CERRADA oficialmente el 2026-12-15.** Commit de consolidación `20e86e5`, push del propietario y **CI remoto verde** confirmado por el propietario; validación técnica, real y documental aprobadas; 21 archivos consolidados. |
+| **6.5.E** | **EN CURSO, no cerrada.** 6.5.E.1 **abierta**; INC-06 cerrada (véase 1.1). **6.5.E.2 no iniciada.** |
+| **Siguiente intervención inmediata** | **INC-08** — navegación desde la biblioteca histórica: **exclusivamente diagnóstico y diseño**, previa autorización (véase 1.3). |
 | **Siguiente subfase planificada** | **6.5.E.2** (no iniciada): solo cuando se autorice; no es la siguiente intervención inmediata. Después, **6.5.F / 6.5.G**. |
 | **Deudas abiertas** | **F19.1 y F19.6** (aplazadas, defectos no corregidos), **DEP-01 a DEP-04** (dependencias) e **INC-01 a INC-05, INC-07, INC-08, INC-09** (incidencias de 6.5.E, véase 1.2). Tratamiento **antes de la distribución pública**, salvo INC-08/INC-09 según lo que decida el propietario. |
 
@@ -45,8 +50,11 @@ y no se duplica aquí. Si algo discrepa, **manda el código**; para lo históric
   escritura (`load_benchmarks_historicos`); **vista histórica separada** de las acciones de juegos
   instalados (`GameCardHistorica`, `PruebasHistoricas`). **Validación real integral incompleta:
   la fase sigue ABIERTA**; no se declara cerrada.
-- **INC-06 — Reescaneo integral de la biblioteca**: **aceptación técnica local y real**;
-  **no cerrada oficialmente** hasta commit, push del propietario y CI remoto verde.
+- **INC-06 — Reescaneo integral de la biblioteca**: **CERRADA oficialmente el 2026-12-15**
+  con el commit de consolidación **`20e86e5`** (`feat: implementar biblioteca histórica y
+  consolidar reescaneo integral INC-06`), push del propietario y **CI remoto verde** confirmado
+  por el propietario; validación técnica, real y documental aprobadas; **21 archivos
+  consolidados**; **DEP-01 a DEP-04 permanecen abiertas**.
   - Diagnóstico (INC-06.C, solo lectura): el reescaneo manual solo actualizaba fuentes externas
     (Steam no se reflejaba sin reiniciar) y Heronite 2.2.0 aparecía con 0 juegos por sus
     catálogos vacíos `{}`.
@@ -71,7 +79,8 @@ y no se duplica aquí. Si algo discrepa, **manda el código**; para lo históric
     superadas, 0 fallidas, 33 ignoradas (2 hilos, 4 hilos y predeterminada); clippy limpio;
     `npm audit --omit=dev` 0; `cargo audit` 7 avisos conocidos; `git diff --check` limpio.
   - **C.4**: ZIP de consolidación auditado favorablemente por ChatGPT (93 archivos, 92/92
-    huellas). **C.5**: esta consolidación documental.
+    huellas). **C.5** (con r1 y r2): consolidación documental. **C.6**: cierre oficial
+    (traspaso a INC-08).
 
 **Referencia externa Heronite:** <https://github.com/RafaelGoulartB/Heronite>, versión instalada
 **2.2.0**, etiqueta `v2.2.0`, SHA `98c02f333db25e9047c0986691f7488964e8949b`; revisión de
@@ -90,26 +99,25 @@ conocidas**. **Un catálogo vacío no acredita ausencia física de ejecutables.*
 | **INC-04** | Exclusión de juegos instalados de la biblioteca histórica. |
 | **INC-05** | Portadas históricas. |
 | **INC-07** | Atribución de grabaciones sin identidad acreditada. **El intento D0 fue rechazado y retirado.** No se autorizan atribuciones retrospectivas ni inferencias débiles de identidad. |
-| **INC-08** | Navegación desde la biblioteca histórica. **No iniciada.** |
+| **INC-08** | Navegación desde la biblioteca histórica. **No iniciada**; siguiente intervención, solo diagnóstico y diseño. |
 | **INC-09** | Recogida automática, **pendiente de reevaluación**. |
 
 **6.5.E.2 no iniciada.**
 
 ### 1.3 Orden inmediato
 
-1. Finalizar la consolidación documental (esta: INC-06.C.5-r1).
-2. **Commit y push** del árbol actual por el propietario.
-3. **CI remoto verde** sobre ese commit.
-4. **Cierre oficial de INC-06** (solo con el CI remoto verde).
-5. **Diagnóstico y diseño de INC-08**, previa autorización.
-6. Resolución o reevaluación de las **incidencias restantes** (INC-01 a INC-05, INC-07, INC-09) y
-   **validación integral de 6.5.E.1**.
-7. **Inicio de 6.5.E.2** cuando se autorice.
+1. **Cierre documental de INC-06** (esta intervención: INC-06.C.6); commit del propietario, sin
+   hash atribuido.
+2. **INC-08** — navegación desde la biblioteca histórica: **exclusivamente diagnóstico y diseño**,
+   previa autorización. No implementar.
+3. Resolución o reevaluación de las **incidencias restantes** (INC-01 a INC-05, INC-07, INC-09) y
+   **validación integral de 6.5.E.1** (que sigue abierta).
+4. **Inicio de 6.5.E.2** cuando se autorice.
 
 **Observación de procedimiento (C4-A01, no corregida):** el script de validación de INC-06.C.3
 captura los códigos de salida originales pero **no interrumpe automáticamente la secuencia ante
 un fallo inesperado**. No se modificó el script ni se repitió la validación. **C4-A02** (CODE_MAP
-describía INC-06.B.1 como «solo backend») queda corregida en esta consolidación.
+describía INC-06.B.1 como «solo backend») quedó corregida en C.5.
 
 **6.5.E.0 está cerrada.** Las cinco intervenciones del alcance aprobado lo están; **el CI
 remoto verde sobre `6a83ea7` acredita el commit de consolidación** y **`bb7883b` es su cierre
@@ -118,11 +126,15 @@ acredita por sí solo** la **validación real** del propietario ni la **detecci�
 juegos. **F19.1 y F19.6 siguen aplazadas y sus defectos no están corregidos.**
 
 El **cierre oficial de E.0** se autorizó el **2026-12-13** y **ya está publicado** (`bb7883b`).
-Lo que **no está publicado todavía** es la consolidación documental de **6.5.E.1 + INC-06**
-(intervención de PI **exclusivamente documental**, C.5/C.5-r1): forma parte del árbol actual
-sin commitear, que se publicará en un **commit de consolidación del árbol** con **código,
-pruebas y documentación** de 6.5.E.1 e INC-06, cuyo hash no existe aún y **no debe inventarse
-ni confundirse con `bb7883b`**.
+
+**INC-06 está CERRADA oficialmente el 2026-12-15**: el commit de consolidación **`20e86e5`**
+(`feat: implementar biblioteca histórica y consolidar reescaneo integral INC-06`) reunió
+**código, pruebas y documentación** de 6.5.E.1 e INC-06 (21 archivos), fue publicado por el
+propietario y tiene **CI remoto verde confirmado por el propietario**. Evidencias definitivas:
+Rust **2140 superadas, 33 ignoradas** (2 hilos, 4 hilos y predeterminado); frontend **99
+archivos, 2283 pruebas**; **Clippy correcto**; DEP-01 a DEP-04 abiertas. Lo único sin publicar es
+este **cierre documental de INC-06 (C.6)**, exclusivamente documental, que se commitea después
+y **no tiene hash atribuido**.
 
 ## 2. Reglas de trabajo
 
@@ -145,10 +157,22 @@ Lo esencial, sin repetirlo entero:
 
 ## 3. Política de Git
 
-- El **propietario** hace commits y publica **desde el Linux anfitrión**.
-- El contenedor **consulta** (`status`, `log`, `diff`, `show`) y **prepara con `git add`** solo
-  cuando se autorice. **Nunca** `commit`, `push`, etiquetas ni cambios de versión.
-- **No se introducen credenciales de Git** en el entorno de implementación.
+- El **propietario** controla Git: hace commits y publica.
+- **Rutas:** repositorio dentro de Docker `/workspace/tauri-app`; repositorio desde el anfitrión
+  **CachyOS** `$HOME/Descargas/linux-gaming-optimizer/workspace/tauri-app` (el mismo volumen).
+  Contenedor: `pi-coding-agent`.
+- Los **commits pueden hacerse desde Docker o desde el anfitrión**. El **push a GitHub se hace
+  desde el anfitrión**, donde está configurada la autenticación:
+  ```bash
+  cd "$HOME/Descargas/linux-gaming-optimizer/workspace/tauri-app"
+  git log -1 --oneline
+  git status -sb
+  git push origin main
+  ```
+- **No se hace push desde Docker ni se configuran credenciales de GitHub en el contenedor.**
+- El agente (PI / DeepSeek) **consulta** (`status`, `log`, `diff`, `show`) y **prepara con
+  `git add`** solo cuando se autorice; **nunca** ejecuta `commit`, `push`, etiquetas ni cambios
+  de versión.
 - Al cerrar un bloque: comunica **archivos preparados**, **mensaje de commit propuesto** y
   **comprobaciones ejecutadas**, y espera confirmación.
 
@@ -475,22 +499,22 @@ cargo audit --file Cargo.lock
    del propietario**. **No repitas la validación integral** de E.0 sin motivo.
 5. **6.5.E está EN CURSO y no cerrada** (véase 1.1): **6.5.E.1** (biblioteca histórica)
    implementada, auditada (r1, r2) y **abierta** (validación real integral incompleta);
-   **INC-06** (reescaneo integral) con **aceptación técnica y real local**, **pendiente de
-   commit, push del propietario y CI remoto verde** — **no cerrada oficialmente**. **6.5.E.2
-   no iniciada**, como siguiente subfase planificada y **no** como intervención inmediata: el
-   orden inmediato es el de **1.3** (commit, push y CI remoto; cierre oficial de INC-06;
-   diagnóstico y diseño de INC-08 previa autorización). **No implementes ni corrijas por
-   iniciativa propia.**
+   **INC-06** (reescaneo integral) **CERRADA oficialmente el 2026-12-15** (commit de
+   consolidación `20e86e5`, push del propietario y CI remoto verde). **Siguiente intervención:
+   INC-08** (navegación desde la biblioteca histórica), **exclusivamente diagnóstico y diseño**,
+   previa autorización. **6.5.E.2 no iniciada**, como siguiente subfase planificada y **no** como
+   intervención inmediata (orden en **1.3**). **No implementes ni corrijas por iniciativa
+   propia.**
 6. **Deudas abiertas que no deben darse por corregidas:** **F19.1 y F19.6** (aplazadas por el
    propietario; **sus defectos siguen sin corregir**), **DEP-01 a DEP-04** (dependencias, con
    **DEP-01 sin causa acreditada**), las incidencias **INC-01 a INC-05, INC-07, INC-08 e
    INC-09** (1.2) y la deuda de **Clippy en `--all-targets`**, que **sigue fuera de los
    requisitos de CI**. Requisitos de tratamiento: antes de la **distribución pública**.
-7. **La consolidación documental de 6.5.E.1 + INC-06 (C.5 / C.5-r1) aún no está publicada**:
-   es la parte documental del árbol actual y se publicará junto con el código y las pruebas en
-   un **commit de consolidación del árbol**, **sin hash atribuido** y con CI remoto por
-   confirmar. No lo confundas con `bb7883b` (cierre documental de 6.5.E.0, último commit
-   validado por CI).
+7. **El cierre documental de INC-06 (C.6) aún no está publicado**: es exclusivamente
+   documental (estos tres documentos) y se commiteará después, **sin hash atribuido**. La
+   consolidación del árbol (código, pruebas y documentación) ya está publicada en **`20e86e5`**
+   con CI remoto verde. No confundas `20e86e5` (INC-06) con `bb7883b` (cierre documental de
+   6.5.E.0).
 
 ---
 

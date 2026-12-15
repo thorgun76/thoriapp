@@ -1,10 +1,10 @@
 # Estado del proyecto
 
-Última actualización: **consolidación documental previa al commit de 6.5.E** (INC-06.C.5, 2026-12-15).
-Última fase cerrada definitivamente: **6.5.E.0** (commit de consolidación `6a83ea7`).
+Última actualización: **cierre oficial de INC-06 y traspaso a INC-08** (INC-06.C.6, 2026-12-15).
+Última fase cerrada definitivamente: **6.5.E.0** (commit de consolidación `6a83ea7`). Último bloque cerrado: **INC-06** (commit de consolidación `20e86e5`).
 Precedente cerrado: **6.5.D.3** (baseline `32713bb`).
 
-> **6.5.E en curso: 6.5.E.1 implementada (fase ABIERTA, validación real integral incompleta) e INC-06 con aceptación técnica local y real; pendiente de commit, push del propietario y CI remoto verde.** INC-06 **no está cerrada oficialmente**. Incidencias INC-01 a INC-05, INC-07, INC-08 y INC-09 pendientes (D0 de INC-07 rechazado y retirado). F19.1, F19.6 y DEP-01 a DEP-04 abiertas. **6.5.E.2 no iniciada.** Véase §6.5.E.1 e §INC-06.
+> **6.5.E en curso: 6.5.E.1 implementada (fase ABIERTA, validación real integral incompleta); INC-06 CERRADA oficialmente el 2026-12-15** (commit de consolidación `20e86e5`, push del propietario y CI remoto verde confirmado por el propietario). **Siguiente intervención: INC-08** (navegación desde la biblioteca histórica), que comienza **exclusivamente por diagnóstico y diseño**. Incidencias INC-01 a INC-05, INC-07, INC-08 e INC-09 pendientes (D0 de INC-07 rechazado y retirado). F19.1 y F19.6 aplazadas; DEP-01 a DEP-04 abiertas. **6.5.E.2 no iniciada.** Véase §6.5.E.1 e §INC-06.
 
 > **6.5.E.0 CERRADA el 2026-12-13.** Auditada externamente en su consolidación documental,
 > **publicada** en `origin/main` con el commit de consolidación **`6a83ea7`** y **CI remoto
@@ -5026,7 +5026,7 @@ tipada (C; C.2 implementado, C.3 pendiente).
 | **6.5.D.2** | **Cerrada.** Guardar comparaciones desde las pruebas del juego (2026-12-09). |
 | **6.5.D.3** | **CERRADA.** Pruebas del juego: de modal a subvista integrada. Commit `19b4f8d`, push desde Linux anfitrión y CI remoto verde (véase §6.5.D.3). |
 | **6.5.E.0** | **CERRADA.** Auditoría y corrección de escáneres (2026-12-13). Commit de consolidación `6a83ea7`, push desde Linux anfitrión y CI remoto verde (véase §6.5.E.0). F19.1 y F19.6 aplazadas. |
-| 6.5.E | Juegos no instalados y datos conservados. **En curso**: 6.5.E.1 (biblioteca histórica) implementada, **fase abierta** (validación real integral incompleta); INC-06 con aceptación técnica y real, **pendiente de commit, push y CI remoto verde** (no cerrada oficialmente). 6.5.E.2 no iniciada. |
+| 6.5.E | Juegos no instalados y datos conservados. **En curso**: 6.5.E.1 (biblioteca histórica) implementada, **fase abierta** (validación real integral incompleta); **INC-06 CERRADA oficialmente el 2026-12-15** (commit de consolidación `20e86e5`, push del propietario y CI remoto verde). 6.5.E.2 no iniciada. Siguiente intervención: INC-08 (diagnóstico y diseño). |
 | 6.5.F | Limpieza UX/UI. **Pendiente.** |
 | 6.5.G | Validación integral. **Pendiente.** |
 
@@ -5756,7 +5756,7 @@ declara cerrada**. Es la primera parte de 6.5.E; el resto es INC-06.
 - **Estado**: implementada, auditada (r1, r2); **validación real integral incompleta**;
   **fase abierta**. Véase INC-06 para la otra mitad de 6.5.E.
 
-### INC-06 — Reescaneo integral de la biblioteca (**aceptación técnica y real; pendiente de CI remoto**)
+### INC-06 — Reescaneo integral de la biblioteca (**CERRADA oficialmente el 2026-12-15; commit de consolidación `20e86e5`**)
 
 **Diagnóstico original (INC-06.C, solo lectura):** el reescaneo manual («Re-escanear»)
 actualizaba únicamente las fuentes externas: lo hecho desde Steam (p. ej. desinstalar o
@@ -5774,15 +5774,26 @@ sustituía por vacía).
 | **C.2** | Validación real del propietario: desinstalación y reinstalación de juegos de Steam detectadas mediante reescaneo manual **sin reiniciar** Thoriapp; Heronite 2.2.0 recuperado; 8/8 comprobaciones superadas. | Superada (propietario). |
 | **C.3** | Validación integral automatizada local: 99 archivos / **2283** pruebas frontend; Rust **2140 superadas, 0 fallidas, 33 ignoradas** en 2 hilos, 4 hilos y predeterminada; clippy limpio; `npm audit --omit=dev` 0; `cargo audit` 7 avisos conocidos; `git diff --check` limpio. `npm ci` falló (exit 243, caché de root) y se completó con caché alternativa en `/tmp`. | Superada. |
 | **C.4** | Consolidación de evidencias: ZIP `/tmp/thoriapp-6.5.E-inc06-consolidacion-auditoria.zip` (993 287 bytes, SHA-256 `da8de4a08ea8ea06a0e9ac1e70c213ce0d2f9a247400d680646e8cea14e566c7`, 93 archivos); **auditoría independiente favorable** de ChatGPT (92/92 huellas del manifiesto, 18/18 archivos coincidentes). | Auditada. |
-| **C.5** | Consolidación documental (esta): historial detallado en `STATUS.md`, estado consolidado en `THORIAPP_HANDOFF.md`, correcciones en `docs/CODE_MAP.md`, `docs/ARCHITECTURE.md` y `docs/IPC_MAP.md`. | Realizada. |
+| **C.5** (C.5, r1, r2) | Consolidación documental: historial detallado en `STATUS.md`, estado consolidado en `THORIAPP_HANDOFF.md`, correcciones en `docs/CODE_MAP.md`, `docs/ARCHITECTURE.md` y `docs/IPC_MAP.md` (r1: C5-A01…A09; r2: contrato de cobertura `completa`/`ausente`/`parcial`/`no_disponible` y derivación conjunta). | Realizada; auditada. |
+| **C.6** | Cierre oficial (esta): commit de consolidación **`20e86e5`** (`feat: implementar biblioteca histórica y consolidar reescaneo integral INC-06`), push del propietario y **CI remoto verde** confirmado por el propietario. Consolidados **21 archivos**. Validación técnica, real y documental aprobadas. | **CERRADA oficialmente el 2026-12-15.** |
 
 **Validación real del propietario (comunicada por él, no ejecutada por PI):** respuesta real de
 `reescaneo_de_biblioteca` — **Steam 10 juegos, Lutris 8, Heroic 1, Heronite 12**, las cuatro con
 **cobertura completa** y **sin motivos de degradación**; sin advertencias de cobertura.
 
-**Estado de INC-06:** **aceptación técnica local y real**. **No está cerrada oficialmente**:
-queda pendiente el **commit, push del propietario y CI remoto verde**. No se declara CI verde
-para cambios aún sin commitear.
+**Estado de INC-06: CERRADA oficialmente el 2026-12-15.** Commit de consolidación
+**`20e86e5`** (`feat: implementar biblioteca histórica y consolidar reescaneo integral
+INC-06`), realizado y publicado (push) por el propietario; **CI remoto verde confirmado por el
+propietario**; validación técnica, real y documental aprobadas. Evidencias definitivas: **21
+archivos consolidados**; Rust **2140 pruebas superadas y 33 ignoradas** con 2 hilos, 4 hilos y
+paralelismo predeterminado; frontend **99 archivos de pruebas y 2283 pruebas superadas**;
+**Clippy correcto**. **DEP-01 a DEP-04 permanecen abiertas.** No se atribuye hash al commit
+documental de cierre (C.6): aún no existe.
+
+**Traspaso:** la siguiente intervención es **INC-08** (navegación desde la biblioteca
+histórica), que comienza **exclusivamente por diagnóstico y diseño**, previa autorización. **6.5.E.1
+permanece ABIERTA** (validación real integral incompleta) y **6.5.E sigue en curso**; **6.5.E.2
+no iniciada**.
 
 #### Referencia externa — Heronite 2.2.0
 
@@ -5813,8 +5824,9 @@ para cambios aún sin commitear.
 | **INC-08** | Navegación desde la biblioteca histórica. | Pendiente, no iniciado. |
 | **INC-09** | Recogida automática, pendiente de reevaluación. | Pendiente. |
 
-Se mantienen además **F19.1**, **F19.6** (aplazadas) y **DEP-01 a DEP-04** (abiertas), y las
-restantes deudas previas registradas en este documento. **6.5.E.2 no iniciada.**
+Se mantienen además **F19.1** y **F19.6** (aplazadas, defectos no corregidos) y **DEP-01 a
+DEP-04** (abiertas), y las restantes deudas previas registradas en este documento. **6.5.E.2 no
+iniciada.** **INC-08** es la siguiente intervención (solo diagnóstico y diseño).
 
 #### Observaciones del procedimiento de validación (INC-06.C.3/C.4)
 

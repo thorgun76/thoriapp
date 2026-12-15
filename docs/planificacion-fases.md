@@ -16,7 +16,8 @@ F19.3, F19.4, F19.5 y F19.7 quedaron cerradas** dentro del alcance aprobado. **F
 quedan aplazadas** por decisión del propietario y **no están corregidas**. **6.5.E está EN
 CURSO y no cerrada** (véase §6.5.E vigente más abajo): **6.5.E.1** implementada, auditada y
 **abierta** (validación real integral incompleta); **INC-06** con aceptación técnica local y
-real, pendiente de commit, push y CI remoto verde; **6.5.E.2 no iniciada**.
+real, **CERRADA oficialmente el 2026-12-15** con el commit de consolidación `20e86e5` (push del
+propietario y CI remoto verde); **6.5.E.2 no iniciada**.
 
 **La validación empírica de la metodología estadística designada como C–F está aplazada por
 decisión expresa** del usuario y ChatGPT. Ese aplazamiento **deja de bloquear** el cierre
@@ -177,18 +178,24 @@ DEP-04** (dependencias), pendientes **antes de la distribución pública**. **6.
   identidad bajo autoridad de Rust; lectura histórica por ids exactos, sin recorte ni
   escritura; vista histórica separada de las acciones de juegos instalados. **Validación real
   integral incompleta: la subfase sigue ABIERTA** y no se declara cerrada.
-- **INC-06 — Reescaneo integral de la biblioteca**: **aceptación técnica local y real**;
-  **pendiente de commit, push del propietario y CI remoto verde** (no cerrada oficialmente).
-  Bloques A, B.1, B.2 (con r1/r2), C.1 (con r1 y revisión r2, compatibilidad con Heronite
-  2.2.0), C.2 (validación real del propietario), C.3 (validación integral local), C.4
-  (consolidación auditada) y C.5 (consolidación documental). Detalle en `STATUS.md` §INC-06.
+- **INC-06 — Reescaneo integral de la biblioteca**: **CERRADA oficialmente el 2026-12-15**
+  con el commit de consolidación **`20e86e5`** (`feat: implementar biblioteca histórica y
+  consolidar reescaneo integral INC-06`), push del propietario y **CI remoto verde**
+  confirmado por el propietario; validación técnica, real y documental aprobadas; 21 archivos
+  consolidados. Bloques A, B.1, B.2 (con r1/r2), C.1 (con r1 y revisión r2, compatibilidad con
+  Heronite 2.2.0), C.2 (validación real del propietario), C.3 (validación integral local),
+  C.4 (consolidación auditada), C.5 (consolidación documental) y C.6 (cierre oficial).
+  Detalle en `STATUS.md` §INC-06.
 - **Incidencias pendientes, no resueltas**: INC-01 (guardar y salir en el diálogo de cambios
   pendientes), INC-02 (detección duplicada de sesiones), INC-03 (detección y grabaciones de
   Dungeons And Dynasties), INC-04 (exclusión de juegos instalados de la biblioteca histórica),
   INC-05 (portadas históricas), INC-07 (atribución de grabaciones sin identidad acreditada;
   el intento D0 fue rechazado y retirado), INC-08 (navegación desde biblioteca histórica) e
   INC-09 (recogida automática, pendiente de reevaluación).
+- **Siguiente intervención: INC-08** (navegación desde la biblioteca histórica), que comienza
+  **exclusivamente por diagnóstico y diseño** y requiere autorización.
 - **6.5.E.2 no iniciada.** Solo cuando se autorice.
+- **F19.1 y F19.6 continúan aplazadas** y **DEP-01 a DEP-04 permanecen abiertas**.
 
 #### F19.4 — Heronite (**cerrada en el alcance aprobado; consolidación `fdf7170`**)
 
