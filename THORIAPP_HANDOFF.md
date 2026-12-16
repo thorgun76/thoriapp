@@ -9,7 +9,10 @@ y no se duplica aquí. Si algo discrepa, **manda el código**; para lo históric
   **CERRADA el 2026-12-15**: commit de consolidación **`20e86e5`** (`feat: implementar
   biblioteca histórica y consolidar reescaneo integral INC-06`), realizado y publicado (push)
   por el propietario, con **CI remoto verde confirmado por el propietario**; 21 archivos
-  consolidados.
+  consolidados. **Cierre documental definitivo de INC-06: `e9bb5ac`**
+  (`docs: cerrar oficialmente INC-06 y preparar traspaso a INC-08`), **publicado y con CI
+  remoto verde confirmado por el propietario**. No confundas `20e86e5` (consolidación de
+  código, pruebas y documentación) con `e9bb5ac` (cierre documental).
 - **Última fase cerrada definitivamente:** **6.5.E.0** (2026-12-13): commit de consolidación
   **`6a83ea7`** (push del propietario y CI remoto verde) y **cierre documental definitivo
   `bb7883b`** (con CI verde acreditado por el propietario).
@@ -17,13 +20,14 @@ y no se duplica aquí. Si algo discrepa, **manda el código**; para lo históric
 - **Fase en curso:** **6.5.E** — **6.5.E.1** (biblioteca histórica) implementada y **abierta**
   (validación real integral incompleta); **INC-06 cerrada** (véase arriba). Estado consolidado en
   el apartado 1.1; el historial detallado está en `STATUS.md` (§6.5.E.1, §INC-06).
-- **HEAD de partida de la intervención actual:** **`20e86e5`** (`20e86e5a…`), commit de
-  consolidación de 6.5.E.1 e INC-06; el árbol de trabajo solo contiene los cambios documentales
-  del cierre de INC-06 (C.6), aún sin commitear.
-- **Cualquier hash posterior puede existir.** No inventes hashes ni asumas que `20e86e5` es el
-  HEAD actual: comprueba `git log` / `git status` antes de situarte. **El commit del cierre
-  documental de INC-06 (C.6) no existe todavía: su hash no debe inventarse ni confundirse con
-  `20e86e5`.**
+- **HEAD de partida de la intervención actual:** **`e9bb5ac`**
+  (`e9bb5acb7f30991912f37b134d69a6ee4e4a55bc`), cierre documental definitivo de INC-06; el árbol
+  de trabajo estaba **limpio** al comenzar y esta intervención es **exclusivamente documental**
+  (este fichero).
+- **Cualquier hash posterior puede existir.** No inventes hashes ni asumas que `e9bb5ac` es el
+  HEAD actual: comprueba `git log` / `git status` antes de situarte. Las referencias de este
+  documento **pueden haber quedado atrás** por commits documentales posteriores: confirma el
+  `HEAD` real.
 
 ## 1. Estado actual
 
@@ -37,9 +41,9 @@ y no se duplica aquí. Si algo discrepa, **manda el código**; para lo históric
 | **F19.7** | **Cerrada en el alcance aprobado.** Consolidación `389bf32`. Implementada, auditada sin correcciones y validada en el equipo (**12/12**); CI remoto verde. |
 | **F19.1** | **APLAZADA por decisión del propietario hasta después de la primera publicación.** Diagnóstico técnico y evidencias hechos; **dos diseños rechazados por el auditor**; **ninguna implementación**. **Defecto no corregido**; deuda **no bloqueante**. |
 | **F19.5** | **Cerrada en el alcance aprobado.** Consolidación `e733803`. Implementada, validada técnicamente y auditada externamente sin correcciones; CI remoto verde. |
-| **INC-06** | **CERRADA oficialmente el 2026-12-15.** Commit de consolidación `20e86e5`, push del propietario y **CI remoto verde** confirmado por el propietario; validación técnica, real y documental aprobadas; 21 archivos consolidados. |
+| **INC-06** | **CERRADA oficialmente el 2026-12-15.** Commit de consolidación `20e86e5`, push del propietario y **CI remoto verde** confirmado por el propietario; **cierre documental definitivo `e9bb5ac`**, publicado y con CI remoto verde; validación técnica, real y documental aprobadas; 21 archivos consolidados. |
 | **6.5.E** | **EN CURSO, no cerrada.** 6.5.E.1 **abierta**; INC-06 cerrada (véase 1.1). **6.5.E.2 no iniciada.** |
-| **Siguiente intervención inmediata** | **INC-08** — navegación desde la biblioteca histórica: **exclusivamente diagnóstico y diseño**, previa autorización (véase 1.3). |
+| **Siguiente intervención inmediata** | **INC-08** — navegación desde la biblioteca histórica: **exclusivamente diagnóstico y diseño**, previa autorización (véase 1.3). **INC-08.A no iniciada.** |
 | **Siguiente subfase planificada** | **6.5.E.2** (no iniciada): solo cuando se autorice; no es la siguiente intervención inmediata. Después, **6.5.F / 6.5.G**. |
 | **Deudas abiertas** | **F19.1 y F19.6** (aplazadas, defectos no corregidos), **DEP-01 a DEP-04** (dependencias) e **INC-01 a INC-05, INC-07, INC-08, INC-09** (incidencias de 6.5.E, véase 1.2). Tratamiento **antes de la distribución pública**, salvo INC-08/INC-09 según lo que decida el propietario. |
 
@@ -53,8 +57,10 @@ y no se duplica aquí. Si algo discrepa, **manda el código**; para lo históric
 - **INC-06 — Reescaneo integral de la biblioteca**: **CERRADA oficialmente el 2026-12-15**
   con el commit de consolidación **`20e86e5`** (`feat: implementar biblioteca histórica y
   consolidar reescaneo integral INC-06`), push del propietario y **CI remoto verde** confirmado
-  por el propietario; validación técnica, real y documental aprobadas; **21 archivos
-  consolidados**; **DEP-01 a DEP-04 permanecen abiertas**.
+  por el propietario; **cierre documental definitivo `e9bb5ac`** (`docs: cerrar oficialmente
+  INC-06 y preparar traspaso a INC-08`), **publicado y con CI remoto verde confirmado por el
+  propietario**; validación técnica, real y documental aprobadas; **21 archivos consolidados**;
+  **DEP-01 a DEP-04 permanecen abiertas**.
   - Diagnóstico (INC-06.C, solo lectura): el reescaneo manual solo actualizaba fuentes externas
     (Steam no se reflejaba sin reiniciar) y Heronite 2.2.0 aparecía con 0 juegos por sus
     catálogos vacíos `{}`.
@@ -80,7 +86,8 @@ y no se duplica aquí. Si algo discrepa, **manda el código**; para lo históric
     `npm audit --omit=dev` 0; `cargo audit` 7 avisos conocidos; `git diff --check` limpio.
   - **C.4**: ZIP de consolidación auditado favorablemente por ChatGPT (93 archivos, 92/92
     huellas). **C.5** (con r1 y r2): consolidación documental. **C.6**: cierre oficial
-    (traspaso a INC-08).
+    (traspaso a INC-08), publicado en **`e9bb5ac`** (`docs: cerrar oficialmente INC-06 y
+    preparar traspaso a INC-08`) con CI remoto verde confirmado por el propietario.
 
 **Referencia externa Heronite:** <https://github.com/RafaelGoulartB/Heronite>, versión instalada
 **2.2.0**, etiqueta `v2.2.0`, SHA `98c02f333db25e9047c0986691f7488964e8949b`; revisión de
@@ -99,17 +106,18 @@ conocidas**. **Un catálogo vacío no acredita ausencia física de ejecutables.*
 | **INC-04** | Exclusión de juegos instalados de la biblioteca histórica. |
 | **INC-05** | Portadas históricas. |
 | **INC-07** | Atribución de grabaciones sin identidad acreditada. **El intento D0 fue rechazado y retirado.** No se autorizan atribuciones retrospectivas ni inferencias débiles de identidad. |
-| **INC-08** | Navegación desde la biblioteca histórica. **No iniciada**; siguiente intervención, solo diagnóstico y diseño. |
+| **INC-08** | Navegación desde la biblioteca histórica. **No iniciada** (INC-08.A tampoco); siguiente intervención, solo diagnóstico y diseño. |
 | **INC-09** | Recogida automática, **pendiente de reevaluación**. |
 
 **6.5.E.2 no iniciada.**
 
 ### 1.3 Orden inmediato
 
-1. **Cierre documental de INC-06** (esta intervención: INC-06.C.6); commit del propietario, sin
-   hash atribuido.
+1. **Cierre documental de INC-06** — **completado y publicado**: `e9bb5ac`
+   (`docs: cerrar oficialmente INC-06 y preparar traspaso a INC-08`), con CI remoto verde
+   confirmado por el propietario. No reabrir.
 2. **INC-08** — navegación desde la biblioteca histórica: **exclusivamente diagnóstico y diseño**,
-   previa autorización. No implementar.
+   previa autorización. **INC-08.A no iniciada.** No implementar.
 3. Resolución o reevaluación de las **incidencias restantes** (INC-01 a INC-05, INC-07, INC-09) y
    **validación integral de 6.5.E.1** (que sigue abierta).
 4. **Inicio de 6.5.E.2** cuando se autorice.
@@ -132,9 +140,9 @@ El **cierre oficial de E.0** se autorizó el **2026-12-13** y **ya está publica
 **código, pruebas y documentación** de 6.5.E.1 e INC-06 (21 archivos), fue publicado por el
 propietario y tiene **CI remoto verde confirmado por el propietario**. Evidencias definitivas:
 Rust **2140 superadas, 33 ignoradas** (2 hilos, 4 hilos y predeterminado); frontend **99
-archivos, 2283 pruebas**; **Clippy correcto**; DEP-01 a DEP-04 abiertas. Lo único sin publicar es
-este **cierre documental de INC-06 (C.6)**, exclusivamente documental, que se commitea después
-y **no tiene hash atribuido**.
+archivos, 2283 pruebas**; **Clippy correcto**; DEP-01 a DEP-04 abiertas. Su **cierre
+`e9bb5ac`**, exclusivamente documental, también está **publicado y con CI remoto verde
+confirmado por el propietario**. **Nada de INC-06 queda pendiente de commit ni de push.**
 
 ## 2. Reglas de trabajo
 
@@ -160,7 +168,21 @@ Lo esencial, sin repetirlo entero:
 - El **propietario** controla Git: hace commits y publica.
 - **Rutas:** repositorio dentro de Docker `/workspace/tauri-app`; repositorio desde el anfitrión
   **CachyOS** `$HOME/Descargas/linux-gaming-optimizer/workspace/tauri-app` (el mismo volumen).
-  Contenedor: `pi-coding-agent`.
+  Contenedor: `pi-coding-agent` (imagen operativa **`pi-agent:1.10.0`**, PI **1.10.0**; la sesión
+  de PI se abre con `docker exec -it`).
+- **Entorno operativo vigente (2026-12-16):** intervención de infraestructura independiente de
+  Thoriapp, sin cambios en el código del proyecto. PI **1.10.0** sobre `pi-agent:1.10.0` en
+  `pi-coding-agent`; usuario **node** (UID/GID 1000); Compose con `init: true` y
+  `entrypoint: ["sleep", "infinity"]`; PI se ejecuta con `docker exec -it` y el alias
+  `pi-thoriapp` **no cambió**. Herramientas, recuperación de sesiones, seis extensiones y siete
+  skills comprobadas; **pi-lens** validado con `/lens-health`, `/lens-tdi` y
+  `ast_grep_outline`; DeepSeek Flash High y Pro High validados por el propietario.
+  Parada del contenedor definitivo: **0.117 s** frente a **10.120 s** de la arquitectura
+  anterior; **ExitCode 143**, `OOMKilled` **false**.
+  **Pendiente:** comprobar el **apagado completo del anfitrión**; **cerrar PI con `/quit` antes
+  de apagar**; **no se ha certificado exhaustivamente el funcionamiento de todas las
+  extensiones**. Detalle de infraestructura en los documentos del anfitrión
+  `~/mi-proyecto-pi/ACTUALIZAR-PI.md` y `~/mi-proyecto-pi/ENVIRONMENT.md` (no se duplican aquí).
 - Los **commits pueden hacerse desde Docker o desde el anfitrión**. El **push a GitHub se hace
   desde el anfitrión**, donde está configurada la autenticación:
   ```bash
@@ -510,11 +532,16 @@ cargo audit --file Cargo.lock
    **DEP-01 sin causa acreditada**), las incidencias **INC-01 a INC-05, INC-07, INC-08 e
    INC-09** (1.2) y la deuda de **Clippy en `--all-targets`**, que **sigue fuera de los
    requisitos de CI**. Requisitos de tratamiento: antes de la **distribución pública**.
-7. **El cierre documental de INC-06 (C.6) aún no está publicado**: es exclusivamente
-   documental (estos tres documentos) y se commiteará después, **sin hash atribuido**. La
-   consolidación del árbol (código, pruebas y documentación) ya está publicada en **`20e86e5`**
-   con CI remoto verde. No confundas `20e86e5` (INC-06) con `bb7883b` (cierre documental de
-   6.5.E.0).
+7. **INC-06 está cerrada también documentalmente**: la consolidación del árbol (código, pruebas
+   y documentación) está publicada en **`20e86e5`** y el cierre documental en **`e9bb5ac`**, ambos
+   con CI remoto verde confirmado por el propietario. **No queda nada de INC-06 por commitear ni
+   publicar.** No confundas `20e86e5` (consolidación de INC-06), `e9bb5ac` (cierre documental de
+   INC-06) con `bb7883b` (cierre documental de 6.5.E.0).
+8. **Entorno operativo actualizado el 2026-12-16** (véase §3): PI 1.10.0, imagen
+   `pi-agent:1.10.0`, contenedor `pi-coding-agent`, `init: true` y
+   `entrypoint: ["sleep", "infinity"]`, PI mediante `docker exec -it`. **Sigue pendiente** la
+   comprobación del apagado completo del anfitrión y la certificación exhaustiva de todas las
+   extensiones; **cierra PI con `/quit` antes de apagar**.
 
 ---
 
