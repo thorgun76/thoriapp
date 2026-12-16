@@ -17,9 +17,10 @@ quedan aplazadas** por decisión del propietario y **no están corregidas**. **6
 CURSO y no cerrada** (véase §6.5.E vigente más abajo): **6.5.E.1** implementada, auditada y
 **abierta** (validación real integral incompleta); **INC-06** con aceptación técnica local y
 real, **CERRADA oficialmente el 2026-12-15** con el commit de consolidación `20e86e5` (push del
-propietario y CI remoto verde); **INC-08** implementada, validada técnica y realmente (7/7),
-consolidación documental realizada y **pendiente de auditoría documental, commit, push y CI
-remoto verde — no cerrada**; **6.5.E.2 no iniciada**.
+propietario y CI remoto verde); **INC-08 CERRADA oficialmente el 2026-12-16** con el commit de
+consolidación `c19285c` (push del propietario y CI remoto verde); **6.5.E.2 no iniciada**.
+**Siguiente intervención: INC-01.A** (diálogo de cambios pendientes: guardar y continuar),
+autorizada **exclusivamente para diagnóstico y diseño**.
 
 **La validación empírica de la metodología estadística designada como C–F está aplazada por
 decisión expresa** del usuario y ChatGPT. Ese aplazamiento **deja de bloquear** el cierre
@@ -172,7 +173,7 @@ aprobado están cerradas; **F19.1 y F19.6 quedan aplazadas**, sin corregir.
 DEP-04** (dependencias), pendientes **antes de la distribución pública**. **6.5.E está en curso**
 (véase §6.5.E vigente más abajo).
 
-### Estado de 6.5.E — 6.5.E.1, INC-06 e INC-08 (vigente)
+### Estado de 6.5.E — 6.5.E.1, INC-06, INC-08 e INC-01.A (vigente)
 
 **6.5.E está EN CURSO y no cerrada.**
 
@@ -194,10 +195,18 @@ DEP-04** (dependencias), pendientes **antes de la distribución pública**. **6.
   INC-05 (portadas históricas), INC-07 (atribución de grabaciones sin identidad acreditada;
   el intento D0 fue rechazado y retirado) e INC-09 (recogida automática, pendiente de
   reevaluación).
-- **INC-08 — Navegación desde la biblioteca histórica**: **implementación, validación técnica y
-  validación real aprobadas** (7/7 comprobaciones reales del propietario); **consolidación
-  documental realizada**; **pendiente de auditoría documental, commit, push y CI remoto
-  verde — no cerrada oficialmente**.
+- **INC-08 — Navegación desde la biblioteca histórica**: **CERRADA oficialmente el
+  2026-12-16** con el commit de consolidación **`c19285c`** (`fix: corregir navegación desde la
+  biblioteca histórica (INC-08)`), push del propietario y **CI remoto verde** confirmado por el
+  propietario; diagnóstico, diseño, implementación y auditoría externa aprobados; validación
+  técnica integral aprobada; validación real **7/7** (V01–V07); **18 regresiones
+  `[INC-08.Rxx]`**; frontend 99 archivos / 2301 pruebas; Rust 2140 superadas, 33 ignoradas y cero
+  fallos (2, 4 y paralelismo predeterminado); TypeScript, build, Clippy y `git diff --check`
+  satisfactorios; `npm audit --omit=dev` 0; `cargo audit` 7 advertencias conocidas. Detalle y
+  reservas de auditoría en `STATUS.md` §INC-08.
+- **Siguiente intervención: INC-01.A — Diálogo de cambios pendientes: guardar y continuar**,
+  autorizada **exclusivamente para diagnóstico y diseño** (no es autorización de
+  implementación). Líneas de investigación y estado: `STATUS.md` §INC-01.A.
 - **6.5.E.2 no iniciada.** Solo cuando se autorice.
 - **F19.1 y F19.6 continúan aplazadas** y **DEP-01 a DEP-04 permanecen abiertas**.
 

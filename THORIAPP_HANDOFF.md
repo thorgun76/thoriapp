@@ -5,7 +5,12 @@ qué está abierto y qué no se rompe**. **No es un historial**: el historial vi
 y no se duplica aquí. Si algo discrepa, **manda el código**; para lo histórico, `STATUS.md`.
 
 - **Repositorio:** `/workspace/tauri-app` (Rust + React + TypeScript + Tauri 2).
-- **Último bloque cerrado oficialmente:** **INC-06** (reescaneo integral de la biblioteca),
+- **Último bloque cerrado oficialmente:** **INC-08** (navegación desde la biblioteca
+  histórica), **CERRADA el 2026-12-16**: commit de consolidación **`c19285c`** (`fix: corregir
+  navegación desde la biblioteca histórica (INC-08)`), realizado y publicado (push) por el
+  propietario, con **CI remoto verde confirmado por el propietario**; validación técnica
+  integral y validación real **7/7** aprobadas; **18 regresiones `[INC-08.Rxx]`**.
+- **Bloque cerrado anterior:** **INC-06** (reescaneo integral de la biblioteca),
   **CERRADA el 2026-12-15**: commit de consolidación **`20e86e5`** (`feat: implementar
   biblioteca histórica y consolidar reescaneo integral INC-06`), realizado y publicado (push)
   por el propietario, con **CI remoto verde confirmado por el propietario**; 21 archivos
@@ -13,21 +18,24 @@ y no se duplica aquí. Si algo discrepa, **manda el código**; para lo históric
   (`docs: cerrar oficialmente INC-06 y preparar traspaso a INC-08`), **publicado y con CI
   remoto verde confirmado por el propietario**. No confundas `20e86e5` (consolidación de
   código, pruebas y documentación) con `e9bb5ac` (cierre documental).
+- **Cierre documental de INC-08:** **pendiente**; el commit de cierre documental (INC-08.D.3)
+  aún **no existe** y **su hash no se conoce ni se inventa**; lo hará el propietario. **No
+  confundir** el commit de consolidación **`c19285c`** (ya publicado, CI verde) con el futuro
+  commit documental.
 - **Última fase cerrada definitivamente:** **6.5.E.0** (2026-12-13): commit de consolidación
   **`6a83ea7`** (push del propietario y CI remoto verde) y **cierre documental definitivo
   `bb7883b`** (con CI verde acreditado por el propietario).
 - **Fase cerrada anterior:** **6.5.D.3** (2026-12-10), commit **`19b4f8d`**.
 - **Fase en curso:** **6.5.E** — **6.5.E.1** (biblioteca histórica) implementada y **abierta**
-  (validación real integral incompleta); **INC-06 cerrada** (véase arriba); **INC-08**
-  implementada, validada técnica y realmente (7/7), **consolidación documental realizada** y
-  **pendiente de auditoría documental, commit, push y CI remoto verde — no cerrada**. Estado
-  consolidado en el apartado 1.1; el historial detallado está en `STATUS.md` (§6.5.E.1,
-  §INC-06, §INC-08).
-- **HEAD de partida de la intervención actual:** **`05968dca3865759d772c566eb1a67f7b9d88210a`**
-  (`docs: consolidar entorno PI 1.10.0 y preparar INC-08`). El árbol de trabajo tiene
-  **únicamente** `src/App.tsx` y `src/App.test.tsx` modificados (cambio INC-08, auditado y
-  validado); el resto de la intervención es **documental**.
-- **Cualquier hash posterior puede existir.** No inventes hashes ni asumas que `05968dc` es el
+  (validación real integral incompleta); **INC-06 cerrada** (véase arriba); **INC-08 CERRADA
+  oficialmente el 2026-12-16** (commit de consolidación `c19285c`, push del propietario y CI
+  remoto verde confirmado). Estado consolidado en el apartado 1.1; el historial detallado
+  está en `STATUS.md` (§6.5.E.1, §INC-06, §INC-08, §INC-01.A).
+- **HEAD de partida de la intervención actual:** **`c19285c835f51d9f9208d4c0e4d0fa63acd1c880`**
+  (`fix: corregir navegación desde la biblioteca histórica (INC-08)`), publicado en
+  `origin/main`. El árbol de trabajo está **limpio**; esta intervención es **exclusivamente
+  documental** (cierre documental de INC-08 y traspaso a INC-01.A).
+- **Cualquier hash posterior puede existir.** No inventes hashes ni asumas que `c19285c` es el
   HEAD actual: comprueba `git log` / `git status` antes de situarte. Las referencias de este
   documento **pueden haber quedado atrás** por commits documentales posteriores: confirma el
   `HEAD` real.
@@ -45,9 +53,9 @@ y no se duplica aquí. Si algo discrepa, **manda el código**; para lo históric
 | **F19.1** | **APLAZADA por decisión del propietario hasta después de la primera publicación.** Diagnóstico técnico y evidencias hechos; **dos diseños rechazados por el auditor**; **ninguna implementación**. **Defecto no corregido**; deuda **no bloqueante**. |
 | **F19.5** | **Cerrada en el alcance aprobado.** Consolidación `e733803`. Implementada, validada técnicamente y auditada externamente sin correcciones; CI remoto verde. |
 | **INC-06** | **CERRADA oficialmente el 2026-12-15.** Commit de consolidación `20e86e5`, push del propietario y **CI remoto verde** confirmado por el propietario; **cierre documental definitivo `e9bb5ac`**, publicado y con CI remoto verde; validación técnica, real y documental aprobadas; 21 archivos consolidados. |
-| **INC-08** | **Implementación, validación técnica y validación real aprobadas** (7/7 comprobaciones reales del propietario); **consolidación documental realizada**; **pendiente de auditoría documental, commit, push y CI remoto verde — NO cerrada oficialmente**. |
-| **6.5.E** | **EN CURSO, no cerrada.** 6.5.E.1 **abierta**; INC-06 cerrada; INC-08 pendiente de auditoría documental, commit, push y CI remoto verde (véase 1.1). **6.5.E.2 no iniciada.** |
-| **Siguiente intervención inmediata** | **Auditoría documental de INC-08.D.1**, commit del propietario, push y **CI remoto verde** para el cierre oficial de INC-08. No iniciar 6.5.E.2 ni la siguiente incidencia sin autorización. |
+| **INC-08** | **CERRADA oficialmente el 2026-12-16.** Commit de consolidación `c19285c`, push del propietario y **CI remoto verde** confirmado por el propietario; validación técnica y real (7/7) aprobadas; 18 regresiones `[INC-08.Rxx]`. El cierre documental (INC-08.D.3) está **pendiente**: su commit aún no existe. |
+| **6.5.E** | **EN CURSO, no cerrada.** 6.5.E.1 **abierta**; INC-06 e INC-08 **cerradas**; **6.5.E.2 no iniciada.** |
+| **Siguiente intervención inmediata** | **INC-01.A — Diálogo de cambios pendientes: guardar y continuar**, autorizada **exclusivamente para diagnóstico y diseño** (no implementar). No iniciar 6.5.E.2 ni otra incidencia sin autorización. |
 | **Siguiente subfase planificada** | **6.5.E.2** (no iniciada): solo cuando se autorice; no es la siguiente intervención inmediata. Después, **6.5.F / 6.5.G**. |
 | **Deudas abiertas** | **F19.1 y F19.6** (aplazadas, defectos no corregidos), **DEP-01 a DEP-04** (dependencias) e **INC-01 a INC-05, INC-07 e INC-09** (incidencias de 6.5.E, véase 1.2). Tratamiento **antes de la distribución pública**, salvo INC-09 según lo que decida el propietario. |
 
@@ -58,20 +66,32 @@ y no se duplica aquí. Si algo discrepa, **manda el código**; para lo históric
   escritura (`load_benchmarks_historicos`); **vista histórica separada** de las acciones de juegos
   instalados (`GameCardHistorica`, `PruebasHistoricas`). **Validación real integral incompleta:
   la fase sigue ABIERTA**; no se declara cerrada.
-- **INC-08 — Navegación desde la biblioteca histórica**: **implementación, validación técnica y
-  validación real aprobadas (7/7 comprobaciones del propietario); consolidación documental
-  realizada; pendiente de auditoría documental, commit, push y CI remoto verde — no cerrada
-  oficialmente**. Pulsar **«Mi biblioteca»** desde la biblioteca histórica reutiliza
-  `volverAInstalados()` dentro del destino de `abandonarFicha()`
-  (`v === 'library' && historicoVisibleRef.current`). Preserva bloqueo de navegación, cambios
-  pendientes, coordinación de biblioteca, generaciones, descarte de respuestas obsoletas,
-  cancelación de solicitudes, búsqueda/orden y destinos internos. Sin cambios en Rust, IPC,
-  persistencia, identidad ni el coordinador de INC-06. **18 regresiones `[INC-08.Rxx]`**;
-  frontend 99 archivos / 2301 pruebas (2 workers, 4 workers y predeterminado); Rust 2140
-  superadas / 33 ignoradas / 0 fallidas (2, 4 y predeterminado); Clippy limpio; `cargo audit`
-  7 avisos conocidos; `npm audit --omit=dev` 0. **DEP-01 no está resuelta.** Evidencias en
-  `/tmp/inc08-c1-evidencias/` y `/tmp/thoriapp-inc08-c1-auditoria.zip`. Historial y reservas de
-  auditoría: `STATUS.md` §INC-08.
+- **INC-08 — Navegación desde la biblioteca histórica**: **CERRADA oficialmente el
+  2026-12-16** (commit de consolidación **`c19285c`**, push del propietario y **CI remoto
+  verde** confirmado; validación técnica integral y validación real **7/7** aprobadas;
+  diagnóstico, diseño, implementación y auditoría externa aprobados). Pulsar **«Mi
+  biblioteca»** desde la biblioteca histórica reutiliza `volverAInstalados()` dentro del
+  destino de `abandonarFicha()` (`v === 'library' && historicoVisibleRef.current`). Preserva
+  bloqueo de navegación, cambios pendientes, coordinación de biblioteca, generaciones,
+  descarte de respuestas obsoletas, cancelación de solicitudes, búsqueda/orden y destinos
+  internos. Sin cambios en Rust, IPC, persistencia, identidad ni el coordinador de INC-06.
+  **18 regresiones `[INC-08.Rxx]`**; frontend 99 archivos / 2301 pruebas (2 workers, 4 workers
+  y predeterminado); Rust 2140 superadas / 33 ignoradas / 0 fallidas (2, 4 y predeterminado);
+  TypeScript, build, Clippy y `git diff --check` satisfactorios; `npm audit --omit=dev` 0;
+  `cargo audit` 7 advertencias conocidas. **DEP-01 no está resuelta.** Historial, reservas y
+  limitaciones de auditoría: `STATUS.md` §INC-08. **El cierre documental (INC-08.D.3) está
+  pendiente** y su commit no existe todavía.
+- **INC-01.A — Diálogo de cambios pendientes: guardar y continuar**: **siguiente intervención,
+  autorizada exclusivamente para diagnóstico y diseño**; **no implementar**. Origen: durante
+  la validación real de INC-08 (V07) el propietario volvió a señalar que el diálogo de cambios
+  pendientes no ofrece opción de guardado en determinados escenarios (captura: descartar
+  cambios y seguir editando). Hipótesis respaldada por la revisión previa de `App.tsx`: la
+  disponibilidad de «Guardar y continuar» depende de la existencia de un **perfil cargado**.
+  Líneas de investigación (no diseño ni implementación): guardado con perfil cargado;
+  creación de perfil cuando no existe; reutilización de los mecanismos actuales de guardado;
+  continuación de la navegación solo tras guardado satisfactorio; conservación de ficha y
+  cambios ante cancelación, fallo, obsolescencia o desactualización. Véase `STATUS.md`
+  §INC-01.A.
 - **INC-06 — Reescaneo integral de la biblioteca**: **CERRADA oficialmente el 2026-12-15**
   con el commit de consolidación **`20e86e5`** (`feat: implementar biblioteca histórica y
   consolidar reescaneo integral INC-06`), push del propietario y **CI remoto verde** confirmado
@@ -118,7 +138,7 @@ conocidas**. **Un catálogo vacío no acredita ausencia física de ejecutables.*
 
 | Ref. | Contenido |
 |---|---|
-| **INC-01** | Diálogo de cambios pendientes: guardar y salir. |
+| **INC-01** | Diálogo de cambios pendientes: guardar y salir. **Siguiente intervención: INC-01.A** (solo diagnóstico y diseño; no implementar). |
 | **INC-02** | Detección duplicada de sesiones. |
 | **INC-03** | Detección y grabaciones de Dungeons And Dynasties. |
 | **INC-04** | Exclusión de juegos instalados de la biblioteca histórica. |
@@ -126,19 +146,23 @@ conocidas**. **Un catálogo vacío no acredita ausencia física de ejecutables.*
 | **INC-07** | Atribución de grabaciones sin identidad acreditada. **El intento D0 fue rechazado y retirado.** No se autorizan atribuciones retrospectivas ni inferencias débiles de identidad. |
 | **INC-09** | Recogida automática, **pendiente de reevaluación**. |
 
-**INC-08 no figura en esta lista**: su corrección está implementada y validada, pendiente
-solo de auditoría documental, commit, push y CI remoto verde (véase 1.1).
+**INC-08 no figura en esta lista**: está **CERRADA oficialmente el 2026-12-16** (commit de
+consolidación `c19285c`, CI remoto verde; véase 1.1). Su cierre documental (INC-08.D.3) está
+pendiente y su commit aún no existe.
 
 **6.5.E.2 no iniciada.**
 
 ### 1.3 Orden inmediato
 
-1. **Cierre oficial de INC-08** — auditoría documental de INC-08.D.1, commit del propietario,
-   push y **CI remoto verde**. **No se declara cerrada** hasta entonces.
-2. Resolución o reevaluación de las **incidencias restantes** (INC-01 a INC-05, INC-07, INC-09)
-   y **validación integral de 6.5.E.1** (que sigue abierta).
+1. **INC-01.A — Diálogo de cambios pendientes: guardar y continuar**, autorizada
+   **exclusivamente para diagnóstico y diseño**. **No implementar** en la misma intervención.
+2. Resolución o reevaluación de las **incidencias restantes** (INC-02 a INC-05, INC-07,
+   INC-09) y **validación integral de 6.5.E.1** (que sigue abierta).
 3. **Inicio de 6.5.E.2** cuando se autorice.
-4. **Cierre documental de INC-06** — **completado y publicado**: `e9bb5ac`, con CI remoto verde
+4. **Cierre documental de INC-08** — **pendiente**: auditado favorablemente, commit del
+   propietario, push y CI remoto verde **aún no realizados** (su hash no se conoce ni se
+   inventa). No confundir con el commit de consolidación `c19285c`.
+5. **Cierre documental de INC-06** — **completado y publicado**: `e9bb5ac`, con CI remoto verde
    confirmado por el propietario. No reabrir.
 
 **Observación de procedimiento (C4-A01, no corregida):** el script de validación de INC-06.C.3
@@ -541,11 +565,12 @@ cargo audit --file Cargo.lock
 5. **6.5.E está EN CURSO y no cerrada** (véase 1.1): **6.5.E.1** (biblioteca histórica)
    implementada, auditada (r1, r2) y **abierta** (validación real integral incompleta);
    **INC-06** (reescaneo integral) **CERRADA oficialmente el 2026-12-15** (commit de
-   consolidación `20e86e5`, push del propietario y CI remoto verde); **INC-08** implementada,
-   validada técnica y realmente (7/7) y con **consolidación documental realizada**, **pendiente
-   de auditoría documental, commit, push y CI remoto verde — no cerrada**. **6.5.E.2 no
-   iniciada**, como siguiente subfase planificada. **No implementes ni corrijas por iniciativa
-   propia.**
+   consolidación `20e86e5`, push del propietario y CI remoto verde); **INC-08** (navegación
+   desde la biblioteca histórica) **CERRADA oficialmente el 2026-12-16** (commit de
+   consolidación `c19285c`, push del propietario y CI remoto verde). **Siguiente intervención:
+   INC-01.A** (diálogo de cambios pendientes: guardar y continuar), autorizada **exclusivamente
+   para diagnóstico y diseño**. **6.5.E.2 no iniciada**, como siguiente subfase planificada.
+   **No implementes ni corrijas por iniciativa propia.**
 6. **Deudas abiertas que no deben darse por corregidas:** **F19.1 y F19.6** (aplazadas por el
    propietario; **sus defectos siguen sin corregir**), **DEP-01 a DEP-04** (dependencias, con
    **DEP-01 sin causa acreditada**), las incidencias **INC-01 a INC-05, INC-07 e INC-09**
@@ -554,9 +579,11 @@ cargo audit --file Cargo.lock
 7. **INC-06 está cerrada también documentalmente**: la consolidación del árbol (código, pruebas
    y documentación) está publicada en **`20e86e5`** y el cierre documental en **`e9bb5ac`**, ambos
    con CI remoto verde confirmado por el propietario. **No queda nada de INC-06 por commitear ni
-   publicar.** No confundas `20e86e5` (consolidación de INC-06), `e9bb5ac` (cierre documental de
-   INC-06) con `bb7883b` (cierre documental de 6.5.E.0). **INC-08 no está cerrada**: falta la
-   auditoría documental, el commit del propietario, el push y el CI remoto verde.
+   publicar.** **INC-08 está CERRADA** con el commit de consolidación **`c19285c`** (publicado,
+   CI remoto verde); su **cierre documental (INC-08.D.3) está pendiente** y su commit aún **no
+   existe**. No confundas `20e86e5` (consolidación de INC-06), `e9bb5ac` (cierre documental de
+   INC-06) con `bb7883b` (cierre documental de 6.5.E.0), ni `c19285c` (consolidación de INC-08)
+   con el futuro commit documental de INC-08.
 8. **Entorno operativo actualizado el 2026-12-16** (véase §3): PI 1.10.0, imagen
    `pi-agent:1.10.0`, contenedor `pi-coding-agent`, `init: true` y
    `entrypoint: ["sleep", "infinity"]`, PI mediante `docker exec -it`. **Sigue pendiente** la
