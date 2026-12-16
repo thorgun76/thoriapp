@@ -1,10 +1,10 @@
 # Estado del proyecto
 
-Última actualización: **cierre oficial de INC-06 y traspaso a INC-08** (INC-06.C.6, 2026-12-15).
+Última actualización: **consolidación documental de INC-08 (INC-08.D.1)** (2026-12-16).
 Última fase cerrada definitivamente: **6.5.E.0** (commit de consolidación `6a83ea7`). Último bloque cerrado: **INC-06** (commit de consolidación `20e86e5`).
 Precedente cerrado: **6.5.D.3** (baseline `32713bb`).
 
-> **6.5.E en curso: 6.5.E.1 implementada (fase ABIERTA, validación real integral incompleta); INC-06 CERRADA oficialmente el 2026-12-15** (commit de consolidación `20e86e5`, push del propietario y CI remoto verde confirmado por el propietario). **Siguiente intervención: INC-08** (navegación desde la biblioteca histórica), que comienza **exclusivamente por diagnóstico y diseño**. Incidencias INC-01 a INC-05, INC-07, INC-08 e INC-09 pendientes (D0 de INC-07 rechazado y retirado). F19.1 y F19.6 aplazadas; DEP-01 a DEP-04 abiertas. **6.5.E.2 no iniciada.** Véase §6.5.E.1 e §INC-06.
+> **6.5.E en curso: 6.5.E.1 implementada (fase ABIERTA, validación real integral incompleta); INC-06 CERRADA oficialmente el 2026-12-15** (commit de consolidación `20e86e5`, push del propietario y CI remoto verde confirmado por el propietario). **INC-08** (navegación desde la biblioteca histórica): implementación, validación técnica y validación real **aprobadas** (7/7 comprobaciones reales del propietario); **consolidación documental realizada (INC-08.D.1)**; **pendiente de auditoría documental, commit, push y CI remoto verde — NO cerrada oficialmente**. Incidencias INC-01 a INC-05, INC-07 e INC-09 pendientes (D0 de INC-07 rechazado y retirado). F19.1 y F19.6 aplazadas; DEP-01 a DEP-04 abiertas. **6.5.E.2 no iniciada.** Véase §INC-08, §6.5.E.1 e §INC-06.
 
 > **6.5.E.0 CERRADA el 2026-12-13.** Auditada externamente en su consolidación documental,
 > **publicada** en `origin/main` con el commit de consolidación **`6a83ea7`** y **CI remoto
@@ -5026,7 +5026,7 @@ tipada (C; C.2 implementado, C.3 pendiente).
 | **6.5.D.2** | **Cerrada.** Guardar comparaciones desde las pruebas del juego (2026-12-09). |
 | **6.5.D.3** | **CERRADA.** Pruebas del juego: de modal a subvista integrada. Commit `19b4f8d`, push desde Linux anfitrión y CI remoto verde (véase §6.5.D.3). |
 | **6.5.E.0** | **CERRADA.** Auditoría y corrección de escáneres (2026-12-13). Commit de consolidación `6a83ea7`, push desde Linux anfitrión y CI remoto verde (véase §6.5.E.0). F19.1 y F19.6 aplazadas. |
-| 6.5.E | Juegos no instalados y datos conservados. **En curso**: 6.5.E.1 (biblioteca histórica) implementada, **fase abierta** (validación real integral incompleta); **INC-06 CERRADA oficialmente el 2026-12-15** (commit de consolidación `20e86e5`, push del propietario y CI remoto verde). 6.5.E.2 no iniciada. Siguiente intervención: INC-08 (diagnóstico y diseño). |
+| 6.5.E | Juegos no instalados y datos conservados. **En curso**: 6.5.E.1 (biblioteca histórica) implementada, **fase abierta** (validación real integral incompleta); **INC-06 CERRADA oficialmente el 2026-12-15** (commit de consolidación `20e86e5`, push del propietario y CI remoto verde); **INC-08** implementada, validada técnica y realmente (7/7), consolidación documental realizada, **pendiente de commit, push y CI verde — no cerrada**. 6.5.E.2 no iniciada. |
 | 6.5.F | Limpieza UX/UI. **Pendiente.** |
 | 6.5.G | Validación integral. **Pendiente.** |
 
@@ -5790,10 +5790,11 @@ paralelismo predeterminado; frontend **99 archivos de pruebas y 2283 pruebas sup
 **Clippy correcto**. **DEP-01 a DEP-04 permanecen abiertas.** No se atribuye hash al commit
 documental de cierre (C.6): aún no existe.
 
-**Traspaso:** la siguiente intervención es **INC-08** (navegación desde la biblioteca
-histórica), que comienza **exclusivamente por diagnóstico y diseño**, previa autorización. **6.5.E.1
-permanece ABIERTA** (validación real integral incompleta) y **6.5.E sigue en curso**; **6.5.E.2
-no iniciada**.
+**Traspaso:** **INC-08** (navegación desde la biblioteca histórica) tiene implementación,
+validación técnica y validación real aprobadas y consolidación documental realizada;
+**pendiente de auditoría documental, commit, push y CI remoto verde — no cerrada** (véase
+§INC-08). **6.5.E.1 permanece ABIERTA** (validación real integral incompleta) y **6.5.E sigue
+en curso**; **6.5.E.2 no iniciada**.
 
 #### Referencia externa — Heronite 2.2.0
 
@@ -5821,12 +5822,12 @@ no iniciada**.
 | **INC-04** | Exclusión de juegos instalados de la biblioteca histórica. | Pendiente. |
 | **INC-05** | Portadas históricas. | Pendiente. |
 | **INC-07** | Atribución de grabaciones sin identidad acreditada. **El intento D0 fue rechazado y retirado.** No se autorizan atribuciones retrospectivas ni inferencias débiles de identidad. | Pendiente. |
-| **INC-08** | Navegación desde la biblioteca histórica. | Pendiente, no iniciado. |
+| **INC-08** | Navegación desde la biblioteca histórica. Implementación, validación técnica y validación real (7/7) aprobadas; **consolidación documental realizada**; pendiente de auditoría documental, commit, push y CI remoto verde — **no cerrada oficialmente**. |
 | **INC-09** | Recogida automática, pendiente de reevaluación. | Pendiente. |
 
 Se mantienen además **F19.1** y **F19.6** (aplazadas, defectos no corregidos) y **DEP-01 a
 DEP-04** (abiertas), y las restantes deudas previas registradas en este documento. **6.5.E.2 no
-iniciada.** **INC-08** es la siguiente intervención (solo diagnóstico y diseño).
+iniciada.** **INC-08** está en consolidación documental (véase §INC-08); no se declara cerrada.
 
 #### Observaciones del procedimiento de validación (INC-06.C.3/C.4)
 
@@ -5846,6 +5847,61 @@ clippy, auditorías, diff-check, hashes, ZIP) · **informes de auditoría indepe
 ChatGPT sobre los ZIP y los logs · **validaciones del propietario** en el equipo real
 (comunicadas por él). Un fixture en verde no acredita detección real.
 
+### INC-08 — Navegación desde la biblioteca histórica (**implementación y validación aprobadas; consolidación documental realizada; NO cerrada oficialmente**)
+
+**Qué corrige.** Pulsar **«Mi biblioteca»** en la barra lateral estando en la biblioteca
+histórica no devolvía a la biblioteca instalada. La causa raíz: `onNavigate` de `<Sidebar>`
+solo limpiaba el contexto histórico si `v !== 'library'`, y «Mi biblioteca» comparte la sección
+`'library'`; el estado ya era `library`, así que la vista histórica seguía montada.
+
+**Corrección.** La transición reutiliza `volverAInstalados()` dentro del destino autorizado por
+`abandonarFicha()`, en la rama `v === 'library' && historicoVisibleRef.current`, consultando el
+**ref** y no el estado capturado (el destino puede diferirse por el diálogo de cambios
+pendientes). No se añadió `|| historicoAbierto` ni refs, estados, efectos o helpers nuevos;
+`volverAInstalados()` aparece solo dentro de `abandonarFicha`. Sin tocar el bloque
+`v !== 'library'`, el bloqueo de navegación ni textos/iconos. Sin cambios en Rust, IPC,
+persistencia, identidad de juegos ni el coordinador de INC-06.
+
+**Contratos preservados.** Bloqueo de navegación (`bloqueoDeNavegacion`), protección de
+cambios pendientes (diálogo de `abandonarFicha`), coordinación de operaciones de biblioteca
+(una en vuelo), invalidación de generaciones históricas, descarte de respuestas obsoletas,
+cancelación de solicitudes históricas pendientes (la rama nueva **no** cancela
+`intencionPendiente === 'manual'`), búsqueda y orden históricos y los destinos específicos de
+los botones internos de retorno. La rama nueva no provoca escaneo ni IPC: no intervienen
+`useLibrary` ni `api.juegosHistoricos`.
+
+**Regresiones nuevas.** 18 pruebas `[INC-08.Rxx]` en `src/App.test.tsx` (matriz R01–R17,
+con R11b y R15b/R15c; total 112 pruebas en `App.test.tsx`).
+
+| Bloque | Contenido | Estado |
+|---|---|---|
+| **A** | Diagnóstico y diseño (solo lectura): causa raíz acreditada, flujos A/B/C/D, matriz de diseño. Ampliación **A-r1** tras auditoría: premisa «`current` siempre null» refutada (exclusión histórica ↔ ficha instalada es invariante de renderizado); riesgo de estado capturado documentado y mitigado con `historicoVisibleRef.current`; contrato B52 corregido. | Realizado; auditado (A y A-r1). |
+| **B** | Implementación en `src/App.tsx` (`onNavigate` → destino de `abandonarFicha`), +15 −1; 17 pruebas `[INC-08.Rxx]` en `src/App.test.tsx`. | Implementado; auditado. |
+| **B-r1** | Ajuste focalizado **solo** de pruebas tras auditoría (`src/App.tsx` byte-idéntico): R07, R11b, R13 y R17 completadas; R15 revisada; añadida R15c (`desactualizado` por el nuevo punto de entrada). 18 `[INC-08.Rxx]`. | Implementado; auditado. |
+| **C.1** | Validación técnica integral: frontend **99 archivos / 2301 pruebas**, 0 fallos, 0 omitidas (`App.test.tsx` 112), también con **2 workers, 4 workers y predeterminado**; TypeScript y `npm run build` satisfactorios; `npm audit --omit=dev` 0 vulnerabilidades; `git diff --check` limpio; Rust **2140 superadas, 0 fallidas, 33 ignoradas** con 2 hilos, 4 hilos y predeterminado; Clippy `-D warnings` limpio; `cargo audit` **7 advertencias conocidas**, sin novedades. **`npm ci` falló** por permisos de la caché global (exit 243, EACCES) y se resolvió con la alternativa temporal documentada (caché en `/tmp`), sin tocar permisos globales. Evidencias en `/tmp/inc08-c1-evidencias/`, ZIP `/tmp/thoriapp-inc08-c1-auditoria.zip` (182 597 B, SHA-256 `69bd91745122abaab4b959affabfb95848e8ba932f0b4f9307ca95537e5ac3ff`, 110 archivos + manifiesto, 110/110 huellas). | Superada y auditada. |
+| **C.2** | Validación real del propietario en su equipo: **V01** retorno desde la biblioteca histórica; **V02** retorno desde las pruebas históricas; **V03** botones internos de retorno; **V04** pulsaciones repetidas; **V05** conservación de búsqueda y orden; **V06** apertura desde el buscador superior; **V07** protección de cambios pendientes. **7/7 comprobaciones reales satisfactorias.** | Superada (propietario). |
+| **D.1** | Consolidación documental (esta): historial en `STATUS.md`; estado consolidado en `THORIAPP_HANDOFF.md`; `docs/planificacion-fases.md` actualizado. Revisados `docs/ARCHITECTURE.md`, `docs/CODE_MAP.md` y `docs/IPC_MAP.md`: **sin cambios necesarios** (ninguno describía la transición corregida ni quedó desactualizado; INC-08 no introduce IPC, comandos, rutas ni símbolos nuevos). | Realizada; pendiente de auditoría documental. |
+
+**Estado de INC-08:** implementación aprobada; validación técnica aprobada; validación real
+aprobada; consolidación documental realizada. **Pendiente de auditoría documental, commit,
+push y CI remoto verde; no cerrada oficialmente.** **INC-06 permanece cerrada**; **6.5.E.1
+sigue abierta**; **6.5.E.2 sin iniciar**. **DEP-01 no se declara resuelta.**
+
+**Reservas de auditoría (limitaciones declaradas, no defectos demostrados):**
+
+- No existe evidencia de defecto alcanzable que justifique modificar preventivamente
+  `invalidarInventarioHistorico()`; no se modificó.
+- La variante específica de guardado obsoleto está protegida por el contrato compartido de
+  `abandonarFicha()`; no se añadió una regresión INC-08 independiente para ella.
+- La posible coexistencia de contexto histórico y ficha instalada (A02) no justifica una
+  intervención adicional sin evidencia de defecto.
+- Los diagnósticos individuales de pi-lens sobre los archivos tocados **no se verificaron
+  externamente**; sus diagnósticos comunicados como preexistentes no se presentan como
+  limpios.
+
+**Evidencias (esta intervención).** Temporales en `/tmp/inc08-c1-evidencias/` (98 archivos) y
+ZIP `/tmp/thoriapp-inc08-c1-auditoria.zip`; conservados sin limpieza. El ZIP de esta
+consolidación documental **no se genera en esta fase**.
 
 ## Deuda técnica registrada
 

@@ -2727,7 +2727,21 @@ function App() {
             // biblioteca lo cancela: no se ejecuta un reescaneo que el usuario ya no espera.
             if (intencionPendiente.current === 'manual') intencionPendiente.current = null;
           }
-          abandonarFicha(() => { setSidebarView(v); setSubvistaDeJuego('ficha'); cerrarFicha(); });
+          abandonarFicha(() => {
+            // [INC-08] Pulsar «Mi biblioteca» estando ya en la biblioteca no cambia de sección
+            // (el estado ya es `library`), así que el bloque de arriba no puede limpiar el
+            // contexto histórico: la vista histórica seguiría montada. Se reutiliza «Volver a
+            // instalados», que es exactamente la transición que se pide, y se consulta el ref
+            // porque el destino puede diferirse (diálogo de cambios pendientes) y el estado
+            // capturado en el cierre podría estar obsoleto.
+            if (v === 'library' && historicoVisibleRef.current) {
+              volverAInstalados();
+            }
+
+            setSidebarView(v);
+            setSubvistaDeJuego('ficha');
+            cerrarFicha();
+          });
         }}
         observador={estadoObservador}
         onCambiarObservador={cambiarObservador}

@@ -2002,6 +2002,661 @@ describe('6.5.E.1 · biblioteca de juegos no detectados', () => {
     fireEvent.click(b);
   }
 
+  /**
+   * [INC-08.R01] El botón «Mi biblioteca» de la barra lateral es el otro punto de vuelta a
+   * la rejilla instalada. Se pulsa por el mismo sitio (la entrada del `<aside>`) que usa
+   * el usuario, no un manejador de prueba.
+   */
+  async function miBibliotecaEnSidebar() {
+    const aside = document.querySelector('aside');
+    if (!aside) throw new Error('No hay barra lateral');
+    const b = await waitFor(() => {
+      const n = Array.from(aside.querySelectorAll('button')).find((x) =>
+        /^Mi biblioteca/i.test(textoBoton(x))
+      );
+      if (!n) throw new Error('No hay «Mi biblioteca» en la barra lateral');
+      return n;
+    });
+    fireEvent.click(b);
+    return b;
+  }
+
+  it('[INC-08.R01] «Mi biblioteca» en la barra lateral vuelve de la lista histórica a la rejilla instalada', TIMEOUT, async () => {
+    render(montar());
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+    await pedirNoInstalados();
+    await waitFor(() => expect(screen.getByText('Deskrawl')).toBeTruthy(), { timeout: 5000 });
+    expect(juegosHistoricos).toHaveBeenCalledTimes(1);
+
+    // Volver por la barra lateral, no por el botón interno.
+    await miBibliotecaEnSidebar();
+
+    // Vuelve la rejilla instalada y desaparece la histórica.
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'), {
+      timeout: 5000,
+    });
+    expect(document.body.textContent).not.toContain('Deskrawl');
+    // El retorno no es una consulta: nada nuevo hasta que el usuario vuelva a pedirlo.
+    expect(juegosHistoricos).toHaveBeenCalledTimes(1);
+    expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(1);
+  });
+
+  it('[INC-08.R05] pulsar «Mi biblioteca» varias veces desde la histórica no duplica operaciones', TIMEOUT, async () => {
+    render(montar());
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+    await pedirNoInstalados();
+    await waitFor(() => expect(screen.getByText('Deskrawl')).toBeTruthy(), { timeout: 5000 });
+
+    const boton = await miBibliotecaEnSidebar();
+    // Pulsaciones repetidas en el mismo tick, antes del render que refleja el retorno.
+    fireEvent.click(boton);
+    fireEvent.click(boton);
+
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'), {
+      timeout: 5000,
+    });
+    expect(document.body.textContent).not.toContain('Deskrawl');
+    // Ni una consulta de más: el retorno no pide nada y no hay nada que duplique.
+    expect(juegosHistoricos).toHaveBeenCalledTimes(1);
+    expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(1);
+  });
+
+  it('[INC-08.R03] «Mi biblioteca» desde la rejilla instalada no lanza nada', TIMEOUT, async () => {
+    render(montar());
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+
+    await miBibliotecaEnSidebar();
+    await liquidar(() => {});
+
+    // Sigue en la rejilla instalada y nadie ha pedido nada.
+    expect(document.body.textContent).toContain('Juego A');
+    expect(juegosHistoricos).not.toHaveBeenCalled();
+    expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(1);
+  });
+
+  it('[INC-08.R06] una histórica tardía tras volver con «Mi biblioteca» no reaparece ni contamina una nueva entrada', TIMEOUT, async () => {
+    const a = diferida<{ juegos: unknown[]; cobertura: string }>();
+    juegosHistoricos.mockImplementationOnce(() => {
+      a.marcarConsumida();
+      return a.promesa;
+    });
+    render(montar());
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+    await pedirNoInstalados();
+    await waitFor(() => expect(juegosHistoricos).toHaveBeenCalledTimes(1));
+
+    // Volver por la barra lateral con la consulta aún en vuelo.
+    await miBibliotecaEnSidebar();
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+
+    // La respuesta vieja (generación invalidada) llega tarde: no pinta su juego.
+    await liquidar(() => a.resolver({ juegos: [JUEGO_HISTORICO], cobertura: 'completa' }));
+    expect(document.body.textContent).not.toContain('Deskrawl');
+    expect(document.body.textContent).toContain('Juego A');
+
+    // Una entrada nueva pide de nuevo y sólo pinta lo suyo (resultado distinguible).
+    const DISTINTO = { ...JUEGO_HISTORICO, clave: 'appid:999999', etiqueta: 'OtroNoDetectado', idsDePruebas: ['h9'] };
+    juegosHistoricos.mockResolvedValueOnce({ juegos: [DISTINTO], cobertura: 'completa' });
+    await pedirNoInstalados();
+    await waitFor(() => expect(juegosHistoricos).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.getByText('OtroNoDetectado')).toBeTruthy(), {
+      timeout: 5000,
+    });
+    expect(document.body.textContent).not.toContain('Deskrawl');
+  });
+
+  it('[INC-08.R07] un rechazo tardío de la histórica no deja error obsoleto, no reintenta y no contamina una nueva entrada', TIMEOUT, async () => {
+    const a = diferida<{ juegos: unknown[]; cobertura: string }>();
+    juegosHistoricos.mockImplementationOnce(() => {
+      a.marcarConsumida();
+      return a.promesa;
+    });
+    render(montar());
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+    await pedirNoInstalados();
+    await waitFor(() => expect(juegosHistoricos).toHaveBeenCalledTimes(1));
+
+    await miBibliotecaEnSidebar();
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+
+    // Rechazo de la generación invalidada: no pinta error ni relanza nada.
+    await liquidar(() => a.rechazar(new Error('fallo obsoleto de A')));
+    // La vista de error de la histórica pinta un `role="alert"` con el mensaje envuelto en
+    // un texto propio («No se pudieron consultar los juegos no detectados: …»), así que la
+    // aserción mira el texto realmente renderizado y no solo la cadena de la excepción.
+    expect(document.body.textContent).not.toContain('No se pudieron consultar los juegos no detectados');
+    expect(document.body.textContent).not.toContain('fallo obsoleto de A');
+    expect(document.body.querySelector('[role="alert"]')).toBeNull();
+    // No hay reintento automático: el rechazo no vuelve a pedir la consulta.
+    expect(juegosHistoricos).toHaveBeenCalledTimes(1);
+    expect(document.body.textContent).toContain('Juego A');
+
+    // La invalidación no contamina una entrada nueva y legítima: se vuelve a consultar y la
+    // vista vigente muestra un resultado distinguible, sin error obsoleto.
+    const DISTINTO = { ...JUEGO_HISTORICO, clave: 'appid:999999', etiqueta: 'OtroNoDetectado', idsDePruebas: ['h9'] };
+    juegosHistoricos.mockResolvedValueOnce({ juegos: [DISTINTO], cobertura: 'completa' });
+    await pedirNoInstalados();
+    await waitFor(() => expect(juegosHistoricos).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.getByText('OtroNoDetectado')).toBeTruthy(), {
+      timeout: 5000,
+    });
+    // El resultado vigente es el suyo y la vista nueva está libre del error obsoleto.
+    expect(document.body.textContent).not.toContain('Deskrawl');
+    expect(document.body.textContent).not.toContain('fallo obsoleto de A');
+    expect(document.body.textContent).not.toContain('No se pudieron consultar los juegos no detectados');
+    expect(document.body.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('[INC-08.R08] una intención histórica pendiente se cancela al volver con «Mi biblioteca»', TIMEOUT, async () => {
+    // Escenario reproducible con interacciones reales: la histórica A queda invalidada en
+    // vuelo tras volver a instalados; se pide una histórica B (queda pendiente esperando a
+    // que A termine) y se vuelve por la barra lateral antes de liberar A.
+    const a = diferida<{ juegos: unknown[]; cobertura: string }>();
+    juegosHistoricos.mockImplementationOnce(() => {
+      a.marcarConsumida();
+      return a.promesa;
+    });
+    render(montar());
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+    await pedirNoInstalados();
+    await waitFor(() => expect(juegosHistoricos).toHaveBeenCalledTimes(1));
+
+    // Primer retorno (botón interno, contrato ya existente): A sigue en vuelo, invalidada.
+    await volverAInstalados();
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+
+    // Nueva entrada histórica: queda pendiente mientras A no termine.
+    await pedirNoInstalados();
+    expect(juegosHistoricos).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(document.body.textContent).toContain('Buscando juegos no detectados'));
+
+    // Volver por la barra lateral con B aún pendiente: se cancela y no arranca al liberar A.
+    await miBibliotecaEnSidebar();
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+
+    await liquidar(() => a.resolver({ juegos: [JUEGO_HISTORICO], cobertura: 'completa' }));
+    expect(juegosHistoricos).toHaveBeenCalledTimes(1);
+    expect(document.body.textContent).not.toContain('Deskrawl');
+  });
+
+  it('[INC-08.R09] con la histórica invalidada en vuelo, un manual pedido tras volver con «Mi biblioteca» se ejecuta una vez al liberar (B52)', TIMEOUT, async () => {
+    const a = diferida<{ juegos: unknown[]; cobertura: string }>();
+    juegosHistoricos.mockImplementationOnce(() => {
+      a.marcarConsumida();
+      return a.promesa;
+    });
+    render(montar());
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+    await pedirNoInstalados();
+    await waitFor(() => expect(juegosHistoricos).toHaveBeenCalledTimes(1));
+
+    // Volver por la barra lateral: A queda invalidada pero sigue en vuelo.
+    await miBibliotecaEnSidebar();
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+
+    // Ahora el manual es admisible como intención pendiente única.
+    const rescan = await waitFor(() => {
+      const b = Array.from(document.querySelectorAll('button')).find((n) =>
+        textoBoton(n).includes('Re-escanear')
+      );
+      if (!b) throw new Error('No hay botón «Re-escanear»');
+      return b;
+    });
+    fireEvent.click(rescan);
+    expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(1);
+
+    // Al liberar A, la intención pendiente se despacha una sola vez.
+    await liquidar(() => a.resolver({ juegos: [JUEGO_HISTORICO], cobertura: 'completa' }));
+    await waitFor(() => expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(2));
+  });
+
+  it('[INC-08.R10] «Mi biblioteca» desde las pruebas de un juego histórico vuelve directo a la rejilla instalada', TIMEOUT, async () => {
+    loadBenchmarksHistoricos.mockResolvedValue([HISTORIAL_HISTORICO]);
+    render(montar());
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+    await pedirNoInstalados();
+    await waitFor(() => expect(screen.getByText('Deskrawl')).toBeTruthy(), { timeout: 5000 });
+    fireEvent.click(screen.getByRole('button', { name: /Deskrawl: 1 prueba guardada/i }));
+    await waitFor(
+      () => expect(screen.getByRole('button', { name: /Volver a los juegos no instalados/i })).toBeTruthy(),
+      { timeout: 5000 }
+    );
+    expect(juegosHistoricos).toHaveBeenCalledTimes(1);
+
+    // Volver por la barra lateral, no por el botón interno de la vista de pruebas.
+    await miBibliotecaEnSidebar();
+
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'), {
+      timeout: 5000,
+    });
+    // No se pasa por la lista histórica ni se consulta nada nuevo.
+    expect(document.body.textContent).not.toContain('Deskrawl');
+    expect(juegosHistoricos).toHaveBeenCalledTimes(1);
+    expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(1);
+  });
+
+  it('[INC-08.R11] una apertura histórica tardía no restaura el detalle ni contamina una apertura posterior', TIMEOUT, async () => {
+    const primera = diferida<unknown[]>();
+    loadBenchmarksHistoricos.mockImplementationOnce(() => {
+      primera.marcarConsumida();
+      return primera.promesa;
+    });
+    render(montar());
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+    await pedirNoInstalados();
+    await waitFor(() => expect(screen.getByText('Deskrawl')).toBeTruthy(), { timeout: 5000 });
+
+    // Abrir las pruebas deja la lectura en vuelo.
+    fireEvent.click(screen.getByRole('button', { name: /Deskrawl: 1 prueba guardada/i }));
+    expect(loadBenchmarksHistoricos).toHaveBeenCalledTimes(1);
+
+    // Volver por la barra lateral antes de que resuelva.
+    await miBibliotecaEnSidebar();
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+
+    // La respuesta vieja llega tarde: no restaura el detalle ni su comando.
+    await liquidar(() => primera.resolver([HISTORIAL_HISTORICO]));
+    expect(document.body.textContent).not.toContain('gamemoderun %command%');
+    expect(document.body.textContent).toContain('Juego A');
+
+    // Una entrada posterior en la histórica sigue funcionando y no hereda nada.
+    loadBenchmarksHistoricos.mockResolvedValueOnce([
+      { ...HISTORIAL_HISTORICO, launch_command: 'SEGUNDA %command%' },
+    ]);
+    await pedirNoInstalados();
+    await waitFor(() => expect(screen.getByText('Deskrawl')).toBeTruthy(), { timeout: 5000 });
+    fireEvent.click(screen.getByRole('button', { name: /Deskrawl: 1 prueba guardada/i }));
+    await waitFor(() => expect(loadBenchmarksHistoricos).toHaveBeenCalledTimes(2));
+    await waitFor(
+      () => expect(document.body.textContent).toContain('SEGUNDA %command%'),
+      { timeout: 5000 }
+    );
+  });
+
+  it('[INC-08.R11b] un rechazo tardío de la apertura histórica no restaura el detalle, no contamina una apertura nueva y no muestra error obsoleto', TIMEOUT, async () => {
+    const primera = diferida<unknown[]>();
+    loadBenchmarksHistoricos.mockImplementationOnce(() => {
+      primera.marcarConsumida();
+      return primera.promesa;
+    });
+    render(montar());
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+    await pedirNoInstalados();
+    await waitFor(() => expect(screen.getByText('Deskrawl')).toBeTruthy(), { timeout: 5000 });
+    fireEvent.click(screen.getByRole('button', { name: /Deskrawl: 1 prueba guardada/i }));
+    expect(loadBenchmarksHistoricos).toHaveBeenCalledTimes(1);
+
+    await miBibliotecaEnSidebar();
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+
+    await liquidar(() => primera.rechazar(new Error('error viejo de apertura')));
+    // La vista de pruebas de la histórica muestra el error dentro de un texto propio
+    // («No se pudieron leer tus pruebas: …»); se comprueba el mensaje realmente pintado.
+    expect(document.body.textContent).not.toContain('No se pudieron leer tus pruebas');
+    expect(document.body.textContent).not.toContain('error viejo de apertura');
+    expect(document.body.textContent).toContain('Juego A');
+
+    // Una apertura histórica posterior, legítima y con resultado distinguible: el rechazo
+    // obsoleto no ha restaurado el detalle anterior ni contamina la apertura nueva.
+    loadBenchmarksHistoricos.mockResolvedValueOnce([
+      { ...HISTORIAL_HISTORICO, launch_command: 'SEGUNDA %command%' },
+    ]);
+    await pedirNoInstalados();
+    await waitFor(() => expect(screen.getByText('Deskrawl')).toBeTruthy(), { timeout: 5000 });
+    fireEvent.click(screen.getByRole('button', { name: /Deskrawl: 1 prueba guardada/i }));
+    await waitFor(() => expect(loadBenchmarksHistoricos).toHaveBeenCalledTimes(2));
+    await waitFor(
+      () => expect(document.body.textContent).toContain('SEGUNDA %command%'),
+      { timeout: 5000 }
+    );
+    // El detalle nuevo es el suyo: no aparece el error obsoleto ni el comando viejo.
+    expect(document.body.textContent).not.toContain('error viejo de apertura');
+    expect(document.body.textContent).not.toContain('No se pudieron leer tus pruebas');
+    expect(document.body.textContent).not.toContain('gamemoderun %command%');
+  });
+
+  it('[INC-08.R17] tras volver con «Mi biblioteca», reentrar en histórica consulta de nuevo y conserva búsqueda y orden (observables)', TIMEOUT, async () => {
+    // Varios juegos históricos distinguibles para que el orden sea observable.
+    const A = { ...JUEGO_HISTORICO, clave: 'appid:4623570', etiqueta: 'Alpha', idsDePruebas: ['h1'] };
+    const M = { ...JUEGO_HISTORICO, clave: 'appid:4623571', appid: 4623571, etiqueta: 'Monstruo', idsDePruebas: ['h2'] };
+    const Z = { ...JUEGO_HISTORICO, clave: 'appid:4623572', appid: 4623572, etiqueta: 'Zeta', idsDePruebas: ['h3'] };
+    juegosHistoricos.mockResolvedValue({ juegos: [M, Z, A], cobertura: 'completa' });
+
+    // Orden observable de las tarjetas históricas: por el `aria-label` de su botón.
+    const ordenVisible = () =>
+      Array.from(document.querySelectorAll('button[aria-label]'))
+        .map((b) => b.getAttribute('aria-label') || '')
+        .filter((l) => /: 1 prueba guardada\. Ver pruebas$/.test(l))
+        .map((l) => l.replace(/: 1 prueba guardada\. Ver pruebas$/, ''));
+
+    render(montar());
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+    await pedirNoInstalados();
+    await waitFor(() => expect(screen.getByText('Alpha')).toBeTruthy(), { timeout: 5000 });
+    expect(juegosHistoricos).toHaveBeenCalledTimes(1);
+
+    // Orden por defecto A–Z.
+    expect(ordenVisible()).toEqual(['Alpha', 'Monstruo', 'Zeta']);
+
+    // Elegir un criterio de orden diferente mediante la interfaz (Z–A).
+    const orden = await waitFor(() => {
+      const b = document.querySelector('button[aria-label="Ordenar de la Z a la A"]');
+      if (!b) throw new Error('No hay botón de orden A–Z');
+      return b as HTMLButtonElement;
+    });
+    fireEvent.click(orden);
+    await waitFor(() => expect(ordenVisible()).toEqual(['Zeta', 'Monstruo', 'Alpha']));
+
+    // Fijar un estado de búsqueda en la vista histórica antes de volver.
+    const buscar = await waitFor(
+      () =>
+        screen.getByRole('searchbox', {
+          name: /Buscar entre los juegos no detectados/i,
+        }) as HTMLInputElement,
+      { timeout: 5000 }
+    );
+    fireEvent.change(buscar, { target: { value: 'a' } });
+    // Filtro aplicado: 'a' deja Alpha y Zeta (Monstruo no la contiene). El orden observable
+    // de ese subconjunto es el criterio conservado (Z–A).
+    expect(ordenVisible()).toEqual(['Zeta', 'Alpha']);
+
+    await miBibliotecaEnSidebar();
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+
+    // Reentrar pide de nuevo (no se resucita el resultado anterior)…
+    await pedirNoInstalados();
+    await waitFor(() => expect(juegosHistoricos).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.getByText('Alpha')).toBeTruthy(), { timeout: 5000 });
+
+    // …y el contexto de búsqueda se conserva.
+    const buscar2 = (await screen.findByRole('searchbox', {
+      name: /Buscar entre los juegos no detectados/i,
+    })) as HTMLInputElement;
+    expect(buscar2.value).toBe('a');
+
+    // …y el criterio de orden se conserva: sigue Z–A.
+    expect(document.querySelector('button[aria-label="Ordenar de la A a la Z"]')).toBeTruthy();
+    // …y el orden efectivo de los resultados es el del criterio conservado: Z–A.
+    expect(ordenVisible()).toEqual(['Zeta', 'Alpha']);
+  });
+
+  /**
+   * [INC-08.R12] Abre la ficha de un juego **instalado** desde el buscador superior.
+   *
+   * Es el camino real de A02: la `Topbar` sigue disponible con la biblioteca histórica
+   * delante, y elegir una sugerencia llama a `pedirAbrirJuego`. No se fuerza ningún estado
+   * interno: se escribe en el buscador y se pulsa la sugerencia, como el usuario.
+   */
+  async function abrirDesdeBuscadorSuperior(nombre: string) {
+    const buscador = document.querySelector(
+      'input[placeholder*="Buscar juegos" i]'
+    ) as HTMLInputElement;
+    if (!buscador) throw new Error('No hay buscador superior');
+    fireEvent.change(buscador, { target: { value: nombre } });
+    const opcion = await waitFor(() => {
+      const o = Array.from(document.querySelectorAll('[role="option"]')).find((n) =>
+        textoBoton(n).includes(nombre)
+      );
+      if (!o) throw new Error(`No hay sugerencia «${nombre}»`);
+      return o;
+    });
+    fireEvent.click(opcion);
+    await waitFor(
+      () => expect(document.body.textContent).toContain('Comando de lanzamiento'),
+      { timeout: 5000 }
+    );
+  }
+
+  it('[INC-08.R12] «Mi biblioteca» tras abrir una ficha instalada desde el buscador vuelve a la rejilla instalada', TIMEOUT, async () => {
+    render(montar());
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+    await pedirNoInstalados();
+    await waitFor(() => expect(screen.getByText('Deskrawl')).toBeTruthy(), { timeout: 5000 });
+
+    // Camino real de A02: ficha instalada abierta con el contexto histórico aún activo.
+    await abrirDesdeBuscadorSuperior('Juego A');
+
+    // Volver por la barra lateral debe dejar la rejilla instalada, sin la histórica.
+    await miBibliotecaEnSidebar();
+
+    // Se espera a que la ficha desaparezca (el cierre de ficha ocurre dentro del destino),
+    // no a que aparezca «Juego A», que también está en la ficha.
+    await waitFor(
+      () => expect(document.body.textContent).not.toContain('Comando de lanzamiento'),
+      { timeout: 5000 }
+    );
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'), {
+      timeout: 5000,
+    });
+    expect(document.body.textContent).not.toContain('Deskrawl');
+    // El retorno no lanza consultas nuevas.
+    expect(juegosHistoricos).toHaveBeenCalledTimes(1);
+    expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(1);
+  });
+
+  it('[INC-08.R13] con cambios pendientes, cancelar el abandono conserva la ficha y los cambios, y el contexto histórico queda vivo (observable al cerrar la ficha)', TIMEOUT, async () => {
+    render(montar());
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+    await pedirNoInstalados();
+    await waitFor(() => expect(screen.getByText('Deskrawl')).toBeTruthy(), { timeout: 5000 });
+    await abrirDesdeBuscadorSuperior('Juego A');
+
+    // Cambio observable en la ficha: editar el comando de lanzamiento.
+    await editar();
+    await waitFor(() => expect(document.body.textContent).toContain('DXVK_HUD=1 %command%'));
+
+    // Intentar volver: aparece el diálogo de cambios sin guardar. Sin perfil cargado, las
+    // salidas son «Seguir editando» y «Descartar cambios» (sin «Guardar y continuar»).
+    await miBibliotecaEnSidebar();
+    await waitFor(() => expect(buscarBoton('Descartar cambios')).toBeTruthy());
+    // Cancelar («Seguir editando», botón principal del diálogo).
+    await pulsar('Seguir editando');
+
+    // La ficha y lo editado siguen ahí: el abandono no se ejecutó.
+    await waitFor(() => expect(document.body.textContent).toContain('DXVK_HUD=1 %command%'));
+    expect(document.body.textContent).toContain('Comando de lanzamiento');
+
+    // El diálogo por sí solo NO acredita que el contexto histórico siga vivo: depende de
+    // los cambios pendientes, no de `historicoVisible`. Se observa de forma indirecta y
+    // legítima: se cierra la ficha desde el breadcrumb («← Biblioteca»), cuyo destino es
+    // solo `cerrarFicha` y no llama a `volverAInstalados`. Si el contexto histórico se
+    // hubiera invalidado al cancelar, caería en la rejilla instalada; si se conservó,
+    // reaparece la lista histórica («Deskrawl»).
+    await pulsar('← Biblioteca');
+    await waitFor(() => expect(buscarBoton('Descartar cambios')).toBeTruthy());
+    await pulsar('Descartar cambios');
+    await liquidar(() => {});
+
+    // El contexto histórico quedó vivo: esta es la vista histórica, no la rejilla instalada.
+    await waitFor(() => expect(screen.getByText('Deskrawl')).toBeTruthy(), { timeout: 5000 });
+    expect(document.body.textContent).not.toContain('Comando de lanzamiento');
+  });
+
+  it('[INC-08.R14] con cambios pendientes, confirmar el descarte regresa a la rejilla instalada', TIMEOUT, async () => {
+    render(montar());
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+    await pedirNoInstalados();
+    await waitFor(() => expect(screen.getByText('Deskrawl')).toBeTruthy(), { timeout: 5000 });
+    await abrirDesdeBuscadorSuperior('Juego A');
+    await editar();
+    await waitFor(() => expect(document.body.textContent).toContain('DXVK_HUD=1 %command%'));
+
+    await miBibliotecaEnSidebar();
+    await waitFor(() => expect(buscarBoton('Descartar cambios')).toBeTruthy());
+    await pulsar('Descartar cambios');
+    await liquidar(() => {});
+
+    // El destino autorizado se ejecuta: rejilla instalada, sin ficha ni histórica.
+    await waitFor(
+      () => expect(document.body.textContent).not.toContain('Comando de lanzamiento'),
+      { timeout: 5000 }
+    );
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'), {
+      timeout: 5000,
+    });
+    expect(document.body.textContent).not.toContain('Deskrawl');
+    expect(juegosHistoricos).toHaveBeenCalledTimes(1);
+    expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(1);
+  });
+
+  it('[INC-08.R15] con perfil cargado, «Guardar y continuar» guarda y ejecuta el retorno', TIMEOUT, async () => {
+    render(montar());
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+    await pedirNoInstalados();
+    await waitFor(() => expect(screen.getByText('Deskrawl')).toBeTruthy(), { timeout: 5000 });
+    await abrirDesdeBuscadorSuperior('Juego A');
+    await cargarPerfil('Perfil uno');
+    await editar();
+
+    await miBibliotecaEnSidebar();
+    await waitFor(() => expect(buscarBoton('Guardar y continuar')).toBeTruthy());
+    // Con perfil cargado el diálogo ofrece las tres salidas en este orden.
+    const acciones = Array.from(document.querySelectorAll('[role="dialog"] button')).map((b) =>
+      textoBoton(b).trim()
+    );
+    expect(acciones).toEqual(['Cancelar', 'Descartar', 'Guardar y continuar']);
+
+    await pulsar('Guardar y continuar');
+    await waitFor(() => expect(updateProfile).toHaveBeenCalledTimes(1));
+
+    // El destino se ejecutó: la ficha se cierra y vuelve la rejilla instalada, sin histórica.
+    await waitFor(
+      () => expect(document.body.textContent).not.toContain('Comando de lanzamiento'),
+      { timeout: 5000 }
+    );
+    expect(document.body.textContent).not.toContain('Deskrawl');
+    expect(juegosHistoricos).toHaveBeenCalledTimes(1);
+  });
+
+  it('[INC-08.R15b] con perfil cargado, un guardado fallido no ejecuta el retorno y avisa', TIMEOUT, async () => {
+    updateProfile.mockRejectedValueOnce(new Error('no se pudo escribir'));
+    render(montar());
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+    await pedirNoInstalados();
+    await waitFor(() => expect(screen.getByText('Deskrawl')).toBeTruthy(), { timeout: 5000 });
+    await abrirDesdeBuscadorSuperior('Juego A');
+    await cargarPerfil('Perfil uno');
+    await editar();
+
+    await miBibliotecaEnSidebar();
+    await waitFor(() => expect(buscarBoton('Guardar y continuar')).toBeTruthy());
+    await pulsar('Guardar y continuar');
+
+    await waitFor(() => expect(updateProfile).toHaveBeenCalledTimes(1));
+    // El fallo se comunica y la ficha se conserva (no se navega).
+    await waitFor(() =>
+      expect(document.body.textContent).toContain('Error al actualizar perfil')
+    );
+    expect(document.body.textContent).toContain('DXVK_HUD=1 %command%');
+    expect(document.body.textContent).toContain('Comando de lanzamiento');
+  });
+
+  it('[INC-08.R15c] con perfil cargado, editar durante el guardado de «Guardar y continuar» no navega (desactualizado)', TIMEOUT, async () => {
+    // `ConfirmDialog` cierra el diálogo al pulsar; el guardado sigue en vuelo. Si el usuario
+    // vuelve a editar antes de que resuelva, la instantánea cambia y el resultado es
+    // `desactualizado`: no autoriza a continuar y la ficha se conserva (no se ejecuta el
+    // destino diferido). Es el nuevo punto de entrada por «Mi biblioteca».
+    const guardado = diferida<unknown>();
+    updateProfile.mockImplementationOnce(() => {
+      guardado.marcarConsumida();
+      return guardado.promesa;
+    });
+    render(montar());
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+    await pedirNoInstalados();
+    await waitFor(() => expect(screen.getByText('Deskrawl')).toBeTruthy(), { timeout: 5000 });
+    await abrirDesdeBuscadorSuperior('Juego A');
+    await cargarPerfil('Perfil uno');
+    await editar();
+
+    await miBibliotecaEnSidebar();
+    await waitFor(() => expect(buscarBoton('Guardar y continuar')).toBeTruthy());
+    await pulsar('Guardar y continuar');
+    await waitFor(() => expect(updateProfile).toHaveBeenCalledTimes(1));
+
+    // El diálogo ya se cerró y el guardado sigue en vuelo: una edición posterior legítima
+    // deja la instantánea distinta de la enviada.
+    await editar();
+
+    // Resolver la escritura: aunque el IPC confirma, con ediciones posteriores el resultado
+    // es `desactualizado` y NO se ejecuta el destino diferido.
+    await liquidar(() => guardado.resolver(undefined));
+
+    // Sigue en la ficha (no se navegó a la rejilla instalada) y el destino no se consumió.
+    await waitFor(() => expect(document.body.textContent).toContain('Comando de lanzamiento'));
+    expect(document.body.textContent).toContain('DXVK_HUD=1 %command%');
+    expect(document.body.textContent).not.toContain('Deskrawl');
+    expect(juegosHistoricos).toHaveBeenCalledTimes(1);
+    expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(1);
+  });
+
+  it('[INC-08.R16] el bloqueo de navegación durante un guardado impide el retorno con «Mi biblioteca»', TIMEOUT, async () => {
+    // El bloqueo (D3-F1) solo se activa con una escritura de comparación en vuelo. Se
+    // reproduce por la ruta real: ficha instalada, vista «Pruebas del juego», comparación y
+    // «Guardar comparación» sin responder.
+    saveComparisonEvaluada.mockReturnValue(new Promise(() => {}));
+    loadBenchmarksForGame.mockResolvedValue([bench('g1', 1), bench('g2', 2, { low1: 70 })]);
+    compareBenchmarksEvaluada.mockResolvedValue({
+      comparacion: {
+        baseline: { id: 'g1', avg_fps: 60, fps_1_percent_low: 50, fps_0_1_percent_low: 40 },
+        test: { id: 'g2', avg_fps: 60, fps_1_percent_low: 70, fps_0_1_percent_low: 40 },
+        deltas: {},
+      },
+      evaluacion: {
+        metodologia_interpretacion: 'v1',
+        evaluada_en: '2026-11-01 10:00:00',
+        referencia: { id: 'g1' },
+        candidata: { id: 'g2' },
+        estado: 'mejora',
+        confianza: 'provisional',
+        condiciones: { compatibilidad_metodologica: 'establecida' },
+        motivos: [],
+        limitaciones: [],
+        metricas: [],
+      },
+    });
+
+    render(montar());
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+    await pedirNoInstalados();
+    await waitFor(() => expect(screen.getByText('Deskrawl')).toBeTruthy(), { timeout: 5000 });
+    await abrirDesdeBuscadorSuperior('Juego A');
+
+    // Entrar en «Pruebas del juego» de la ficha instalada abierta desde la histórica.
+    fireEvent.click(
+      await waitFor(() => {
+        const b = Array.from(document.querySelectorAll('button')).find((n) =>
+          textoBoton(n).includes('Pruebas del juego')
+        );
+        if (!b) throw new Error('sin botón «Pruebas del juego»');
+        return b;
+      })
+    );
+    const vista = () => document.querySelector('[aria-labelledby="titulo-pruebas-juego"]');
+    await waitFor(() => expect(vista()).not.toBeNull(), { timeout: 10000 });
+    await screen.findByText(/Comparar pruebas/i);
+    fireEvent.click(await screen.findByLabelText('Prueba 1 como referencia'));
+    fireEvent.click(await screen.findByLabelText('Prueba 2 como candidata'));
+    fireEvent.click(await screen.findByTestId('comparar-pruebas'));
+    await waitFor(() => expect(compareBenchmarksEvaluada).toHaveBeenCalled());
+    fireEvent.click(await screen.findByRole('button', { name: /Guardar comparación/ }));
+
+    // Control de vacuidad: la escritura está realmente en vuelo.
+    expect(saveComparisonEvaluada).toHaveBeenCalled();
+
+    // Con el cerrojo tomado, «Mi biblioteca» no navega y avisa con el aviso de siempre.
+    const aside = document.querySelector('aside');
+    const miBib = Array.from(aside!.querySelectorAll('button')).find((x) =>
+      /^Mi biblioteca/i.test(textoBoton(x))
+    )!;
+    fireEvent.click(miBib);
+
+    expect(vista()).not.toBeNull();
+    await waitFor(() =>
+      expect(document.body.textContent).toContain('Espera a que termine el guardado')
+    );
+  });
+
   it('no pide nada al arrancar la app', TIMEOUT, async () => {
     render(montar());
     await waitFor(() => expect(document.body.textContent).toContain('Juego A'));

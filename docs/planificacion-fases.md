@@ -17,7 +17,9 @@ quedan aplazadas** por decisión del propietario y **no están corregidas**. **6
 CURSO y no cerrada** (véase §6.5.E vigente más abajo): **6.5.E.1** implementada, auditada y
 **abierta** (validación real integral incompleta); **INC-06** con aceptación técnica local y
 real, **CERRADA oficialmente el 2026-12-15** con el commit de consolidación `20e86e5` (push del
-propietario y CI remoto verde); **6.5.E.2 no iniciada**.
+propietario y CI remoto verde); **INC-08** implementada, validada técnica y realmente (7/7),
+consolidación documental realizada y **pendiente de auditoría documental, commit, push y CI
+remoto verde — no cerrada**; **6.5.E.2 no iniciada**.
 
 **La validación empírica de la metodología estadística designada como C–F está aplazada por
 decisión expresa** del usuario y ChatGPT. Ese aplazamiento **deja de bloquear** el cierre
@@ -170,7 +172,7 @@ aprobado están cerradas; **F19.1 y F19.6 quedan aplazadas**, sin corregir.
 DEP-04** (dependencias), pendientes **antes de la distribución pública**. **6.5.E está en curso**
 (véase §6.5.E vigente más abajo).
 
-### Estado de 6.5.E — 6.5.E.1 e INC-06 (vigente)
+### Estado de 6.5.E — 6.5.E.1, INC-06 e INC-08 (vigente)
 
 **6.5.E está EN CURSO y no cerrada.**
 
@@ -190,10 +192,12 @@ DEP-04** (dependencias), pendientes **antes de la distribución pública**. **6.
   pendientes), INC-02 (detección duplicada de sesiones), INC-03 (detección y grabaciones de
   Dungeons And Dynasties), INC-04 (exclusión de juegos instalados de la biblioteca histórica),
   INC-05 (portadas históricas), INC-07 (atribución de grabaciones sin identidad acreditada;
-  el intento D0 fue rechazado y retirado), INC-08 (navegación desde biblioteca histórica) e
-  INC-09 (recogida automática, pendiente de reevaluación).
-- **Siguiente intervención: INC-08** (navegación desde la biblioteca histórica), que comienza
-  **exclusivamente por diagnóstico y diseño** y requiere autorización.
+  el intento D0 fue rechazado y retirado) e INC-09 (recogida automática, pendiente de
+  reevaluación).
+- **INC-08 — Navegación desde la biblioteca histórica**: **implementación, validación técnica y
+  validación real aprobadas** (7/7 comprobaciones reales del propietario); **consolidación
+  documental realizada**; **pendiente de auditoría documental, commit, push y CI remoto
+  verde — no cerrada oficialmente**.
 - **6.5.E.2 no iniciada.** Solo cuando se autorice.
 - **F19.1 y F19.6 continúan aplazadas** y **DEP-01 a DEP-04 permanecen abiertas**.
 
