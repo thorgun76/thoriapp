@@ -18,9 +18,11 @@ CURSO y no cerrada** (véase §6.5.E vigente más abajo): **6.5.E.1** implementa
 **abierta** (validación real integral incompleta); **INC-06** con aceptación técnica local y
 real, **CERRADA oficialmente el 2026-12-15** con el commit de consolidación `20e86e5` (push del
 propietario y CI remoto verde); **INC-08 CERRADA oficialmente el 2026-12-16** con el commit de
-consolidación `c19285c` (push del propietario y CI remoto verde); **6.5.E.2 no iniciada**.
-**Siguiente intervención: INC-01.A** (diálogo de cambios pendientes: guardar y continuar),
-autorizada **exclusivamente para diagnóstico y diseño**.
+consolidación `c19285c` (push del propietario y CI remoto verde); **INC-01 RESUELTA** técnica
+y funcionalmente y consolidada en **`2fbe44a`** (push del propietario y **CI remoto verde
+confirmado por el propietario**); **cierre documental de INC-01 pendiente de publicación**;
+**6.5.E.2 no iniciada**; **6.5.F y 6.5.G no iniciadas**. **Siguiente intervención: por decidir**
+con el propietario y el auditor. **No autorizar automáticamente ninguna implementación.**
 
 **La validación empírica de la metodología estadística designada como C–F está aplazada por
 decisión expresa** del usuario y ChatGPT. Ese aplazamiento **deja de bloquear** el cierre
@@ -173,7 +175,7 @@ aprobado están cerradas; **F19.1 y F19.6 quedan aplazadas**, sin corregir.
 DEP-04** (dependencias), pendientes **antes de la distribución pública**. **6.5.E está en curso**
 (véase §6.5.E vigente más abajo).
 
-### Estado de 6.5.E — 6.5.E.1, INC-06, INC-08 e INC-01.A (vigente)
+### Estado de 6.5.E — 6.5.E.1, INC-06, INC-08 e INC-01 (vigente)
 
 **6.5.E está EN CURSO y no cerrada.**
 
@@ -189,12 +191,17 @@ DEP-04** (dependencias), pendientes **antes de la distribución pública**. **6.
   Heronite 2.2.0), C.2 (validación real del propietario), C.3 (validación integral local),
   C.4 (consolidación auditada), C.5 (consolidación documental) y C.6 (cierre oficial).
   Detalle en `STATUS.md` §INC-06.
-- **Incidencias pendientes, no resueltas**: INC-01 (guardar y salir en el diálogo de cambios
-  pendientes), INC-02 (detección duplicada de sesiones), INC-03 (detección y grabaciones de
-  Dungeons And Dynasties), INC-04 (exclusión de juegos instalados de la biblioteca histórica),
-  INC-05 (portadas históricas), INC-07 (atribución de grabaciones sin identidad acreditada;
-  el intento D0 fue rechazado y retirado) e INC-09 (recogida automática, pendiente de
-  reevaluación).
+- **INC-01 — Diálogo de cambios pendientes: guardar y continuar**: **RESUELTA técnica y
+  funcionalmente** y **consolidada en `2fbe44a`** (`fix: resolver INC-01 y unificar guardado y
+  aislamiento del foco`), push del propietario y **CI remoto verde** confirmado por el
+  propietario; validación real definitiva **G.11 9/9**; **47 regresiones `[INC-01.Rxx]`**;
+  auditoría integral aprobada. **Cierre documental pendiente de publicación** (su commit aún no
+  existe). Detalle en `STATUS.md` §INC-01.
+- **Incidencias pendientes, no resueltas**: INC-02 (detección duplicada de sesiones), INC-03
+  (detección y grabaciones de Dungeons And Dynasties), INC-04 (exclusión de juegos instalados
+  de la biblioteca histórica), INC-05 (portadas históricas), INC-07 (atribución de grabaciones
+  sin identidad acreditada; el intento D0 fue rechazado y retirado) e INC-09 (recogida
+  automática, pendiente de reevaluación).
 - **INC-08 — Navegación desde la biblioteca histórica**: **CERRADA oficialmente el
   2026-12-16** con el commit de consolidación **`c19285c`** (`fix: corregir navegación desde la
   biblioteca histórica (INC-08)`), push del propietario y **CI remoto verde** confirmado por el
@@ -204,10 +211,9 @@ DEP-04** (dependencias), pendientes **antes de la distribución pública**. **6.
   fallos (2, 4 y paralelismo predeterminado); TypeScript, build, Clippy y `git diff --check`
   satisfactorios; `npm audit --omit=dev` 0; `cargo audit` 7 advertencias conocidas. Detalle y
   reservas de auditoría en `STATUS.md` §INC-08.
-- **Siguiente intervención: INC-01.A — Diálogo de cambios pendientes: guardar y continuar**,
-  autorizada **exclusivamente para diagnóstico y diseño** (no es autorización de
-  implementación). Líneas de investigación y estado: `STATUS.md` §INC-01.A.
-- **6.5.E.2 no iniciada.** Solo cuando se autorice.
+- **Siguiente intervención: por decidir** con el propietario y el auditor. **No autorizar
+  automáticamente ninguna implementación** ni iniciar 6.5.E.2.
+- **6.5.E.2 no iniciada.** Solo cuando se autorice. **6.5.F y 6.5.G no iniciadas.**
 - **F19.1 y F19.6 continúan aplazadas** y **DEP-01 a DEP-04 permanecen abiertas**.
 
 #### F19.4 — Heronite (**cerrada en el alcance aprobado; consolidación `fdf7170`**)

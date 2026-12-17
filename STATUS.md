@@ -1,10 +1,10 @@
 # Estado del proyecto
 
-Última actualización: **cierre oficial de INC-08 y traspaso a INC-01.A** (INC-08.D.3, 2026-12-16).
-Última fase cerrada definitivamente: **6.5.E.0** (commit de consolidación `6a83ea7`). Último bloque cerrado: **INC-08** (commit de consolidación `c19285c`).
-Precedente cerrado: **INC-06** (commit de consolidación `20e86e5`).
+Última actualización: **cierre documental definitivo de INC-01 y preparación del siguiente traspaso** (INC-01.K, 2026-12-17).
+Última fase cerrada definitivamente: **6.5.E.0** (commit de consolidación `6a83ea7`). Último bloque cerrado oficialmente: **INC-01** (resuelta y consolidada en `2fbe44a`; cierre documental pendiente de publicación de este cambio).
+Precedentes cerrados: **INC-08** (commit de consolidación `c19285c`, cierre documental `5dafdd1`) e **INC-06** (commit de consolidación `20e86e5`, cierre documental `e9bb5ac`).
 
-> **6.5.E en curso: 6.5.E.1 implementada (fase ABIERTA, validación real integral incompleta); INC-06 CERRADA oficialmente el 2026-12-15** (commit de consolidación `20e86e5`, push del propietario y CI remoto verde confirmado por el propietario). **INC-08 CERRADA oficialmente el 2026-12-16** (commit de consolidación `c19285c`, `fix: corregir navegación desde la biblioteca histórica (INC-08)`, push del propietario y CI remoto verde confirmado por el propietario). **Siguiente intervención: INC-01.A** (diálogo de cambios pendientes: guardar y continuar), autorizada **exclusivamente para diagnóstico y diseño**. Incidencias INC-01 a INC-05, INC-07 e INC-09 pendientes (D0 de INC-07 rechazado y retirado). F19.1 y F19.6 aplazadas; DEP-01 a DEP-04 abiertas. **6.5.E.2 no iniciada.** Véase §INC-08, §6.5.E.1 e §INC-06.
+> **6.5.E en curso: 6.5.E.1 implementada (fase ABIERTA, validación real integral incompleta); INC-06 CERRADA oficialmente el 2026-12-15** (commit de consolidación `20e86e5`, push del propietario y CI remoto verde confirmado por el propietario). **INC-08 CERRADA oficialmente el 2026-12-16** (commit de consolidación `c19285c`, `fix: corregir navegación desde la biblioteca histórica (INC-08)`, push del propietario y CI remoto verde confirmado por el propietario; cierre documental definitivo `5dafdd1`). **INC-01 RESUELTA técnicamente y funcionalmente; consolidada en `2fbe44a`** (`fix: resolver INC-01 y unificar guardado y aislamiento del foco`), push del propietario y CI remoto verde confirmado por el propietario; validación real definitiva **G.11 9/9**; **su cierre documental está pendiente de publicación de este cambio** y su commit documental aún no existe. **Siguiente intervención: por decidir** con el propietario y el auditor en la nueva conversación. Incidencias INC-02 a INC-05, INC-07 e INC-09 pendientes (D0 de INC-07 rechazado y retirado). F19.1 y F19.6 aplazadas; DEP-01 a DEP-04 abiertas. **6.5.E.2 no iniciada**; **6.5.F y 6.5.G no iniciadas**. Véase §INC-01, §INC-08, §6.5.E.1 e §INC-06.
 
 > **6.5.E.0 CERRADA el 2026-12-13.** Auditada externamente en su consolidación documental,
 > **publicada** en `origin/main` con el commit de consolidación **`6a83ea7`** y **CI remoto
@@ -5026,7 +5026,7 @@ tipada (C; C.2 implementado, C.3 pendiente).
 | **6.5.D.2** | **Cerrada.** Guardar comparaciones desde las pruebas del juego (2026-12-09). |
 | **6.5.D.3** | **CERRADA.** Pruebas del juego: de modal a subvista integrada. Commit `19b4f8d`, push desde Linux anfitrión y CI remoto verde (véase §6.5.D.3). |
 | **6.5.E.0** | **CERRADA.** Auditoría y corrección de escáneres (2026-12-13). Commit de consolidación `6a83ea7`, push desde Linux anfitrión y CI remoto verde (véase §6.5.E.0). F19.1 y F19.6 aplazadas. |
-| 6.5.E | Juegos no instalados y datos conservados. **En curso**: 6.5.E.1 (biblioteca histórica) implementada, **fase abierta** (validación real integral incompleta); **INC-06 CERRADA oficialmente el 2026-12-15** (commit de consolidación `20e86e5`, push del propietario y CI remoto verde); **INC-08 CERRADA oficialmente el 2026-12-16** (commit de consolidación `c19285c`, push del propietario y CI remoto verde). 6.5.E.2 no iniciada. Siguiente intervención: INC-01.A (diagnóstico y diseño). |
+| 6.5.E | Juegos no instalados y datos conservados. **En curso**: 6.5.E.1 (biblioteca histórica) implementada, **fase abierta** (validación real integral incompleta); **INC-06 CERRADA oficialmente el 2026-12-15** (commit de consolidación `20e86e5`, push del propietario y CI remoto verde); **INC-08 CERRADA oficialmente el 2026-12-16** (commit de consolidación `c19285c`, push del propietario y CI remoto verde; cierre documental `5dafdd1`); **INC-01 RESUELTA** y consolidada en `2fbe44a` (CI remoto verde). 6.5.E.2 no iniciada. Siguiente intervención: por decidir. |
 | 6.5.F | Limpieza UX/UI. **Pendiente.** |
 | 6.5.G | Validación integral. **Pendiente.** |
 
@@ -5792,10 +5792,12 @@ documental de cierre (C.6): aún no existe.
 
 **Traspaso:** **INC-08** (navegación desde la biblioteca histórica) está **CERRADA
 oficialmente el 2026-12-16** (commit de consolidación `c19285c`, push del propietario y CI
-remoto verde confirmado por el propietario; véase §INC-08). **Siguiente intervención:
-INC-01.A** (diálogo de cambios pendientes: guardar y continuar), autorizada **exclusivamente
-para diagnóstico y diseño**. **6.5.E.1 permanece ABIERTA** (validación real integral
-incompleta) y **6.5.E sigue en curso**; **6.5.E.2 no iniciada**.
+remoto verde confirmado por el propietario; véase §INC-08), con **cierre documental definitivo
+`5dafdd1`**. **INC-01 está RESUELTA** técnica y funcionalmente y consolidada en `2fbe44a`
+(CI remoto verde confirmado por el propietario; véase §INC-01); su cierre documental queda
+**pendiente de publicación de este cambio**. **Siguiente intervención: por decidir** con el
+propietario y el auditor en la nueva conversación. **6.5.E.1 permanece ABIERTA** (validación
+real integral incompleta) y **6.5.E sigue en curso**; **6.5.E.2 no iniciada**.
 
 #### Referencia externa — Heronite 2.2.0
 
@@ -5817,19 +5819,22 @@ incompleta) y **6.5.E sigue en curso**; **6.5.E.2 no iniciada**.
 
 | Ref. | Contenido | Estado |
 |---|---|---|
-| **INC-01** | Diálogo de cambios pendientes: guardar y salir. | Pendiente. **Siguiente intervención: INC-01.A**, autorizada solo para diagnóstico y diseño (véase §INC-01.A). |
 | **INC-02** | Detección duplicada de sesiones. | Pendiente. |
 | **INC-03** | Detección y grabaciones de Dungeons And Dynasties. | Pendiente. |
 | **INC-04** | Exclusión de juegos instalados de la biblioteca histórica. | Pendiente. |
 | **INC-05** | Portadas históricas. | Pendiente. |
 | **INC-07** | Atribución de grabaciones sin identidad acreditada. **El intento D0 fue rechazado y retirado.** No se autorizan atribuciones retrospectivas ni inferencias débiles de identidad. | Pendiente. |
-| **INC-08** | Navegación desde la biblioteca histórica. **CERRADA oficialmente el 2026-12-16**: commit de consolidación `c19285c`, push del propietario y CI remoto verde confirmado por el propietario; validación técnica y real (7/7) aprobadas. | **CERRADA.** |
+| **INC-08** | Navegación desde la biblioteca histórica. **CERRADA oficialmente el 2026-12-16**: commit de consolidación `c19285c`, push del propietario y CI remoto verde confirmado por el propietario; validación técnica y real (7/7) aprobadas. **Cierre documental definitivo `5dafdd1`.** | **CERRADA.** |
 | **INC-09** | Recogida automática, pendiente de reevaluación. | Pendiente. |
+
+**INC-01 no figura en esta lista**: está **RESUELTA** técnica y funcionalmente y consolidada
+en `2fbe44a` (CI remoto verde confirmado por el propietario); su cierre documental queda
+pendiente de publicación de este cambio (véase §INC-01).
 
 Se mantienen además **F19.1** y **F19.6** (aplazadas, defectos no corregidos) y **DEP-01 a
 DEP-04** (abiertas), y las restantes deudas previas registradas en este documento. **6.5.E.2 no
-iniciada.** **INC-08 está CERRADA** (véase §INC-08); la siguiente intervención es **INC-01.A**
-(solo diagnóstico y diseño).
+iniciada.** **INC-08 está CERRADA** (véase §INC-08) e **INC-01 RESUELTA** (véase §INC-01);
+la **siguiente intervención está por decidir** con el propietario y el auditor.
 
 #### Observaciones del procedimiento de validación (INC-06.C.3/C.4)
 
@@ -5915,33 +5920,124 @@ ZIP `/tmp/thoriapp-inc08-c1-auditoria.zip`; conservados sin limpieza. El ZIP de 
 consolidación documental (INC-08.D.2) está auditizado favorablemente. La recopilación de
 INC-08.D.1/D.2 y la auditoría externa están completadas.
 
-### INC-01.A — Diálogo de cambios pendientes: guardar y continuar (siguiente intervención: **solo diagnóstico y diseño**)
+### INC-01 — Diálogo de cambios pendientes: guardar y continuar (**RESUELTA técnica y funcionalmente; consolidada en `2fbe44a`; cierre documental pendiente de publicación**)
 
-**Estado:** **pendiente de diagnóstico y diseño**; **autorizada exclusivamente para
-diagnóstico y diseño**, sin implementación. **No iniciada.**
+**Estado:** **RESUELTA técnica y funcionalmente** y **consolidada en `2fbe44a`**
+(`fix: resolver INC-01 y unificar guardado y aislamiento del foco`), commit del propietario,
+publicado (push) por él, con **CI remoto verde confirmado por el propietario**.
+**8 archivos cambiados, 3328 inserciones, 214 eliminaciones**. **Validación real definitiva
+G.11: 9/9** (0 fallidas, 0 pendientes). **Auditoría integral aprobada (H.2)**.
+**Cierre documental definitivo: pendiente de publicación de este cambio (INC-01.K)**; su
+commit documental aún no existe y su hash no se inventa.
 
-**Origen.** Durante la validación real de INC-08 (C.2, V07) el propietario volvió a señalar
-que el diálogo de cambios pendientes no ofrece una opción de guardado en determinados
-escenarios. La captura aportada muestra las opciones de **descartar cambios** y **seguir
-editando**. La incidencia ya estaba registrada como **INC-01**.
+**Origen.** Durante la validación real de INC-08 (C.2, V07) el propietario señaló que el
+diálogo de cambios pendientes no ofrecía opción de guardado en determinados escenarios
+(captura: «Seguir editando» / «Descartar cambios»). La incidencia ya estaba registrada como
+**INC-01**.
 
-**Hipótesis respaldada por la revisión previa de `App.tsx`:** la disponibilidad de «Guardar y
-continuar» depende de la existencia de un **perfil cargado** (con perfil: «Cancelar»,
-«Descartar», «Guardar y continuar»; sin perfil: «Seguir editando», «Descartar cambios»).
+**Diagnóstico (INC-01.A.1, solo lectura).** La disponibilidad de «Guardar y continuar»
+dependía de la existencia de un **perfil cargado**: `src/App.tsx` condicionaba el botón a
+`perfilCargado`, de modo que sin perfil solo quedaban «Seguir editando» y «Descartar
+cambios». Con perfil: «Cancelar», «Descartar» y «Guardar y continuar».
 
-**Líneas de investigación del futuro diagnóstico (no un diseño definitivo ni autorización de
-implementación):**
+**Alcance corregido (INC-01.B a INC-01.H).**
 
-- Guardado de cambios cuando existe un perfil cargado.
-- Creación de un perfil cuando no existe uno cargado.
-- Reutilización de los mecanismos actuales de guardado.
-- Continuación de la navegación únicamente tras un guardado satisfactorio.
-- Conservación de la ficha y los cambios ante cancelación, fallo, obsolescencia o
-  desactualización.
+- **Un único sistema de guardado** que reutiliza los mecanismos existentes (sin duplicar
+  lógica entre frontend y backend).
+- **Guardado y continuación con perfil cargado y sin él**; **creación** mediante el modal
+  existente (`SaveProfileModal`) y **actualización** del perfil cargado.
+- **Guardado y continuación en las tres rutas de navegación afectadas**.
+- **Navegación solo tras guardado confirmado y vigente**; protección frente a cancelación,
+  fallo, obsolescencia, desactualización y acciones concurrentes (guarda de adquisición).
+- **Conservación de cambios posteriores a una instantánea persistida** y **prevención de
+  duplicados involuntarios**; tratamiento de la **incertidumbre de persistencia**.
+- **Corrección de la referencia inicial** ante ediciones tempranas de comando y Proton.
+- **Unificación visual de los tres diálogos afectados** y eliminación del botón
+  **«Cancelar» duplicado** (extensión retrocompatible de `useConfirm`/`ConfirmDialog`).
+- **Aislamiento del fondo (`inert`) y navegación por teclado**: ciclo de Tab localizado,
+  `focusin` de recuperación en los diálogos.
+- **Extracción del hook compartido `useTrampaDeFoco`** (`src/hooks/useTrampaDeFoco.ts`)
+  entre `ConfirmDialog` y `SaveProfileModal`.
+- **Sin cambios en Rust, IPC, formatos persistidos, identidad de juegos ni el coordinador de
+  INC-06.**
 
-**Restricciones vigentes:** **INC-06 cerrada**; **INC-08 cerrada**; **INC-01 pendiente de
-diagnóstico y diseño**; **6.5.E.1 abierta**; **6.5.E.2 no iniciada**; **DEP-01 a DEP-04** y
-**F19.1/F19.6** conservan su estado. **No se reabre ninguna fase cerrada.**
+**Regresiones nuevas.** **47 pruebas `[INC-01.Rxx]`** (R01–R47) en `src/App.test.tsx`,
+`ConfirmDialog.test.tsx` y `SaveProfileModal.test.tsx`; están **dentro** de las 2384 pruebas
+frontend y **no se suman dos veces**.
+
+**Historial de bloques (resumen; auditorías favorables y correcciones de diagnóstico):**
+
+| Bloque | Objeto | Resultado |
+|---|---|---|
+| **A.1/A.2** | Diagnóstico solo lectura y ZIP de evidencias. | Causa raíz acreditada en `src/App.tsx` (condición `perfilCargado`). |
+| **B** | «Guardar y continuación» coherente también sin perfil cargado; `SaveProfileModal` habilitado; intención de navegación de un solo uso; `saveProfile(): Promise<ResultadoPersistencia>`. | Implementación inicial; auditoría posterior identificó aspectos pendientes de corrección. |
+| **C.1/C.3** | Recopilación y corrección localizada de H01–H07; `registrarIntencionDeNavegacion`, `descartarIntencionDeNavegacion`, `intencionSigueVigente`; sondeo del modal (20 ms); R09, R21–R28. | Validación dirigida verde. |
+| **C.4/C.6/C.7** | Intención de navegación con `contexto`, captura temprana, `actualizarYContinuar`; R29–R35. | Validación dirigida verde. |
+| **C.9/C.10** | Riesgo potencial de segunda invocación de `actualizarYContinuar`; alcanzabilidad real no demostrada; guarda de adquisición `if (guardadoConContinuacion.current) return;`. | R36; validación integral verde. |
+| **E.1/E.2** | V04 y dos defectos UX/UI del `ConfirmDialog`: `onDismiss` separado de `onClose`, icono tipado, ancho `max-w-[660px]` solo en `cambios`; R37–R41 + 6 pruebas de componente. | Corrección implementada; validación real posterior satisfactoria en G. |
+| **E.5/E.6/E.7/E.8** | Contraste de seguridad de `onDismiss` (corrección propuesta rechazada); diseño de aislamiento modal y propiedad de la intención; implementación de `inert` + ARIA + retirada de 6 asignaciones incondicionales de intención; ciclo de Tab localizado; foco en estado `guardando`; restauración de foco solo al cancelar; R42–R44 + 7 pruebas de componente. | Auditada y aprobada (E.9). |
+| **F** | Validación integral definitiva: 13 ejecuciones, todas exit code 0. | Evidencias `/tmp/inc01f-valid.16zQAc`. |
+| **G.1/G.2/G.3** | Fallo real de aislamiento del teclado (V16): diagnóstico y corrección localizada en `SaveProfileModal` (ciclo explícito de Tab + `focusin` de recuperación); 11 regresiones; 8 ejecuciones formales. | Validación dirigida verde. |
+| **G.7/G.8/G.9** | Diagnóstico y diseño del aislamiento compartido del foco: hook `useTrampaDeFoco` compartido entre `ConfirmDialog` y `SaveProfileModal`, ampliación de `inert` a `showSaveProfileModal || !!confirmState`, `tabIndex={-1}` en el contenedor del diálogo; 10 pruebas nuevas (6→16) + R45–R47 (156→159). | Validación dirigida verde; ZIP de auditoría G.9. |
+| **G.11** | **Validación real definitiva del propietario: 9/9** (G11.01–G11.09), 0 fallidas, 0 pendientes. **V16 validada en el entorno real.** | Comunicada por el propietario. |
+| **H** | Validación integral definitiva: **13 ejecuciones**, todas EXIT=0. | Evidencias `/tmp/inc01h-valid.0YkcvY`. |
+| **H.1** | Recopilación mecánica de evidencias: ZIP `/tmp/thoriapp-inc01-h1-auditoria.zip`, **337 195 bytes**, SHA-256 `c8c93bc286e1ac7247eab65e422534021d90168a9a705b540a8ace688b495680`, **80 entradas = 72 archivos + 8 directorios**, 0 duplicados, manifiesto 71/71 verificado. | **Auditoría integral H.2: aprobada.** |
+| **K** | Cierre documental definitivo (este cambio). | Pendiente de publicación del commit documental. |
+
+**Validación automatizada (H, en contenedor Docker/jsdom).**
+
+- **Frontend:** 100 archivos, **2384 pruebas superadas**, 0 fallidas, con 2 workers, 4 workers
+y predeterminado. Las **47 regresiones dirigidas `[INC-01.Rxx]`** están **incluidas** en las
+2384 y **no se suman**.
+- **Rust (`cargo test --locked --bins`):** **2140 superadas, 33 ignoradas**, 0 fallidas, con
+2 hilos, 4 hilos y predeterminado.
+- **Total de pruebas distintas superadas: 4524** (2384 frontend + 2140 Rust; **las tres
+ejecuciones integrales no se suman entre sí**).
+- **TypeScript** (`tsc --noEmit`), **build** (`npm run build`), **Clippy**
+(`cargo clippy --locked --bins -- -D warnings`) y **`git diff --check`** satisfactorios.
+- **`npm audit --omit=dev`:** **0 vulnerabilidades**. **`cargo audit`:** **7 advertencias
+conocidas**, idénticas a F; **DEP-01 a DEP-04 no se declaran resueltas**.
+- **13/13 ejecuciones con exit code 0**.
+
+**Evidencias de auditoría.** La recopilación mecánica H.1 incluye **45/45 evidencias
+originales de H** conservadas, **8/8 archivos de código idénticos a G.9** (comparación byte a
+byte) y **13/13 exit codes satisfactorios**. **Discrepancia documental registrada (no
+corregida):** `estado-inicial.txt` de H no contiene sección de lockfiles (0 apariciones de
+«lock»); los hashes de lockfiles constan en `lockfiles.txt` de H, coincidentes con
+`estado-final.txt` y con HEAD. No se modificó el registro original.
+
+**Validación real del propietario (equipo real; no sustituida por Docker/jsdom).**
+
+- **Validación E inicial:** **11/12** correctas; **V04 falla**.
+- **Tras la corrección de V04 (G):** **17/18** correctas; **V16 falla**.
+- **Diagnóstico:** el defecto de foco estaba en **`ConfirmDialog`**, no exclusivamente en
+`SaveProfileModal`.
+- **G.11 definitiva:** **9/9** correctas, 0 fallidas, 0 pendientes; **V16 resuelta y validada
+en el equipo real**.
+
+**Limitaciones y reservas vigentes (no defectos demostrados).**
+
+- jsdom **no implementa `inert`** ni navegación nativa con Tab; la eficacia de `inert` en el
+WebKitGTK de Tauri 2 **no se verifica en el contenedor** (sin X).
+- La validación en Docker/jsdom **no acredita** la detección real ni el comportamiento
+específico del anfitrión; la versión de WebKitGTK del anfitrión **es desconocida**.
+- No se ejecutó **Tauri gráficamente** en el contenedor.
+- La restauración de foco lee `document.activeElement` durante el render; la ventana de
+salida de `AnimatePresence` deja el modal y el fondo enfocables a la vez; Toast, `ConfirmDialog`
+e `ImportPreviewDialog` quedan fuera del envoltorio `inert`; el `focusin` no neutraliza otros
+listeners `window`/`document`.
+- `ImportPreviewDialog` y `AppidPicker` tampoco tienen trampa de Tab; `ConfirmDialog` no
+restaura el foco al cerrar.
+- La deuda de **lint** (5 blockers en `src/App.tsx`, 7 en `SaveProfileModal.tsx`, 1
+`autoFocus` en `ConfirmDialog.tsx:135`) es **preexistente** y no se corrigió.
+- **`cargo audit`: 7 advertencias aceptadas** (`chrono` 0.4.45 RUSTSEC-2026-0543,
+`proc-macro-error` 1.0.4 RUSTSEC-2024-0370, `glib` 0.18.5 RUSTSEC-2024-0429,
+`pin-project-lite` 0.2.17 yanked, `serde`/`serde_core`/`serde_derive` 1.0.229 yanked).
+
+**Restricciones vigentes:** **INC-06 cerrada**; **INC-08 cerrada**; **INC-01 resuelta**
+(cierre documental pendiente de publicación); **6.5.E.1 abierta**; **6.5.E.2 no iniciada**;
+**DEP-01 a DEP-04** y **F19.1/F19.6** conservan su estado. **No se reabre ninguna fase
+cerrada.**
 
 ## Deuda técnica registrada
 
@@ -6033,6 +6129,8 @@ implementan ahora**; pertenecen a la limpieza UX/UI de 6.5.F.
 | **UX-01** | Los **diálogos con tres acciones**, especialmente **«Cambiar de juego»**, deben revisar la **alineación horizontal, alturas y espaciado de los botones**. **Sin cambiar comportamiento.** |
 | **UX-02** | Diferenciar las etiquetas de navegación que hoy muestran **dos botones «Volver» con destinos distintos**. Propuesta: **«Volver a la ficha»** y **«Volver al historial»**. Revisar casos equivalentes en **comparaciones y participantes**. |
 | **UX-03** | Revisar la **accesibilidad de la navegación de retorno** en **detalles largos de comparaciones**. Se ha planteado una **navegación compacta persistente**, pero su **diseño definitivo no está aprobado**. |
+| **UX-04** | **Simplificación del botón de eliminación de perfiles**: sustituir el texto «Eliminar todos los perfiles del juego» por **«Eliminar todos los perfiles»**, para evitar el salto de línea innecesario y mejorar la legibilidad. **Conservar** el carácter destructivo, el icono, el comportamiento y la confirmación completa de la operación. **Acordada con el propietario; no implementada.** |
+| **UX-05** | **Rediseño visual de Perfiles**: explorar una **cuadrícula adaptable** con carátulas similares a **Mi biblioteca**, con el **nombre del juego** y el **número de perfiles guardados** debajo de la carátula (singular y plural adecuados). Priorizar la **reutilización de componentes visuales existentes**; estudiar un **menú contextual** para las acciones de gestión y mantener el acceso a los perfiles individuales. Conservar las funciones actuales de gestión, exportación y eliminación. Los **perfiles sin asociación** van en un grupo diferenciado, **sin inventar identidades ni asociaciones**. **El diseño detallado debe auditarse y aprobarse antes de implementar**; no se autorizan cambios en persistencia, identidad, Rust ni IPC para esta propuesta. **Acordada con el propietario; no implementada.** |
 
 ### Deuda de dependencias (**antes de la distribución pública**)
 
