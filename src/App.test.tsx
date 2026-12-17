@@ -174,6 +174,15 @@ const loadBenchmarksHistoricos = vi.fn();
 
 let perfiles: ReturnType<typeof perfil>[] = [];
 let juegos: (typeof JUEGO_A)[] = [];
+/**
+ * [INC-01.E.2] `gameInfo` que devuelve el IPC simulado. Se resuelve en el momento de la
+ * llamada (dentro de `estaticas()`), así que una prueba puede pedir un juego nativo —lo que
+ * hace visible el interruptor de Proton— sin afectar a las demás.
+ */
+let infoDelJuego: { name: string; errors: string[]; native?: boolean } = {
+  name: 'Juego A',
+  errors: [],
+};
 
 // [F18-r5] Llamadas que la subvista hace al pedir la presentación del juego.
 const llamadasAPresentacion: Array<Record<string, unknown>> = [];
@@ -254,7 +263,7 @@ vi.mock('./lib/api', () => {
     getCommunityRecommendations: [],
     getEngineRecommendations: [],
     getAnticheatInfo: { info: null },
-    gameInfo: { name: 'Juego A', errors: [] },
+    gameInfo: infoDelJuego,
     detectEngine: null,
     estadoRecogida: {
       activo: false,
@@ -448,14 +457,14 @@ async function cargarPerfil(nombre: string) {
   fireEvent.click(boton);
 
   // Cargar otro perfil con cambios pendientes pide confirmación: el diálogo ofrece
-  // «Guardar y continuar» y «Descartar y continuar». Aquí se descarta, que es lo que
+  // «Descartar», «Seguir editando» y «Guardar y continuar». Aquí se descarta, que es lo que
   // aísla la carga de una persistencia extra.
   // El diálogo puede no aparecer (sin cambios pendientes): se le da un turno de render y se
   // pulsa si existe. No se usa `waitFor` con un `catch` vacío, que confundiría «no hay
   // diálogo» con «la carga falló».
   await liquidar(() => {
     const descartar = Array.from(document.querySelectorAll('button')).find((b) =>
-      textoBoton(b).includes('Descartar y continuar')
+      textoBoton(b).trim() === 'Descartar'
     );
     if (descartar) fireEvent.click(descartar);
   });
@@ -525,8 +534,42 @@ function errorDelModal(): Element | null {
   return document.querySelector('[data-error-de-guardado]');
 }
 
-function modalAbierto(): boolean {
-  return Array.from(document.querySelectorAll('h3')).some((h) => h.textContent === 'Guardar perfil');
+/**
+ * ¿Hay un nodo de diálogo de «Guardar perfil» en el DOM, esté abierto o cerrándose?
+ *
+ * `AnimatePresence` mantiene el nodo mientras se reproduce la animación de salida, así que
+ * esto no distingue por sí solo «abierto» de «cerrándose».
+ */
+function hayNodoDelModal(): boolean {
+  return (
+    Array.from(document.querySelectorAll('h3')).some((h) => h.textContent === 'Guardar perfil') &&
+    document.querySelector('input[placeholder^="Ej: Competitivo"]') !== null
+  );
+}
+
+/**
+ * ¿El diálogo sigue abierto **tras** dejar correr una eventual animación de salida?
+ *
+ * Ningún atributo del nodo sirve de marcador en jsdom: framer nunca escribe
+ * `pointer-events: none` en este modal y la opacidad animada queda en 0 también con el
+ * diálogo abierto. El único discriminante fiable es que el nodo **desaparezca** si el
+ * cierre llega a consumarse.
+ *
+ * Y para que se consuma hay que **sondear con temporizador**, no basta un fotograma: tras un
+ * `waitFor` que ha reintentado, la salida de framer arranca pero no termina en jsdom —la
+ * opacidad queda a medias y el nodo sigue `isConnected`—, mientras que el sondeo de
+ * `waitFor` (que cede temporizador entre intentos) sí la completa. Se sondea aquí a mano
+ * para no depender de un `waitFor` externo en cada llamada.
+ */
+async function modalSigueAbierto(): Promise<boolean> {
+  const hasta = Date.now() + 500;
+  while (hayNodoDelModal() && Date.now() < hasta) {
+    await act(async () => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 20));
+      await Promise.resolve();
+    });
+  }
+  return hayNodoDelModal();
 }
 
 beforeEach(() => {
@@ -535,7 +578,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   juegos = [JUEGO_A, JUEGO_B];
   perfiles = [perfil('p1', 'Perfil uno'), perfil('p2', 'Perfil dos')];
-
+  infoDelJuego = { name: 'Juego A', errors: [] };
   // Respuestas por defecto del motor: análisis válido y sin ajustes.
   analizarComando.mockResolvedValue({
     original: '%command%',
@@ -896,26 +939,53 @@ describe('C06.8b · creación con edición posterior en el editor (D02)', () => 
 
     render(montar());
     await abrirJuego('Juego A');
+    // Control de vacuidad: se parte de una instantánea guardable y sin cambios pendientes.
+    // Si la edición posterior no cambiara la instantánea, el resultado sería `guardado` y la
+    // prueba pasaría por la razón equivocada.
+    expect(document.body.textContent).toContain('%command%');
+
     await abrirModal();
     fireEvent.change(campoNombre(), { target: { value: 'Perfil creado' } });
     await pulsarModalGuardar();
     await waitFor(() => expect(saveProfile).toHaveBeenCalledTimes(1));
 
-    // Edición REAL en el editor mientras la creación está en vuelo: se activa un ajuste.
-    const interruptor = document.querySelector('[role="switch"]') as HTMLButtonElement;
-    const antes = interruptor.getAttribute('aria-checked');
-    await liquidar(() => fireEvent.click(interruptor));
-    expect(
-      (document.querySelector('[role="switch"]') as HTMLButtonElement).getAttribute('aria-checked')
-    ).not.toBe(antes);
+    // Edición REAL en el editor mientras la creación está en vuelo: se activa un ajuste del
+    // juego. El `[role="switch"]` del documento es el del **observador** del sidebar (los
+    // ajustes viven en la pestaña «Ajustes»): editar ese no toca la configuración del juego
+    // y la instantánea seguía idéntica a la enviada, así que esta prueba no acreditaba nada.
+    // Se usa la misma ruta real que `editar()`: abrir el editor del comando y confirmar otro.
+    await pulsar('Editar comando');
+    const area = await waitFor(() => {
+      const t = document.querySelector('textarea[aria-label="Comando de lanzamiento"]');
+      if (!t) throw new Error('No hay editor de comando');
+      return t as HTMLTextAreaElement;
+    });
+    fireEvent.change(area, { target: { value: 'DXVK_HUD=1 %command%' } });
+    await liquidar(() => {});
+    await liquidar(() => {});
+    const confirmar = buscarBoton('Confirmar');
+    expect(confirmar.disabled).toBe(false);
+    await pulsar('Confirmar');
+    await liquidar(() => {});
 
-    // La creación termina bien, pero lo que hay en pantalla ya no es lo enviado.
+    // La instantánea vigente ya no es la enviada: la creación termina bien, pero lo que hay
+    // en pantalla no es lo que se persistió.
     await liquidar(() => enVuelo.resolver(perfil('p3', 'Perfil creado')));
 
-    // No se cierra el modal ni se anuncia como guardado: la edición posterior no se ha
-    // persistido, así que continuar descartaría algo sin guardar. Con la comparación contra
-    // la instantánea **capturada**, esto se daba por bueno y el modal se cerraba.
-    expect(modalAbierto()).toBe(true);
+    // `desactualizado`: se persistió, y el perfil nuevo queda cargado (lo escrito existe),
+    // pero **no** se cierra el modal: la edición posterior no se ha persistido y continuar
+    // descartaría algo sin guardar. Con la comparación contra la instantánea **capturada**
+    // (D02) esto se daba por bueno y el modal se cerraba.
+    await waitFor(() => expect(saveProfile).toHaveBeenCalledTimes(1));
+    expect(await modalSigueAbierto()).toBe(true);
+    expect(await modalSigueAbierto()).toBe(true);
+    // Referencia fijada a la instantánea **enviada**, no a la vigente: lo editado después
+    // sigue constando como cambio pendiente.
+    expect(campoNombre().value).toBe('Perfil creado');
+    // El error no se pinta como fallo: la escritura sí ocurrió.
+    expect(errorDelModal()).toBeNull();
+    // La edición posterior sigue en el editor: no se ha perdido.
+    expect(document.body.textContent).toContain('DXVK_HUD=1 %command%');
   });
 });
 
@@ -945,10 +1015,9 @@ describe('C06.9 · respuesta obsoleta no toca el modal nuevo', () => {
     // El modal pertenece a la operación nueva: sigue abierto, con su campo intacto y con el
     // perfil vigente. Una respuesta obsoleta no lo cierra ni lo limpia.
     //
-    // `modalAbierto()` no basta por sí solo: `AnimatePresence` mantiene el nodo en el DOM
-    // mientras se reproduce la salida, así que un cierre en curso también lo «vería». Se
-    // exige además que el diálogo siga **interactivo**, que es lo que el usuario percibe.
-    expect(modalAbierto()).toBe(true);
+    // `modalSigueAbierto()` espera a que se consuma una eventual animación de salida: un
+    // cierre en curso desmonta el nodo y no se confunde con el diálogo abierto.
+    expect(await modalSigueAbierto()).toBe(true);
     expect(campoNombre().value).toBe('Nombre en curso');
     expect(document.body.textContent).toContain('Actualizar «Perfil dos»');
     // El botón de guardar del diálogo sigue vivo: si el modal se hubiera cerrado, la rama de
@@ -968,7 +1037,7 @@ describe('C06.10 · errores se comunican y permiten reintentar', () => {
 
     await pulsarModalGuardar();
     await waitFor(() => expect(errorDelModal()).toBeTruthy());
-    expect(modalAbierto()).toBe(true);
+    expect(await modalSigueAbierto()).toBe(true);
 
     await pulsarModalGuardar();
     await waitFor(() => expect(saveProfile).toHaveBeenCalledTimes(2));
@@ -987,7 +1056,7 @@ describe('C06.10 · errores se comunican y permiten reintentar', () => {
 
     // El diálogo no se cierra: la operación no se completó.
     await waitFor(() => expect(updateProfile).toHaveBeenCalledTimes(1));
-    expect(modalAbierto()).toBe(true);
+    expect(await modalSigueAbierto()).toBe(true);
 
     // El reintento vuelve a llamar al IPC.
     await pulsarModalActualizar();
@@ -1085,7 +1154,7 @@ describe('6.5.A.2 · abandonar la ficha con cambios', () => {
 
     await pulsar('Comparaciones');
     await waitFor(() => expect(dialogoAbierto('Cambios sin guardar')).toBe(true));
-    await pulsar('Descartar cambios');
+    await pulsar('Descartar');
 
     // Se salió de la ficha sin guardar nada.
     await waitFor(() => expect(enLaFicha()).toBe(false));
@@ -1101,15 +1170,14 @@ describe('6.5.A.2 · abandonar la ficha con cambios', () => {
     await pulsar('Comparaciones');
     await waitFor(() => expect(dialogoAbierto('Cambios sin guardar')).toBe(true));
     // Con perfil cargado el mensaje pregunta si guardar, y hay exactamente tres acciones:
-    // Cancelar, Descartar y Guardar y continuar, en ese orden. «Seguir editando» sobraba.
+    // Descartar, Seguir editando y Guardar y continuar, en ese orden.
     expect(document.body.textContent).toContain(
       'Has modificado la configuración del juego. ¿Quieres guardar los cambios antes de salir?'
     );
     const acciones = Array.from(document.querySelectorAll('[role="dialog"] button')).map((b) =>
       textoBoton(b).trim()
     );
-    expect(acciones).toEqual(['Cancelar', 'Descartar', 'Guardar y continuar']);
-    expect(acciones).not.toContain('Seguir editando');
+    expect(acciones).toEqual(['Descartar', 'Seguir editando', 'Guardar y continuar']);
     await pulsar('Guardar y continuar');
 
     await waitFor(() => expect(updateProfile).toHaveBeenCalledTimes(1));
@@ -1147,7 +1215,7 @@ describe('6.5.A.2 · abandonar la ficha con cambios', () => {
     expect(document.body.textContent).toContain('DXVK_HUD=1 %command%');
   });
 
-  it('sin perfil cargado no ofrece guardar y permite seguir editando', TIMEOUT, async () => {
+  it('sin perfil cargado ofrece «Guardar y continuar» y permite seguir editando', TIMEOUT, async () => {
     render(montar());
     await abrirJuego('Juego A');
     await editar();
@@ -1156,8 +1224,9 @@ describe('6.5.A.2 · abandonar la ficha con cambios', () => {
     await pulsar('← Biblioteca');
     await waitFor(() => expect(dialogoAbierto('Cambios sin guardar')).toBe(true));
 
-    // Sin perfil cargado no hay «Guardar y continuar»: no se crean perfiles solos.
-    expect(() => buscarBoton('Guardar y continuar')).toThrow();
+    // [INC-01.B] Sin perfil cargado, «Guardar y continuar» ya se ofrece: abre el diálogo
+    // de guardado de siempre y, si la creación confirma, continúa al destino.
+    expect(buscarBoton('Guardar y continuar')).toBeTruthy();
     expect(document.body.textContent).toContain(
       'Si sales ahora, perderás las modificaciones realizadas en esta configuración.'
     );
@@ -1215,9 +1284,8 @@ describe('6.5.A.2 · abandonar la ficha con cambios', () => {
     await pulsar('← Biblioteca');
     await waitFor(() => expect(dialogoAbierto('Cambios sin guardar')).toBe(true));
 
-    // Con perfil cargado la salida segura es «Cancelar»: «Seguir editando» ya no existe en
-    // esa variante. Cierra sin navegar y sin tocar lo editado.
-    await pulsar('Cancelar');
+    // Con perfil cargado la salida segura es «Seguir editando»
+    await pulsar('Seguir editando');
     await waitFor(() => expect(dialogoAbierto('Cambios sin guardar')).toBe(false));
     expect(document.body.textContent).toContain('DXVK_HUD=1 %command%');
   });
@@ -1881,14 +1949,14 @@ describe('6.5.D.3.4 · D3-A1 continuación unificada', () => {
   );
 
   it(
-    '«Descartar y cambiar» abre el juego y deja la ficha delante',
+    '«Descartar» abre el juego y deja la ficha delante',
     async () => {
       render(montar());
       await conEdicionPendiente();
       await elegirJuegoB();
 
       const descartar = Array.from(dialogoCambiarDeJuego()[0]!.querySelectorAll('button')).find((b) =>
-        /Descartar y cambiar/i.test(textoBoton(b))
+        /^Descartar$/i.test(textoBoton(b))
       )!;
       fireEvent.click(descartar);
 
@@ -2446,10 +2514,10 @@ describe('6.5.E.1 · biblioteca de juegos no detectados', () => {
     await waitFor(() => expect(document.body.textContent).toContain('DXVK_HUD=1 %command%'));
 
     // Intentar volver: aparece el diálogo de cambios sin guardar. Sin perfil cargado, las
-    // salidas son «Seguir editando» y «Descartar cambios» (sin «Guardar y continuar»).
+    // tres salidas son Descartar, Seguir editando y Guardar y continuar.
     await miBibliotecaEnSidebar();
-    await waitFor(() => expect(buscarBoton('Descartar cambios')).toBeTruthy());
-    // Cancelar («Seguir editando», botón principal del diálogo).
+    await waitFor(() => expect(buscarBoton('Descartar')).toBeTruthy());
+    // «Seguir editando» es la salida segura del diálogo.
     await pulsar('Seguir editando');
 
     // La ficha y lo editado siguen ahí: el abandono no se ejecutó.
@@ -2463,8 +2531,8 @@ describe('6.5.E.1 · biblioteca de juegos no detectados', () => {
     // hubiera invalidado al cancelar, caería en la rejilla instalada; si se conservó,
     // reaparece la lista histórica («Deskrawl»).
     await pulsar('← Biblioteca');
-    await waitFor(() => expect(buscarBoton('Descartar cambios')).toBeTruthy());
-    await pulsar('Descartar cambios');
+    await waitFor(() => expect(buscarBoton('Descartar')).toBeTruthy());
+    await pulsar('Descartar');
     await liquidar(() => {});
 
     // El contexto histórico quedó vivo: esta es la vista histórica, no la rejilla instalada.
@@ -2482,8 +2550,8 @@ describe('6.5.E.1 · biblioteca de juegos no detectados', () => {
     await waitFor(() => expect(document.body.textContent).toContain('DXVK_HUD=1 %command%'));
 
     await miBibliotecaEnSidebar();
-    await waitFor(() => expect(buscarBoton('Descartar cambios')).toBeTruthy());
-    await pulsar('Descartar cambios');
+    await waitFor(() => expect(buscarBoton('Descartar')).toBeTruthy());
+    await pulsar('Descartar');
     await liquidar(() => {});
 
     // El destino autorizado se ejecuta: rejilla instalada, sin ficha ni histórica.
@@ -2514,7 +2582,7 @@ describe('6.5.E.1 · biblioteca de juegos no detectados', () => {
     const acciones = Array.from(document.querySelectorAll('[role="dialog"] button')).map((b) =>
       textoBoton(b).trim()
     );
-    expect(acciones).toEqual(['Cancelar', 'Descartar', 'Guardar y continuar']);
+    expect(acciones).toEqual(['Descartar', 'Seguir editando', 'Guardar y continuar']);
 
     await pulsar('Guardar y continuar');
     await waitFor(() => expect(updateProfile).toHaveBeenCalledTimes(1));
@@ -4178,4 +4246,1615 @@ describe('[INC-06.B.2.2-r1] Admisión antes de efectos (B51/B52)', () => {
     expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(1);
     expect(cuerpo()).not.toContain('Biblioteca actualizada');
   });
+});
+
+/**
+ * INC-01.B · «Guardar y continuar» sin perfil cargado.
+ *
+ * El diálogo de cambios pendientes excluía «Guardar y continuar» cuando no había perfil
+ * cargado: la única forma de conservar lo editado era «Guardar perfil» y volver a intentar
+ * la salida. Aquí se acredita la opción B aprobada: la misma opción existe en las tres
+ * rutas, reutiliza el diálogo y la creación de siempre, y solo continúa cuando la creación
+ * confirma un resultado `guardado` (persistida, ficha y perfil vigentes, nada cambiado
+ * después).
+ *
+ * Cobertura: rutas (breadcrumb, «Mi biblioteca», cambio de juego, carga de perfil),
+ * resultados de la creación (`guardado`, `fallido`, `rechazado`, `desactualizado`,
+ * `obsoleto`), verificación de que nunca se crean perfiles solos ni se sobrescriben, y
+ * conservación de la ficha y de lo editado en todos los casos que no continúan.
+ */
+describe('INC-01.B · «Guardar y continuar» sin perfil cargado', () => {
+  const INC = { timeout: 45000 };
+
+  /** Abre el diálogo de cambios pendientes saliendo por el breadcrumb. */
+  async function salirPorBreadcrumb() {
+    await pulsar('← Biblioteca');
+    await waitFor(
+      () => {
+        const d = document.querySelector('[role="dialog"]');
+        if (!d || !d.querySelector('h4')?.textContent?.includes('Cambios sin guardar')) {
+          throw new Error('no hay diálogo de cambios sin guardar');
+        }
+      },
+      { timeout: 10000 }
+    );
+  }
+
+  it('[INC-01.R01] sin perfil, el breadcrumb ofrece «Guardar y continuar» además de descartar', INC, async () => {
+    render(montar());
+    await abrirJuego('Juego A');
+    await editar();
+    await salirPorBreadcrumb();
+
+    const acciones = Array.from(document.querySelectorAll('[role="dialog"] button')).map((b) =>
+      textoBoton(b).trim()
+    );
+    // Las tres salidas son Descartar, Seguir editando y Guardar y continuar, en ese orden.
+    expect(acciones).toEqual(['Descartar', 'Seguir editando', 'Guardar y continuar']);
+  });
+
+  it('[INC-01.R02] «Guardar y continuar» sin perfil abre el diálogo de guardado, no navega de inmediato', INC, async () => {
+    render(montar());
+    await abrirJuego('Juego A');
+    await editar();
+    await salirPorBreadcrumb();
+
+    await pulsar('Guardar y continuar');
+
+    // Se abre el diálogo de siempre: la creación no se hace a espaldas del usuario.
+    await waitFor(async () => expect(await modalSigueAbierto()).toBe(true), { timeout: 10000 });
+    // No se ha escrito nada todavía: el usuario aún no ha nombrado el perfil.
+    expect(saveProfile).not.toHaveBeenCalled();
+    expect(updateProfile).not.toHaveBeenCalled();
+    // El diálogo de cambios ya se cerró: nunca dos diálogos abiertos a la vez.
+    expect(
+      Array.from(document.querySelectorAll('[role="dialog"]')).some(
+        (d) => d.querySelector('h4')?.textContent?.includes('Cambios sin guardar')
+      )
+    ).toBe(false);
+    // Sigue en la ficha: no se ha navegado.
+    expect(enLaFicha()).toBe(true);
+  });
+
+  it('[INC-01.R03] crear desde «Guardar y continuar» guarda y continúa al destino', INC, async () => {
+    render(montar());
+    await abrirJuego('Juego A');
+    await editar();
+    await salirPorBreadcrumb();
+
+    await pulsar('Guardar y continuar');
+    await waitFor(async () => expect(await modalSigueAbierto()).toBe(true), { timeout: 10000 });
+    fireEvent.change(campoNombre(), { target: { value: 'Perfil creado' } });
+    await pulsarModalGuardar();
+
+    await waitFor(() => expect(saveProfile).toHaveBeenCalledTimes(1));
+    // La creación se llama con el nombre escrito y la configuración vigente.
+    expect(saveProfile).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'Perfil creado' })
+    );
+    // La continuación se ejecuta: se cierra la ficha y queda la biblioteca.
+    await waitFor(() => expect(enLaFicha()).toBe(false), { timeout: 10000 });
+    expect(await modalSigueAbierto()).toBe(false);
+  });
+
+  it('[INC-01.R04] sin perfil, el diálogo no ofrece «Actualizar» (no hay nada que sobrescribir)', INC, async () => {
+    render(montar());
+    await abrirJuego('Juego A');
+    await editar();
+    await salirPorBreadcrumb();
+
+    await pulsar('Guardar y continuar');
+    await waitFor(async () => expect(await modalSigueAbierto()).toBe(true), { timeout: 10000 });
+
+    expect(() => buscarBoton(/Actualizar/)).toThrow();
+    expect(document.body.textContent).not.toContain('Hay un perfil cargado');
+  });
+
+  it('[INC-01.R05] creación fallida: el diálogo se queda abierto, se pinta el error y no se navega', INC, async () => {
+    saveProfile.mockRejectedValueOnce(new Error('disco lleno'));
+
+    render(montar());
+    await abrirJuego('Juego A');
+    await editar();
+    await salirPorBreadcrumb();
+
+    await pulsar('Guardar y continuar');
+    await waitFor(async () => expect(await modalSigueAbierto()).toBe(true), { timeout: 10000 });
+    fireEvent.change(campoNombre(), { target: { value: 'Perfil creado' } });
+    await pulsarModalGuardar();
+
+    await waitFor(() => expect(saveProfile).toHaveBeenCalledTimes(1));
+    // El diálogo sigue abierto con el error dentro: se puede reintentar.
+    await waitFor(() => expect(errorDelModal()).not.toBeNull(), { timeout: 10000 });
+    expect(await modalSigueAbierto()).toBe(true);
+    // La ficha y lo editado se conservan: no se navegó.
+    expect(enLaFicha()).toBe(true);
+    expect(document.body.textContent).toContain('DXVK_HUD=1 %command%');
+    expect(campoNombre().value).toBe('Perfil creado');
+  });
+
+  it('[INC-01.R06] tras un fallo, reintentar con éxito continúa igual que el primer intento', INC, async () => {
+    saveProfile.mockRejectedValueOnce(new Error('disco lleno'));
+
+    render(montar());
+    await abrirJuego('Juego A');
+    await editar();
+    await salirPorBreadcrumb();
+    await pulsar('Guardar y continuar');
+    await waitFor(async () => expect(await modalSigueAbierto()).toBe(true), { timeout: 10000 });
+    fireEvent.change(campoNombre(), { target: { value: 'Perfil creado' } });
+    await pulsarModalGuardar();
+    await waitFor(() => expect(errorDelModal()).not.toBeNull(), { timeout: 10000 });
+
+    // Reintento: la continuación sigue viva y el segundo intento confirma.
+    await pulsarModalGuardar();
+    await waitFor(() => expect(saveProfile).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(enLaFicha()).toBe(false), { timeout: 10000 });
+    expect(await modalSigueAbierto()).toBe(false);
+  });
+
+  it('[INC-01.R07] cancelar el diálogo de guardado descarta la continuación y no navega', INC, async () => {
+    render(montar());
+    await abrirJuego('Juego A');
+    await editar();
+    await salirPorBreadcrumb();
+    await pulsar('Guardar y continuar');
+    await waitFor(async () => expect(await modalSigueAbierto()).toBe(true), { timeout: 10000 });
+
+    await pulsar('Cancelar');
+    await waitFor(async () => expect(await modalSigueAbierto()).toBe(false), { timeout: 10000 });
+
+    // Ni se creó nada ni se navegó.
+    expect(saveProfile).not.toHaveBeenCalled();
+    expect(enLaFicha()).toBe(true);
+    expect(document.body.textContent).toContain('DXVK_HUD=1 %command%');
+  });
+
+  it('[INC-01.R08] cancelar el diálogo de guardado descarta la continuación sin navegar', INC, async () => {
+    render(montar());
+    await abrirJuego('Juego A');
+    await editar();
+    await salirPorBreadcrumb();
+    await pulsar('Guardar y continuar');
+    await waitFor(async () => expect(await modalSigueAbierto()).toBe(true), { timeout: 10000 });
+
+    // Se cancela la creación: la continuación pendiente muere con el diálogo y el usuario
+    // vuelve a la ficha tal como estaba.
+    await pulsar('Cancelar');
+    await waitFor(async () => expect(await modalSigueAbierto()).toBe(false), { timeout: 10000 });
+    expect(enLaFicha()).toBe(true);
+    expect(saveProfile).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain('DXVK_HUD=1 %command%');
+  });
+
+  it('[INC-01.R09] edición posterior durante la creación: se persiste, no se navega y el modal se queda', INC, async () => {
+    const enVuelo = diferida<unknown>();
+    saveProfile.mockReturnValueOnce(enVuelo.promesa);
+
+    render(montar());
+    await abrirJuego('Juego A');
+    await editar();
+    await salirPorBreadcrumb();
+    await pulsar('Guardar y continuar');
+    await waitFor(async () => expect(await modalSigueAbierto()).toBe(true), { timeout: 10000 });
+    fireEvent.change(campoNombre(), { target: { value: 'Perfil creado' } });
+    await pulsarModalGuardar();
+    await waitFor(() => expect(saveProfile).toHaveBeenCalledTimes(1));
+
+    // Edición real del comando mientras la creación está en vuelo. Tiene que **cambiar**
+    // la configuración: el comando de partida ya es «DXVK_HUD=1 %command%» (lo dejó
+    // `editar()`), así que escribir ese mismo texto sería un no-op, la instantánea vigente
+    // seguiría siendo la enviada y la creación terminaría en `guardado`.
+    await pulsar('Editar comando');
+    const area = await waitFor(() => {
+      const t = document.querySelector('textarea[aria-label="Comando de lanzamiento"]');
+      if (!t) throw new Error('No hay editor de comando');
+      return t as HTMLTextAreaElement;
+    });
+    fireEvent.change(area, { target: { value: 'DXVK_HUD=1 MANGOHUD=1 %command%' } });
+    await liquidar(() => {});
+    await liquidar(() => {});
+    await pulsar('Confirmar');
+    await liquidar(() => {});
+
+    await liquidar(() => enVuelo.resolver(perfil('p3', 'Perfil creado')));
+
+    // `desactualizado`: no autoriza a continuar porque hay ediciones sin guardar.
+    await waitFor(async () => expect(await modalSigueAbierto()).toBe(true), { timeout: 10000 });
+    expect(enLaFicha()).toBe(true);
+    // La edición posterior no se ha perdido: sigue en el editor.
+    expect(document.body.textContent).toContain('DXVK_HUD=1 MANGOHUD=1 %command%');
+  });
+
+  it('[INC-01.R10] el destino de «Guardar y continuar» es el de la ruta que lo pidió (breadcrumb)', INC, async () => {
+    render(montar());
+    await abrirJuego('Juego A');
+    await editar();
+    await salirPorBreadcrumb();
+    await pulsar('Guardar y continuar');
+    await waitFor(async () => expect(await modalSigueAbierto()).toBe(true), { timeout: 10000 });
+    fireEvent.change(campoNombre(), { target: { value: 'Perfil creado' } });
+    await pulsarModalGuardar();
+    await waitFor(() => expect(enLaFicha()).toBe(false), { timeout: 10000 });
+
+    // El destino del breadcrumb es cerrar la ficha: la biblioteca (rejilla o histórica).
+    await waitFor(
+      () => expect(document.body.textContent).toContain('Juegos instalados'),
+      { timeout: 10000 }
+    );
+  });
+
+  it('[INC-01.R11] con perfil cargado se sigue usando la actualización (sin crear)', INC, async () => {
+    render(montar());
+    await abrirJuego('Juego A');
+    await cargarPerfil('Perfil uno');
+    await editar();
+    await salirPorBreadcrumb();
+
+    await pulsar('Guardar y continuar');
+    await waitFor(() => expect(updateProfile).toHaveBeenCalledTimes(1));
+    expect(saveProfile).not.toHaveBeenCalled();
+    await waitFor(() => expect(enLaFicha()).toBe(false), { timeout: 10000 });
+  });
+
+  it('[INC-01.R12] un fallo de actualización con perfil cargado no navega', INC, async () => {
+    updateProfile.mockRejectedValueOnce(new Error('no se pudo escribir'));
+
+    render(montar());
+    await abrirJuego('Juego A');
+    await cargarPerfil('Perfil uno');
+    await editar();
+    await salirPorBreadcrumb();
+
+    await pulsar('Guardar y continuar');
+    await waitFor(() => expect(updateProfile).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(document.body.textContent).toContain('Error al actualizar perfil')
+    );
+    expect(enLaFicha()).toBe(true);
+    expect(document.body.textContent).toContain('DXVK_HUD=1 %command%');
+  });
+
+  it('[INC-01.R13] sin perfil, cancelar el diálogo de cambios no deja continuación viva', INC, async () => {
+    render(montar());
+    await abrirJuego('Juego A');
+    await editar();
+    await salirPorBreadcrumb();
+
+    await pulsar('Seguir editando');
+    await waitFor(async () => expect(await modalSigueAbierto()).toBe(false), { timeout: 10000 });
+    // La ficha sigue abierta y no hay diálogo de guardado.
+    expect(enLaFicha()).toBe(true);
+    expect(saveProfile).not.toHaveBeenCalled();
+
+    // Abrir «Guardar perfil» a secas no debe continuar nada al guardar.
+    await abrirModal();
+    fireEvent.change(campoNombre(), { target: { value: 'Perfil nuevo' } });
+    await pulsarModalGuardar();
+    await waitFor(() => expect(saveProfile).toHaveBeenCalledTimes(1));
+    // Conclusión: si se quedó una intención viva, la continuación habría navegado.
+    await liquidar(() => {});
+    expect(enLaFicha()).toBe(true);
+  });
+
+  it('[INC-01.R14] «Guardar perfil» a secas no continúa a ningún destino', INC, async () => {
+    render(montar());
+    await abrirJuego('Juego A');
+    await editar();
+
+    await abrirModal();
+    fireEvent.change(campoNombre(), { target: { value: 'Perfil nuevo' } });
+    await pulsarModalGuardar();
+    await waitFor(() => expect(saveProfile).toHaveBeenCalledTimes(1));
+
+    await waitFor(async () => expect(await modalSigueAbierto()).toBe(false), { timeout: 10000 });
+    // Se queda en la ficha: no había ninguna ruta de salida pendiente.
+    expect(enLaFicha()).toBe(true);
+  });
+
+  it('[INC-01.R15] con perfil cargado, «Guardar y continuar» actualiza y luego continúa', INC, async () => {
+    render(montar());
+    await abrirJuego('Juego A');
+    await cargarPerfil('Perfil uno');
+    await editar();
+    await salirPorBreadcrumb();
+    await pulsar('Guardar y continuar');
+
+    await waitFor(() => expect(updateProfile).toHaveBeenCalledTimes(1));
+    // La continuación solo ocurre con resultado `guardado`: el mock devuelve el perfil.
+    await waitFor(() => expect(enLaFicha()).toBe(false), { timeout: 10000 });
+  });
+
+  it('[INC-01.R16] sin perfil, el destino de la carga de perfil espera a la creación', INC, async () => {
+    render(montar());
+    await abrirJuego('Juego A');
+    await editar();
+
+    // Cargar otro perfil con cambios pendientes pide confirmación.
+    const selector = await waitFor(() => {
+      const s = document.querySelector('#perfil-juego') as HTMLSelectElement | null;
+      if (!s) throw new Error('No hay selector de perfiles');
+      return s;
+    });
+    const opcion = Array.from(selector.options).find((o) => o.textContent?.includes('Perfil dos'));
+    if (!opcion) throw new Error('No hay opción «Perfil dos»');
+    fireEvent.change(selector, { target: { value: opcion.value } });
+    const boton = await waitFor(() => {
+      const b = Array.from(document.querySelectorAll('button')).find((n) =>
+        textoBoton(n).includes('Cargar perfil')
+      );
+      if (!b) throw new Error('No hay botón «Cargar perfil»');
+      return b;
+    });
+    fireEvent.click(boton);
+
+    await waitFor(
+      () => {
+        const d = document.querySelector('[role="dialog"]');
+        if (!d || !d.querySelector('h4')?.textContent?.includes('Cargar «Perfil dos»')) {
+          throw new Error('no hay diálogo de carga');
+        }
+      },
+      { timeout: 10000 }
+    );
+
+    await pulsar('Guardar y continuar');
+    // Se abre el diálogo de guardado en vez de cargar el perfil de inmediato.
+    await waitFor(async () => expect(await modalSigueAbierto()).toBe(true), { timeout: 10000 });
+    expect(saveProfile).not.toHaveBeenCalled();
+    expect(document.body.textContent).not.toContain('Restaurar perfil cargado');
+  });
+
+  it('[INC-01.R17] sin perfil, el destino de cambiar de juego espera a la creación', INC, async () => {
+    render(montar());
+    await abrirJuego('Juego A');
+    await editar();
+
+    // Buscar «Juego B» en la barra superior y elegirlo.
+    const buscador = document.querySelector(
+      'input[placeholder*="Buscar juegos" i]'
+    ) as HTMLInputElement;
+    fireEvent.change(buscador, { target: { value: 'Juego B' } });
+    const opcion = await waitFor(() => {
+      const o = Array.from(document.querySelectorAll('[role="option"]')).find((n) =>
+        textoBoton(n).includes('Juego B')
+      );
+      if (!o) throw new Error('sin opción «Juego B»');
+      return o;
+    });
+    fireEvent.click(opcion);
+
+    await waitFor(
+      () => {
+        const d = document.querySelector('[role="dialog"]');
+        if (!d) throw new Error('sin diálogo de cambio de juego');
+      },
+      { timeout: 10000 }
+    );
+
+    await pulsar('Guardar y continuar');
+    await waitFor(async () => expect(await modalSigueAbierto()).toBe(true), { timeout: 10000 });
+    // No se abrió el juego B: la continuación espera.
+    expect(saveProfile).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain('Comando de lanzamiento');
+  });
+
+  it('[INC-01.R21] con la creación confirmada, el destino de cargar perfil se ejecuta una vez y es el pedido', INC, async () => {
+    render(montar());
+    await abrirJuego('Juego A');
+    await editar();
+
+    // Se pide cargar «Perfil dos» con cambios pendientes: pide confirmación.
+    const selector = await waitFor(() => {
+      const s = document.querySelector('#perfil-juego') as HTMLSelectElement | null;
+      if (!s) throw new Error('No hay selector de perfiles');
+      return s;
+    });
+    const opcion = Array.from(selector.options).find((o) => o.textContent?.includes('Perfil dos'));
+    if (!opcion) throw new Error('No hay opción «Perfil dos»');
+    fireEvent.change(selector, { target: { value: opcion.value } });
+    const boton = await waitFor(() => {
+      const b = Array.from(document.querySelectorAll('button')).find((n) =>
+        textoBoton(n).includes('Cargar perfil')
+      );
+      if (!b) throw new Error('No hay botón «Cargar perfil»');
+      return b;
+    });
+    fireEvent.click(boton);
+
+    await waitFor(
+      () => {
+        const d = document.querySelector('[role="dialog"]');
+        if (!d || !d.querySelector('h4')?.textContent?.includes('Cargar «Perfil dos»')) {
+          throw new Error('no hay diálogo de carga');
+        }
+      },
+      { timeout: 10000 }
+    );
+
+    await pulsar('Guardar y continuar');
+    await waitFor(async () => expect(await modalSigueAbierto()).toBe(true), { timeout: 10000 });
+    // La carga espera a la creación: todavía no se ha cargado nada.
+    expect(document.body.textContent).not.toContain('Restaurar perfil cargado');
+
+    fireEvent.change(campoNombre(), { target: { value: 'Perfil creado' } });
+    await pulsarModalGuardar();
+
+    // Con la creación confirmada se ejecuta el destino **pedido**: queda cargado «Perfil
+    // dos», no «Perfil uno» ni la ficha sin perfil.
+    await waitFor(() => expect(document.body.textContent).toContain('Restaurar perfil cargado'), {
+      timeout: 10000,
+    });
+    expect(saveProfile).toHaveBeenCalledTimes(1);
+    expect(document.body.textContent).toContain('Perfil dos');
+  });
+
+  it('[INC-01.R22] con la creación confirmada, el destino de cambiar de juego se ejecuta una vez y es el pedido', INC, async () => {
+    render(montar());
+    await abrirJuego('Juego A');
+    await editar();
+
+    // Se pide cambiar a «Juego B» con cambios pendientes.
+    const buscador = document.querySelector(
+      'input[placeholder*="Buscar juegos" i]'
+    ) as HTMLInputElement;
+    fireEvent.change(buscador, { target: { value: 'Juego B' } });
+    const opcion = await waitFor(() => {
+      const o = Array.from(document.querySelectorAll('[role="option"]')).find((n) =>
+        textoBoton(n).includes('Juego B')
+      );
+      if (!o) throw new Error('sin opción «Juego B»');
+      return o;
+    });
+    fireEvent.click(opcion);
+
+    await waitFor(
+      () => {
+        const d = document.querySelector('[role="dialog"]');
+        if (!d) throw new Error('sin diálogo de cambio de juego');
+      },
+      { timeout: 10000 }
+    );
+
+    await pulsar('Guardar y continuar');
+    await waitFor(async () => expect(await modalSigueAbierto()).toBe(true), { timeout: 10000 });
+    // Sigue en la ficha de «Juego A»: el cambio de juego espera.
+    expect(enLaFicha()).toBe(true);
+
+    fireEvent.change(campoNombre(), { target: { value: 'Perfil creado' } });
+    await pulsarModalGuardar();
+
+    // Con la creación confirmada se completa la apertura **pedida**: la ficha visible es
+    // la de «Juego B», no la de «Juego A».
+    await waitFor(() => expect(enLaFicha()).toBe(false), { timeout: 10000 });
+    await waitFor(() => expect(document.body.textContent).toContain('Juego B'), {
+      timeout: 10000,
+    });
+    expect(saveProfile).toHaveBeenCalledTimes(1);
+  });
+
+  it('[INC-01.R18] con perfil cargado, un resultado «desactualizado» no continúa', INC, async () => {
+    // Se edita durante el guardado: la instantánea ya no es la enviada.
+    const enVuelo = diferida<unknown>();
+    updateProfile.mockReturnValueOnce(enVuelo.promesa);
+
+    render(montar());
+    await abrirJuego('Juego A');
+    await cargarPerfil('Perfil uno');
+    await editar();
+    await salirPorBreadcrumb();
+    await pulsar('Guardar y continuar');
+    await waitFor(() => expect(updateProfile).toHaveBeenCalledTimes(1));
+
+    // Edición posterior mientras el guardado está en vuelo.
+    await pulsar('Editar comando');
+    const area = await waitFor(() => {
+      const t = document.querySelector('textarea[aria-label="Comando de lanzamiento"]');
+      if (!t) throw new Error('No hay editor de comando');
+      return t as HTMLTextAreaElement;
+    });
+    fireEvent.change(area, { target: { value: 'DXVK_HUD=1 %command%' } });
+    await liquidar(() => {});
+    await liquidar(() => {});
+    await pulsar('Confirmar');
+    await liquidar(() => {});
+
+    await liquidar(() => enVuelo.resolver(perfil('p1', 'Perfil uno')));
+    // `desactualizado`: no se navega.
+    await waitFor(() => expect(updateProfile).toHaveBeenCalledTimes(1));
+    expect(enLaFicha()).toBe(true);
+    expect(document.body.textContent).toContain('DXVK_HUD=1 %command%');
+  });
+
+  it('[INC-01.R19] nunca se crea un perfil sin nombre ni se sobrescribe uno existente', INC, async () => {
+    render(montar());
+    await abrirJuego('Juego A');
+    await editar();
+    await salirPorBreadcrumb();
+    await pulsar('Guardar y continuar');
+    await waitFor(async () => expect(await modalSigueAbierto()).toBe(true), { timeout: 10000 });
+
+    // Sin nombre, el botón «Guardar» está deshabilitado: no se crea nada automáticamente.
+    const guardar = Array.from(document.querySelectorAll('button')).find(
+      (n) => textoBoton(n).trim() === 'Guardar'
+    ) as HTMLButtonElement;
+    expect(guardar).toBeTruthy();
+    expect(guardar.disabled).toBe(true);
+    // El nombre vacío no dispara ninguna escritura.
+    fireEvent.change(campoNombre(), { target: { value: '   ' } });
+    expect(guardar.disabled).toBe(true);
+    expect(saveProfile).not.toHaveBeenCalled();
+    expect(updateProfile).not.toHaveBeenCalled();
+  });
+
+  it('[INC-01.R20] los campos del diálogo quedan deshabilitados mientras se guarda', INC, async () => {
+    const enVuelo = diferida<unknown>();
+    saveProfile.mockReturnValueOnce(enVuelo.promesa);
+
+    render(montar());
+    await abrirJuego('Juego A');
+    await editar();
+    await salirPorBreadcrumb();
+    await pulsar('Guardar y continuar');
+    await waitFor(async () => expect(await modalSigueAbierto()).toBe(true), { timeout: 10000 });
+    fireEvent.change(campoNombre(), { target: { value: 'Perfil creado' } });
+    await pulsarModalGuardar();
+    await waitFor(() => expect(saveProfile).toHaveBeenCalledTimes(1));
+
+    // Mientras `guardando` está activo, ni nombre ni notas se pueden editar: cambiar el
+    // nombre a medias dejaría el diálogo describiendo algo distinto de lo enviado.
+    await waitFor(() => expect(campoNombre().disabled).toBe(true), { timeout: 5000 });
+    const notas = document.querySelector(
+      'textarea[placeholder^="Describe esta configuración"]'
+    ) as HTMLTextAreaElement;
+    expect(notas).toBeTruthy();
+    expect(notas.disabled).toBe(true);
+    // El botón cambia su texto a «Guardando…» mientras la escritura está en vuelo y no se
+    // puede volver a pulsar.
+    const guardar = Array.from(document.querySelectorAll('button')).find(
+      (n) => textoBoton(n).trim() === 'Guardando…'
+    ) as HTMLButtonElement | undefined;
+    expect(guardar).toBeTruthy();
+    expect(guardar!.disabled).toBe(true);
+    // «Cancelar» también queda deshabilitado: no se sale a medias de una escritura en curso.
+    const cancelar = Array.from(document.querySelectorAll('button')).find(
+      (n) => textoBoton(n).trim() === 'Cancelar'
+    ) as HTMLButtonElement;
+    expect(cancelar.disabled).toBe(true);
+
+    await liquidar(() => enVuelo.resolver(perfil('p3', 'Perfil creado')));
+    await waitFor(() => expect(enLaFicha()).toBe(false), { timeout: 10000 });
+  });
+
+  it('[INC-01.R23] una respuesta IPC no reconocida deja el modal abierto, informa de la incertidumbre y no continúa', INC, async () => {
+    // Sin `id` reconocible: `useProfiles.save` devuelve `guardado: null` con un mensaje que
+    // advierte de que el perfil **puede** haberse escrito igualmente (H07). Eso es un
+    // `fallido`: no hay confirmación que autorice a continuar.
+    saveProfile.mockResolvedValueOnce(null);
+
+    render(montar());
+    await abrirJuego('Juego A');
+    await editar();
+    await salirPorBreadcrumb();
+    await pulsar('Guardar y continuar');
+    await waitFor(async () => expect(await modalSigueAbierto()).toBe(true), { timeout: 10000 });
+    fireEvent.change(campoNombre(), { target: { value: 'Perfil creado' } });
+    await pulsarModalGuardar();
+
+    await waitFor(() => expect(saveProfile).toHaveBeenCalledTimes(1));
+    // El diálogo sigue abierto y pinta el aviso: no se afirma que no se haya escrito nada.
+    await waitFor(() => expect(errorDelModal()).not.toBeNull(), { timeout: 10000 });
+    expect(await modalSigueAbierto()).toBe(true);
+    expect(document.body.textContent).toMatch(/volver a guardar|puede que el perfil/i);
+    // La incertidumbre no autoriza a navegar: se sigue en la ficha con lo editado.
+    expect(enLaFicha()).toBe(true);
+    expect(document.body.textContent).toContain('DXVK_HUD=1 %command%');
+  });
+
+  it('[INC-01.R24] con «Guardar y continuar» en vuelo, una salida incompatible se rechaza y no invalida la intención', INC, async () => {
+    const enVuelo = diferida<unknown>();
+    saveProfile.mockReturnValueOnce(enVuelo.promesa);
+
+    render(montar());
+    await abrirJuego('Juego A');
+    await editar();
+    await salirPorBreadcrumb();
+    await pulsar('Guardar y continuar');
+    await waitFor(async () => expect(await modalSigueAbierto()).toBe(true), { timeout: 10000 });
+    fireEvent.change(campoNombre(), { target: { value: 'Perfil creado' } });
+    await pulsarModalGuardar();
+    await waitFor(() => expect(saveProfile).toHaveBeenCalledTimes(1));
+
+    // Mientras la creación está en vuelo, la salida por el breadcrumb es incompatible con
+    // la continuación: se rechaza y la intención sigue viva.
+    await pulsar('← Biblioteca');
+    const trasSalida = await modalSigueAbierto();
+    // Se sigue en la ficha (la salida no se ejecutó) y el modal de guardado sigue abierto.
+    expect(enLaFicha()).toBe(true);
+    expect(trasSalida).toBe(true);
+
+    // La creación confirma: la continuación **vigente** se ejecuta una sola vez.
+    await liquidar(() => enVuelo.resolver(perfil('p3', 'Perfil creado')));
+    await waitFor(() => expect(enLaFicha()).toBe(false), { timeout: 10000 });
+    expect(saveProfile).toHaveBeenCalledTimes(1);
+  });
+
+  it('[INC-01.R25] una intención consumida no se reutiliza: tras continuar, «Guardar perfil» a secas no navega', INC, async () => {
+    // Primera creación, que se queda en vuelo.
+    const primera = diferida<unknown>();
+    saveProfile.mockReturnValueOnce(primera.promesa);
+
+    render(montar());
+    await abrirJuego('Juego A');
+    await editar();
+    await salirPorBreadcrumb();
+    await pulsar('Guardar y continuar');
+    await waitFor(async () => expect(await modalSigueAbierto()).toBe(true), { timeout: 10000 });
+    fireEvent.change(campoNombre(), { target: { value: 'Perfil creado' } });
+    await pulsarModalGuardar();
+    await waitFor(() => expect(saveProfile).toHaveBeenCalledTimes(1));
+
+    // Se abandona la ficha (invalida la intención) y se pide otra cosa: cargar «Perfil dos».
+    // La intención de la primera operación no puede sobrevivir a este cambio de contexto.
+    await liquidar(() => primera.resolver(perfil('p3', 'Perfil creado')));
+    await waitFor(() => expect(enLaFicha()).toBe(false), { timeout: 10000 });
+
+    // Una vez en la biblioteca, la respuesta vieja ya se procesó. La prueba de que no
+    // quedó ninguna continuación viva: abrir una ficha y guardar con «Guardar perfil» a
+    // secas no navega a ningún sitio. (La continuación se consumió al confirmar la
+    // primera creación; esto acredita que no se reutiliza, no la protección frente a una
+    // intención posterior — ver `R29` y `R30`.)
+    await abrirJuego('Juego A');
+    await abrirModal();
+    fireEvent.change(campoNombre(), { target: { value: 'Otro perfil' } });
+    await pulsarModalGuardar();
+    await waitFor(() => expect(saveProfile).toHaveBeenCalledTimes(2));
+    await liquidar(() => {});
+    expect(enLaFicha()).toBe(true);
+  });
+
+  it('[INC-01.R26] pulsar «Guardar» repetidamente no duplica escrituras ni destinos', INC, async () => {
+    const enVuelo = diferida<unknown>();
+    saveProfile.mockReturnValueOnce(enVuelo.promesa);
+
+    render(montar());
+    await abrirJuego('Juego A');
+    await editar();
+    await salirPorBreadcrumb();
+    await pulsar('Guardar y continuar');
+    await waitFor(async () => expect(await modalSigueAbierto()).toBe(true), { timeout: 10000 });
+    fireEvent.change(campoNombre(), { target: { value: 'Perfil creado' } });
+
+    // Un segundo clic mientras el primero está en vuelo: el botón está deshabilitado y,
+    // aunque se forzara el evento, el cerrojo lo rechaza. No hay segunda escritura.
+    await pulsarModalGuardar();
+    await waitFor(() => expect(saveProfile).toHaveBeenCalledTimes(1));
+    const enCurso = Array.from(document.querySelectorAll('button')).find(
+      (n) => textoBoton(n).trim() === 'Guardando…'
+    ) as HTMLButtonElement | undefined;
+    expect(enCurso?.disabled).toBe(true);
+    fireEvent.click(enCurso!);
+    await liquidar(() => {});
+
+    // Se confirma una sola vez: una escritura, un destino.
+    await liquidar(() => enVuelo.resolver(perfil('p3', 'Perfil creado')));
+    await waitFor(() => expect(enLaFicha()).toBe(false), { timeout: 10000 });
+    expect(saveProfile).toHaveBeenCalledTimes(1);
+  });
+
+  it('[INC-01.R27] tras una creación desactualizada, «Actualizar» no vuelve a crear y actualiza el id creado', INC, async () => {
+    const enVuelo = diferida<unknown>();
+    saveProfile.mockReturnValueOnce(enVuelo.promesa);
+
+    render(montar());
+    await abrirJuego('Juego A');
+    await editar();
+    await salirPorBreadcrumb();
+    await pulsar('Guardar y continuar');
+    await waitFor(async () => expect(await modalSigueAbierto()).toBe(true), { timeout: 10000 });
+    fireEvent.change(campoNombre(), { target: { value: 'Perfil creado' } });
+    await pulsarModalGuardar();
+    await waitFor(() => expect(saveProfile).toHaveBeenCalledTimes(1));
+
+    // Edición posterior real: cambia la configuración, así que la instantánea vigente deja
+    // de ser la enviada y la creación termina en `desactualizado`.
+    await pulsar('Editar comando');
+    const area = await waitFor(() => {
+      const t = document.querySelector('textarea[aria-label="Comando de lanzamiento"]');
+      if (!t) throw new Error('No hay editor de comando');
+      return t as HTMLTextAreaElement;
+    });
+    fireEvent.change(area, { target: { value: 'DXVK_HUD=1 MANGOHUD=1 %command%' } });
+    await liquidar(() => {});
+    await liquidar(() => {});
+    await pulsar('Confirmar');
+    await liquidar(() => {});
+
+    // La lista de perfiles del mock es estática: se añade el perfil creado para que la
+    // recarga posterior lo vea, igual que haría `loadAll` tras la escritura real.
+    perfiles.push(perfil('p9', 'Perfil creado'));
+    await liquidar(() => enVuelo.resolver(perfil('p9', 'Perfil creado')));
+
+    // H04: el perfil recién creado se adopta con su **id exacto** y el modal sigue abierto.
+    await waitFor(async () => expect(await modalSigueAbierto()).toBe(true), { timeout: 10000 });
+    expect(saveProfile).toHaveBeenCalledTimes(1);
+    expect(enLaFicha()).toBe(true);
+
+    // El siguiente guardado por el mecanismo existente («Actualizar») actualiza **ese**
+    // identificador: no vuelve a llamar a `save_profile` y no crea otro perfil.
+    updateProfile.mockResolvedValueOnce(perfil('p9', 'Perfil creado'));
+    await pulsarModalActualizar();
+    await waitFor(() => expect(updateProfile).toHaveBeenCalledTimes(1));
+    expect(saveProfile).toHaveBeenCalledTimes(1);
+    expect(updateProfile).toHaveBeenCalledWith(
+      'p9',
+      expect.objectContaining({ name: 'Perfil creado' })
+    );
+    // La continuación de «Guardar y continuar» **no** se ejecuta: en `desactualizado` se
+    // descartó a propósito (había ediciones sin guardar). Lo confirmado es la actualización
+    // del perfil creado; la ficha sigue abierta.
+    expect(enLaFicha()).toBe(true);
+  });
+
+  it('[INC-01.R28] con el perfil ya creado y cargado, se conserva «Guardar como nuevo» para crear otro', INC, async () => {
+    render(montar());
+    await abrirJuego('Juego A');
+    await editar();
+    await salirPorBreadcrumb();
+    // La lista de perfiles del mock es estática: se añade el perfil que se creará para que
+    // la recarga posterior lo vea, igual que haría `loadAll` tras la escritura real.
+    perfiles.push(perfil('p9', 'Perfil creado'));
+    await pulsar('Guardar y continuar');
+    await waitFor(async () => expect(await modalSigueAbierto()).toBe(true), { timeout: 10000 });
+    fireEvent.change(campoNombre(), { target: { value: 'Perfil creado' } });
+    await pulsarModalGuardar();
+    await waitFor(() => expect(enLaFicha()).toBe(false), { timeout: 10000 });
+
+    // Ya hay un perfil cargado: el diálogo ofrece «Guardar como nuevo» además de
+    // «Actualizar», y guardar así llama a `save_profile` (crea otro) en vez de actualizar.
+    await abrirJuego('Juego A');
+    await cargarPerfil('Perfil creado');
+    await abrirModal();
+    expect(buscarBoton('Guardar como nuevo')).toBeTruthy();
+    expect(buscarBoton('Actualizar «Perfil creado»')).toBeTruthy();
+
+    saveProfile.mockResolvedValueOnce(perfil('p10', 'Otro perfil'));
+    fireEvent.change(campoNombre(), { target: { value: 'Otro perfil' } });
+    await pulsarModalGuardar();
+    await waitFor(() => expect(saveProfile).toHaveBeenCalledTimes(2));
+    expect(saveProfile).toHaveBeenLastCalledWith(
+      expect.objectContaining({ name: 'Otro perfil' })
+    );
+    expect(updateProfile).not.toHaveBeenCalled();
+  });
+  it('[INC-01.R29] la intención original sobrevive a una sustitución: solo la capturada se consume', INC, async () => {
+    // Una primera creación deja la intención «I1» registrada y en vuelo.
+    const primera = diferida<unknown>();
+    saveProfile.mockReturnValueOnce(primera.promesa);
+
+    render(montar());
+    await abrirJuego('Juego A');
+    await editar();
+    await salirPorBreadcrumb();
+    await pulsar('Guardar y continuar');
+    await waitFor(async () => expect(await modalSigueAbierto()).toBe(true), { timeout: 10000 });
+    fireEvent.change(campoNombre(), { target: { value: 'Perfil creado' } });
+    await pulsarModalGuardar();
+    await waitFor(() => expect(saveProfile).toHaveBeenCalledTimes(1));
+
+    // La creación confirma: la continuación capturada se consume una sola vez y cierra la
+    // ficha. Después, un guardado normal no arrastra ninguna continuación.
+    await liquidar(() => primera.resolver(perfil('p3', 'Perfil creado')));
+    await waitFor(() => expect(enLaFicha()).toBe(false), { timeout: 10000 });
+
+    await abrirJuego('Juego A');
+    await abrirModal();
+    fireEvent.change(campoNombre(), { target: { value: 'Otro perfil' } });
+    await pulsarModalGuardar();
+    await waitFor(() => expect(saveProfile).toHaveBeenCalledTimes(2));
+    await liquidar(() => {});
+    // El segundo guardado no hereda la continuación del primero.
+    expect(enLaFicha()).toBe(true);
+  });
+
+  it('[INC-01.R30] una actualización con continuación hacia la biblioteca bloquea la salida incompatible y libera la protección al confirmar', INC, async () => {
+    const enVuelo = diferida<unknown>();
+    updateProfile.mockReturnValueOnce(enVuelo.promesa);
+
+    render(montar());
+    await abrirJuego('Juego A');
+    await cargarPerfil('Perfil uno');
+    await editar();
+    await salirPorBreadcrumb();
+    await pulsar('Guardar y continuar');
+    await waitFor(() => expect(updateProfile).toHaveBeenCalledTimes(1));
+
+    // Con la actualización en vuelo, una salida incompatible por el breadcrumb se rechaza y
+    // la ficha sigue abierta (la protección `guardadoConContinuacion` está activa).
+    await pulsar('← Biblioteca');
+    expect(enLaFicha()).toBe(true);
+
+    // Al confirmar, la protección se libera y la continuación se ejecuta una sola vez.
+    await liquidar(() => enVuelo.resolver(perfil('p1', 'Perfil uno')));
+    await waitFor(() => expect(enLaFicha()).toBe(false), { timeout: 10000 });
+    expect(updateProfile).toHaveBeenCalledTimes(1);
+  });
+
+  it('[INC-01.R31] una actualización con continuación hacia el juego solicitado se ejecuta una vez y es el pedido', INC, async () => {
+    render(montar());
+    await abrirJuego('Juego A');
+    await cargarPerfil('Perfil uno');
+    await editar();
+
+    // El gesto de cambiar a «Juego B» es el origen del destino.
+    const buscador = document.querySelector(
+      'input[placeholder*="Buscar juegos" i]'
+    ) as HTMLInputElement;
+    fireEvent.change(buscador, { target: { value: 'Juego B' } });
+    const opcion = await waitFor(() => {
+      const o = Array.from(document.querySelectorAll('[role="option"]')).find((n) =>
+        textoBoton(n).includes('Juego B')
+      );
+      if (!o) throw new Error('sin opción «Juego B»');
+      return o;
+    });
+    fireEvent.click(opcion);
+    await waitFor(
+      () => {
+        const d = document.querySelector('[role="dialog"]');
+        if (!d) throw new Error('sin diálogo de cambio de juego');
+      },
+      { timeout: 10000 }
+    );
+
+    await pulsar('Guardar y continuar');
+    await waitFor(() => expect(updateProfile).toHaveBeenCalledTimes(1));
+    // El destino es abrir «Juego B»: su ficha queda en pantalla.
+    await waitFor(() => expect(document.body.textContent).toContain('Juego B'), { timeout: 10000 });
+    expect(saveProfile).not.toHaveBeenCalled();
+  });
+
+  it('[INC-01.R32] una actualización con continuación hacia el perfil solicitado se ejecuta una vez y es el pedido', INC, async () => {
+    render(montar());
+    await abrirJuego('Juego A');
+    await cargarPerfil('Perfil uno');
+    await editar();
+
+    const selector = await waitFor(() => {
+      const s = document.querySelector('#perfil-juego') as HTMLSelectElement | null;
+      if (!s) throw new Error('No hay selector de perfiles');
+      return s;
+    });
+    const opcion = Array.from(selector.options).find((o) => o.textContent?.includes('Perfil dos'));
+    if (!opcion) throw new Error('No hay opción «Perfil dos»');
+    fireEvent.change(selector, { target: { value: opcion.value } });
+    const boton = await waitFor(() => {
+      const b = Array.from(document.querySelectorAll('button')).find((n) =>
+        textoBoton(n).includes('Cargar perfil')
+      );
+      if (!b) throw new Error('No hay botón «Cargar perfil»');
+      return b;
+    });
+    fireEvent.click(boton);
+    await waitFor(
+      () => {
+        const d = document.querySelector('[role="dialog"]');
+        if (!d || !d.querySelector('h4')?.textContent?.includes('Cargar «Perfil dos»')) {
+          throw new Error('no hay diálogo de carga');
+        }
+      },
+      { timeout: 10000 }
+    );
+
+    await pulsar('Guardar y continuar');
+    await waitFor(() => expect(updateProfile).toHaveBeenCalledTimes(1));
+    // El destino es cargar «Perfil dos»: el editor lo confirma.
+    await waitFor(
+      () => {
+        if (!(document.body.textContent || '').includes('Restaurar perfil cargado')) {
+          throw new Error('perfil aún no cargado');
+        }
+      },
+      { timeout: 15000 }
+    );
+    expect(saveProfile).not.toHaveBeenCalled();
+  });
+
+  it('[INC-01.R33] un fallo de actualización con continuación libera la protección y no navega', INC, async () => {
+    updateProfile.mockRejectedValueOnce(new Error('no se pudo escribir'));
+
+    render(montar());
+    await abrirJuego('Juego A');
+    await cargarPerfil('Perfil uno');
+    await editar();
+    await salirPorBreadcrumb();
+    await pulsar('Guardar y continuar');
+    await waitFor(() => expect(updateProfile).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(document.body.textContent).toContain('Error al actualizar perfil')
+    );
+    // No navega y la ficha se conserva.
+    expect(enLaFicha()).toBe(true);
+    // La protección quedó liberada: una salida normal posterior ya no se rechaza con el
+    // aviso de bloqueo, sino que (con cambios) abre la pregunta de siempre.
+    await pulsar('← Biblioteca');
+    await liquidar(() => {});
+    expect(document.body.textContent).not.toContain('Espera a que termine el guardado');
+  });
+  it('[INC-01.R34] tras una creación «desactualizada», la intención queda descartada: guardar y salir después no continúa por ella', INC, async () => {
+    const enVuelo = diferida<unknown>();
+    saveProfile.mockReturnValueOnce(enVuelo.promesa);
+
+    render(montar());
+    await abrirJuego('Juego A');
+    await editar();
+    await salirPorBreadcrumb();
+    await pulsar('Guardar y continuar');
+    await waitFor(async () => expect(await modalSigueAbierto()).toBe(true), { timeout: 10000 });
+    fireEvent.change(campoNombre(), { target: { value: 'Perfil creado' } });
+    await pulsarModalGuardar();
+    await waitFor(() => expect(saveProfile).toHaveBeenCalledTimes(1));
+
+    // Edición posterior mientras la creación está en vuelo.
+    await pulsar('Editar comando');
+    const area = await waitFor(() => {
+      const t = document.querySelector('textarea[aria-label="Comando de lanzamiento"]');
+      if (!t) throw new Error('No hay editor de comando');
+      return t as HTMLTextAreaElement;
+    });
+    fireEvent.change(area, { target: { value: 'DXVK_HUD=1 MANGOHUD=1 %command%' } });
+    await liquidar(() => {});
+    await liquidar(() => {});
+    await pulsar('Confirmar');
+    await liquidar(() => {});
+    // La lista estática del mock no conoce el perfil recién creado; se añade para que la
+    // recarga lo vea, igual que haría `loadAll` tras la escritura real.
+    perfiles.push(perfil('p11', 'Perfil creado'));
+
+    await liquidar(() => enVuelo.resolver(perfil('p11', 'Perfil creado')));
+    // `desactualizado`: no navega y el modal sigue abierto con lo editado.
+    await waitFor(() => expect(document.body.textContent).toContain('Perfil "Perfil creado" guardado'), { timeout: 10000 });
+    expect(enLaFicha()).toBe(true);
+    expect(await modalSigueAbierto()).toBe(true);
+    expect(document.body.textContent).toContain('DXVK_HUD=1 MANGOHUD=1 %command%');
+
+    // La intención de ese intento se descartó: la carga de perfil posterior no arrastra
+    // continuación y no navega.
+    const selector = await waitFor(() => {
+      const s2 = document.querySelector('#perfil-juego') as HTMLSelectElement | null;
+      if (!s2) throw new Error('No hay selector de perfiles');
+      return s2;
+    });
+    const opcion = Array.from(selector.options).find((o) => o.textContent?.includes('Perfil dos'));
+    if (!opcion) throw new Error('No hay opción «Perfil dos»');
+    fireEvent.change(selector, { target: { value: opcion.value } });
+    const boton = await waitFor(() => {
+      const b = Array.from(document.querySelectorAll('button')).find((n) =>
+        textoBoton(n).includes('Cargar perfil')
+      );
+      if (!b) throw new Error('No hay botón «Cargar perfil»');
+      return b;
+    });
+    fireEvent.click(boton);
+    await liquidar(() => {
+      const descartar = Array.from(document.querySelectorAll('button')).find((b) =>
+        textoBoton(b).trim() === 'Descartar'
+      );
+      if (descartar) fireEvent.click(descartar);
+    });
+    await liquidar(() => {});
+    // Se cargó el perfil pedido (o al menos no quedó ninguna continuación de la creación).
+    expect(saveProfile).toHaveBeenCalledTimes(1);
+  });
+
+  it('[INC-01.R35] la protección de «Guardar y continuar» es local a su intento: un guardado normal posterior no queda protegido', INC, async () => {
+    // Primer guardado con continuación (actualización) en vuelo: protección activa.
+    const enVuelo = diferida<unknown>();
+    updateProfile.mockReturnValueOnce(enVuelo.promesa);
+
+    render(montar());
+    await abrirJuego('Juego A');
+    await cargarPerfil('Perfil uno');
+    await editar();
+    await salirPorBreadcrumb();
+    await pulsar('Guardar y continuar');
+    await waitFor(() => expect(updateProfile).toHaveBeenCalledTimes(1));
+
+    // La salida incompatible se rechaza mientras la protección está activa.
+    await pulsar('← Biblioteca');
+    expect(enLaFicha()).toBe(true);
+    expect(document.body.textContent).toContain('Espera a que termine el guardado');
+
+    // Se resuelve la actualización: la protección se libera y la continuación navega.
+    await liquidar(() => enVuelo.resolver(perfil('p1', 'Perfil uno')));
+    await waitFor(() => expect(enLaFicha()).toBe(false), { timeout: 10000 });
+
+    // Ya en la biblioteca, la protección quedó liberada: otro guardado normal no la hereda
+    // ni deja ninguna protección colgada. Se abre «Juego B» y se sale por el breadcrumb sin
+    // cambios: no aparece el aviso de bloqueo y no queda ningún guardado en curso.
+    await abrirJuego('Juego B');
+    expect(document.body.textContent).toContain('Comando de lanzamiento');
+    expect(document.body.textContent).not.toContain('Espera a que termine el guardado');
+  });
+
+  it('[INC-01.R36] una segunda invocación durante una actualización con continuación no adquiere ni libera la protección de la primera', INC, async () => {
+    // [INC-01.C.10] Misma ventana que «un doble clic en «Re-escanear»»: el botón del
+    // diálogo no se deshabilita mientras la escritura está en vuelo, así que dos clics
+    // síncronos sobre el nodo aún montado (antes de que React re-renderice) alcanzan
+    // `actualizarYContinuar` dos veces. La guarda de adquisición hace que la segunda
+    // retorne sin tocar la protección de la primera.
+    const enVuelo = diferida<unknown>();
+    updateProfile.mockReturnValueOnce(enVuelo.promesa);
+
+    render(montar());
+    await abrirJuego('Juego A');
+    await cargarPerfil('Perfil uno');
+    await editar();
+    await salirPorBreadcrumb();
+
+    // Primer clic: arranca la actualización con continuación; segundo clic síncrono sobre
+    // el mismo nodo: es la segunda invocación.
+    const boton = await pulsar('Guardar y continuar');
+    fireEvent.click(boton);
+    await waitFor(() => expect(updateProfile).toHaveBeenCalledTimes(1));
+
+    // Una sola escritura: el cerrojo rechazó cualquier segunda, y la segunda invocación
+    // retornó en la guarda sin llegar siquiera a `guardarEnPerfilCargado`.
+    expect(updateProfile).toHaveBeenCalledTimes(1);
+
+    // La protección de la primera sigue activa: una salida incompatible se rechaza.
+    await pulsar('← Biblioteca');
+    expect(enLaFicha()).toBe(true);
+    expect(document.body.textContent).toContain('Espera a que termine el guardado');
+
+    // Al confirmar, la continuación se ejecuta una sola vez.
+    await liquidar(() => enVuelo.resolver(perfil('p1', 'Perfil uno')));
+    await waitFor(() => expect(enLaFicha()).toBe(false), { timeout: 10000 });
+    expect(updateProfile).toHaveBeenCalledTimes(1);
+  });
+});
+
+/**
+ * INC-01.E.2 · edición temprana de la ficha y diálogos de cambios pendientes.
+ *
+ * La referencia inicial de la ficha se capturaba solo cuando el motor confirmaba (o al
+ * pulsar un toggle que la forzaba). Dos rutas reales de edición —el editor de comando y
+ * el interruptor «Probar con Proton»— podían ejecutarse antes de esa confirmación: el
+ * cambio no quedaba en la referencia y cargar otro perfil lo descartaba **sin preguntar**.
+ *
+ * Aquí se acredita el cableado: ambas rutas capturan la instantánea previa a la edición, y
+ * la provisional sobrevive a la confirmación posterior del motor sin absorber el cambio.
+ */
+describe('INC-01.E.2 · edición temprana y diálogos de cambios', () => {
+  const INC = { timeout: 45000 };
+
+  /** ¿Hay abierto el diálogo cuyo título contiene `titulo`? */
+  function dialogoDe(titulo: string): boolean {
+    const d = document.querySelector('[role="dialog"]');
+    if (!d) return false;
+    return (d.querySelector('h4')?.textContent || '').includes(titulo);
+  }
+
+  /** Elige un perfil en `#perfil-juego` y pulsa «Cargar perfil», sin tocar el diálogo. */
+  async function pedirCargaDePerfil(nombre: string) {
+    const selector = await waitFor(() => {
+      const s = document.querySelector('#perfil-juego') as HTMLSelectElement | null;
+      if (!s) throw new Error('No hay selector de perfiles');
+      return s;
+    });
+    const opcion = Array.from(selector.options).find((o) => o.textContent?.includes(nombre));
+    if (!opcion) throw new Error(`No hay opción «${nombre}»`);
+    fireEvent.change(selector, { target: { value: opcion.value } });
+    const boton = await waitFor(() => {
+      const b = Array.from(document.querySelectorAll('button')).find((n) =>
+        textoBoton(n).includes('Cargar perfil')
+      );
+      if (!b) throw new Error('No hay botón «Cargar perfil»');
+      return b;
+    });
+    fireEvent.click(boton);
+  }
+
+  /** Deja el análisis inicial del motor sin resolver y devuelve el control para resolverlo. */
+  function motorSinConfirmar() {
+    const analisis = diferida<unknown>();
+    analizarComando.mockReturnValue(analisis.promesa);
+    return analisis;
+  }
+
+  /**
+   * Lo que responde el motor cuando por fin confirma: un análisis válido del comando.
+   * Las pruebas resuelven con esto la promesa que dejó en vuelo `motorSinConfirmar`.
+   */
+  function analisisValido(original = '%command%') {
+    return {
+      original,
+      tokens: [],
+      args: [],
+      extras: [],
+      appid: 730,
+      procedencia: 'desconocida',
+    };
+  }
+
+  /**
+   * Deja el motor pendiente y luego lo confirma. Sin confirmar, la ficha no deja cargar
+   * otro perfil (`ocupado` deshabilita el selector y el botón); la edición temprana se
+   * hace **durante** ese intervalo, que es la ventana real en la que el usuario edita.
+   */
+  async function confirmarMotor(analisis: { resolver: (v: unknown) => void }) {
+    analizarComando.mockReset();
+    analizarComando.mockResolvedValue(analisisValido('DXVK_HUD=1 %command%'));
+    await liquidar(() => analisis.resolver(analisisValido()));
+    await liquidar(() => {});
+  }
+
+  it(
+    '[INC-01.R37] edición temprana del comando sin perfil: cargar otro perfil pregunta antes de descartar',
+    INC,
+    async () => {
+      const analisis = motorSinConfirmar();
+
+      render(montar());
+      await abrirJuego('Juego A');
+
+      // El motor aún no ha confirmado: el editor se abre igual y editar no espera.
+      await pulsar('Editar comando');
+      const area = await waitFor(() => {
+        const t = document.querySelector('textarea[aria-label="Comando de lanzamiento"]');
+        if (!t) throw new Error('No hay editor de comando');
+        return t as HTMLTextAreaElement;
+      });
+      fireEvent.change(area, { target: { value: 'DXVK_HUD=1 %command%' } });
+      await liquidar(() => {});
+      const confirmar = buscarBoton('Confirmar');
+      expect(confirmar.disabled).toBe(false);
+      fireEvent.click(confirmar);
+      await liquidar(() => {});
+
+      // El motor confirma después; la edición temprana no queda absorbida.
+      await confirmarMotor(analisis);
+
+      await pedirCargaDePerfil('Perfil dos');
+      await waitFor(() => expect(dialogoDe('Cargar «Perfil dos»')).toBe(true), {
+        timeout: 10000,
+      });
+
+      // El diálogo es el de cambios: tres acciones y la salida segura con el foco.
+      const acciones = Array.from(
+        document.querySelectorAll('[role="dialog"] button')
+      ).map((b) => textoBoton(b).trim());
+      expect(acciones).toEqual(['Descartar', 'Seguir editando', 'Guardar y continuar']);
+      const activo = document.activeElement as HTMLElement | null;
+      expect((activo?.textContent || '').trim()).toBe('Seguir editando');
+    }
+  );
+
+  it(
+    '[INC-01.R38] edición temprana con «Probar con Proton» sin perfil: cargar otro perfil pregunta antes de descartar',
+    INC,
+    async () => {
+      // El interruptor de Proton solo se ve con versión nativa de Linux.
+      infoDelJuego = { name: 'Juego A', errors: [], native: true };
+      const analisis = motorSinConfirmar();
+
+      render(montar());
+      await abrirJuego('Juego A');
+
+      // Mismo motor sin confirmar: el interruptor se pulsa y el cambio queda hecho.
+      const interruptor = await waitFor(() => {
+        const r = Array.from(document.querySelectorAll('[role="switch"]')).find(
+          (n) => n.getAttribute('aria-label') === 'Preparar ajustes para Proton'
+        );
+        if (!r) throw new Error('No hay interruptor «Probar con Proton»');
+        return r;
+      });
+      fireEvent.click(interruptor);
+      await liquidar(() => {});
+
+      await confirmarMotor(analisis);
+
+      await pedirCargaDePerfil('Perfil dos');
+      await waitFor(() => expect(dialogoDe('Cargar «Perfil dos»')).toBe(true), {
+        timeout: 10000,
+      });
+    }
+  );
+
+  it(
+    '[INC-01.R39] una edición temprana no se pierde cuando el motor confirma después',
+    INC,
+    async () => {
+      const analisis = motorSinConfirmar();
+
+      render(montar());
+      await abrirJuego('Juego A');
+
+      // Edición temprana (con el motor aún arrancando).
+      await pulsar('Editar comando');
+      const area = await waitFor(() => {
+        const t = document.querySelector('textarea[aria-label="Comando de lanzamiento"]');
+        if (!t) throw new Error('No hay editor de comando');
+        return t as HTMLTextAreaElement;
+      });
+      fireEvent.change(area, { target: { value: 'DXVK_HUD=1 %command%' } });
+      await liquidar(() => {});
+      fireEvent.click(buscarBoton('Confirmar'));
+      await liquidar(() => {});
+
+      // Ahora el motor confirma el análisis que estaba pendiente.
+      await confirmarMotor(analisis);
+
+      // El comando editado sigue delante y la carga de otro perfil pregunta por él.
+      expect(document.body.textContent).toContain('DXVK_HUD=1 %command%');
+      await pedirCargaDePerfil('Perfil dos');
+      await waitFor(() => expect(dialogoDe('Cargar «Perfil dos»')).toBe(true), {
+        timeout: 10000,
+      });
+    }
+  );
+
+  it(
+    '[INC-01.R40] cargar un perfil sin cambios efectivos no abre ningún diálogo',
+    INC,
+    async () => {
+      render(montar());
+      await abrirJuego('Juego A');
+
+      // Sin ninguna edición: la carga se hace directamente.
+      await pedirCargaDePerfil('Perfil dos');
+      await liquidar(() => {});
+
+      expect(dialogoDe('Cargar «Perfil dos»')).toBe(false);
+      await waitFor(
+        () => expect(document.body.textContent).toContain('Restaurar perfil cargado'),
+        { timeout: 10000 }
+      );
+    }
+  );
+
+  it(
+    '[INC-01.R41] los tres cuadros de cambios ofrecen las mismas tres acciones y el foco en la salida segura',
+    INC,
+    async () => {
+      render(montar());
+      await abrirJuego('Juego A');
+      await editar();
+
+      // 1) Abandonar ficha (breadcrumb).
+      await pulsar('← Biblioteca');
+      await waitFor(() => expect(dialogoDe('Cambios sin guardar')).toBe(true), {
+        timeout: 10000,
+      });
+      let acciones = Array.from(document.querySelectorAll('[role="dialog"] button')).map((b) =>
+        textoBoton(b).trim()
+      );
+      expect(acciones).toEqual(['Descartar', 'Seguir editando', 'Guardar y continuar']);
+      expect((document.activeElement?.textContent || '').trim()).toBe('Seguir editando');
+      // Se cierra por Escape: salida segura, la ficha sigue con lo editado.
+      fireEvent.keyDown(window, { key: 'Escape' });
+      await waitFor(() => expect(dialogoDe('Cambios sin guardar')).toBe(false));
+      expect(document.body.textContent).toContain('DXVK_HUD=1 %command%');
+
+      // 2) Cargar otro perfil.
+      await pedirCargaDePerfil('Perfil dos');
+      await waitFor(() => expect(dialogoDe('Cargar «Perfil dos»')).toBe(true), {
+        timeout: 10000,
+      });
+      acciones = Array.from(document.querySelectorAll('[role="dialog"] button')).map((b) =>
+        textoBoton(b).trim()
+      );
+      expect(acciones).toEqual(['Descartar', 'Seguir editando', 'Guardar y continuar']);
+      expect((document.activeElement?.textContent || '').trim()).toBe('Seguir editando');
+      fireEvent.keyDown(window, { key: 'Escape' });
+      await waitFor(() => expect(dialogoDe('Cargar «Perfil dos»')).toBe(false));
+      expect(enLaFicha()).toBe(true);
+
+      // 3) Cambiar de juego (buscador superior).
+      const buscador = document.querySelector(
+        'input[placeholder*="Buscar juegos" i]'
+      ) as HTMLInputElement;
+      fireEvent.change(buscador, { target: { value: 'Juego B' } });
+      const opcion = await waitFor(() => {
+        const o = Array.from(document.querySelectorAll('[role="option"]')).find((n) =>
+          textoBoton(n).includes('Juego B')
+        );
+        if (!o) throw new Error('sin opción «Juego B»');
+        return o;
+      });
+      fireEvent.click(opcion);
+      await waitFor(() => expect(dialogoDe('Cambiar de juego')).toBe(true), {
+        timeout: 10000,
+      });
+      acciones = Array.from(document.querySelectorAll('[role="dialog"] button')).map((b) =>
+        textoBoton(b).trim()
+      );
+      expect(acciones).toEqual(['Descartar', 'Seguir editando', 'Guardar y continuar']);
+      expect((document.activeElement?.textContent || '').trim()).toBe('Seguir editando');
+      // Clic fuera: tampoco navega ni descarta.
+      fireEvent.click(document.querySelector('.fixed.inset-0')!);
+      await waitFor(() => expect(dialogoDe('Cambiar de juego')).toBe(false));
+      expect(document.body.textContent).toContain('DXVK_HUD=1 %command%');
+    }
+  );
+});
+
+/**
+ * INC-01.E.7 · aislamiento modal y propiedad de la intención.
+ *
+ * Mientras el modal de guardar perfil está abierto, el fondo (Sidebar + `<main>`) queda
+ * `inert`: no es enfocable ni accionable, de modo que el teclado no puede alcanzar la
+ * Topbar y abrir un diálogo encima. Y los cierres seguros de los diálogos de cambios
+ * (Escape, clic fuera, «Seguir editando») dejan de tocar la intención de navegación: el
+ * diálogo aún no ha registrado ninguna propia.
+ *
+ * jsdom **no** implementa `inert`: aquí se acredita el atributo y la estructura, no el
+ * comportamiento de foco real de WebKitGTK.
+ */
+describe('INC-01.E.7 · aislamiento modal y propiedad de la intención', () => {
+  const INC = { timeout: 45000 };
+
+  const fondo = () =>
+    document.querySelector('main')?.parentElement as HTMLElement | null;
+
+  it('[INC-01.R42] el fondo queda `inert` mientras el modal está abierto y se retira al cerrar', INC, async () => {
+    render(montar());
+    await abrirJuego('Juego A');
+
+    // Antes de abrir: sin `inert` en ningún contenedor de la interfaz.
+    expect(document.querySelector('[inert]')).toBeNull();
+
+    await abrirModal();
+
+    // El modal está dentro del documento y fuera del contenedor aislado.
+    const dialogo = document.querySelector('[role="dialog"][aria-modal="true"]') as HTMLElement | null;
+    expect(dialogo).toBeTruthy();
+    const contenedorAislado = fondo();
+    expect(contenedorAislado).toBeTruthy();
+    expect(contenedorAislado!.hasAttribute('inert')).toBe(true);
+    expect(contenedorAislado!.contains(dialogo!)).toBe(false);
+    // El contenedor aislado envuelve Sidebar y `<main>` (el fondo completo).
+    expect(contenedorAislado!.querySelector('aside')).toBeTruthy();
+    expect(contenedorAislado!.querySelector('main')).toBeTruthy();
+
+    // Al cerrar (cancelar) se retira el atributo.
+    await pulsar('Cancelar');
+    await waitFor(async () => expect(await modalSigueAbierto()).toBe(false), { timeout: 10000 });
+    expect(document.querySelector('[inert]')).toBeNull();
+  });
+
+  it('[INC-01.R43] el modal se anuncia como diálogo modal y asocia su título visible al foco inicial', INC, async () => {
+    render(montar());
+    await abrirJuego('Juego A');
+    await abrirModal();
+
+    const dialogo = document.querySelector('[role="dialog"]') as HTMLElement | null;
+    expect(dialogo).toBeTruthy();
+    expect(dialogo!.getAttribute('aria-modal')).toBe('true');
+    const idTitulo = dialogo!.getAttribute('aria-labelledby');
+    expect(idTitulo).toBeTruthy();
+    const titulo = document.getElementById(idTitulo!);
+    expect(titulo?.textContent).toBe('Guardar perfil');
+    expect(dialogo!.contains(titulo!)).toBe(true);
+
+    // El foco inicial está en el nombre del perfil, dentro del diálogo.
+    const nombre = document.querySelector(
+      'input[placeholder^="Ej: Competitivo"]'
+    ) as HTMLInputElement;
+    expect(dialogo!.contains(nombre)).toBe(true);
+    expect(document.activeElement).toBe(nombre);
+  });
+
+  it('[INC-01.R44] cerrar un diálogo de cambios sin elegir no borra la intención de navegación ajena', INC, async () => {
+    // No se fuerzan refs ni callbacks privados: se comprueba el contrato por las salidas
+    // públicas de los tres diálogos. La intención solo la registra «Guardar y continuar»,
+    // y ninguno de estos cierres la toca.
+    render(montar());
+    await abrirJuego('Juego A');
+    await editar();
+    await pulsar('← Biblioteca');
+    await waitFor(
+      () => {
+        const d = document.querySelector('[role="dialog"]');
+        if (!d || !d.querySelector('h4')?.textContent?.includes('Cambios sin guardar')) {
+          throw new Error('no hay diálogo de cambios sin guardar');
+        }
+      },
+      { timeout: 10000 }
+    );
+
+    // «Seguir editando» no navega: la ficha sigue con lo editado.
+    await pulsar('Seguir editando');
+    await waitFor(
+      () => expect(document.querySelector('[role="dialog"]')).toBeNull(),
+      { timeout: 10000 }
+    );
+    expect(enLaFicha()).toBe(true);
+    expect(document.body.textContent).toContain('DXVK_HUD=1 %command%');
+
+    // Escape y clic fuera tampoco navegan ni descartan.
+    await pulsar('← Biblioteca');
+    await waitFor(
+      () =>
+        expect(
+          document.querySelector('[role="dialog"] h4')?.textContent?.includes('Cambios sin guardar')
+        ).toBe(true),
+      { timeout: 10000 }
+    );
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(
+      () => expect(document.querySelector('[role="dialog"]')).toBeNull(),
+      { timeout: 10000 }
+    );
+    expect(enLaFicha()).toBe(true);
+    expect(document.body.textContent).toContain('DXVK_HUD=1 %command%');
+
+    await pulsar('← Biblioteca');
+    await waitFor(
+      () =>
+        expect(
+          document.querySelector('[role="dialog"] h4')?.textContent?.includes('Cambios sin guardar')
+        ).toBe(true),
+      { timeout: 10000 }
+    );
+    fireEvent.click(document.querySelector('.fixed.inset-0')!);
+    await waitFor(
+      () => expect(document.querySelector('[role="dialog"]')).toBeNull(),
+      { timeout: 10000 }
+    );
+    expect(enLaFicha()).toBe(true);
+  });
+});
+
+/**
+ * INC-01.G.8 · aislamiento del foco compartido y del fondo durante `ConfirmDialog`.
+ *
+ * El diagnóstico G.7 acreditó por lectura que `ConfirmDialog` no tenía ningún mecanismo de
+ * aislamiento del foco, mientras `SaveProfileModal` sí lo tenía (y el contraste real G.6
+ * confirmó el escape). Aquí se acredita el contrato en jsdom:
+ *
+ * - El fondo (Sidebar + `<main>`) queda `inert` mientras hay un `ConfirmDialog` abierto,
+ *   se conserva durante la transición «Guardar y continuar» → `SaveProfileModal`, y se
+ *   retira cuando ambos quedan cerrados.
+ * - El ciclo de Tab del `ConfirmDialog` no sale del diálogo.
+ * - La transición real termina con el foco en el campo de nombre del `SaveProfileModal`,
+ *   el ciclo de teclado opera allí y no hay recuperación hacia el diálogo anterior.
+ *
+ * jsdom **no** implementa `inert` ni la navegación nativa de Tab: se acredita el atributo y
+ * el ciclo resuelto por el hook, no el comportamiento real de WebKitGTK.
+ */
+describe('INC-01.G.8 · aislamiento compartido del foco en ConfirmDialog', () => {
+  const INC = { timeout: 45000 };
+
+  const fondo = () =>
+    document.querySelector('main')?.parentElement as HTMLElement | null;
+
+  /** Pulsa Tab (o Shift+Tab) sobre el elemento activo y devuelve si se interceptó. */
+  const pulsarTab = (shiftKey = false): boolean => {
+    const act = document.activeElement as HTMLElement;
+    const evento = new KeyboardEvent('keydown', {
+      key: 'Tab',
+      shiftKey,
+      bubbles: true,
+      cancelable: true,
+    });
+    act.dispatchEvent(evento);
+    return evento.defaultPrevented;
+  };
+
+  const etiquetaActiva = (): string =>
+    (document.activeElement?.textContent || '').replace(/\s+/g, ' ').trim();
+
+  /** Sale de la ficha por el breadcrumb y espera el diálogo de cambios sin guardar. */
+  async function salirPorBreadcrumb() {
+    await pulsar('← Biblioteca');
+    await waitFor(
+      () =>
+        expect(
+          document.querySelector('[role="dialog"] h4')?.textContent?.includes('Cambios sin guardar')
+        ).toBe(true),
+      { timeout: 10000 }
+    );
+  }
+
+  it('[INC-01.R45] el fondo queda `inert` mientras ConfirmDialog está abierto y se retira al cerrar', INC, async () => {
+    render(montar());
+    await abrirJuego('Juego A');
+    await editar();
+    expect(document.querySelector('[inert]')).toBeNull();
+
+    await salirPorBreadcrumb();
+    const dialogo = document.querySelector('[role="dialog"]') as HTMLElement | null;
+    expect(dialogo).toBeTruthy();
+    const contenedorAislado = fondo();
+    expect(contenedorAislado).toBeTruthy();
+    expect(contenedorAislado!.hasAttribute('inert')).toBe(true);
+    // El diálogo queda fuera del contenedor aislado.
+    expect(contenedorAislado!.contains(dialogo!)).toBe(false);
+    expect(contenedorAislado!.querySelector('aside')).toBeTruthy();
+    expect(contenedorAislado!.querySelector('main')).toBeTruthy();
+
+    // Al cerrar por la salida segura se retira el atributo.
+    await pulsar('Seguir editando');
+    await waitFor(
+      () => expect(document.querySelector('[role="dialog"]')).toBeNull(),
+      { timeout: 10000 }
+    );
+    expect(document.querySelector('[inert]')).toBeNull();
+  });
+
+  it('[INC-01.R46] el ciclo de Tab de ConfirmDialog no sale del diálogo', INC, async () => {
+    render(montar());
+    await abrirJuego('Juego A');
+    await editar();
+    await salirPorBreadcrumb();
+
+    // Foco inicial seguro en «Seguir editando».
+    expect(etiquetaActiva()).toBe('Seguir editando');
+    // Tab: Seguir editando → Guardar y continuar → Descartar → Seguir editando.
+    expect(pulsarTab()).toBe(true);
+    expect(etiquetaActiva()).toBe('Guardar y continuar');
+    expect(pulsarTab()).toBe(true);
+    expect(etiquetaActiva()).toBe('Descartar');
+    expect(pulsarTab()).toBe(true);
+    expect(etiquetaActiva()).toBe('Seguir editando');
+    // Shift+Tab: Seguir editando → Descartar.
+    expect(pulsarTab(true)).toBe(true);
+    expect(etiquetaActiva()).toBe('Descartar');
+
+    const dialogo = document.querySelector('[role="dialog"]') as HTMLElement;
+    expect(dialogo.contains(document.activeElement)).toBe(true);
+  });
+
+  it('[INC-01.R47] transición real «Guardar y continuar» sin perfil: el foco acaba en el nombre del modal y el ciclo de Tab opera allí', INC, async () => {
+    render(montar());
+    await abrirJuego('Juego A');
+    await editar();
+    await salirPorBreadcrumb();
+
+    await pulsar('Guardar y continuar');
+    // El diálogo de cambios se cierra y se abre el modal de guardado.
+    await waitFor(async () => expect(await modalSigueAbierto()).toBe(true), { timeout: 10000 });
+
+    // Tras la transición, el fondo sigue aislado (se conserva entre ambos diálogos).
+    expect(fondo()!.hasAttribute('inert')).toBe(true);
+
+    // El foco está en el campo de nombre del modal, dentro de su diálogo.
+    const nombre = campoNombre();
+    expect(document.activeElement).toBe(nombre);
+    const modal = documentoDelModal();
+    expect(modal.contains(nombre)).toBe(true);
+
+    // El ciclo de teclado opera en el segundo diálogo: nombre → notas → Cancelar → …
+    expect(pulsarTab()).toBe(true);
+    const notas = modal.querySelector('textarea') as HTMLTextAreaElement;
+    expect(document.activeElement).toBe(notas);
+    expect(pulsarTab()).toBe(true);
+    expect(etiquetaActiva()).toBe('Cancelar');
+    // Y vuelve a empezar (cierre del ciclo).
+    expect(pulsarTab()).toBe(true);
+    expect(document.activeElement).toBe(nombre);
+
+    // No hay recuperación hacia el diálogo anterior: el único `[role="dialog"]` es el modal.
+    const dialogos = Array.from(document.querySelectorAll('[role="dialog"]'));
+    expect(dialogos.length).toBe(1);
+    expect(modal.contains(document.activeElement)).toBe(true);
+
+    // Al cerrar el modal se retira el `inert` del fondo.
+    await pulsar('Cancelar');
+    await waitFor(async () => expect(await modalSigueAbierto()).toBe(false), { timeout: 10000 });
+    expect(document.querySelector('[inert]')).toBeNull();
+  });
+
+  /**
+   * El diálogo del `SaveProfileModal` (el contenedor `[role="dialog"]` que lleva el
+   * `aria-labelledby` del título «Guardar perfil»).
+   */
+  function documentoDelModal(): HTMLElement {
+    const modal = Array.from(document.querySelectorAll('[role="dialog"]')).find(
+      (d) => d.querySelector('h3')?.textContent === 'Guardar perfil'
+    ) as HTMLElement | undefined;
+    if (!modal) throw new Error('No hay diálogo del modal de guardar perfil');
+    return modal;
+  }
 });

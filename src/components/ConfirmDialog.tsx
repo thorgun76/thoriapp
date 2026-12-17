@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { ConfirmRequest } from '../hooks/useConfirm';
+import { useTrampaDeFoco } from '../hooks/useTrampaDeFoco';
 
 /**
  * Cuadro de confirmación con el estilo de la app.
@@ -16,6 +17,12 @@ export function ConfirmDialog({
 }) {
   // Solo se usa cuando el cuadro pide un valor (sustituye a prompt()).
   const [value, setValue] = useState(state.input?.defaultValue ?? '');
+
+  // [INC-01.G.8] Aislamiento del foco: el mismo ciclo de Tab y la misma recuperación
+  // `focusin` que usa `SaveProfileModal`. Se activa siempre porque el componente solo se
+  // monta cuando hay una confirmación abierta; al cerrarse se desmonta y el listener se
+  // retira. No se añade restauración genérica del foco: este diálogo no la tenía.
+  const { contenedorRef, alPulsarTecla } = useTrampaDeFoco(true);
 
   const confirm = () => {
     const { input, onConfirm } = state;
@@ -36,14 +43,21 @@ export function ConfirmDialog({
   return (
     <div
       className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/60"
-      onClick={onClose}
+      onClick={() => {
+        // Clic fuera = salida segura: igual que Escape, no elige ninguna acción.
+        state.onDismiss?.();
+        onClose();
+      }}
     >
       <div
+        ref={contenedorRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="confirm-title"
+        tabIndex={-1}
+        onKeyDown={alPulsarTecla}
         onClick={(e) => e.stopPropagation()}
-        className={`w-full ${state.variant === 'cambios' ? 'max-w-[470px]' : 'max-w-sm'} p-5 rounded-xl bg-[var(--surface)] border-2 border-[var(--border)] shadow-2xl`}
+        className={`w-full ${state.variant === 'cambios' ? 'max-w-[660px]' : 'max-w-sm'} p-5 rounded-xl bg-[var(--surface)] border-2 border-[var(--border)] shadow-2xl`}
       >
         {state.variant === 'cambios' ? (
           <div className="flex items-start gap-3 mb-3">
@@ -98,7 +112,13 @@ export function ConfirmDialog({
         )}
 
         <div
-          className={`flex flex-wrap justify-end gap-2 ${state.variant === 'cambios' ? 'pt-4 border-t border-[var(--border)]' : ''}`}
+          className={
+            state.variant === 'cambios'
+              ? // Los tres botones de cambios van en una sola fila cuando cabe y, si no, en
+                // columna con el ancho completo: nunca dos arriba y uno abajo por azar.
+                'flex flex-col gap-2 pt-4 border-t border-[var(--border)] md:flex-row md:justify-end'
+              : 'flex flex-wrap justify-end gap-2'
+          }
         >
           {/* Cancelar va primero en el cuadro de cambios con perfil (izquierda → derecha:
               Cancelar, Descartar, Guardar y continuar). En el resto de cuadros se mantiene
@@ -116,29 +136,36 @@ export function ConfirmDialog({
           {/* Acciones de tres vías (guardar / descartar / cancelar). Se cierran igual que
               el resto: la acción se ejecuta después de cerrar, para que un fallo suyo no
               deje el diálogo abierto encima del error. */}
-          {state.accionesExtra?.map((accion) => (
-            <button
-              key={accion.label}
-              type="button"
-              onClick={() => {
-                onClose();
-                accion.onSelect();
-              }}
-              className={
-                // En el cuadro de cambios, «Descartar» lleva borde y texto rojos sin fondo
-                // sólido: sigue leyéndose como destructivo sin competir con el principal.
-                state.variant === 'cambios' && accion.tone === 'danger'
-                  ? 'px-4 py-2 rounded-lg text-sm font-semibold text-[var(--error)] bg-transparent border border-[var(--error)]/60 hover:bg-[var(--error-bg)] hover:border-[var(--error)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--error)]'
-                  : accion.tone === 'primary'
-                    ? 'px-4 py-2 rounded-lg text-sm font-semibold text-[var(--action-fg)] bg-[var(--action)] hover:bg-[var(--action-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--action)]'
-                    : accion.tone === 'danger'
-                      ? 'px-4 py-2 rounded-lg text-sm font-semibold text-white bg-[var(--error)] hover:opacity-90 transition-colors'
-                      : 'px-4 py-2 rounded-lg text-sm font-semibold bg-[var(--bg)] text-[var(--text)] border border-[var(--border)] hover:border-action/50 transition-colors'
-              }
-            >
-              {accion.label}
-            </button>
-          ))}
+          {state.accionesExtra?.map((accion) => {
+            const Icono = accion.icon;
+            return (
+              <button
+                key={accion.label}
+                type="button"
+                autoFocus={accion.autoFocus}
+                onClick={() => {
+                  onClose();
+                  accion.onSelect();
+                }}
+                className={
+                  // En el cuadro de cambios **todos** los botones llevan el mismo trato: el
+                  // morado de acción con texto e icono oscuros. La diferencia de color no
+                  // puede ser la que diga cuál es seguro. En el resto se mantiene el estilo
+                  // de siempre.
+                  state.variant === 'cambios'
+                    ? 'flex w-full items-center justify-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold bg-[var(--action)] text-[var(--action-fg)] hover:bg-[var(--action-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--action)] md:w-auto'
+                    : accion.tone === 'primary'
+                      ? 'px-4 py-2 rounded-lg text-sm font-semibold text-[var(--action-fg)] bg-[var(--action)] hover:bg-[var(--action-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--action)]'
+                      : accion.tone === 'danger'
+                        ? 'px-4 py-2 rounded-lg text-sm font-semibold text-white bg-[var(--error)] hover:opacity-90 transition-colors'
+                        : 'px-4 py-2 rounded-lg text-sm font-semibold bg-[var(--bg)] text-[var(--text)] border border-[var(--border)] hover:border-action/50 transition-colors'
+                }
+              >
+                {Icono && <Icono className="w-4 h-4 shrink-0" aria-hidden="true" />}
+                {accion.label}
+              </button>
+            );
+          })}
           {!state.sinCancelar && state.variant !== 'cambios' && (
             <button
               type="button"

@@ -1,6 +1,15 @@
-import { useState, useEffect, useMemo, useCallback, useRef, lazy, Suspense } from 'react';
+import {
+  useState,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useCallback,
+  useRef,
+  lazy,
+  Suspense,
+} from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { ListChecks } from 'lucide-react';
+import { ListChecks, Pencil, Save, Trash2 } from 'lucide-react';
 // Vistas pesadas que solo se montan al cambiar de sección: se cargan bajo
 // demanda para que el arranque no pague por ellas (BenchmarksView sola pesa
 // ~58 KB de código fuente).
@@ -104,6 +113,18 @@ import {
   type ContextoDeOperacion,
   type ResultadoPersistencia,
 } from './lib/operacionesDeGuardado';
+
+/**
+ * Continuación pendiente de un «Guardar y continuar».
+ *
+ * Su **identidad** (el objeto) es lo que distingue la intención original de cualquier otra
+ * que haya podido sustituirla: se captura al empezar la operación y solo esa misma se
+ * consume o se descarta al volver.
+ */
+interface IntencionDeNavegacion {
+  contexto: ContextoDeOperacion;
+  continuar: () => void;
+}
 
 /**
  * Hueco mientras se descarga una vista cargada bajo demanda (`lazy`).
@@ -291,6 +312,114 @@ function App() {
    * mismo tick que el cerrojo de `PruebasJuego`, que sigue siendo la única autoridad.
    */
   const bloqueoDeNavegacion = useRef(false);
+  /**
+   * [INC-01.C.3 · H06] ¿Hay un guardado de perfil en vuelo que una salida invalidaría?
+   *
+   * El cerrojo de escritura solo impide **otra escritura**; no impide abandonar la ficha,
+   * cambiar de juego ni cargar otro perfil. En una continuación de «Guardar y continuar»
+   * eso abriría una ventana: se escribiría el perfil de una ficha que ya no está y la
+   * respuesta llegaría a otra. Este ref es la protección localizada de ese flujo —no
+   * duplica el cerrojo de persistencia ni toca la comparación de D3-A4— y se consulta en las
+   * mismas salidas que ya respeta la vigilancia de D3-F1.
+   *
+   * Solo cubre el guardado de una **continuación**: un guardado normal («Guardar perfil»,
+   * «Actualizar») conserva su semántica propia (`obsoleto`, `desactualizado`) y puede
+   * cerrarse la ficha con la escritura en vuelo (C06.7/C06.8/C06.9).
+   */
+  const guardadoConContinuacion = useRef(false);
+
+  /**
+   * [INC-01.B] Destino que espera a que se cree un perfil desde el diálogo de cambios
+   * pendientes.
+   *
+   * Sin perfil cargado no hay nada que actualizar, así que «Guardar y continuar» abre el
+   * diálogo de siempre (`SaveProfileModal`) y la navegación queda **pendiente** aquí hasta
+   * que la creación confirme. No es una cola ni una máquina de estados: es una intención de
+   * un solo uso, con **identidad propia** (el objeto), atada al contexto de la ficha que la
+   * encoló y consumida una sola vez.
+   *
+   * La identidad es lo que distingue la intención original de cualquier otra que haya
+   * podido sustituirla: `saveProfile` se lleva la referencia al empezar y, al volver, solo
+   * la consume si sigue siendo **esa misma**, no otra con los mismos valores.
+   */
+  const intencionDeNavegacion = useRef<IntencionDeNavegacion | null>(null);
+  /**
+   * [INC-01.B] Registra la intención de continuar **si** el estado está en condiciones de
+   * guardar (juego con identidad acreditada y caja del comando sin pendientes).
+   *
+   * Las tres rutas sin perfil (breadcrumb, cambio de juego, carga de perfil) preparan la
+   * misma continuación: esto evita que cada una repita el mismo trío de comprobaciones y que
+   * alguna acabe aceptando algo que otra rechaza. Devuelve la intención creada o `null` si
+   * no se puede guardar (dejando el aviso correspondiente).
+   */
+  const registrarIntencionDeNavegacion = (
+    continuar: () => void
+  ): IntencionDeNavegacion | null => {
+    const motivo = motivoNoGuardable();
+    if (motivo) {
+      setToast(motivo);
+      return null;
+    }
+    if (identidadDelJuego(current!).tipo === 'sin_identidad') {
+      setToast(
+        'Este juego no tiene una identidad acreditada, así que no se puede guardar un ' +
+          'perfil suyo: no habría forma de saber a qué juego pertenece.'
+      );
+      return null;
+    }
+    const intencion: IntencionDeNavegacion = {
+      contexto: {
+        instancia: instanciaDeFicha,
+        perfilId: perfilCargado?.id ?? null,
+        tokenPerfil: tokenDePerfil.current,
+      },
+      continuar,
+    };
+    // Una sola intención a la vez: el gesto nuevo sustituye a la anterior. La sustitución
+    // es segura porque `saveProfile` compara **identidad**, no el contenido: una operación
+    // antigua verá que su intención ya no está y no la consumirá ni la descartará.
+    intencionDeNavegacion.current = intencion;
+    return intencion;
+  };
+  /**
+   * [INC-01.B] Descarta la continuación pendiente, sea cual sea.
+   *
+   * Se usa en los gestos que invalidan cualquier continuación viva (cancelar, sustituir,
+   * cerrar la ficha). Un fallo recuperable **no** la descarta: el diálogo sigue abierto y
+   * el reintento conserva el derecho a continuar.
+   */
+  const descartarIntencionDeNavegacion = () => {
+    intencionDeNavegacion.current = null;
+  };
+  /**
+   * [INC-01.C.6] Descarta la continuación **solo si** sigue siendo la intención capturada.
+   *
+   * La identidad se compara con la **referencia de la intención original**, no con el
+   * contexto: `registrarIntencionDeNavegacion` y `saveProfile` construyen dos objetos de
+   * contexto independientes, así que compararlos por igualdad de referencias nunca
+   * coincidía. Una respuesta antigua solo puede descartar la intención que ella misma se
+   * llevó al empezar, jamás otra posterior.
+   */
+  const descartarIntencionSiEs = (intencion: IntencionDeNavegacion | null) => {
+    if (intencion !== null && intencionDeNavegacion.current === intencion) {
+      intencionDeNavegacion.current = null;
+    }
+  };
+  /**
+   * [INC-01.B] ¿Sigue siendo **esta** la intención vigente y su contexto el actual?
+   *
+   * Compara identidad (el objeto) y, además, que el contexto con el que se creó siga
+   * describiendo la ficha en pantalla: una intención de A → B → A no puede ejecutarse por
+   * la vuelta de A si la que quedó viva es otra.
+   */
+  const intencionSigueVigente = (
+    intencion: IntencionDeNavegacion | null,
+    contextoAlEmpezar: ContextoDeOperacion
+  ): boolean =>
+    intencion !== null &&
+    intencion === intencionDeNavegacion.current &&
+    contextoVigente(intencion.contexto, contextoAlEmpezar) &&
+    contextoVigente(intencion.contexto, vigenteRef.current);
   /** [D3-A3] Botón turquesa de acceso: es donde vuelve el foco al regresar de las pruebas. */
   const botonDePruebasRef = useRef<HTMLButtonElement | null>(null);
   /** [D3-A3] Posición de la ficha antes de entrar en las pruebas, para devolverla. */
@@ -1039,6 +1168,12 @@ function App() {
       setToast(BLOQUEO_POR_GUARDADO);
       return;
     }
+    // [INC-01.C.3 · H06] Un guardado de perfil en vuelo tampoco admite abrir otro juego: el
+    // cerrojo de persistencia solo impide otra escritura, no que la ficha cambie debajo.
+    if (guardadoConContinuacion.current) {
+      setToast(BLOQUEO_POR_GUARDADO);
+      return;
+    }
     // Se comparan identidades, no AppIDs: con appid todos los juegos externos son 0 y
     // cambiar de uno a otro no se detectaba como cambio. Sin identidad, nunca son iguales.
     const claveActual = current ? claveDeJuego(current) : null;
@@ -1068,47 +1203,63 @@ function App() {
         message:
           'Tienes cambios sin guardar en el juego actual. Cambia de juego para descartarlos ' +
           'o vuelve a guardar el perfil antes.',
-        confirmLabel: 'Descartar y cambiar',
+        // [INC-01.E.2] Los tres cuadros de cambios comparten contrato: tres acciones en el
+        // orden Descartar · Seguir editando · Guardar y continuar y ningún botón por
+        // defecto que signifique lo mismo que una de ellas.
+        confirmLabel: 'Seguir editando',
+        variant: 'cambios',
+        sinCancelar: true,
+        sinConfirmar: true,
         accionesExtra: [
           {
-            label: 'Guardar y continuar',
-            tone: 'primary',
+            label: 'Descartar',
+            icon: Trash2,
             onSelect: () => {
-              if (!perfilCargado) {
-                setToast('No hay un perfil cargado donde guardar; usa «Guardar perfil»');
+              // Descartar cierra toda continuación pendiente y abre el juego.
+              intencionDeNavegacion.current = null;
+              void abrir(g).then(fijarDestinoDeApertura);
+            },
+          },
+          {
+            label: 'Seguir editando',
+            icon: Pencil,
+            // La salida segura recibe el foco inicial: un clic o un Intro por inercia no
+            // puede descartar trabajo.
+            autoFocus: true,
+            // [INC-01.E.7] Este diálogo todavía no ha registrado ninguna intención
+            // propia (solo «Guardar y continuar» lo hace): no toca `intencionDeNavegacion`.
+            onSelect: () => {},
+          },
+          {
+            label: 'Guardar y continuar',
+            icon: Save,
+            onSelect: () => {
+              if (perfilCargado) {
+                // [INC-01.C.6] Con perfil cargado: actualiza protegiendo la salida y solo
+                // abre el juego con resultado `guardado`. El cerrojo lo toma
+                // `guardarEnPerfilCargado` y la intención no interviene en esta rama.
+                void actualizarYContinuar(() => void abrir(g).then(fijarDestinoDeApertura));
                 return;
               }
-              void (async () => {
-                // El cerrojo lo toma `guardarEnPerfilCargado`: aquí no se toca. Una excepción
-                // del IPC se informa y el editor se conserva: no se navega, pero tampoco se
-                // pierde nada de lo que había.
-                let resultado: ResultadoPersistencia;
-                try {
-                  resultado = await guardarEnPerfilCargado();
-                } catch (e) {
-                  const detalle = e instanceof Error ? e.message : String(e);
-                  setToast(`No se pudo guardar el perfil: ${detalle}`);
-                  return;
-                }
-                // Solo se navega con `guardado`. Un `obsoleto` se escribió en otra ficha, y
-                // un `desactualizado` dejó ediciones posteriores sin guardar: en ambos casos
-                // cerrar este juego descartaría algo que el usuario no ha decidido perder.
-                if (resultado === 'guardado') {
-                  await abrir(g);
-                  // [D3-A1] La apertura se completó: falta llevar la interfaz al juego.
-                  fijarDestinoDeApertura();
-                }
-              })();
+              // [INC-01.B] Sin perfil cargado: se crea uno con el diálogo de siempre y la
+              // apertura queda pendiente hasta que la creación confirme. Los requisitos
+              // (identidad acreditada y caja del comando sin pendientes) y el registro de
+              // la intención son los mismos que en las otras dos rutas de salida.
+              if (
+                !registrarIntencionDeNavegacion(
+                  () => void abrir(g).then(fijarDestinoDeApertura)
+                )
+              ) {
+                return;
+              }
+              setErrorDelGuardado(null);
+              setShowSaveProfileModal(true);
             },
           },
         ],
-        // [D3-A1] «Descartar y cambiar» completa la apertura: mismo camino que las otras
-        // dos ramas, para que no haya una que navegue y otra que no.
-        onConfirm: () => {
-          void abrir(g).then(fijarDestinoDeApertura);
-        },
       });
-      // La apertura la completa el `onConfirm`; aquí no se navega todavía.
+      // La apertura la completa la acción «Descartar» o la continuación; aquí no se navega
+      // todavía.
       return;
     }
     // [D3-A1] Apertura aceptada sin preguntar: se completa aquí mismo, de modo que el
@@ -1146,6 +1297,9 @@ function App() {
     setInstanciaDeFicha((n) => n + 1);
     setSavedSnapshot(null);
     setPerfilCargado(null);
+    // [INC-01.B] Cerrar la ficha invalida cualquier continuación pendiente: una respuesta
+    // que llegue después describe una ficha que ya no está y no puede navegar.
+    intencionDeNavegacion.current = null;
     // [D3-A3] Se abandona el contexto de la ficha: una posición capturada ya no describe
     // ningún sitio al que volver y aplicarla más tarde desplazaría la vista a un punto
     // arbitrario. Se descarta en vez de arrastrarla.
@@ -1165,6 +1319,14 @@ function App() {
    * decide es el diálogo, y cancelar tiene que dejar al usuario donde estaba.
    */
   const abandonarFicha = (destino: () => void) => {
+    // [INC-01.C.3 · H06] Mientras hay un guardado de perfil en vuelo, una salida que
+    // abandona la ficha cambiaría el contexto a mitad de la escritura: la respuesta llegaría
+    // a otra ficha o a otro perfil. Se consulta el **ref** (efecto inmediato), no un estado
+    // que no surte efecto hasta el render siguiente.
+    if (guardadoConContinuacion.current) {
+      setToast(BLOQUEO_POR_GUARDADO);
+      return;
+    }
     // Se compara contra la referencia de la ficha (`guardada` si la hay, si no `inicial`):
     // `savedSnapshot` solo no basta, porque sin perfil cargado es `null` y salir descartaría
     // en silencio lo que hay en el editor.
@@ -1173,64 +1335,66 @@ function App() {
       destino();
       return;
     }
+    // [INC-01.B] Sin perfil cargado, «Guardar y continuar» también se ofrece: abre el
+    // diálogo de guardado de siempre y la navegación se completa al confirmarse la
+    // creación de un perfil que describe justo lo que hay en pantalla.
+    const prepararContinuacion = (): void => {
+      if (!registrarIntencionDeNavegacion(destino)) return;
+      setErrorDelGuardado(null);
+      setShowSaveProfileModal(true);
+    };
     ask({
       title: 'Cambios sin guardar',
-      // Solo cambian los textos y los botones según haya o no un perfil donde guardar: el
-      // criterio de si hay cambios es el de siempre.
+      // Solo cambian los textos según haya o no un perfil donde guardar: el criterio de si
+      // hay cambios es el de siempre y los botones son los mismos tres en los tres cuadros.
       message: perfilCargado
         ? 'Has modificado la configuración del juego. ¿Quieres guardar los cambios antes de salir?'
         : 'Si sales ahora, perderás las modificaciones realizadas en esta configuración.',
-      variant: 'cambios',
-      // Sin perfil no hay nada que guardar, así que «Seguir editando» es la única forma de
-      // no salir: «Cancelar» diría lo mismo con otro nombre y sobra.
-      sinCancelar: !perfilCargado,
-      // Con perfil, «Seguir editando» sobraba: sus tres salidas son Cancelar, Descartar y
-      // Guardar y continuar, y «Cancelar» ya es la forma de no salir. Sin perfil sigue
-      // siendo el botón principal, porque no hay otra acción que conserve los cambios.
-      sinConfirmar: perfilCargado ? true : false,
+      // [INC-01.E.2] Tres acciones explícitas en el orden Descartar · Seguir editando ·
+      // Guardar y continuar. Sen`sinCancelar`/`sinConfirmar` no hay ningún botón por
+      // defecto que signifique lo mismo que una de ellas.
       confirmLabel: 'Seguir editando',
-      // «Seguir editando» cierra sin hacer nada: el botón principal del diálogo es ese, para
-      // que el clic por inercia no descarte trabajo. Tampoco se navega, así que el estado de
-      // navegación queda como estaba.
-      tone: 'primary',
-      onConfirm: () => {},
+      variant: 'cambios',
+      sinCancelar: true,
+      sinConfirmar: true,
       accionesExtra: [
-        // Se pintan de izquierda a derecha en este orden: Descartar y después
-        // Guardar y continuar. «Cancelar» va antes, en `ConfirmDialog`.
         {
-          // Con perfil, el tercer botón ya es «Cancelar» y basta con «Descartar»; sin él,
-          // «Descartar cambios» dice exactamente qué se pierde.
-          label: perfilCargado ? 'Descartar' : 'Descartar cambios',
-          tone: 'danger' as const,
-          onSelect: destino,
+          label: 'Descartar',
+          icon: Trash2,
+          onSelect: () => {
+            // Descartar cierra toda continuación pendiente: se va a salir sin guardar.
+            intencionDeNavegacion.current = null;
+            destino();
+          },
         },
-        ...(perfilCargado
-          ? [
-              {
-                label: 'Guardar y continuar',
-                tone: 'primary' as const,
-                onSelect: () => {
-                  void (async () => {
-                    // El cerrojo lo toma `guardarEnPerfilCargado`: aquí no se toca. Una
-                    // excepción del IPC se informa y la ficha se conserva.
-                    let resultado: ResultadoPersistencia;
-                    try {
-                      resultado = await guardarEnPerfilCargado();
-                    } catch (e) {
-                      const detalle = e instanceof Error ? e.message : String(e);
-                      setToast(`No se pudo guardar el perfil: ${detalle}`);
-                      return;
-                    }
-                    // Solo se navega con `guardado`. Un `obsoleto` se escribió en otra
-                    // ficha y un `desactualizado` dejó ediciones posteriores sin guardar:
-                    // en ambos casos salir descartaría algo que el usuario no ha decidido
-                    // perder, así que se conserva la ficha y las modificaciones.
-                    if (resultado === 'guardado') destino();
-                  })();
-                },
-              },
-            ]
-          : []),
+        {
+          label: 'Seguir editando',
+          icon: Pencil,
+          // La salida segura recibe el foco inicial: un clic o un Intro por inercia no
+          // puede descartar trabajo.
+          autoFocus: true,
+          // [INC-01.E.7] Sin intención propia que limpiar: este diálogo aún no ha
+          // registrado ninguna.
+          onSelect: () => {},
+        },
+        {
+          label: 'Guardar y continuar',
+          icon: Save,
+          onSelect: () => {
+            if (perfilCargado) {
+              // [INC-01.C.6] Actualiza protegiendo la salida y solo navega con `guardado`:
+              // un `obsoleto` se escribió en otra ficha y un `desactualizado` dejó
+              // ediciones posteriores sin guardar. En ambos casos salir descartaría algo
+              // que el usuario no ha decidido perder.
+              void actualizarYContinuar(destino);
+              return;
+            }
+            // [INC-01.B] Sin perfil cargado no hay nada que actualizar: la continuación crea
+            // uno nuevo con el diálogo de siempre y solo navega si la creación confirma y
+            // la configuración sigue siendo la enviada.
+            prepararContinuacion();
+          },
+        },
       ],
     });
   };
@@ -2077,11 +2241,50 @@ function App() {
 
     // División explícita de las tres preguntas:
     //  - `rechazado`: ya había otra escritura en curso; no se persistió nada.
-    //  - `fallido`: la escritura no llegó a producirse.
+    //  - `fallido`: no hay confirmación de escritura. Puede ser que no llegara a producirse
+    //    (validación previa, error de Rust conocido) **o** que no se haya podido confirmar
+    //    (respuesta IPC irreconocible, excepción del puente): en ese segundo caso lo escrito
+    //    puede existir. Por eso no se afirma «no se escribió» ni se reintenta ni se navega.
     //  - `obsoleto`: se escribió, pero la ficha o el perfil ya son otros; no se toca nada.
     //  - `desactualizado`: se escribió, pero hay ediciones posteriores sin guardar.
     //  - `guardado`: se escribió y el editor sigue mostrando justo eso.
     return resultadoEscritura;
+  };
+
+  /**
+   * [INC-01.C.6] «Guardar y continuar» con perfil cargado: actualiza protegiendo la salida
+   * mientras la escritura está en vuelo y solo ejecuta `continuar` con `guardado`.
+   *
+   * Reutiliza `guardarEnPerfilCargado()` sin duplicar la persistencia ni tocar el cerrojo.
+   * La protección (`guardadoConContinuacion`) se adquiere antes de empezar y se libera en
+   * `finally`: antes de ejecutar el destino autorizado, y también ante fallo, excepción,
+   * obsolescencia o desactualización. La adquisición tiene guarda: si ya hay una protección
+   * activa, esta invocación retorna sin adquirir ni liberar la de la otra.
+   *
+   * Un guardado normal (sin continuación) no pasa por aquí y conserva su comportamiento.
+   */
+  const actualizarYContinuar = async (continuar: () => void): Promise<void> => {
+    // Ya hay una continuación en vuelo: no se adquiere otra protección ni se navega. La
+    // guarda retorna antes del `try/finally`, así que esta invocación no libera la ajena.
+    if (guardadoConContinuacion.current) return;
+    // Se marca la protección antes de cualquier espera; la escritura no empieza hasta aquí.
+    guardadoConContinuacion.current = true;
+    let resultado: ResultadoPersistencia;
+    try {
+      resultado = await guardarEnPerfilCargado();
+    } catch (e) {
+      const detalle = e instanceof Error ? e.message : String(e);
+      setToast(`No se pudo guardar el perfil: ${detalle}`);
+      return;
+    } finally {
+      // Se libera aquí: el destino solo se ejecuta con la protección ya suelta y el resto
+      // de resultados (fallo, excepción, `obsoleto`, `desactualizado`) la sueltan igual.
+      guardadoConContinuacion.current = false;
+    }
+    // Solo se navega con `guardado`. `obsoleto` se escribió en otra ficha y `desactualizado`
+    // dejó ediciones posteriores sin guardar: en ambos casos continuar descartaría algo que
+    // el usuario no ha decidido perder.
+    if (resultado === 'guardado') continuar();
   };
 
   /**
@@ -2115,20 +2318,40 @@ function App() {
    * confirme; si falla el guardado, el diálogo se queda abierto con los campos intactos para
    * poder reintentar. Un fallo posterior de recarga **no** es un fallo de guardado: lo
    * guardado se conserva y se dice, sin incitar a repetirlo.
+   *
+   * ## Resultado (INC-01.B)
+   *
+   * Devuelve el resultado de la **creación**, con los mismos cinco valores que la
+   * actualización (`ResultadoPersistencia`), en lugar de `void`: quien encadena una
+   * continuación (el diálogo de cambios pendientes) necesita saber si se persistió y si la
+   * configuración sigue siendo la enviada para no cerrar la ficha con ediciones a medias.
+   *
+   * - `guardado`: se persistió, la ficha sigue siendo la misma y nada cambió después. Solo
+   *   este resultado autoriza a continuar.
+   * - `desactualizado`: se persistió, pero hay ediciones posteriores sin guardar. El perfil
+   *   nuevo queda cargado (lo escrito existe), el modal **sigue abierto** y reintentable,
+   *   pero **no** se navega.
+   * - `obsoleto`: se persistió, pero la ficha o el perfil ya son otros. No se toca nada de
+   *   la ficha actual ni se navega.
+   * - `rechazado`: ya había otra escritura en curso; no se persistió nada.
+   * - `fallido`: no hay confirmación de escritura. Puede ser que no llegara a producirse o
+   *   que no se haya podido confirmar (respuesta IPC irreconocible o excepción del puente),
+   *   así que **no** se afirma que no exista: el modal se queda abierto para reintentar y no
+   *   se navega.
    */
-  const saveProfile = async () => {
-    if (!current || !newProfileName.trim()) return;
+  const saveProfile = async (): Promise<ResultadoPersistencia> => {
+    if (!current || !newProfileName.trim()) return 'fallido';
     const motivo = motivoNoGuardable();
     if (motivo) {
       setToast(motivo);
-      return;
+      return 'fallido';
     }
     if (identidadDelJuego(current).tipo === 'sin_identidad') {
       setToast(
         'Este juego no tiene una identidad acreditada, así que no se puede guardar un ' +
           'perfil suyo: no habría forma de saber a qué juego pertenece.'
       );
-      return;
+      return 'fallido';
     }
 
     const nombreGuardado = newProfileName;
@@ -2140,6 +2363,13 @@ function App() {
       perfilId: perfilCargado?.id ?? null,
       tokenPerfil: tokenDePerfil.current,
     };
+
+    // [INC-01.C.6] La intención concreta que este intento va a servir, capturada **antes**
+    // de cualquier espera: es la que se consulta y la única que este intento puede consumir
+    // o descartar. No se lee `intencionDeNavegacion.current` al volver: en ese momento
+    // podría ser otra y la respuesta vieja acabaría sirviendo (o tirando) a la de otro
+    // intento. Un guardado normal sin intención no puede adquirir una durante su ejecución.
+    const intencion = intencionDeNavegacion.current;
 
     // La instantánea que viaja en el payload, capturada **antes** de persistir: es lo que
     // se comprobará al volver, no lo que haya entonces en el editor.
@@ -2168,11 +2398,16 @@ function App() {
         !motorPendienteRef.current && mismoPayload(instantaneaVigenteRef.current),
       persistir: async () => {
         setGuardando(true);
+        // [INC-01.C.3 · H06] Solo se bloquea la salida si este guardado es el de una
+        // continuación: es el único flujo en el que una navegación a mitad dejaría la
+        // intención colgada y la respuesta llegando a otra ficha.
+        guardadoConContinuacion.current = intencionSigueVigente(intencion, contextoAlCrear);
         try {
           resultado = await saveProfileInStore(payload, nombreGuardado);
           return resultado;
         } finally {
           setGuardando(false);
+          guardadoConContinuacion.current = false;
         }
       },
       alPersistir: () => {},
@@ -2181,16 +2416,28 @@ function App() {
     if (resultadoEscritura === 'rechazado') {
       // Ya había otra escritura en curso: no se ha creado nada y no se toca el diálogo.
       setToast('Hay otro guardado en curso; inténtalo de nuevo en un momento');
-      return;
+      // [INC-01.B] La intención pendiente se conserva: este intento no llegó a escribir y
+      // el usuario puede reintentar desde el mismo diálogo, que sigue abierto.
+      return 'rechazado';
     }
 
-    // El fallo se informa **antes** que la vigencia: un guardado que no se produjo no puede
-    // anunciarse como éxito aunque la ficha haya cambiado de por medio. `persistir` devuelve
+    // El fallo se informa **antes** que la vigencia: sin confirmación de escritura no se
+    // puede anunciar éxito aunque la ficha haya cambiado de por medio. `persistir` devuelve
     // un objeto (no `null`) también al fallar, así que el fallo se mira en su campo.
     // Tras `ejecutarEscritura`, `resultado` solo puede faltar si `persistir` no llegó a
     // ejecutarse, cosa que ya se ha descartado con `rechazado`.
+    //
+    // `guardado: null` (useProfiles.save no reconoce el perfil devuelto) es **fallido**: no
+    // hay perfil confirmado que adoptar, y contarlo como éxito marcaría como guardado algo
+    // de lo que no consta seguridad. Ojo: el perfil **puede** haberse escrito igualmente; por
+    // eso no se afirma lo contrario ni se navega. Se resuelve aquí, en el consumidor de
+    // creación, sin tocar el mecanismo compartido.
     const creado = resultado;
     if (!creado || !creado.guardado) {
+      // [INC-01.B] Un fallo **no** descarta la continuación: el diálogo sigue abierto con
+      // los campos intactos para reintentar, y la intención cubre justo eso. Solo se
+      // consumirá con un `guardado` vigente; si el usuario cancela o cierra la ficha, los
+      // demás caminos la descartan.
       const detalle = creado?.error ?? 'error desconocido';
       // El modal solo se toca si esta operación sigue siendo la de la ficha en pantalla: una
       // respuesta vieja no puede pintar su error ni limpiar un modal de otra operación.
@@ -2200,17 +2447,21 @@ function App() {
       } else {
         setToast(`Error al guardar perfil: ${detalle}`);
       }
-      return;
+      return 'fallido';
     }
 
     // Se persistió, pero la ficha ya no es la de la operación: no se adopta como perfil
     // cargado de otra ficha, no se marca nada como guardado ahí y no se cierra su modal.
     if (!operacionSigueVigente(contextoAlCrear)) {
+      // La intención de **esta** operación ya no podrá consumirse (su contexto no es el
+      // vigente). Solo se descarta si sigue siendo la suya: una intención posterior de otra
+      // ficha no la puede tirar una respuesta vieja.
+      descartarIntencionSiEs(intencion);
       setToast(
         `Perfil "${nombreGuardado}" creado, pero la ficha abierta ya no es la misma: ` +
           'ábrelo desde sus perfiles para cargarlo.'
       );
-      return;
+      return 'obsoleto';
     }
 
     // Se usa el perfil **exacto** que devolvió Rust, con su id definitivo. Antes se
@@ -2221,22 +2472,52 @@ function App() {
     // es el nuevo. Así «Restaurar perfil cargado» apunta a lo que se ve.
     setPerfilCargado({ id: creado.guardado.id, nombre: creado.guardado.name });
 
-    fijarComoGuardado();
-    // Cerrar primero y limpiar los campos en el mismo gesto: el diálogo desaparece antes de
-    // que se pinte ningún aviso, y al reabrirlo no arrastra lo que ya se guardó.
+    // [INC-01.B] Se fija la instantánea **enviada**, no la vigente: lo editado mientras el
+    // guardado estaba en vuelo no viajó en el payload y no puede quedar marcado como
+    // guardado. Con la vigente, una edición posterior se habría creído persistida; con la
+    // enviada, el editor la sigue viendo como cambio pendiente y no se navega con ella a
+    // medias.
+    fijarComoGuardado(instantaneaEnviada);
+
+    // El éxito se anuncia **después** de cerrar. Antes se emitía desde el hook, antes de
+    // recargar: la notificación salía por debajo del fondo desenfocado del diálogo.
+    const avisoDeExito = creado.recargaFallida
+      ? `Perfil "${nombreGuardado}" guardado, pero la lista no se pudo actualizar. ` +
+          'Vuelve a abrir la pestaña de perfiles para verlo; no hace falta guardarlo otra vez.'
+      : `Perfil "${nombreGuardado}" guardado`;
+
+    // [INC-01.B] Solo se cierra el diálogo y se limpian sus campos cuando la escritura
+    // ocurrió **y** la configuración es la enviada. Un `desactualizado` dejó ediciones
+    // posteriores sin guardar: lo que hay en pantalla ya no es lo que se guardó, así que el
+    // diálogo sigue abierto y reintentable —el perfil nuevo ya se adoptó arriba— y no se
+    // navega. Antes se cerraba y se limpiaba también en `desactualizado`, de modo que el
+    // usuario perdía la edición posterior sin que se la hubiera guardado.
+    if (resultadoEscritura !== 'guardado') {
+      // Solo se descarta **esta** intención; la respuesta no es dueña de otra posterior.
+      descartarIntencionSiEs(intencion);
+      setToast(avisoDeExito);
+      return 'desactualizado';
+    }
+
     setShowSaveProfileModal(false);
     setNewProfileName('');
     setNewProfileNotes('');
     setErrorDelGuardado(null);
+    setToast(avisoDeExito);
 
-    // El éxito se anuncia **después** de cerrar. Antes se emitía desde el hook, antes de
-    // recargar: la notificación salía por debajo del fondo desenfocado del diálogo.
-    setToast(
-      creado.recargaFallida
-        ? `Perfil "${nombreGuardado}" guardado, pero la lista no se pudo actualizar. ` +
-            'Vuelve a abrir la pestaña de perfiles para verlo; no hace falta guardarlo otra vez.'
-        : `Perfil "${nombreGuardado}" guardado`
-    );
+    // Resultado vigente comprobado más arriba: la escritura ocurrió, la ficha y el perfil
+    // siguen siendo los de la operación y nada cambió después. Es lo único que autoriza a
+    // continuar con la intención **capturada al empezar**, que se consume una sola vez y
+    // solo si sigue siendo la vigente y su contexto sigue siendo el actual.
+    if (intencionSigueVigente(intencion, contextoAlCrear)) {
+      descartarIntencionSiEs(intencion);
+      intencion!.continuar();
+    } else if (intencion !== null) {
+      // La intención es de este intento pero ya no está viva o su contexto no describe la
+      // ficha: no se ejecuta y no se deja viva. Solo se descarta la suya.
+      descartarIntencionSiEs(intencion);
+    }
+    return 'guardado';
   };
 
   /**
@@ -2529,6 +2810,12 @@ function App() {
    * equivalente) puede descartar algo, y por eso pregunta.
    */
   const pedirCargarPerfil = (perfil: Profile) => {
+    // [INC-01.C.3 · H06] Cargar otro perfil con un guardado en vuelo cambiaría el perfil
+    // cargado a mitad de la escritura; se bloquea igual que las salidas de la ficha.
+    if (guardadoConContinuacion.current) {
+      setToast(BLOQUEO_POR_GUARDADO);
+      return;
+    }
     const yaEsElMismo = perfilCargado?.id === perfil.id;
     // Misma pregunta que al cambiar de juego: la referencia de la ficha, no solo el perfil
     // guardado. Sin perfil cargado, cargar otro descartaba en silencio el editor.
@@ -2543,40 +2830,54 @@ function App() {
         'Tienes cambios sin guardar en la configuración actual. Puedes guardarlos en su ' +
         'perfil antes de cargar este, descartarlos, o cancelar y seguir como estabas. ' +
         'Steam no se modifica en ningún caso.',
-      confirmLabel: 'Cancelar',
-      tone: 'primary',
-      // «Cancelar» cierra sin hacer nada: el botón principal del diálogo es justamente ese
-      // para que el clic por inercia no descarte trabajo.
-      onConfirm: () => {},
+      // [INC-01.E.2] Tres acciones explícitas en el orden Descartar · Seguir editando ·
+      // Guardar y continuar. Sen`sinCancelar`/`sinConfirmar` no hay ningún botón por
+      // defecto que signifique lo mismo que una de ellas.
+      confirmLabel: 'Seguir editando',
+      variant: 'cambios',
+      sinCancelar: true,
+      sinConfirmar: true,
       accionesExtra: [
         {
-          label: 'Guardar y continuar',
-          tone: 'primary',
+          label: 'Descartar',
+          icon: Trash2,
           onSelect: () => {
-            // Solo tiene sentido si hay un perfil cargado donde guardar; sin él, se
-            // descarta la opción en vez de crear un perfil a espaldas del usuario.
-            if (!perfilCargado) {
-              setToast('No hay un perfil cargado donde guardar; usa «Guardar perfil» en el comando');
-              return;
-            }
-            void (async () => {
-              // El cerrojo lo toma `guardarEnPerfilCargado`.
-              let resultado: ResultadoPersistencia;
-              try {
-                resultado = await guardarEnPerfilCargado();
-              } catch (e) {
-                const detalle = e instanceof Error ? e.message : String(e);
-                setToast(`No se pudo guardar el perfil: ${detalle}`);
-                return;
-              }
-              if (resultado === 'guardado') void cargarPerfilEnJuego(perfil);
-            })();
+            // Descartar cierra toda continuación pendiente: se carga sin guardar.
+            intencionDeNavegacion.current = null;
+            void cargarPerfilEnJuego(perfil);
           },
         },
         {
-          label: 'Descartar y continuar',
-          tone: 'danger',
-          onSelect: () => void cargarPerfilEnJuego(perfil),
+          label: 'Seguir editando',
+          icon: Pencil,
+          // La salida segura recibe el foco inicial: un clic o un Intro por inercia no
+          // puede descartar trabajo.
+          autoFocus: true,
+          // [INC-01.E.7] Sin intención propia que limpiar: este diálogo aún no ha
+          // registrado ninguna.
+          onSelect: () => {},
+        },
+        {
+          label: 'Guardar y continuar',
+          icon: Save,
+          onSelect: () => {
+            if (perfilCargado) {
+              // [INC-01.C.6] Con perfil cargado: actualiza protegiendo la salida y solo
+              // carga el perfil pedido con resultado `guardado`.
+              void actualizarYContinuar(() => void cargarPerfilEnJuego(perfil));
+              return;
+            }
+            // [INC-01.B] Sin perfil cargado: se crea uno nuevo con el diálogo de siempre y
+            // la carga queda pendiente hasta que la creación confirme y la configuración
+            // siga siendo la enviada. Mismos requisitos y registro que las otras rutas.
+            if (
+              !registrarIntencionDeNavegacion(() => void cargarPerfilEnJuego(perfil))
+            ) {
+              return;
+            }
+            setErrorDelGuardado(null);
+            setShowSaveProfileModal(true);
+          },
         },
       ],
     });
@@ -2689,8 +2990,27 @@ function App() {
       guardado.analyze(log.path, '', leerWarmup(localStorage), setup, 'automatica'),
     onNotify: setToast,
   });
+  // [INC-01.E.7] Aislamiento modal: mientras SaveProfileModal está abierto, Sidebar y
+  // <main> quedan `inert` (no enfocables ni accionables por teclado o ratón) y el modal,
+  // que vive fuera de este contenedor, sigue siendo el único interactivo. El atributo se
+  // escribe en el nodo (sin depender del tipado de React 18 para `inert`) y en un layout
+  // effect, para que no quede una ventana de interacción entre el render y el atributo.
+  // [INC-01.G.8] El mismo aislamiento se aplica mientras hay un ConfirmDialog abierto
+  // (`confirmState`), y se conserva en la transición ConfirmDialog → SaveProfileModal:
+  // ambos se renderizan fuera de este envoltorio.
+  const fondoRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const fondo = fondoRef.current;
+    if (!fondo) return;
+    if (showSaveProfileModal || !!confirmState) fondo.setAttribute('inert', '');
+    else fondo.removeAttribute('inert');
+  }, [showSaveProfileModal, confirmState]);
+
   return (
     <div className="h-screen flex bg-[var(--bg)] text-[var(--text)] overflow-hidden">
+      {/* Contenedor de layout: replica el reparto flex del root (Sidebar `w-64` + main
+          `flex-1`) para que el envoltorio no altere dimensiones ni scroll. */}
+      <div ref={fondoRef} className="flex flex-1 min-w-0">
       <Sidebar
         sidebarView={sidebarView}
         hasCurrentGame={!!current}
@@ -3062,12 +3382,21 @@ function App() {
                       // Un error de un intento anterior no debe recibir al usuario al
                       // reabrir el diálogo.
                       setErrorDelGuardado(null);
+                      // [INC-01.B] Abrir el diálogo a secas no es una continuación: no hay
+                      // destino esperando y una intención vieja no puede sobrevivir a este gesto.
+                      descartarIntencionDeNavegacion();
                       setShowSaveProfileModal(true);
                     }}
                     // Confirmar es el único camino: el texto pasa por el motor, que valida
                     // y actualiza la revisión confirmada; los ajustes se re-sincronizan
                     // solos porque el motor es la única fuente. Cancelar no llega aquí.
                     onConfirmarEdicion={(valor) => {
+                      // [INC-01.E.2] Esta ruta también edita la configuración: si el motor
+                      // aún no ha confirmado, `instantaneaActual` describe el estado de
+                      // partida y es lo que hay que conservar como referencia de la ficha.
+                      // Sin esto, una edición temprana desaparecía de la comparación y
+                      // cargar otro perfil o cambiar de juego la descartaba en silencio.
+                      primeraEdicion(instantaneaActual);
                       setManualCommand(valor);
                       setUseManualCommand(true);
                       void motor.importar(valor);
@@ -3156,7 +3485,13 @@ function App() {
                           onToggleRule={toggleRule}
                           onToggleCommunityRec={toggleCommunityRec}
                           onToggleEngineRec={toggleEngineRec}
-                          onToggleProton={() => setForceProton(!forceProton)}
+                          onToggleProton={() => {
+                            // [INC-01.E.2] Mismo motivo que en el editor de comando: el
+                            // interruptor de Proton modifica la configuración y puede
+                            // pulsarse antes de que el motor confirme.
+                            primeraEdicion(instantaneaActual);
+                            setForceProton(!forceProton);
+                          }}
                           missing={missing}
                           getRecommendationStatus={getRecommendationStatus}
                           impactColor={impactColor}
@@ -3387,6 +3722,7 @@ function App() {
           </AnimatePresence>
         </div>
       </main>
+      </div>
 
       {/* Toast */}
       <AnimatePresence>
@@ -3426,8 +3762,13 @@ function App() {
           // Cancelar descarta el intento: el error mostrado ya no describe nada de lo que
           // hay en pantalla.
           setErrorDelGuardado(null);
+          // [INC-01.B] Cancelar tampoco deja una continuación viva: sin creación confirmada
+          // no hay nada que continuar, y el destino quedaría colgado.
+          descartarIntencionDeNavegacion();
         }}
-        onSave={saveProfile}
+        onSave={() => {
+          void saveProfile();
+        }}
         guardando={guardando}
         errorDelGuardado={errorDelGuardado}
         perfilCargado={perfilCargado?.nombre ?? null}
@@ -3474,9 +3815,11 @@ function App() {
 
             // Solo se cierra con los resultados de **esta** operación que implican que la
             // escritura describe lo que hay en pantalla. Un `rechazado` (ya había otra
-            // escritura) o un `fallido` dejan el modal abierto, con sus campos intactos,
-            // para reintentar.
-            if (resultado === 'guardado' || resultado === 'desactualizado') {
+            // escritura), un `fallido` o un `desactualizado` —se escribió, pero hay
+            // ediciones posteriores sin guardar— dejan el modal abierto, con sus campos
+            // intactos, para reintentar: cerrarlo en `desactualizado` haría creer que en
+            // pantalla queda lo guardado, y no es así.
+            if (resultado === 'guardado') {
               setShowSaveProfileModal(false);
               setNewProfileName('');
               setNewProfileNotes('');

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import type { ComponentType } from 'react';
 
 export interface ConfirmRequest {
   title: string;
@@ -6,6 +7,14 @@ export interface ConfirmRequest {
   confirmLabel: string;
   /** Opcional si el cuadro solo recoge un valor (ver `input`). */
   onConfirm?: () => void;
+  /**
+   * Se invoca al cerrar el cuadro **sin** elegir ninguna acción: Escape o clic fuera.
+   *
+   * Existe para que la salida segura pueda limpiar lo mismo que limpiaría su botón «no
+   * hacer nada» (la continuación pendiente, en los cuadros de cambios). Los cierres que
+   * elige el usuario en un botón **no** pasan por aquí.
+   */
+  onDismiss?: () => void;
   /** Si se indica, el cuadro muestra un campo de texto (sustituye a prompt()). */
   input?: {
     label: string;
@@ -52,6 +61,13 @@ export interface ConfirmRequest {
     label: string;
     /** `primary` para la recomendada (guardar), `danger` para la destructiva. */
     tone?: 'danger' | 'primary' | 'neutral';
+    /** Icono monocromático a la izquierda del texto (`aria-hidden`). */
+    icon?: ComponentType<{
+      className?: string;
+      'aria-hidden'?: boolean | 'true' | 'false';
+    }>;
+    /** Recibe el foco inicial del cuadro. Solo debe llevarlo la salida segura. */
+    autoFocus?: boolean;
     onSelect: () => void;
   }[];
 }
@@ -68,7 +84,12 @@ export function useConfirm() {
   useEffect(() => {
     if (!confirmState) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setConfirmState(null);
+      if (e.key === 'Escape') {
+        // Escape es una salida segura: no elige ninguna acción, así que limpia igual que
+        // lo haría el botón «no hacer nada» del cuadro.
+        confirmState.onDismiss?.();
+        setConfirmState(null);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
