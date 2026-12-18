@@ -11,8 +11,8 @@ y no se duplica aquí. Si algo discrepa, **manda el código**; para lo históric
   unificar guardado y aislamiento del foco`), commit del propietario con **CI remoto verde
   confirmado por el propietario**; **validación real definitiva G.11: 9/9**; **47 regresiones
   dirigidas `[INC-01.Rxx]`**; **80 entradas** de auditoría (72 archivos + 8 directorios).
-  **El cierre documental de INC-01 está pendiente de publicación del presente cambio**: su
-  commit documental aún **no existe** y su hash **no se inventa**.
+  **Cierre documental de INC-01: publicado en `6ce15ea`** (`docs: cerrar oficialmente INC-01 y
+  actualizar el traspaso`).
 - **Bloque cerrado anterior:** **INC-08** (navegación desde la biblioteca histórica),
   **CERRADA el 2026-12-16**: commit de consolidación **`c19285c`** (`fix: corregir
   navegación desde la biblioteca histórica (INC-08)`), realizado y publicado (push) por el
@@ -31,10 +31,17 @@ y no se duplica aquí. Si algo discrepa, **manda el código**; para lo históric
 - **Cierre documental de INC-08:** **completado y publicado en `5dafdd1`**
   (`docs: cerrar oficialmente INC-08 y preparar traspaso a INC-01`). **No confundir** el commit
   de consolidación **`c19285c`** (ya publicado, CI verde) con el commit documental `5dafdd1`.
-- **Cierre documental de INC-01:** **pendiente de publicación del presente cambio**
-  (INC-01.K). El commit documental **aún no existe** y **su hash no se conoce ni se inventa**;
-  lo hará el propietario. **No confundir** la consolidación **`2fbe44a`** (código, pruebas y
-  CI verde) con el futuro commit documental.
+- **Cierre documental de INC-01:** **completado y publicado en `6ce15ea`**
+  (`docs: cerrar oficialmente INC-01 y actualizar el traspaso`). **No confundir** la
+  consolidación **`2fbe44a`** (código, pruebas y CI verde) con el commit documental `6ce15ea`.
+- **Último bloque resuelto, pendiente de cierre documental:** **INC-02** (continuidad de
+  sesiones de ejecución), **RESUELTA técnica y funcionalmente** y **consolidada en `fd97dd8`**
+  (`fix: corregir la continuidad de sesiones de ejecución (INC-02)`), commit del propietario
+  con **CI remoto verde confirmado por el propietario**; **validación real 9/9** (E.00–E.08);
+  **nueve nuevas pruebas Rust**; **131 pruebas** en `pruebas_reparacion_transaccional`;
+  auditorías externas de código y evidencias aprobadas. **El cierre documental de INC-02 está
+  pendiente de publicación del presente cambio** (INC-02.G.3): su commit documental aún **no
+  existe** y su hash **no se inventa**.
 - **Última fase cerrada definitivamente:** **6.5.E.0** (2026-12-13): commit de consolidación
   **`6a83ea7`** (push del propietario y CI remoto verde) y **cierre documental definitivo
   `bb7883b`** (con CI verde acreditado por el propietario).
@@ -42,14 +49,15 @@ y no se duplica aquí. Si algo discrepa, **manda el código**; para lo históric
 - **Fase en curso:** **6.5.E** — **6.5.E.1** (biblioteca histórica) implementada y **abierta**
   (validación real integral incompleta); **INC-06 cerrada** (véase arriba); **INC-08 cerrada**
   (véase arriba); **INC-01 RESUELTA** y consolidada en `2fbe44a` (CI remoto verde confirmado
-  por el propietario). Estado consolidado en el apartado 1.1; el historial detallado está en
-  `STATUS.md` (§6.5.E.1, §INC-06, §INC-08, §INC-01). **6.5.E.2 no iniciada**; **6.5.F y
-  6.5.G no iniciadas**.
-- **HEAD de partida de la intervención actual:** **`2fbe44a9acb872a72dc45b1f026f231e1cd72f8c`**
-  (`fix: resolver INC-01 y unificar guardado y aislamiento del foco`), publicado en
+  por el propietario), con cierre documental `6ce15ea`; **INC-02 RESUELTA** y consolidada en
+  `fd97dd8` (CI remoto verde confirmado por el propietario). Estado consolidado en el apartado
+  1.1; el historial detallado está en `STATUS.md` (§6.5.E.1, §INC-06, §INC-08, §INC-01,
+  §INC-02). **6.5.E.2 no iniciada**; **6.5.F y 6.5.G no iniciadas**.
+- **HEAD de partida de la intervención actual:** **`fd97dd822d7079a61d7c8a72194e37ffa9de2e12`**
+  (`fix: corregir la continuidad de sesiones de ejecución (INC-02)`), publicado en
   `origin/main`. El árbol de trabajo está **limpio**; esta intervención es **exclusivamente
-  documental** (cierre documental de INC-01 y preparación del siguiente traspaso).
-- **Cualquier hash posterior puede existir.** No inventes hashes ni asumas que `2fbe44a` es el
+  documental** (consolidación de INC-02 y preparación del traspaso a INC-03).
+- **Cualquier hash posterior puede existir.** No inventes hashes ni asumas que `fd97dd8` es el
   HEAD actual: comprueba `git log` / `git status` antes de situarte. Las referencias de este
   documento **pueden haber quedado atrás** por commits documentales posteriores: confirma el
   `HEAD` real.
@@ -68,13 +76,14 @@ y no se duplica aquí. Si algo discrepa, **manda el código**; para lo históric
 | **F19.5** | **Cerrada en el alcance aprobado.** Consolidación `e733803`. Implementada, validada técnicamente y auditada externamente sin correcciones; CI remoto verde. |
 | **INC-06** | **CERRADA oficialmente el 2026-12-15.** Commit de consolidación `20e86e5`, push del propietario y **CI remoto verde** confirmado por el propietario; **cierre documental definitivo `e9bb5ac`**, publicado y con CI remoto verde; validación técnica, real y documental aprobadas; 21 archivos consolidados. |
 | **INC-08** | **CERRADA oficialmente el 2026-12-16.** Commit de consolidación `c19285c`, push del propietario y **CI remoto verde** confirmado por el propietario; validación técnica y real (7/7) aprobadas; 18 regresiones `[INC-08.Rxx]`. **Cierre documental definitivo `5dafdd1`**, publicado. |
-| **INC-01** | **RESUELTA técnica y funcionalmente; consolidada en `2fbe44a`** (`fix: resolver INC-01 y unificar guardado y aislamiento del foco`), push del propietario y **CI remoto verde** confirmado por el propietario; validación real definitiva **G.11 9/9**; **47 regresiones `[INC-01.Rxx]`**; auditoría integral aprobada. **Cierre documental pendiente de publicación de este cambio**; su commit aún no existe. |
-| **6.5.E** | **EN CURSO, no cerrada.** 6.5.E.1 **abierta**; INC-06, INC-08 e INC-01 **resueltas**; **6.5.E.2 no iniciada.** |
-| **Siguiente intervención** | **Por decidir** con el propietario y el auditor en la nueva conversación. **No autorizar automáticamente ninguna implementación** ni iniciar 6.5.E.2. |
+| **INC-01** | **CERRADA oficialmente.** **RESUELTA técnica y funcionalmente; consolidada en `2fbe44a`** (`fix: resolver INC-01 y unificar guardado y aislamiento del foco`), push del propietario y **CI remoto verde** confirmado por el propietario; validación real definitiva **G.11 9/9**; **47 regresiones `[INC-01.Rxx]`**; auditoría integral aprobada. **Cierre documental definitivo `6ce15ea`**, publicado. |
+| **INC-02** | **RESUELTA técnica y funcionalmente; consolidada en `fd97dd8`** (`fix: corregir la continuidad de sesiones de ejecución (INC-02)`), push del propietario y **CI remoto verde confirmado por el propietario**; **validación real 9/9** (E.00–E.08); **nueve nuevas pruebas Rust**; **131 pruebas** en `pruebas_reparacion_transaccional`; auditorías externas aprobadas. **Cierre documental pendiente de publicación de este cambio**; su commit aún no existe. |
+| **6.5.E** | **EN CURSO, no cerrada.** 6.5.E.1 **abierta**; INC-06, INC-08, INC-01 e INC-02 **cerradas o resueltas**; **6.5.E.2 no iniciada.** |
+| **Siguiente intervención recomendada** | **INC-03** (detección y grabaciones de Dungeons And Dynasties), **sujeta a autorización del propietario y del auditor** en una conversación nueva. **No autorizar automáticamente ninguna implementación** ni iniciar 6.5.E.2. |
 | **Siguiente subfase planificada** | **6.5.E.2** (no iniciada): solo cuando se autorice. Después, **6.5.F / 6.5.G**. |
-| **Deudas abiertas** | **F19.1 y F19.6** (aplazadas, defectos no corregidos), **DEP-01 a DEP-04** (dependencias) e **INC-02 a INC-05, INC-07 e INC-09** (incidencias de 6.5.E, véase 1.2). Tratamiento **antes de la distribución pública**, salvo INC-09 según lo que decida el propietario. |
+| **Deudas abiertas** | **F19.1 y F19.6** (aplazadas, defectos no corregidos), **DEP-01 a DEP-04** (dependencias) e **INC-03 a INC-05, INC-07 e INC-09** (incidencias de 6.5.E, véase 1.2). Tratamiento **antes de la distribución pública**, salvo INC-09 según lo que decida el propietario. |
 
-### 1.1 6.5.E — 6.5.E.1, INC-06, INC-08 e INC-01
+### 1.1 6.5.E — 6.5.E.1, INC-06, INC-08, INC-01 e INC-02
 
 - **6.5.E.1 — Biblioteca histórica**: **implementada** y auditada (r1, r2). Selección e identidad
   bajo **autoridad de Rust** (`juegos_historicos_de`); lectura por **ids exactos** sin recorte ni
@@ -96,10 +105,11 @@ y no se duplica aquí. Si algo discrepa, **manda el código**; para lo históric
   `cargo audit` 7 advertencias conocidas. **DEP-01 no está resuelta.** Historial, reservas y
   limitaciones de auditoría: `STATUS.md` §INC-08. **Cierre documental definitivo `5dafdd1`**,
   publicado.
-- **INC-01 — Diálogo de cambios pendientes: guardar y continuar**: **RESUELTA técnica y
-  funcionalmente**; **consolidada en `2fbe44a`** (`fix: resolver INC-01 y unificar guardado y
-  aislamiento del foco`), push del propietario y **CI remoto verde confirmado por el
-  propietario**. Diagnóstico del guardado y la continuación con y sin perfil cargado;
+- **INC-01 — Diálogo de cambios pendientes: guardar y continuar**: **CERRADA oficialmente**;
+  **RESUELTA técnica y funcionalmente**; **consolidada en `2fbe44a`** (`fix: resolver INC-01 y
+  unificar guardado y aislamiento del foco`), push del propietario y **CI remoto verde
+  confirmado por el propietario**; **cierre documental definitivo `6ce15ea`** (`docs: cerrar
+  oficialmente INC-01 y actualizar el traspaso`), publicado. Diagnóstico del guardado y la continuación con y sin perfil cargado;
   **un único sistema de guardado** que reutiliza los mecanismos existentes; guardado y
   continuación en las **tres rutas de navegación afectadas**; creación mediante el modal
   existente y actualización del perfil cargado; navegación **solo tras guardado confirmado y
@@ -114,7 +124,30 @@ y no se duplica aquí. Si algo discrepa, **manda el código**; para lo históric
   identidad de juegos ni el coordinador de INC-06. **47 regresiones `[INC-01.Rxx]`**;
   validación real definitiva **G.11 9/9**; auditoría integral **H.2 aprobada**; **80 entradas**
   de auditoría (`/tmp/thoriapp-inc01-h1-auditoria.zip`). Historial y limitaciones:
-  `STATUS.md` §INC-01. **Cierre documental pendiente de publicación de este cambio.**
+  `STATUS.md` §INC-01. **Cierre documental definitivo `6ce15ea`**, publicado.
+- **INC-02 — Continuidad de sesiones de ejecución**: **RESUELTA técnica y funcionalmente** y
+  **consolidada en `fd97dd8`** (`fix: corregir la continuidad de sesiones de ejecución
+  (INC-02)`), push del propietario y **CI remoto verde confirmado por el propietario**.
+  Reproducción real del defecto con **Path of Exile 2**: sesiones de ejecuciones anteriores
+  permanecían incorrectamente abiertas; la causa estaba en `data_actualizada` de
+  `sessions_service.rs`, que confundía la **identidad del juego** con la **continuidad de una
+  ejecución concreta** (la identidad comercial o el AppID no acreditan continuidad por sí
+  solos). Continuidad basada en identidad compatible **y** coincidencia acreditada del árbol
+  de ejecución; conservación del tratamiento de ausencias y cierre tras las pasadas
+  correspondientes (`PASADAS_SIN_VERLO`); protección de sesiones insertadas concurrentemente
+  durante el escaneo; tratamiento conservador de relaciones ambiguas (sin publicación
+  positiva, adopción ni cierre indebido; exclusión temporal de los grupos ambiguos de la
+  creación de nuevas sesiones); pérdida global de visibilidad conservada. Sin cambios en
+  esquema de persistencia, IPC, frontend, asociación de grabaciones ni autoridad de Rust.
+  **Único archivo de código modificado: `src-tauri/src/sessions_service.rs`** (1649
+  inserciones, 178 eliminaciones); **nueve nuevas pruebas Rust**; **131 pruebas** en
+  `pruebas_reparacion_transaccional`; auditorías externas de código y evidencias aprobadas.
+  **Validación real 9/9** (E.00–E.08; Path of Exile 2 y PlateUp!) y complementaria con
+  Heronite: **Slay the Spire 2**. Validación integral: frontend 2384; Rust 2149 superadas, 0
+  fallidas, 33 ignoradas (2 hilos, 4 hilos y predeterminado; mismo conjunto); total **4533**
+  distintas; incremento respecto a INC-01: **9 pruebas Rust**. **Cierre documental pendiente
+  de publicación de este cambio**; su commit aún no existe y su hash no se inventa. Historial,
+  limitaciones y hallazgos pendientes: `STATUS.md` §INC-02.
 - **INC-06 — Reescaneo integral de la biblioteca**: **CERRADA oficialmente el 2026-12-15**
   con el commit de consolidación **`20e86e5`** (`feat: implementar biblioteca histórica y
   consolidar reescaneo integral INC-06`), push del propietario y **CI remoto verde** confirmado
@@ -161,7 +194,6 @@ conocidas**. **Un catálogo vacío no acredita ausencia física de ejecutables.*
 
 | Ref. | Contenido |
 |---|---|
-| **INC-02** | Detección duplicada de sesiones. |
 | **INC-03** | Detección y grabaciones de Dungeons And Dynasties. |
 | **INC-04** | Exclusión de juegos instalados de la biblioteca histórica. |
 | **INC-05** | Portadas históricas. |
@@ -172,8 +204,12 @@ conocidas**. **Un catálogo vacío no acredita ausencia física de ejecutables.*
 consolidación `c19285c`, CI remoto verde; véase 1.1). Su cierre documental ya está
 **publicado en `5dafdd1`**.
 
-**INC-01 no figura en esta lista**: está **RESUELTA técnica y funcionalmente** y consolidada
-en **`2fbe44a`** (CI remoto verde confirmado por el propietario); su cierre documental queda
+**INC-01 no figura en esta lista**: está **CERRADA oficialmente**, con consolidación
+**`2fbe44a`** (CI remoto verde confirmado por el propietario) y cierre documental
+definitivo **`6ce15ea`** (véase 1.1).
+
+**INC-02 no figura en esta lista**: está **RESUELTA técnica y funcionalmente** y consolidada
+en **`fd97dd8`** (CI remoto verde confirmado por el propietario); su cierre documental queda
 pendiente de publicación de este cambio (véase 1.1). **No está pendiente de corrección de
 código.**
 
@@ -181,17 +217,19 @@ código.**
 
 ### 1.3 Orden inmediato
 
-1. **Siguiente intervención: por decidir** con el propietario y el auditor en la nueva
-   conversación. **No autorizar automáticamente ninguna implementación** ni iniciar 6.5.E.2.
-2. Resolución o reevaluación de las **incidencias restantes** (INC-02 a INC-05, INC-07,
+1. **Siguiente intervención recomendada: INC-03** (detección y grabaciones de Dungeons And
+   Dynasties), **sujeta a autorización del propietario y del auditor** en una conversación
+   nueva. **No autorizar automáticamente ninguna implementación** ni iniciar 6.5.E.2.
+2. Resolución o reevaluación de las **incidencias restantes** (INC-03 a INC-05, INC-07,
    INC-09) y **validación integral de 6.5.E.1** (que sigue abierta).
 3. **Inicio de 6.5.E.2** cuando se autorice.
 4. **Cierre documental de INC-08** — **completado y publicado**: `5dafdd1`. No reabrir.
 5. **Cierre documental de INC-06** — **completado y publicado**: `e9bb5ac`, con CI remoto verde
    confirmado por el propietario. No reabrir.
-6. **Cierre documental de INC-01** — **pendiente de publicación del presente cambio**
-   (INC-01.K): su commit aún no existe y su hash no se inventa. No confundir con la
-   consolidación `2fbe44a`.
+6. **Cierre documental de INC-01** — **completado y publicado**: `6ce15ea`. No reabrir.
+7. **Cierre documental de INC-02** — **pendiente de publicación del presente cambio**
+   (INC-02.G.3): su commit documental aún no existe y su hash no se inventa. No confundir con
+   la consolidación `fd97dd8`.
 
 **Observación de procedimiento (C4-A01, no corregida):** el script de validación de INC-06.C.3
 captura los códigos de salida originales pero **no interrumpe automáticamente la secuencia ante
@@ -370,6 +408,18 @@ la cardinalidad 1+1 / 1+n).
   hook**. Aceptada por el auditor, no bloqueante. Detalle en `STATUS.md`.
 - **`npm ci` falla** por el caché global `/home/node/.npm/_cacache`. Se resuelve con **caché
   alternativa bajo `/tmp`**; **nunca** con `sudo` ni cambiando permisos globales.
+- **Agrupación de procesos (hallazgo de INC-02, pendiente de evaluación independiente):** se
+  observaron procesos antiguos y auxiliares en los árboles de lanzamiento de **PlateUp! por
+  Heroic** y de **Slay the Spire 2 por Heronite**; ambas sesiones terminaron correctamente. La
+  posible agrupación excesiva **no está declarada corregida**; no se ha acreditado su causa,
+  antigüedad ni relación causal con INC-02. Detalle en `STATUS.md` §INC-02.
+- **Ambigüedad de continuidad (INC-02):** el tratamiento conservador de continuidades
+  ambiguas **puede mantener sesiones sin resolución mientras persista la ambigüedad**. No se
+  ha realizado una medición específica del coste de rendimiento de la corrección.
+- **DEP-01 permanece abierta:** `npm ci` informa **seis vulnerabilidades** (cuatro críticas y
+  dos moderadas) y `npm audit` / `npm audit --omit=dev` informan **cero**; la causa de la
+  discrepancia **no está acreditada**. Antes de INC-02 la distribución era tres críticas, una
+  alta y dos moderadas. Detalle en §10.
 
 ## 10. Deuda vigente
 
@@ -387,7 +437,7 @@ la cardinalidad 1+1 / 1+n).
 
 | Ref. | Contenido |
 |---|---|
-| **DEP-01** | **npm de desarrollo:** **seis vulnerabilidades** (3 críticas, 1 alta, 2 moderadas). **NO resuelta.** Reproducida en E.0 (2026-12-13). |
+| **DEP-01** | **npm de desarrollo:** **seis vulnerabilidades** (3 críticas, 1 alta, 2 moderadas). **NO resuelta.** Reproducida en E.0 (2026-12-13). En la validación integral de INC-02.F: cuatro críticas y dos moderadas (antes: tres críticas, una alta y dos moderadas). |
 | **DEP-02** | `glib` 0.18.5, `unsound`, `RUSTSEC-2024-0429`. **Abierta.** |
 | **DEP-03** | `chrono` y `proc-macro-error`, sin mantenimiento. **Abierta.** |
 | **DEP-04** | Versiones **retiradas** de `pin-project-lite`, `serde`, `serde_core`, `serde_derive`. **Abierta.** |
@@ -399,7 +449,10 @@ integral de E.0** sobre `e733803`: `npm ci --include=dev` notifica **seis** (2 m
 3 críticas), mientras `npm audit --omit=dev` y `npm audit` completa informan de **cero**. **La
 causa no está acreditada**: **no** son «falsos positivos» demostrados y las dependencias **no
 están acreditadas como libres de riesgo**. **No declararla resuelta**. **No ejecutar
-`npm audit fix`** sin analizarlo.
+`npm audit fix`** sin analizarlo. **Reproducida de nuevo en INC-02.F** (2026-12-18): `npm ci`
+(información de instalación) notifica **seis** (cuatro críticas y dos moderadas) mientras
+`npm audit` y `npm audit --omit=dev` informan de **cero**; la distribución de severidades es
+distinta de la anterior. Sin cambios de lockfile.
 
 `cargo audit` en E.0: **exit 0** con **siete avisos conocidos** (DEP-02, DEP-03, DEP-04), **sin
 nuevas incidencias**. **DEP-02/03/04 permanecen abiertas** y deben tratarse **antes de la
@@ -586,7 +639,7 @@ cargo audit --file Cargo.lock
 1. Confirma `HEAD` y el árbol con `git log` / `git status`. **No asumas ningún hash
    histórico**: los hashes de consolidación citados en este documento pueden haber quedado
    atrás por commits documentales posteriores. Comprueba siempre el `HEAD` real.
-2. Lee `STATUS.md` **§6.5.E.0**, **§6.5.E.1**, **§INC-06**, **§INC-08** y **§INC-01** (no el fichero completo) y `docs/planificacion-fases.md` (§6.5.E vigente).
+2. Lee `STATUS.md` **§6.5.E.0**, **§6.5.E.1**, **§INC-06**, **§INC-08**, **§INC-01** y **§INC-02** (no el fichero completo) y `docs/planificacion-fases.md` (§6.5.E vigente).
 3. Usa `docs/CODE_MAP.md` antes de cualquier búsqueda amplia.
 4. **6.5.E.0 está CERRADA** (2026-12-13, commit de consolidación `6a83ea7`, push del
    propietario y **CI remoto verde**; cierre documental definitivo `bb7883b`, ya publicado). **F19.2, F19.3, F19.4, F19.5 y F19.7 quedaron cerradas**
@@ -598,27 +651,37 @@ cargo audit --file Cargo.lock
    consolidación `20e86e5`, push del propietario y CI remoto verde); **INC-08** (navegación
    desde la biblioteca histórica) **CERRADA oficialmente el 2026-12-16** (commit de
    consolidación `c19285c`, push del propietario y CI remoto verde; cierre documental
-   `5dafdd1`); **INC-01 RESUELTA** técnica y funcionalmente y consolidada en **`2fbe44a`**
-   (CI remoto verde confirmado por el propietario; validación real definitiva **G.11 9/9**).
-   **Siguiente intervención: por decidir** con el propietario y el auditor en la nueva
-   conversación. **6.5.E.2 no iniciada**, como siguiente subfase planificada. **No
+   `5dafdd1`); **INC-01 CERRADA oficialmente** (consolidada en **`2fbe44a`**, CI remoto verde
+   confirmado por el propietario; validación real definitiva **G.11 9/9**; cierre documental
+   definitivo **`6ce15ea`**); **INC-02 RESUELTA** técnica y funcionalmente y consolidada en
+   **`fd97dd8`** (CI remoto verde confirmado por el propietario; validación real **9/9**;
+   cierre documental pendiente de publicación).
+   **Siguiente intervención recomendada: INC-03** (detección y grabaciones de Dungeons And
+   Dynasties), **sujeta a autorización del propietario y del auditor** en una conversación
+   nueva. **6.5.E.2 no iniciada**, como siguiente subfase planificada. **No
    implementes ni corrijas por iniciativa propia.**
 6. **Deudas abiertas que no deben darse por corregidas:** **F19.1 y F19.6** (aplazadas por el
    propietario; **sus defectos siguen sin corregir**), **DEP-01 a DEP-04** (dependencias, con
-   **DEP-01 sin causa acreditada**), las incidencias **INC-02 a INC-05, INC-07 e INC-09**
+   **DEP-01 sin causa acreditada**), las incidencias **INC-03 a INC-05, INC-07 e INC-09**
    (1.2) y la deuda de **Clippy en `--all-targets`**, que **sigue fuera de los requisitos de
-   CI**. Requisitos de tratamiento: antes de la **distribución pública**.
+   CI**. Requisitos de tratamiento: antes de la **distribución pública**. Se añaden el
+   **hallazgo de agrupación de procesos** (PlateUp!/Heroic y Slay the Spire 2/Heronite,
+   pendiente de evaluación independiente) y el **coste no medido** del tratamiento de
+   ambigüedad de INC-02 (§9).
 7. **INC-06 está cerrada también documentalmente**: la consolidación del árbol (código, pruebas
    y documentación) está publicada en **`20e86e5`** y el cierre documental en **`e9bb5ac`**, ambos
    con CI remoto verde confirmado por el propietario. **No queda nada de INC-06 por commitear ni
    publicar.** **INC-08 está CERRADA** con el commit de consolidación **`c19285c`** (publicado,
-   CI remoto verde) y su **cierre documental `5dafdd1` publicado**. **INC-01 está RESUELTA** y
-   consolidada en **`2fbe44a`** (publicado, CI remoto verde); su **cierre documental** está
-   **pendiente de publicación del presente cambio** (INC-01.K) y el hash de ese commit
-   documental aún **no existe**. No confundas `20e86e5` (consolidación de INC-06), `e9bb5ac`
-   (cierre documental de INC-06), `5dafdd1` (cierre documental de INC-08), `bb7883b` (cierre
-   documental de 6.5.E.0), `c19285c` (consolidación de INC-08) ni `2fbe44a` (consolidación de
-   INC-01) con el futuro commit documental de INC-01.
+   CI remoto verde) y su **cierre documental `5dafdd1` publicado**. **INC-01 está CERRADA**
+   con el commit de consolidación **`2fbe44a`** (publicado, CI remoto verde) y el **cierre
+   documental `6ce15ea` publicado**. **INC-02 está RESUELTA** y consolidada en **`fd97dd8`**
+   (publicado, CI remoto verde); su **cierre documental** está **pendiente de publicación del
+   presente cambio** (INC-02.G.3) y el hash de ese commit documental aún **no existe**. No
+   confundas `20e86e5` (consolidación de INC-06), `e9bb5ac` (cierre documental de INC-06),
+   `5dafdd1` (cierre documental de INC-08), `bb7883b` (cierre documental de 6.5.E.0),
+   `c19285c` (consolidación de INC-08), `2fbe44a` (consolidación de INC-01), `6ce15ea`
+   (cierre documental de INC-01) ni `fd97dd8` (consolidación de INC-02) con el futuro commit
+   documental de INC-02.
 8. **Entorno operativo actualizado el 2026-12-16** (véase §3): PI 1.10.0, imagen
    `pi-agent:1.10.0`, contenedor `pi-coding-agent`, `init: true` y
    `entrypoint: ["sleep", "infinity"]`, PI mediante `docker exec -it`. **Sigue pendiente** la
