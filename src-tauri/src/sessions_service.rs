@@ -280,6 +280,21 @@ enum MotivoDeRechazo {
     YaContado,
 }
 
+/// Lo que la pasada deja a **esta** transacción para el resto de su recorrido.
+///
+/// No se persiste: es un resultado en memoria que `paso()` consume en la misma llamada a
+/// `actualizar`. Solo transporta:
+///   - los juegos vivos que `data_actualizada` ya publicaba; y
+///   - los **índices de `escaneo.grupos`** marcados como ambiguos (INC-02.D.3, casos C y D),
+///     para que el recorrido posterior de creación de sesiones se abstenga de usarlos.
+#[derive(Default)]
+struct ResultadoDeData {
+    /// Juegos vivos de esta pasada (los que ya se ven y las sesiones creadas).
+    vivos: Vec<JuegoObservado>,
+    /// Índices de `escaneo.grupos` cuya evidencia es ambigua y no debe atribuirse.
+    grupos_ambiguos: std::collections::HashSet<usize>,
+}
+
 /// Aplica las reglas de ciclo de vida a un estado **transaccional**.
 ///
 /// Extraída de `paso()` sin cambiar ninguna decisión (C.1.D.1.B). Recibe el `&mut SesionesData`
@@ -289,15 +304,17 @@ enum MotivoDeRechazo {
 /// `sigue_vivo` se pasa como cierre para que este código siga siendo puro respecto del
 /// almacén; el llamador decide de dónde sale la respuesta (el observador real o el simulado).
 ///
-/// Devuelve los juegos vivos de esta pasada.
+/// Devuelve los juegos vivos de esta pasada y los grupos ambiguos que la creación de sesiones
+/// debe excluir (INC-02.D.3).
 fn data_actualizada(
     data: &mut SesionesData,
     escaneo: &crate::sessions::EscaneoDeProcesos,
     ahora: &str,
     _pista: &Option<String>,
+    ids_antes_del_escaneo: &std::collections::HashSet<String>,
     sigue_vivo: &dyn Fn(&str) -> bool,
-) -> Vec<JuegoObservado> {
-    let mut vivos: Vec<JuegoObservado> = Vec::new();
+) -> ResultadoDeData {
+    let mut resultado = ResultadoDeData::default();
 
     // Sin visibilidad: se deja constancia **una vez** de que la evidencia no consta, para que
     // la interfaz pueda decir «no consta» en vez de «no corre». La sesión creada no afirma
@@ -315,44 +332,75 @@ fn data_actualizada(
             s.identidad.evidencia.push(motivo);
             data.sesiones.push(s);
         }
-        return vivos;
+        return resultado;
     }
 
-    if escaneo.sin_visibilidad.is_none() {
-        let claves_del_escaneo: std::collections::HashSet<String> = escaneo
-            .grupos
-            .iter()
-            .flat_map(|g| g.miembros.iter().map(clave_de))
-            .collect();
-        for s in data.sesiones.iter_mut() {
-            if s.evidencia_proceso != EvidenciaProceso::Observada {
-                continue;
+    // ---- Pertenencia ambigua (INC-02.D.3) ----
+    //
+    // Se calcula **antes de mutar ninguna sesión**, sobre la evidencia intacta y con los
+    // predicados que ya existían (`es_grupo_de_la_sesion` && `mismo_arbol`). Solo son
+    // reivindicantes las sesiones elegibles para el ciclo de vida: en curso (`sigue_en_curso`)
+    // y con clave de proceso. Una `SinVisibilidad` o una `Terminada` no reclama nada (R22).
+    //
+    // Un par (sesión, grupo) es un «reclamo». Con los reclamos:
+    //   - Caso C: una sesión con **varios** grupos reclamados → ambigua.
+    //   - Caso D: un grupo reclamado por **varias** sesiones → ambiguo.
+    // Los grupos implicados en cualquier ambigüedad se marcan, y las sesiones implicadas se
+    // conservan tal cual: no se adopta grupo, no se refresca fecha, no se toca contador, no se
+    // publica observación positiva, no se cuenta ausencia.
+    //
+    // El resultado no depende del orden del vector: se decide por recuentos, no por el primer
+    // elemento que `grupo_de_la_ejecucion` encuentre.
+    let mut reclamos: Vec<Vec<usize>> = vec![Vec::new(); data.sesiones.len()];
+    let mut reclamantes_de_grupo: Vec<Vec<usize>> = vec![Vec::new(); escaneo.grupos.len()];
+    for (i_sesion, s) in data.sesiones.iter().enumerate() {
+        if !s.evidencia_proceso.sigue_en_curso() || s.clave_proceso().is_none() {
+            continue;
+        }
+        for (i_grupo, g) in escaneo.grupos.iter().enumerate() {
+            if es_grupo_de_la_sesion(g, s) && mismo_arbol(g, s) {
+                reclamos[i_sesion].push(i_grupo);
+                reclamantes_de_grupo[i_grupo].push(i_sesion);
             }
-            // ¿El escaneo sigue viendo **este** juego? Se pregunta por él, no por las
-            // claves guardadas: si el representante cambió (210465 → 210612), las claves
-            // viejas ya no están aunque la partida siga. Preguntar por la clave exacta
-            // cerraba sesiones que estaban perfectamente vivas.
-            let sigue_a_la_vista = sesion_a_la_vista(escaneo, s);
-            if !sigue_a_la_vista {
-                // El escaneo es válido y no ve el juego: no hay evidencia de ejecución.
-                // Se marca perdida (no terminada) y el ciclo normal hace sus pasadas.
-                s.evidencia_proceso = EvidenciaProceso::VisibilidadPerdida;
-                s.vivos_de_la_ejecucion.clear();
-                continue;
-            }
-            // Se ve: se poda lo que ya no existe, conservando lo que sigue en `/proc`.
-            // La lista vuelve a llenarse con los acreditados de este grupo.
-            s.vivos_de_la_ejecucion
-                .retain(|c| claves_del_escaneo.contains(c) || sigue_vivo(c));
         }
     }
+    let mut sesiones_ambiguas: Vec<bool> = vec![false; data.sesiones.len()];
+    let mut grupos_ambiguos: std::collections::HashSet<usize> = std::collections::HashSet::new();
+    // Caso C: una sesión reclama varios grupos.
+    for (i_sesion, gs) in reclamos.iter().enumerate() {
+        if gs.len() > 1 {
+            sesiones_ambiguas[i_sesion] = true;
+            for &i_grupo in gs {
+                grupos_ambiguos.insert(i_grupo);
+            }
+        }
+    }
+    // Caso D: un grupo reclamado por varias sesiones.
+    for (i_grupo, ss) in reclamantes_de_grupo.iter().enumerate() {
+        if ss.len() > 1 {
+            grupos_ambiguos.insert(i_grupo);
+            for &i_sesion in ss {
+                sesiones_ambiguas[i_sesion] = true;
+            }
+        }
+    }
+    resultado.grupos_ambiguos = grupos_ambiguos;
 
-    // 1. ¿Sigue vivo lo que estábamos siguiendo?
+    // Un **único** recorrido de ciclo de vida.
+    //
+    // Antes había dos bucles: uno podaba `vivos_de_la_ejecucion` y decidía la visibilidad, y
+    // otro volvía a evaluar la supervivencia con la lista **ya modificada**. Se podía ver el
+    // mismo hecho dos veces y la segunda decisión dependía de la primera.
+    //
+    // Ahora se evalúa una vez por sesión, sobre su evidencia **intacta**, y se decide en casos
+    // excluyentes: hay grupo propio (sin ambigüedad), la evidencia es ambigua y se conserva la
+    // sesión tal cual, la sesión se incorporó concurrentemente y su ejecución sigue viva, o hay
+    // ausencia acreditada.
     //
     // Juegos vivos de esta pasada: los que ya seguían abiertos. El estado se fija después,
     // en `estado_de_la_pasada`, con todos juntos: antes se asignaba dentro del bucle y el
     // último grupo machacaba a los demás.
-    for s in data.sesiones.iter_mut() {
+    for (i_sesion, s) in data.sesiones.iter_mut().enumerate() {
         // También se revisan las que perdieron visibilidad: hay que ver si vuelven.
         if !s.evidencia_proceso.sigue_en_curso() {
             continue;
@@ -360,111 +408,104 @@ fn data_actualizada(
         let Some(clave) = s.clave_proceso() else {
             continue;
         };
-        // La continuidad la decide la **ejecución**, no su representante: basta con que
-        // siga vivo cualquiera de los procesos que la formaban. Si solo se mira la clave
-        // del representante, un cambio de representante mata la sesión y abre otra.
-        // ¿El **juego** se está ejecutando? Son dos preguntas encadenadas y las dos
-        // tienen que responder que sí:
+        // Caso C/D: la evidencia de esta sesión es ambigua. Se conserva **tal cual** —ni
+        // evidencia, ni fecha, ni contador, ni claves, ni árbol— y no se publica como vista.
+        if sesiones_ambiguas[i_sesion] {
+            continue;
+        }
+        // ¿Algún grupo del escaneo pertenece a **esta** ejecución? La identidad del juego
+        // no basta: dos ejecuciones simultáneas comparten AppID, y un grupo ajeno del mismo
+        // AppID no es evidencia de que esta ejecución siga (INC-02).
         //
-        //   a. La sesión tiene algún proceso que acredite ejecución y siga vivo.
-        //      `vivos_de_la_ejecucion` ya no guarda todo el árbol: guarda solo los
-        //      procesos clasificados como el juego (ver `acredita_ejecucion`). Si se
-        //      guardaran los 13 miembros, bastaría `dolphin` o `srt-logger` para
-        //      mantener la sesión abierta para siempre.
+        // La pertenencia es topología (`mismo_arbol`): compartir un proceso del árbol del
+        // lanzamiento o de la lista de ejecución acreditada. La supervivencia de un proceso
+        // no demuestra pertenencia, y la identidad comercial no demuestra ejecución.
         //
-        //   b. El escaneo de esta pasada sigue viendo un grupo de este juego, o no hay
-        //      escaneo válido del que fiarse. Un escaneo **válido** que ve 0 grupos es
-        //      la prueba de que no hay juego corriendo, y `/proc` no puede contradecirlo
-        //      con un envoltorio superviviente.
-        let ejecucion_viva = if s.vivos_de_la_ejecucion.is_empty() {
-            // Sesiones antiguas: solo hay la clave del representante.
-            sigue_vivo(&clave)
-        } else {
-            s.vivos_de_la_ejecucion.iter().any(|c| sigue_vivo(c))
-        };
-        let visto_ahora = sesion_a_la_vista(escaneo, s);
-        // Sin visibilidad no se puede afirmar que no esté: eso no cierra nada.
-        let sin_evidencia = escaneo.sin_visibilidad.is_none() && !visto_ahora;
-        let sigue = if sin_evidencia {
-            // Ningún grupo del escaneo corresponde a esta sesión: no hay evidencia de
-            // ejecución, aunque `/proc` tenga vivos a otros procesos del árbol.
-            false
-        } else {
-            ejecucion_viva || visto_ahora
-        };
-        if sigue {
-            // Volvió a verse: si estaba perdida, se recupera y el contador se limpia,
-            // porque la continuidad la da el PID + starttime de la clave.
+        // Sin ambigüedad, la sesión no ambigua tiene como mucho un grupo reclamado (si tuviera
+        // varios sería caso C), así que se toma ese único grupo. Y si su grupo está marcado
+        // ambiguo por el caso D, la sesión también lo fue, así que no se llega aquí.
+        let grupo_propio = reclamos[i_sesion]
+            .first()
+            .map(|&i_grupo| &escaneo.grupos[i_grupo]);
+        if let Some(g) = grupo_propio {
+            // Volvió a verse (o se le veía): si estaba perdida, se recupera y el contador se
+            // limpia, porque la continuidad la da el PID + starttime de la clave.
             s.evidencia_proceso = EvidenciaProceso::Observada;
             s.pasadas_sin_verlo = 0;
             s.ultima_observacion = Some(ahora.to_string());
-            // La lista de ejecución se refresca con el grupo que se está viendo ahora.
+            // La lista de ejecución y el árbol se refrescan con el grupo que se está viendo
+            // ahora. Antes solo se escribía al abrir la sesión: si el representante cambiaba,
+            // la lista se quedaba con las claves viejas y en la pasada siguiente
+            // `sigue_vivo` decía que no. Refrescar aquí mantiene la lista fiel al grupo
+            // real, sin acumular miembros de árboles anteriores.
             //
-            // Antes solo se escribía al abrir la sesión. Si el representante cambiaba, la
-            // lista se quedaba con las claves viejas: la sesión seguía, pero su evidencia
-            // de ejecución apuntaba a procesos que ya no existían, y en la pasada
-            // siguiente `sigue_vivo` decía que no. Refrescarla aquí mantiene la lista
-            // fiel al grupo real, sin acumular miembros de árboles anteriores.
-            // Solo se refresca cuando la ejecución **ya** era la misma. Si la lista
-            // estaba vacía o no acreditaba nada, esta pasada puede estar viendo una
-            // partida distinta con el mismo AppID (un PID reutilizado, o el juego
-            // reabierto): adoptar sus claves fusionaría dos ejecuciones en una sola
-            // sesión. En ese caso la lista se rellena en `sesion_de_grupo`, que sí
-            // distingue ejecuciones.
-            // Refresco condicionado a que la ejecución sea **la misma partida**.
-            //
-            // La continuidad la da la huella del lanzamiento (`arbol_del_lanzamiento`),
-            // que incluye los envoltorios. Cuando el representante cambia (210465 →
-            // 210612) la clave acreditada vieja ya no existe, pero el árbol comparte el
-            // envoltorio 210400: eso distingue un cambio de representante de una partida
-            // nueva. Un PID reutilizado no comparte árbol, y un juego reabierto tampoco.
-            // Solo se adopta un grupo que **pertenezca a esta ejecución**. La identidad del
-            // juego (AppID, carpeta, nombre) no la demuestra, y que un proceso propio siga
-            // vivo tampoco: eso acredita supervivencia, no pertenencia. La pertenencia es
-            // topología: compartir un proceso del árbol del lanzamiento.
-            //
-            // La comprobación se hace sobre **todos** los candidatos antes de elegir. Antes
-            // se usaba `sesion_a_la_vista_ahora`, que devuelve el primer grupo por AppID con
-            // `.find()`: si ese primero era de otra ejecución, el refresco adoptaba claves
-            // ajenas, y un candidato válido situado después del vector nunca se miraba.
-            //
-            // `ejecucion_viva` no autoriza por sí sola la adopción. Antes la condición era
-            // `ejecucion_viva || mismo_arbol`: bastaba con que algún proceso propio siguiera
-            // vivo para sustituir la ejecución por la del primer grupo que tuviera el mismo
-            // AppID. Eso fusionaba dos partidas del mismo juego.
-            let mismo_arbol = |g: &crate::sessions::GrupoDeProcesos| mismo_arbol(g, s);
-            let grupo_actual = grupo_de_la_ejecucion(escaneo, s, mismo_arbol);
-            if let Some(g) = grupo_actual {
-                s.vivos_de_la_ejecucion = claves_de_la_ejecucion(g);
-                s.arbol_del_lanzamiento = claves_del_arbol(g);
-            }
-            // El representante puede haber cambiado: se guarda la ejecución tal como se
-            // ve ahora. La lista solo se reemplaza cuando el grupo está a la vista, así
-            // que una pasada que no lo vea no la vacía.
-            vivos.push(JuegoObservado {
+            // Solo se adopta un grupo que **pertenezca a esta ejecución**: la comprobación
+            // se hace sobre todos los candidatos, no con el primer grupo por AppID que
+            // aparezca. Que un proceso propio siga vivo no autoriza a adoptar el grupo de
+            // otra partida del mismo juego.
+            s.vivos_de_la_ejecucion = claves_de_la_ejecucion(g);
+            s.arbol_del_lanzamiento = claves_del_arbol(g);
+            // El representante puede haber cambiado: se guarda la ejecución tal como se ve
+            // ahora. La lista solo se reemplaza cuando el grupo está a la vista, así que una
+            // pasada que no lo vea no la vacía.
+            resultado.vivos.push(JuegoObservado {
                 clave,
                 appid: s.identidad.appid,
-                // El nombre guardado en la sesión es el que se resolvió al abrirla; si
-                // no se pudo, sigue sin nombre en vez de rellenarlo con el ejecutable.
+                // El nombre guardado en la sesión es el que se resolvió al abrirla; si no se
+                // pudo, sigue sin nombre en vez de rellenarlo con el ejecutable.
                 nombre: s.identidad.nombre_comercial.clone(),
             });
-        } else {
-            // No se le ve. Puede ser que haya terminado o que esta pasada no lo haya
-            // visto (`/proc` a medias, permisos, un escaneo que llega antes de que el
-            // árbol esté montado). Cerrar con una sola pasada inventaría
-            // finalizaciones, así que se marca como perdido y se sigue intentando.
-            //
-            // El contador es lo que impide mantener la sesión abierta para siempre si
-            // el proceso murió de verdad: tras `PASADAS_SIN_VERLO` seguidas, termina.
-            s.evidencia_proceso = EvidenciaProceso::VisibilidadPerdida;
-            s.pasadas_sin_verlo = s.pasadas_sin_verlo.saturating_add(1);
-            if s.pasadas_sin_verlo >= PASADAS_SIN_VERLO {
-                s.evidencia_proceso = EvidenciaProceso::Terminada;
-                s.cerrada_en = Some(ahora.to_string());
-            }
+            continue;
+        }
+
+        // No hay grupo propio en este escaneo. ¿Puede la sesión seguir sin él?
+        //
+        // Solo hay un caso, y es temporal por construcción: la sesión **no existía** cuando
+        // se hizo el escaneo, así que su grupo no podía estar en él. Es la sesión que otro
+        // hilo creó durante la adquisición de evidencia (C8). Su ejecución sigue viva —se
+        // pregunta a `/proc` ahora, con las claves de `vivos_de_la_ejecucion`—, y la pasada
+        // no puede tomar la ausencia del escaneo como prueba de que no está.
+        //
+        // Esta excepción **no** se aplica a sesiones que ya estaban antes del escaneo: en
+        // ellas el escaneo sí podía ver su grupo, y su ausencia es evidencia. Si no se
+        // limitara temporalmente, un auxiliar superviviente o una clave histórica
+        // mantendrían abierta para siempre una sesión cuya ejecución desapareció (es la
+        // regresión `una_sesion_persistida_contaminada_no_revive_al_reiniciar`).
+        //
+        // Tampoco basta que sobreviva «algo»: la evidencia tiene que ser una clave de
+        // ejecución con **inicio conocido**. `pid@desconocido` no distingue un PID
+        // reutilizado y `arbol_del_lanzamiento` son envoltorios, no ejecución.
+        let incorporada_concurrentemente = !ids_antes_del_escaneo.contains(&s.id);
+        let ejecucion_propia_viva = s
+            .vivos_de_la_ejecucion
+            .iter()
+            .any(|c| !c.ends_with("@desconocido") && sigue_vivo(c));
+        if incorporada_concurrentemente && ejecucion_propia_viva {
+            // Se conserva la sesión **tal cual**: ni la evidencia, ni la fecha, ni el
+            // contador, ni las claves, ni el árbol. No se publica, porque no se ha visto.
+            // Y no se persiste la excepción: en la pasada siguiente la sesión ya estaba
+            // antes del escaneo, así que ya no la disfruta.
+            continue;
+        }
+
+        // Ausencia acreditada: ni grupo propio ni excepción concurrente. El escaneo es
+        // válido y no hay evidencia de ejecución.
+        //
+        // Puede ser que haya terminado o que esta pasada no lo haya visto (`/proc` a
+        // medias, permisos, un escaneo que llega antes de que el árbol esté montado).
+        // Cerrar con una sola pasada inventaría finalizaciones, así que se marca como
+        // perdido y se sigue intentando. El contador es lo que impide mantener la sesión
+        // abierta para siempre si el proceso murió de verdad: tras `PASADAS_SIN_VERLO`
+        // seguidas, termina.
+        s.evidencia_proceso = EvidenciaProceso::VisibilidadPerdida;
+        s.vivos_de_la_ejecucion.clear();
+        s.pasadas_sin_verlo = s.pasadas_sin_verlo.saturating_add(1);
+        if s.pasadas_sin_verlo >= PASADAS_SIN_VERLO {
+            s.evidencia_proceso = EvidenciaProceso::Terminada;
+            s.cerrada_en = Some(ahora.to_string());
         }
     }
-    vivos
+    resultado
 }
 
 /// Decide el estado del observador sobre el estado **transaccional** ya escrito.
@@ -631,6 +672,23 @@ impl ServicioDeSesiones {
         }
         let ahora = ahora_legible();
 
+        // ---- Contexto temporal: qué sesiones existían **antes** del escaneo ----
+        //
+        // Hace falta para distinguir una sesión que ya estaba (cuyo grupo debería estar en
+        // el escaneo) de una incorporada **concurrentemente** durante la adquisición de
+        // evidencia (cuyo grupo no puede estar: la sesión es posterior al escaneo). La
+        // diferencia importa porque sobre `vivos_de_la_ejecucion` se aplica una excepción
+        // temporal, y esa excepción no puede convertirse en una forma de sostener para
+        // siempre una sesión que ya existía.
+        //
+        // Es **solo lectura**, por la ruta de lectura existente, y el cerrojo que toma
+        // (`CERROJO_SESIONES`) se suelta al volver: el escaneo sigue haciéndose fuera de él
+        // y la transacción sigue releyendo el estado actualizado. El orden de cerrojos no
+        // cambia: `CERROJO_DE_PASADAS` ya está tomado y se añade `CERROJO_SESIONES` por
+        // debajo, como en la transacción. Una lectura que falla **no** se sustituye por un
+        // conjunto vacío: se propaga, igual que el error de la transacción.
+        let ids_antes_del_escaneo = self.ids_de_sesiones()?;
+
         // El escaneo se hace **antes** de decidir el ciclo de vida.
         //
         // Antes se decidía primero «¿sigue vivo el PID?» mirando `/proc` y solo después se
@@ -729,15 +787,31 @@ impl ServicioDeSesiones {
         let mut publicable: Option<EstadoDelObservador> = None;
         let mut diag: Vec<String> = Vec::new();
         let _data = self.actualizar(|data| {
-            let mut vivos = data_actualizada(
+            let resultado = data_actualizada(
                 data,
                 &escaneo,
                 &ahora,
                 &pista,
+                &ids_antes_del_escaneo,
                 &|c| self.sigue_vivo(c),
             );
+            let mut vivos = resultado.vivos;
+            // Grupos marcados como ambiguos por `data_actualizada` (INC-02.D.3, casos C y D):
+            // no se excluyen del recorrido global, pero **no se usan para crear sesión**.
+            // La evidencia ambigua no convierte a un grupo en una sesión nueva; tampoco se
+            // llama a `sesion_de_grupo` para él.
+            let grupos_ambiguos = resultado.grupos_ambiguos;
 
-            for grupo in &escaneo.grupos {
+            for (i_grupo, grupo) in escaneo.grupos.iter().enumerate() {
+                if grupos_ambiguos.contains(&i_grupo) {
+                    if crate::diagnostico_procesos::activo() {
+                        diag.push(format!(
+                            "grupo pid={} -> sesion NO creada: pertenencia ambigua",
+                            grupo.principal
+                        ));
+                    }
+                    continue;
+                }
                 let creada = self.sesion_de_grupo(
                     grupo,
                     &catalogo,
@@ -911,6 +985,20 @@ impl ServicioDeSesiones {
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    /// Identificadores de las sesiones que hay en el almacén **ahora**.
+    ///
+    /// Solo lectura, por la ruta de siempre (`cargar` → `leer_sesiones`) y sin escribir
+    /// nada. El cerrojo que toma `cargar` se suelta al volver: quien llama
+    /// (`paso`) lo usa como contexto temporal del escaneo, no como copia del estado.
+    ///
+    /// El error se propaga tal cual: un `sessions.json` ilegible no se convierte en «no
+    /// había ninguna sesión», porque eso haría que todas parecieran incorporadas
+    /// concurrentemente.
+    fn ids_de_sesiones(&self) -> Result<std::collections::HashSet<String>, String> {
+        let data = self.cargar()?;
+        Ok(data.sesiones.iter().map(|s| s.id.clone()).collect())
     }
 
     /// Observador real. Se instancia por pasada porque no tiene estado.
@@ -2100,22 +2188,6 @@ fn claves_de_la_ejecucion(grupo: &crate::sessions::GrupoDeProcesos) -> Vec<Strin
     claves
 }
 
-/// ¿El escaneo de esta pasada ve **este** juego?
-///
-/// Es la pregunta que faltaba entre «el escaneo no encontró nada» y «la sesión sigue viva».
-/// Se responde por identidad: el AppID si lo hay, y la carpeta de instalación como respaldo
-/// para los juegos externos, que no tienen AppID de Steam.
-///
-/// No se usa la clave del proceso para esto: si el representante cambió, la clave antigua ya
-/// no existe y la sesión se cerraría por un cambio legítimo. La identidad del **juego** es la
-/// que no cambia entre dos representantes de la misma partida.
-fn sesion_a_la_vista(
-    escaneo: &crate::sessions::EscaneoDeProcesos,
-    s: &SesionDeEjecucion,
-) -> bool {
-    sesion_a_la_vista_ahora(escaneo, s).is_some()
-}
-
 /// Nombre comparable: sin extensión, sin mayúsculas y sin espacios sobrantes.
 fn normalizar_nombre(n: &str) -> String {
     let base = n.rsplit('/').next().unwrap_or(n);
@@ -2124,33 +2196,6 @@ fn normalizar_nombre(n: &str) -> String {
         _ => base,
     };
     sin_ext.trim().to_lowercase()
-}
-
-/// El grupo del escaneo que **pertenece a esta ejecución**, si lo hay.
-///
-/// `sesion_a_la_vista_ahora` responde otra pregunta: cuál es el grupo del escaneo que
-/// corresponde a la **identidad** de esta sesión (AppID, carpeta de instalación, nombre).
-/// Sirve para saber si el juego está a la vista, pero no demuestra que el grupo sea **esta
-/// partida**: dos ejecuciones simultáneas del mismo juego comparten AppID.
-///
-/// Esta función filtra primero por identidad y después por pertenencia, evaluando **todos**
-/// los candidatos antes de elegir. Esa segunda parte importa: `sesion_a_la_vista_ahora`
-/// devuelve el primer grupo con `.find()` y, si ese primero fuera de otra ejecución, el
-/// refresco adoptaría claves ajenas aunque más adelante hubiera un candidato válido.
-fn grupo_de_la_ejecucion<'a, F>(
-    escaneo: &'a crate::sessions::EscaneoDeProcesos,
-    s: &SesionDeEjecucion,
-    pertenece: F,
-) -> Option<&'a crate::sessions::GrupoDeProcesos>
-where
-    F: Fn(&crate::sessions::GrupoDeProcesos) -> bool,
-{
-    escaneo.grupos.iter().find(|g| {
-        // El grupo tiene que ser de este juego...
-        es_grupo_de_la_sesion(g, s) &&
-        // ...y además de esta ejecución.
-        pertenece(g)
-    })
 }
 
 /// ¿La cobertura temporal es lo que frena la asociación de esta sesión?
@@ -2249,14 +2294,6 @@ fn mismo_arbol(g: &crate::sessions::GrupoDeProcesos, s: &SesionDeEjecucion) -> b
         .iter()
         .chain(s.vivos_de_la_ejecucion.iter())
         .any(|c| claves_del_grupo.contains(c))
-}
-
-/// El grupo del escaneo que corresponde a esta sesión, si lo hay.
-fn sesion_a_la_vista_ahora<'a>(
-    escaneo: &'a crate::sessions::EscaneoDeProcesos,
-    s: &SesionDeEjecucion,
-) -> Option<&'a crate::sessions::GrupoDeProcesos> {
-    escaneo.grupos.iter().find(|g| es_grupo_de_la_sesion(g, s))
 }
 
 /// ¿Este grupo del escaneo corresponde a la **identidad** de esta sesión?
@@ -6442,12 +6479,100 @@ mod pruebas_reparacion_transaccional {
         );
         assert_eq!(
             guardada.clave_proceso(),
-            Some(clave_representante),
+            Some(clave_representante.clone()),
             "la clave del representante debe seguir siendo la suya"
         );
         assert_eq!(
             guardada.abierta_en, "2026-11-24 18:00:20",
             "`abierta_en` no debe reescribirse"
+        );
+
+        // --- Protección temporal: conserva fecha, contador y no se publica -----------
+        //
+        // La sesión añadida se incorporó **concurrentemente** (no existía al escanear) y su
+        // ejecución acredita estar viva. La excepción solo la conserva: no la reafirma.
+        assert_eq!(
+            guardada.evidencia_proceso,
+            EvidenciaProceso::Observada,
+            "la sesión añadida conserva su evidencia: no hay ausencia acreditada"
+        );
+        assert_eq!(
+            guardada.ultima_observacion,
+            Some("2026-11-24 18:00:20".to_string()),
+            "la fecha de la sesión añadida no puede avanzar sin observación real"
+        );
+        assert_eq!(
+            guardada.pasadas_sin_verlo, 0,
+            "la protección concurrente no contabiliza ausencia"
+        );
+        // No se publica como juego en marcha: no se le ha visto en el escaneo.
+        match &estado {
+            Ok(EstadoDelObservador::Observando { juegos }) => assert!(
+                juegos.iter().all(|j| j.clave != clave_representante),
+                "la sesión añadida no puede publicarse: no se vio su grupo. juegos: {:?}",
+                juegos
+            ),
+            otro => panic!("la pasada debía estar observando la ejecución original: {otro:?}"),
+        }
+
+        // --- La excepción no es permanente ------------------------------------------
+        //
+        // Segunda pasada **sin** el gancho de concurrencia: la sesión añadida ya estaba
+        // antes del escaneo, así que la protección ya no le aplica. Se conservan vivas sus
+        // **propias** claves acreditadas y su grupo sigue ausente del escaneo, para que la
+        // única causa del cambio de decisión sea la pertenencia al conjunto inicial de IDs:
+        // si la protección dependiera de la supervivencia, esta pasada la sostendría.
+        let mut s2 = servicio_en(d.join("sessions.json"));
+        s2.fijar_activo(true);
+        let mut sim_2 = ObservadorSimulado::con_grupos(
+            escaneo_de_la_pasada.grupos.clone(),
+        );
+        sim_2.vivos = claves_antes.clone();
+        assert!(
+            !sim_2.vivos.is_empty(),
+            "la segunda pasada debe conservar claves propias vivas: {:?}",
+            sim_2.vivos
+        );
+        s2.observador_inyectado = Some(sim_2);
+        let estado_2 = s2.paso();
+        assert!(estado_2.is_ok(), "la segunda pasada no debía fallar: {estado_2:?}");
+        let tras_2 = otro.cargar().expect("cargar tras la segunda pasada");
+        let guardada_2 = tras_2
+            .sesiones
+            .iter()
+            .find(|s| s.id == "ses_anadida")
+            .expect("la sesión añadida sigue en el registro");
+        assert_eq!(
+            guardada_2.evidencia_proceso,
+            EvidenciaProceso::VisibilidadPerdida,
+            "pasada posterior: la protección concurrente no puede ser permanente"
+        );
+        assert_eq!(
+            guardada_2.pasadas_sin_verlo, 1,
+            "pasada posterior: sin grupo propio se contabiliza la ausencia"
+        );
+        assert_eq!(
+            guardada_2.ultima_observacion,
+            Some("2026-11-24 18:00:20".to_string()),
+            "pasada posterior: la fecha sigue sin avanzar"
+        );
+        assert!(
+            guardada_2.vivos_de_la_ejecucion.is_empty(),
+            "pasada posterior: sin evidencia de ejecución la lista se vacía por contrato"
+        );
+        assert_eq!(
+            guardada_2.arbol_del_lanzamiento, arbol_antes,
+            "pasada posterior: el árbol histórico no se modifica"
+        );
+        // No se publica como ejecución activa: su grupo no está en el escaneo.
+        let juegos_2 = match &estado_2 {
+            Ok(EstadoDelObservador::Observando { juegos }) => juegos,
+            otro => panic!("la segunda pasada debía estar observando: {otro:?}"),
+        };
+        assert!(
+            juegos_2.iter().all(|j| j.clave != clave_representante),
+            "pasada posterior: la sesión añadida no puede publicarse como activa: {:?}",
+            juegos_2
         );
 
         // La sesión original sigue ahí y sin cambios en su evidencia.
@@ -7730,5 +7855,1351 @@ mod pruebas_reparacion_transaccional {
         assert_eq!(otra_tras.ultima_observacion, otra.ultima_observacion);
         assert_eq!(otra_tras.vivos_de_la_ejecucion, otra.vivos_de_la_ejecucion);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // ==================== INC-02.C.1 — REGRESIÓN R01 ====================
+
+    /// Servicio con el observador activo sobre un almacén temporal (mismo patrón que los
+    /// módulos de pruebas existentes).
+    fn servicio_r01(dir: &std::path::Path) -> ServicioDeSesiones {
+        let s = servicio_en(dir.join("sessions.json"));
+        s.fijar_activo(true);
+        s
+    }
+
+    /// **INC-02.C.1 · R01 — anomalía real de Path of Exile 2 (AppID 2694490).**
+    ///
+    /// Reproduce la anomalía observada: una sesión anterior, abierta y observada, cuyos
+    /// procesos han desaparecido, seguía `Observada` y avanzaba `ultima_observacion`
+    /// porque otra ejecución del **mismo AppID** satisfacía una comparación de identidad
+    /// comercial (`sesion_a_la_vista`). En la interfaz aparecían dos juegos con el mismo
+    /// nombre.
+    ///
+    /// Contrato esperado (INC-02.C.1 §5) tras cada pasada válida:
+    ///   - 1ª: la anterior no se publica, su fecha no avanza, contador 1, `VisibilidadPerdida`,
+    ///     sin adoptar claves ajenas; la nueva abre sesión independiente y es la única
+    ///     publicada.
+    ///   - 2ª: contador de la anterior 2; la nueva conserva su id; sin sesiones repetidas.
+    ///   - 3ª: la anterior queda `Terminada` con `cerrada_en`; historial y grabaciones
+    ///     conservados; la nueva sigue `Observada`.
+    ///
+    /// Esta prueba se ejecuta **contra el código de producción de `6ce15ea` sin cambios**
+    /// y debe fallar por el defecto conocido, no por la preparación del escenario.
+    #[test]
+    fn r01_sesion_anterior_no_se_sostiene_por_otra_ejecucion_del_mismo_appid() {
+        use crate::sessions::{EvidenciaAppId, RasgosDeProceso};
+
+        const APPID: u32 = 2694490;
+        const APP_POE2: &str = "2694490";
+        let inicio_viejo = "2026-12-17 19:35:19";
+        let inicio_nuevo = "2026-12-18 09:24:04";
+
+        // Un grupo de Path of Exile 2: preloader (envoltorio) + proceso del juego.
+        let arbol_poe2 = |pid_juego: u32, pid_envoltorio: u32, inicio_juego: &str| -> Vec<RasgosDeProceso> {
+            let base = RasgosDeProceso {
+                appid_del_entorno: Some(EvidenciaAppId {
+                    steam_app_id: Some(APP_POE2.into()),
+                    steam_game_id: Some(APP_POE2.into()),
+                }),
+                carpeta_declarada: Some("steamapps/common/Path of Exile 2".into()),
+                ruta_del_juego: Some("steamapps/common/Path of Exile 2".into()),
+                cwd: Some("steamapps/common/Path of Exile 2".into()),
+                bajo_proton: Some(true),
+                bajo_compatibilidad: Some(true),
+                ..Default::default()
+            };
+            vec![
+                RasgosDeProceso {
+                    pid: pid_envoltorio,
+                    ppid: Some(1),
+                    ejecutable: Some("wine64-preloader".into()),
+                    ruta_ejecutable: Some("wine64-preloader".into()),
+                    inicio_del_proceso: Some("2026-12-17 19:34:50".into()),
+                    ejecutable_del_juego: Some("PathOfExile2.exe".into()),
+                    ..base.clone()
+                },
+                RasgosDeProceso {
+                    pid: pid_juego,
+                    ppid: Some(pid_envoltorio),
+                    ejecutable: Some("PathOfExile2.exe".into()),
+                    ruta_ejecutable: Some("wine64-preloader".into()),
+                    inicio_del_proceso: Some(inicio_juego.to_string()),
+                    ejecutable_del_juego: Some("PathOfExile2.exe".into()),
+                    ejecuta_de_verdad: Some(true),
+                    ..base
+                },
+            ]
+        };
+        let claves_de = |arbol: &[RasgosDeProceso]| -> Vec<String> {
+            arbol.iter().map(clave_de).collect()
+        };
+        let sim_con = |grupos: Vec<crate::sessions::GrupoDeProcesos>, vivos: Vec<String>| -> ObservadorSimulado {
+            let mut sim = ObservadorSimulado::con_grupos(grupos);
+            sim.vivos = vivos;
+            sim
+        };
+        // Solo la ejecución nueva: la anterior ha desaparecido de `/proc`.
+        let escaneo_solo_nuevo = |nuevo: &[RasgosDeProceso], vivos: Vec<String>| -> ObservadorSimulado {
+            sim_con(
+                crate::proceso_linux::escanear_desde(nuevo).grupos,
+                vivos,
+            )
+        };
+
+        let viejo = arbol_poe2(417941, 417900, inicio_viejo);
+        let nuevo = arbol_poe2(12322, 12300, inicio_nuevo);
+        let claves_viejas = claves_de(&viejo);
+        let claves_nuevas = claves_de(&nuevo);
+
+        // Preparación: la ejecución anterior estuvo viva en una primera pasada.
+        let d = dir_temporal("r01_poe2");
+        let mut s = servicio_r01(&d);
+        s.observador_inyectado = Some(sim_con(
+            crate::proceso_linux::escanear_desde(&viejo).grupos,
+            claves_viejas.clone(),
+        ));
+        s.paso().expect("pasada de preparación");
+        let tras_1 = s.cargar().expect("cargar").sesiones;
+        assert_eq!(tras_1.len(), 1, "la preparación abre una sola sesión");
+        let id_vieja = tras_1[0].id.clone();
+
+        // Fecha de referencia **fijada** en un instante inequívocamente anterior a las
+        // pasadas evaluadas: las pasadas usan `ahora_legible()` y podrían caer en el mismo
+        // segundo que la preparación, con lo que una comparación de fecha vacua pasaría. Se
+        // reescribe solo `ultima_observacion` (el resto de la sesión no se toca: ni el árbol,
+        // ni la lista viva, ni el representante, ni la fecha de apertura).
+        const FECHA_DE_REFERENCIA: &str = "2026-12-18 09:30:00";
+        let otro = servicio_en(d.join("sessions.json"));
+        otro.actualizar(|data| {
+            let ses = data
+                .sesiones
+                .iter_mut()
+                .find(|x| x.id == id_vieja)
+                .expect("la sesión anterior existe en el almacén");
+            ses.ultima_observacion = Some(FECHA_DE_REFERENCIA.to_string());
+            true
+        })
+        .expect("fijar la fecha de referencia");
+        let tras_1 = otro.cargar().expect("cargar tras fijar la fecha").sesiones;
+        let id_vieja = tras_1
+            .iter()
+            .find(|x| x.id == id_vieja)
+            .map(|x| x.id.clone())
+            .expect("la sesión anterior sigue tras fijar la fecha");
+        assert_eq!(tras_1[0].identidad.appid, Some(APPID));
+        assert_eq!(
+            tras_1[0].evidencia_proceso,
+            EvidenciaProceso::Observada,
+            "la sesión anterior queda observada y abierta"
+        );
+        assert_eq!(tras_1[0].pasadas_sin_verlo, 0);
+        assert_eq!(
+            tras_1[0].clave_proceso().as_deref(),
+            Some(format!("417941@{inicio_viejo}").as_str()),
+            "representante anterior con PID e inicio conocidos"
+        );
+        let fecha_vieja = tras_1[0].ultima_observacion.clone();
+        assert_eq!(
+            fecha_vieja.as_deref(),
+            Some(FECHA_DE_REFERENCIA),
+            "la fecha de referencia debe quedar fijada de forma determinista"
+        );
+        // Una lista vacía cumple `iter().all(..)` sin decir nada: la comprobación exige
+        // además que haya claves que comprobar.
+        assert!(
+            !tras_1[0].vivos_de_la_ejecucion.is_empty(),
+            "la sesión anterior debe tener claves de ejecución: {:?}",
+            tras_1[0].vivos_de_la_ejecucion
+        );
+        assert!(
+            tras_1[0].vivos_de_la_ejecucion.iter().all(|c| claves_viejas.contains(c)),
+            "las claves vivas iniciales son las de la ejecución anterior: {:?}",
+            tras_1[0].vivos_de_la_ejecucion
+        );
+        assert!(
+            !tras_1[0].arbol_del_lanzamiento.is_empty(),
+            "la sesión anterior debe tener árbol de lanzamiento: {:?}",
+            tras_1[0].arbol_del_lanzamiento
+        );
+
+        // Una grabación asociada a la sesión anterior: no debe reasignarse al cerrarla.
+        s.anotar_grabacion(&id_vieja, "bench-r01");
+
+        // ---- Pasada 1 válida: solo se ve la ejecución nueva (árbol y claves disjuntos) ----
+        assert!(
+            claves_viejas.iter().all(|c| !claves_nuevas.contains(c)),
+            "los árboles deben ser disjuntos: {claves_viejas:?} / {claves_nuevas:?}"
+        );
+        s.observador_inyectado = Some(escaneo_solo_nuevo(&nuevo, claves_nuevas.clone()));
+        let estado_1 = s.paso().expect("pasada 1");
+        let tras_2 = s.cargar().expect("cargar").sesiones;
+        let vieja_1 = tras_2.iter().find(|x| x.id == id_vieja).expect("la anterior sigue en el historial");
+        let nuevas_1: Vec<&SesionDeEjecucion> = tras_2.iter().filter(|x| x.id != id_vieja).collect();
+
+        assert!(
+            !nuevas_1.is_empty(),
+            "la ejecución nueva debe obtener una sesión independiente: {:?}",
+            tras_2.iter().map(|x| (&x.id, x.evidencia_proceso.clone())).collect::<Vec<_>>()
+        );
+        let id_nueva = nuevas_1[0].id.clone();
+        assert_eq!(
+            vieja_1.evidencia_proceso,
+            EvidenciaProceso::VisibilidadPerdida,
+            "la sesión anterior no puede seguir Observada: sus procesos desaparecieron y solo \
+             hay un grupo ajeno del mismo AppID; estado real: {:?}",
+            vieja_1.evidencia_proceso
+        );
+        assert_eq!(
+            vieja_1.ultima_observacion, fecha_vieja,
+            "la fecha de la sesión anterior no debe avanzar sin observación real"
+        );
+        assert_eq!(vieja_1.pasadas_sin_verlo, 1, "la ausencia acreditada suma una pasada");
+        // Determinista: durante la ausencia la fecha no adelanta ni un carácter respecto a
+        // la fecha de la observación real tomada antes. No se usa el reloj ni esperas.
+        assert_eq!(
+            vieja_1.ultima_observacion.as_deref(),
+            fecha_vieja.as_deref(),
+            "pasada 1: la fecha de la sesión anterior no debe moverse durante la ausencia\n  \
+             antes:   {:?}\n  después: {:?}",
+            fecha_vieja, vieja_1.ultima_observacion
+        );
+        assert!(
+            !vieja_1.vivos_de_la_ejecucion.iter().any(|c| claves_nuevas.contains(c))
+                && !vieja_1.arbol_del_lanzamiento.iter().any(|c| claves_nuevas.contains(c)),
+            "la sesión anterior no debe adoptar claves de la ejecución nueva: {:?} / {:?}",
+            vieja_1.vivos_de_la_ejecucion, vieja_1.arbol_del_lanzamiento
+        );
+        // El árbol de la anterior se conserva íntegro: es su huella, no una lista vacía.
+        assert!(
+            !vieja_1.arbol_del_lanzamiento.is_empty()
+                && vieja_1.arbol_del_lanzamiento.iter().all(|c| claves_viejas.contains(c)),
+            "el árbol histórico de la anterior debe conservarse: {:?}",
+            vieja_1.arbol_del_lanzamiento
+        );
+        match &estado_1 {
+            EstadoDelObservador::Observando { juegos } => {
+                assert_eq!(
+                    juegos.len(), 1,
+                    "solo se publica la ejecución nueva: {:?}",
+                    juegos
+                );
+                assert_eq!(
+                    juegos[0].clave,
+                    nuevas_1[0].clave_proceso().expect("la sesión nueva tiene representante"),
+                    "se publica la clave de la ejecución nueva"
+                );
+            }
+            otro => panic!("tras la pasada 1 el estado debe ser Observando con un juego: {otro:?}"),
+        }
+
+        // ---- Pasada 2 válida ----
+        s.observador_inyectado = Some(escaneo_solo_nuevo(&nuevo, claves_nuevas.clone()));
+        let estado_2 = s.paso().expect("pasada 2");
+        let tras_3 = s.cargar().expect("cargar").sesiones;
+        let vieja_2 = tras_3.iter().find(|x| x.id == id_vieja).expect("la anterior sigue en el historial");
+        assert_eq!(vieja_2.pasadas_sin_verlo, 2, "el contador avanza a 2");
+        assert_eq!(vieja_2.ultima_observacion, fecha_vieja, "la fecha anterior no avanza");
+        assert_eq!(
+            vieja_2.ultima_observacion.as_deref(),
+            fecha_vieja.as_deref(),
+            "pasada 2: la fecha de la sesión anterior sigue sin moverse"
+        );
+        assert_eq!(vieja_2.evidencia_proceso, EvidenciaProceso::VisibilidadPerdida);
+        assert_eq!(tras_3.len(), 2, "sin sesiones repetidas: {:?}", tras_3.iter().map(|x| &x.id).collect::<Vec<_>>());
+        assert!(
+            tras_3.iter().any(|x| x.id == id_nueva && x.evidencia_proceso == EvidenciaProceso::Observada),
+            "la ejecución nueva conserva su id y sigue observada"
+        );
+        match &estado_2 {
+            EstadoDelObservador::Observando { juegos } => assert_eq!(juegos.len(), 1, "solo la nueva: {:?}", juegos),
+            otro => panic!("pasada 2: estado {otro:?}"),
+        }
+
+        // ---- Pasada 3 válida: la anterior queda Terminada ----
+        s.observador_inyectado = Some(escaneo_solo_nuevo(&nuevo, claves_nuevas.clone()));
+        let estado_3 = s.paso().expect("pasada 3");
+        let tras_4 = s.cargar().expect("cargar").sesiones;
+        let vieja_3 = tras_4.iter().find(|x| x.id == id_vieja).expect("el historial se conserva");
+        assert_eq!(vieja_3.evidencia_proceso, EvidenciaProceso::Terminada, "tras la gracia, Terminada");
+        assert!(vieja_3.cerrada_en.is_some(), "cerrada_en se establece al consolidar la ausencia");
+        assert_eq!(vieja_3.ultima_observacion, fecha_vieja, "la fecha de cierre no es una observación");
+        assert_eq!(
+            vieja_3.ultima_observacion.as_deref(),
+            fecha_vieja.as_deref(),
+            "pasada 3: la consolidación del cierre tampoco reescribe la fecha"
+        );
+        assert_eq!(
+            vieja_3.grabaciones,
+            vec!["bench-r01".to_string()],
+            "las grabaciones de la sesión anterior no se reasignan"
+        );
+        assert_eq!(tras_4.len(), 2, "sin sesiones repetidas: {:?}", tras_4.iter().map(|x| &x.id).collect::<Vec<_>>());
+        let nueva_3 = tras_4.iter().find(|x| x.id == id_nueva).expect("la nueva sigue");
+        assert_eq!(nueva_3.evidencia_proceso, EvidenciaProceso::Observada);
+        assert_eq!(nueva_3.grabaciones, Vec::<String>::new());
+        match &estado_3 {
+            EstadoDelObservador::Observando { juegos } => assert_eq!(juegos.len(), 1, "solo la nueva: {:?}", juegos),
+            otro => panic!("pasada 3: estado {otro:?}"),
+        }
+
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// **INC-02.C.1 · R01 variante (vivos vacío + árbol histórico conservado).**
+    ///
+    /// Es la forma posterior de la anomalía real: `sessions.json` de Path of Exile 2 con
+    /// `vivos_de_la_ejecucion: []`, `arbol_del_lanzamiento` del lanzamiento anterior,
+    /// `cerrada_en: null`, `pasadas_sin_verlo: 0` y `ultima_observacion` avanzando.
+    ///
+    /// Se parte de un archivo `sessions.json` redactado a mano con la sesión anterior tal
+    /// como quedó (sin pasar por la pasada que la abrió), con el mismo AppID `2694490`.
+    /// El árbol histórico conserva el envoltorio `417900@...`; las claves nuevas (12300/
+    /// 12322) son disjuntas. La primera pasada debe dar ausencia acreditada, no observación.
+    #[test]
+    fn r01_variante_vivos_vacio_y_arbol_historico_no_la_sostiene_otra_ejecucion() {
+        use crate::sessions::{EvidenciaAppId, RasgosDeProceso};
+
+        const APPID: u32 = 2694490;
+        const APP_POE2: &str = "2694490";
+        let inicio_viejo = "2026-12-17 19:35:19";
+        let inicio_nuevo = "2026-12-18 09:24:04";
+        let d = dir_temporal("r01_variante");
+
+        // --- Archivo de partida: sesión anterior tal como quedó en el equipo real ---
+        let ruta = d.join("sessions.json");
+        let json = format!(
+            r#"{{
+              "version": 1,
+              "sesiones": [
+                {{
+                  "id": "ses_20261217193519",
+                  "tipo": "observada",
+                  "identidad": {{
+                    "appid": {APPID},
+                    "origen": "entorno_del_proceso",
+                    "candidatos": [{APPID}],
+                    "nombre_observado": "PathOfExile2.exe",
+                    "nombre_comercial": "Path of Exile 2",
+                    "evidencia": []
+                  }},
+                  "proceso": {{
+                    "pid": 417941,
+                    "inicio_del_proceso": "{inicio_viejo}",
+                    "primera_observacion": "{inicio_viejo}",
+                    "appid_del_entorno": {{ "steam_app_id": "{APP_POE2}", "steam_game_id": "{APP_POE2}" }}
+                  }},
+                  "evidencia_proceso": "observada",
+                  "abierta_en": "{inicio_viejo}",
+                  "ultima_observacion": "2026-12-18 10:20:00",
+                  "vivos_de_la_ejecucion": [],
+                  "arbol_del_lanzamiento": ["417900@2026-12-17 19:34:50", "417941@{inicio_viejo}"],
+                  "pasadas_sin_verlo": 0,
+                  "cerrada_en": null
+                }}
+              ]
+            }}"#
+        );
+        std::fs::write(&ruta, json).expect("escribir sessions.json de partida");
+
+        let mut s = servicio_r01(&d);
+        let cargada = s.cargar().expect("cargar").sesiones;
+        assert_eq!(cargada.len(), 1);
+        assert_eq!(cargada[0].id, "ses_20261217193519");
+        assert_eq!(
+            cargada[0].evidencia_proceso,
+            EvidenciaProceso::Observada,
+            "la sesión anterior está abierta y observada"
+        );
+        assert!(cargada[0].vivos_de_la_ejecucion.is_empty());
+        assert_eq!(cargada[0].arbol_del_lanzamiento.len(), 2);
+        assert_eq!(cargada[0].pasadas_sin_verlo, 0);
+        let fecha_vieja = cargada[0].ultima_observacion.clone();
+        // Fecha de referencia **fija** e inequívocamente anterior a las pasadas evaluadas:
+        // la partida se redacta a mano con `2026-12-18 10:20:00` y las pasadas usan
+        // `ahora_legible()`, que nunca puede caer en 2026. Sin esto, una comparación de
+        // fecha podría pasar por coincidir «en el mismo segundo» sin demostrar nada.
+        assert_eq!(
+            fecha_vieja.as_deref(),
+            Some("2026-12-18 10:20:00"),
+            "la fecha de referencia debe ser la fecha histórica fija de la partida"
+        );
+
+        // --- Escaneo: solo la ejecución nueva (árbol y claves disjuntos) ---
+        let base = RasgosDeProceso {
+            appid_del_entorno: Some(EvidenciaAppId {
+                steam_app_id: Some(APP_POE2.into()),
+                steam_game_id: Some(APP_POE2.into()),
+            }),
+            carpeta_declarada: Some("steamapps/common/Path of Exile 2".into()),
+            ruta_del_juego: Some("steamapps/common/Path of Exile 2".into()),
+            cwd: Some("steamapps/common/Path of Exile 2".into()),
+            bajo_proton: Some(true),
+            bajo_compatibilidad: Some(true),
+            ..Default::default()
+        };
+        let nuevo = vec![
+            RasgosDeProceso {
+                pid: 12300,
+                ppid: Some(1),
+                ejecutable: Some("wine64-preloader".into()),
+                ruta_ejecutable: Some("wine64-preloader".into()),
+                inicio_del_proceso: Some("2026-12-18 09:23:30".into()),
+                ejecutable_del_juego: Some("PathOfExile2.exe".into()),
+                ..base.clone()
+            },
+            RasgosDeProceso {
+                pid: 12322,
+                ppid: Some(12300),
+                ejecutable: Some("PathOfExile2.exe".into()),
+                ruta_ejecutable: Some("wine64-preloader".into()),
+                inicio_del_proceso: Some(inicio_nuevo.into()),
+                ejecutable_del_juego: Some("PathOfExile2.exe".into()),
+                ejecuta_de_verdad: Some(true),
+                ..base
+            },
+        ];
+        let claves_nuevas: Vec<String> = nuevo.iter().map(clave_de).collect();
+        let mut sim = ObservadorSimulado::con_grupos(crate::proceso_linux::escanear_desde(&nuevo).grupos);
+        sim.vivos = claves_nuevas.clone();
+        s.observador_inyectado = Some(sim);
+
+        s.paso().expect("pasada 1");
+        let tras = s.cargar().expect("cargar").sesiones;
+        let vieja = tras
+            .iter()
+            .find(|x| x.id == "ses_20261217193519")
+            .expect("la anterior sigue en el historial");
+        assert_eq!(
+            vieja.evidencia_proceso,
+            EvidenciaProceso::VisibilidadPerdida,
+            "con vivos vacío y árbol histórico el grupo ajeno del mismo AppID no puede mantenerla \
+             Observada; estado real: {:?}",
+            vieja.evidencia_proceso
+        );
+        assert_eq!(vieja.ultima_observacion, fecha_vieja, "la fecha anterior no avanza");
+        assert_eq!(
+            vieja.ultima_observacion.as_deref(),
+            fecha_vieja.as_deref(),
+            "la fecha anterior no debe moverse durante la ausencia\n  antes:   {:?}\n  después: {:?}",
+            fecha_vieja, vieja.ultima_observacion
+        );
+        assert_eq!(vieja.pasadas_sin_verlo, 1, "la ausencia acreditada suma una pasada");
+        assert!(
+            !vieja.vivos_de_la_ejecucion.iter().any(|c| claves_nuevas.contains(c))
+                && !vieja.arbol_del_lanzamiento.iter().any(|c| claves_nuevas.contains(c)),
+            "no debe adoptar claves de la ejecución nueva: {:?} / {:?}",
+            vieja.vivos_de_la_ejecucion, vieja.arbol_del_lanzamiento
+        );
+        // El árbol histórico se conserva: si se vaciara, la comprobación anterior de
+        // "ninguna clave nueva" pasaría por lista vacía sin demostrar nada.
+        assert!(
+            !vieja.arbol_del_lanzamiento.is_empty(),
+            "el árbol histórico debe conservarse, no vaciarse: {:?}",
+            vieja.arbol_del_lanzamiento
+        );
+        assert!(
+            vieja.vivos_de_la_ejecucion.is_empty(),
+            "sin ejecución acreditada la lista viva se vacía: {:?}",
+            vieja.vivos_de_la_ejecucion
+        );
+        assert!(
+            tras.iter().any(|x| x.id != "ses_20261217193519" && x.evidencia_proceso == EvidenciaProceso::Observada),
+            "la ejecución nueva obtiene una sesión observada independiente: {:?}",
+            tras.iter().map(|x| (&x.id, x.evidencia_proceso.clone())).collect::<Vec<_>>()
+        );
+
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // ==================== INC-02.C.2 · DIRIGIDAS ====================
+
+    /// **INC-02.C.2 — un PID sin inicio conocido no acredita continuidad.**
+    ///
+    /// La protección concurrente se apoya en `vivos_de_la_ejecucion` con claves de inicio
+    /// **conocido**: `pid@desconocido` no distingue un PID reutilizado, así que no puede ser
+    /// la prueba de que la ejecución sigue. Una sesión cuya única clave es
+    /// `pid@desconocido`, aunque ese PID exista en `/proc`, no se sostiene: recibe el
+    /// tratamiento de ausencia. Y no se afirma que se observa.
+    #[test]
+    fn c2_unknown_pid_no_acredita_continuidad() {
+        let (d, mut s, id) = almacen("desconocido");
+
+        // La sesión original se deja solo con una clave sin inicio conocido.
+        let otro = servicio_en(d.join("sessions.json"));
+        otro.actualizar(|data| {
+            let ses = data
+                .sesiones
+                .iter_mut()
+                .find(|x| x.id == id)
+                .expect("la sesión del almacén existe");
+            ses.vivos_de_la_ejecucion = vec!["424242@desconocido".to_string()];
+            ses.proceso = Some(crate::sessions::ProcesoObservado {
+                pid: 424242,
+                inicio_del_proceso: None,
+                primera_observacion: Some("2026-11-24 18:00:10".into()),
+                ejecutable: Some("Palworld.exe".into()),
+                appid_del_entorno: None,
+                bajo_proton: Some(true),
+                hijo_de_steam: Some(true),
+            });
+            true
+        })
+        .expect("preparar la sesión con inicio desconocido");
+
+        // El escaneo no ve ningún grupo de este juego; el PID de la clave **existe**.
+        let mut sim = ObservadorSimulado::con_grupos(Vec::new());
+        sim.vivos = vec!["424242@desconocido".to_string()];
+        s.observador_inyectado = Some(sim);
+
+        let estado = s.paso().expect("la pasada no debía fallar");
+        let tras = otro.cargar().expect("cargar después");
+        let guardada = tras
+            .sesiones
+            .iter()
+            .find(|x| x.id == id)
+            .expect("la sesión se conserva");
+
+        assert_ne!(
+            guardada.evidencia_proceso,
+            EvidenciaProceso::Observada,
+            "un `pid@desconocido` que existe no puede mantener la sesión observada"
+        );
+        assert_eq!(
+            guardada.evidencia_proceso,
+            EvidenciaProceso::VisibilidadPerdida,
+            "el tratamiento es el de ausencia, no una observación positiva"
+        );
+        assert_eq!(guardada.pasadas_sin_verlo, 1, "la ausencia suma una pasada");
+        assert_eq!(
+            guardada.ultima_observacion,
+            Some("2026-11-24 18:00:10".to_string()),
+            "sin observación real la fecha no avanza"
+        );
+        assert!(
+            guardada.vivos_de_la_ejecucion.is_empty(),
+            "al perder visibilidad la lista de ejecución se vacía"
+        );
+        assert!(
+            !matches!(estado, EstadoDelObservador::Observando { .. }),
+            "no se publica un juego que no se ha visto: {:?}",
+            estado
+        );
+
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// **INC-02.C.2 — una sesión histórica contaminada con auxiliares vivos pierde
+    /// visibilidad y se cierra tras la gracia.**
+    ///
+    /// Es la forma exacta del defecto real: `vivos_de_la_ejecucion` guarda claves de
+    /// auxiliares (`dolphin`, `srt-logger`) que sobreviven a la partida. Antes bastaba con que
+    /// una siguiera en `/proc` para que la sesión se declarara viva y el contador volviera a
+    /// cero en cada pasada, de modo que **nunca** se cerraba. La protección concurrente no
+    /// aplica (la sesión ya estaba antes del escaneo), así que la ausencia es acreditada y el
+    /// contador progresa hasta `Terminada`.
+    #[test]
+    fn c2_una_sesion_historica_contaminada_pierde_visibilidad_y_cierra() {
+        let d = dir_temporal("contaminada_cierra");
+        let mut s = servicio_en(d.join("sessions.json"));
+        s.fijar_activo(true);
+
+        // Topología real de Palworld: incluye envoltorios y auxiliares.
+        let grupo = { grupo_topologico_desplazado(0) };
+        let arbol_de_la_sesion = claves_del_arbol(&grupo);
+        let auxiliares: Vec<String> = arbol_de_la_sesion
+            .iter()
+            .filter(|c| !claves_de_la_ejecucion(&grupo).contains(c))
+            .cloned()
+            .collect();
+        assert!(
+            !auxiliares.is_empty(),
+            "la fixture debe tener auxiliares que no ejecutan el juego: {arbol_de_la_sesion:?}"
+        );
+
+        let mut sesion = sesion_de_un_grupo(
+            "ses_20261126121612",
+            &grupo,
+            "2026-11-26 12:16:12",
+        );
+        // La lista **contaminada**: incluye los auxiliares, como la dejó una versión vieja.
+        sesion.vivos_de_la_ejecucion = arbol_de_la_sesion.clone();
+        sesion.ultima_observacion = Some("2026-11-26 12:30:00".into());
+        let mut data = crate::sessions::SesionesData::default();
+        data.sesiones.push(sesion);
+        s.guardar(&data).expect("sembrar el disco");
+
+        // Solo sobreviven los auxiliares; el juego no está en ningún escaneo.
+        for pasada in 1..=PASADAS_SIN_VERLO {
+            let mut sim = ObservadorSimulado::con_grupos(Vec::new());
+            sim.vivos = auxiliares.clone();
+            s.observador_inyectado = Some(sim);
+            let estado = s.paso().expect("la pasada no falla");
+            assert!(
+                !matches!(estado, EstadoDelObservador::Observando { .. }),
+                "pasada {pasada}: no puede publicarse un juego que no corre: {:?}",
+                estado
+            );
+            let tras = s.cargar().expect("cargar").sesiones;
+            let sesion = tras
+                .iter()
+                .find(|x| x.id == "ses_20261126121612")
+                .expect("la sesión se conserva");
+            assert_eq!(
+                sesion.pasadas_sin_verlo, pasada,
+                "pasada {pasada}: los auxiliares supervivientes no pueden congelar el contador"
+            );
+        }
+
+        let fin = s.cargar().expect("cargar").sesiones;
+        let sesion = fin
+            .iter()
+            .find(|x| x.id == "ses_20261126121612")
+            .expect("la sesión sigue en el historial");
+        assert_eq!(
+            sesion.evidencia_proceso,
+            EvidenciaProceso::Terminada,
+            "tras las pasadas de ausencia, la sesión termina"
+        );
+        assert!(sesion.cerrada_en.is_some(), "queda con instante de cierre");
+        assert_eq!(
+            sesion.ultima_observacion,
+            Some("2026-11-26 12:30:00".to_string()),
+            "la fecha de la última observación real no se reescribe"
+        );
+        assert_eq!(sesion.abierta_en, "2026-11-26 12:16:12", "el histórico no se toca");
+
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// **INC-02.C.2 — la pérdida global de visibilidad preserva estado y contadores.**
+    ///
+    /// Con `sin_visibilidad`, `data_actualizada` retorna anticipadamente: no se marca
+    /// `VisibilidadPerdida`, no se avanza `pasadas_sin_verlo`, no se tocan las fechas y no se
+    /// cierran sesiones. Un escaneo que no pudo mirar no es prueba de ausencia.
+    #[test]
+    fn c2_sin_visibilidad_preserva_estado_y_contadores() {
+        let (d, mut s, id) = almacen("sin_visibilidad_preserva");
+
+        // Un contador ya en curso: la pasada sin visibilidad no lo mueve.
+        let otro = servicio_en(d.join("sessions.json"));
+        otro.actualizar(|data| {
+            let ses = data
+                .sesiones
+                .iter_mut()
+                .find(|x| x.id == id)
+                .expect("la sesión del almacén existe");
+            ses.pasadas_sin_verlo = 1;
+            true
+        })
+        .expect("preparar el contador");
+        let antes = otro
+            .cargar()
+            .expect("cargar antes")
+            .sesiones
+            .into_iter()
+            .find(|x| x.id == id)
+            .expect("la sesión existe");
+
+        s.observador_inyectado = Some(ObservadorSimulado::sin_visibilidad("proc oculto"));
+        let estado = s.paso().expect("la pasada no debía fallar");
+        assert_eq!(
+            estado,
+            EstadoDelObservador::SinVisibilidad,
+            "sin visibilidad se publica el motivo, no un juego ni un cierre"
+        );
+
+        let tras = otro.cargar().expect("cargar después");
+        let guardada = tras
+            .sesiones
+            .iter()
+            .find(|x| x.id == id)
+            .expect("la sesión se conserva");
+        assert_eq!(
+            guardada.evidencia_proceso, antes.evidencia_proceso,
+            "sin visibilidad no se cambia el estado de la sesión"
+        );
+        assert_eq!(
+            guardada.pasadas_sin_verlo, 1,
+            "sin visibilidad no se avanza el contador de ausencia"
+        );
+        assert_eq!(
+            guardada.ultima_observacion, antes.ultima_observacion,
+            "sin visibilidad no se toca la fecha"
+        );
+        assert_eq!(
+            guardada.vivos_de_la_ejecucion, antes.vivos_de_la_ejecucion,
+            "sin visibilidad no se vacía la lista de ejecución"
+        );
+        assert_eq!(
+            guardada.arbol_del_lanzamiento, antes.arbol_del_lanzamiento,
+            "sin visibilidad no se toca el árbol"
+        );
+        assert!(
+            guardada.cerrada_en.is_none(),
+            "sin visibilidad no se cierra ninguna sesión"
+        );
+
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // ==================== INC-02.D.2 — PERTENENCIA AMBIGUA ====================
+
+    /// **INC-02.D.2 · R20 — una sesión con huella cruzada frente a dos grupos compatibles.**
+    ///
+    /// El arquitecto dictaminó que la disjunción de miembros entre grupos no garantiza que
+    /// una huella histórica pertenezca inequívocamente a un único grupo. Esta regresión
+    /// construye esa ambigüedad con las fixtures existentes (topología real de Palworld,
+    /// PIDs desplazados) y dos grupos del mismo AppID, con claves disjuntas, cada uno
+    /// solapando **parte** de la huella histórica de una sesión.
+    ///
+    /// Se comprueban explícitamente las precondiciones antes de mirar el resultado:
+    ///   - `es_grupo_de_la_sesion` es verdadero para ambos (mismo AppID).
+    ///   - `mismo_arbol` es verdadero para ambos (cada uno comparte una clave con la huella).
+    ///   - Las claves de ambos grupos son disjuntas entre sí.
+    ///
+    /// Contrato de seguridad (INC-02.D.2 §3, caso C — varios candidatos compatibles): la
+    /// evidencia ambigua **no autoriza** a adoptar un grupo, refrescar `ultima_observacion`,
+    /// reiniciar contadores ni publicar observación positiva atribuida a la sesión. Se
+    /// conservan árbol, lista de ejecución, fecha, contador, identidad y grabaciones.
+    ///
+    /// Se ejecuta con los **dos órdenes** del vector de grupos, porque `grupo_de_la_ejecucion`
+    /// usa `.find()` y el orden no puede ser la regla de desempate.
+    ///
+    /// Es una prueba **roja esperada**: con la implementación actual (C.2.R2) el primer grupo
+    /// compatible se adopta y el resultado depende del orden. El mensaje de cada aserción
+    /// identifica qué expectativa incumple el código hoy.
+    #[test]
+    fn r20_sesion_con_huella_cruzada_no_elige_entre_dos_grupos_compatibles() {
+        const FECHA_DE_OBSERVACION: &str = "2026-11-24 18:00:10";
+
+        // Dos ejecuciones del mismo juego (AppID de Palworld) y la sesión histórica.
+        let grupo_a = grupo_topologico_desplazado(100_000);
+        let grupo_b = grupo_topologico_desplazado(200_000);
+        let claves_a = claves_de_la_ejecucion(&grupo_a);
+        let claves_b = claves_de_la_ejecucion(&grupo_b);
+        let arbol_a = claves_del_arbol(&grupo_a);
+        let arbol_b = claves_del_arbol(&grupo_b);
+        assert!(
+            !claves_a.is_empty() && !claves_b.is_empty(),
+            "ambos grupos deben acreditar claves de ejecución: {claves_a:?} / {claves_b:?}"
+        );
+
+        // La huella cruzada: parte del árbol de A y parte del de B. Cada grupo comparte al
+        // menos una clave con ella, y ninguna ejecución entera es «su» huella.
+        let huella_cruzada: Vec<String> = vec![
+            arbol_a.first().expect("A tiene árbol").clone(),
+            arbol_b.first().expect("B tiene árbol").clone(),
+        ];
+        let vivos_cruzados: Vec<String> = vec![
+            claves_a.first().expect("A acredita ejecución").clone(),
+            claves_b.first().expect("B acredita ejecución").clone(),
+        ];
+        assert!(
+            huella_cruzada[0] != huella_cruzada[1],
+            "la huella debe tomar claves distintas de cada grupo: {huella_cruzada:?}"
+        );
+
+        // La sesión histórica: abierta y observada con la huella cruzada.
+        //
+        // Contador inicial **no nulo** dentro del periodo de gracia (`PASADAS_SIN_VERLO = 3`):
+        // si la sesión se tratara como ausencia acreditada, el contador avanzaría y se
+        // detectaría; y si se adoptara un grupo, se reiniciaría a 0. Un contador en 0 no
+        // distinguiría «no se tocó» de «se reinició a 0».
+        let mut sesion = sesion_de_un_grupo("ses_cruzada", &grupo_a, FECHA_DE_OBSERVACION);
+        sesion.vivos_de_la_ejecucion = vivos_cruzados.clone();
+        sesion.arbol_del_lanzamiento = huella_cruzada.clone();
+        let identidad_antes = sesion.identidad.clone();
+        let proceso_antes = sesion.proceso.clone();
+        let abierta_en_antes = sesion.abierta_en.clone();
+        sesion.grabaciones = vec!["bench-r20".to_string()];
+        sesion.ultima_observacion = Some(FECHA_DE_OBSERVACION.to_string());
+        sesion.pasadas_sin_verlo = 1;
+
+        // --- Precondiciones demostradas por código (antes de ejecutar el caso) ---
+        assert!(
+            sesion.evidencia_proceso.sigue_en_curso(),
+            "la sesión histórica debe estar en curso (Observada o VisibilidadPerdida)"
+        );
+        assert!(
+            sesion.clave_proceso().is_some(),
+            "la sesión histórica debe tener clave de proceso: es elegible para el ciclo de vida"
+        );
+        let es_de_la_sesion_a = es_grupo_de_la_sesion(&grupo_a, &sesion);
+        let es_de_la_sesion_b = es_grupo_de_la_sesion(&grupo_b, &sesion);
+        let mismo_arbol_a = mismo_arbol(&grupo_a, &sesion);
+        let mismo_arbol_b = mismo_arbol(&grupo_b, &sesion);
+        assert!(es_de_la_sesion_a && es_de_la_sesion_b,
+            "los dos grupos deben ser de la sesión (mismo AppID): A={es_de_la_sesion_a} B={es_de_la_sesion_b}");
+        assert!(mismo_arbol_a && mismo_arbol_b,
+            "cada grupo debe solapar la huella histórica: A={mismo_arbol_a} B={mismo_arbol_b}");
+        let disjuntas = |x: &[String], y: &[String]| x.iter().all(|c| !y.contains(c));
+        assert!(
+            disjuntas(&claves_a, &claves_b) && disjuntas(&arbol_a, &arbol_b),
+            "las claves de los grupos deben ser disjuntas: {arbol_a:?} / {arbol_b:?}"
+        );
+        assert!(
+            arbol_a.iter().all(|c| !arbol_b.contains(c))
+                && arbol_b.iter().all(|c| !arbol_a.contains(c)),
+            "los árboles de los dos grupos no pueden solaparse: {arbol_a:?} / {arbol_b:?}"
+        );
+
+        // --- Los dos órdenes del vector ---
+        //
+        // No se corta en el primer fallo: se recogen las expectativas incumplidas de **cada**
+        // orden para que el resultado (RED) diga exactamente qué falla en cada uno.
+        let mut incumplidas: Vec<(&'static str, Vec<&'static str>)> = Vec::new();
+        for invertido in [false, true] {
+            let etiqueta = if invertido { "R20-inv" } else { "R20" };
+            let d = dir_temporal(etiqueta);
+            let mut s = servicio_en(d.join("sessions.json"));
+            s.fijar_activo(true);
+
+            // Estado de partida: solo la sesión histórica.
+            let mut data = crate::sessions::SesionesData::default();
+            data.sesiones.push(sesion.clone());
+            s.guardar(&data).expect("sembrar la sesión histórica");
+
+            let mut grupos = vec![grupo_a.clone(), grupo_b.clone()];
+            if invertido {
+                grupos.reverse();
+            }
+            let mut vivos: Vec<String> = claves_a.clone();
+            vivos.extend(claves_b.iter().cloned());
+            vivos.extend(vivos_cruzados.iter().cloned());
+            let mut sim = ObservadorSimulado::con_grupos(grupos);
+            sim.vivos = vivos;
+            s.observador_inyectado = Some(sim);
+
+            let estado = s.paso().expect("la pasada no debe fallar");
+            let tras = s.cargar().expect("cargar después").sesiones;
+            let despues = tras
+                .iter()
+                .find(|x| x.id == "ses_cruzada")
+                .expect("la sesión histórica se conserva");
+
+            // --- Contrato de seguridad: ante ambigüedad no se adopta nada ---
+            let mut faltas: Vec<&'static str> = Vec::new();
+            if despues.ultima_observacion.as_deref() != Some(FECHA_DE_OBSERVACION) {
+                faltas.push("la fecha de observación no puede refrescarse ante ambigüedad");
+            }
+            if despues.evidencia_proceso != EvidenciaProceso::Observada {
+                faltas.push("la evidencia no puede cambiar a observación positiva por elección arbitraria");
+            }
+            if despues.pasadas_sin_verlo != 1 {
+                faltas.push("el contador no puede reiniciarse ni avanzar ante ambigüedad");
+            }
+            if despues.vivos_de_la_ejecucion != vivos_cruzados {
+                faltas.push("la lista de ejecución no puede adoptar un grupo ajeno");
+            }
+            if despues.arbol_del_lanzamiento != huella_cruzada {
+                faltas.push("el árbol histórico no puede adoptar un grupo ajeno");
+            }
+            if despues.identidad != identidad_antes {
+                faltas.push("la identidad no puede alterarse");
+            }
+            if despues.grabaciones != vec!["bench-r20".to_string()] {
+                faltas.push("las grabaciones no pueden alterarse");
+            }
+            if despues.proceso != proceso_antes {
+                faltas.push("el representante no puede alterarse");
+            }
+            if despues.abierta_en != abierta_en_antes {
+                faltas.push("abierta_en no puede alterarse");
+            }
+            if despues.cerrada_en.is_some() {
+                faltas.push("cerrada_en no puede fijarse ante ambigüedad");
+            }
+            if tras.len() != 1 {
+                faltas.push("no pueden crearse sesiones adicionales para los grupos ambiguos");
+            }
+            if !matches!(estado, EstadoDelObservador::Buscando) {
+                faltas.push("no puede publicarse observación positiva atribuida a la sesión");
+            }
+            if !faltas.is_empty() {
+                incumplidas.push((etiqueta, faltas));
+            }
+            let _ = std::fs::remove_dir_all(&d);
+        }
+        assert!(
+            incumplidas.is_empty(),
+            "R20: la sesión histórica con huella cruzada eligió arbitrariamente entre dos \
+             grupos compatibles; expectativas de seguridad incumplidas por orden: {incumplidas:?}"
+        );
+    }
+
+    /// **INC-02.D.3 · R21 (corregida) — dos sesiones en curso reclaman un mismo grupo.**
+    ///
+    /// Contrato de seguridad (INC-02.D.3 §5, caso D — varias sesiones reclaman un grupo):
+    /// no se atribuye el grupo arbitrariamente a ninguna; las sesiones implicadas se
+    /// conservan sin observación positiva ni ausencia artificial; el grupo queda marcado
+    /// como ambiguo y no se crea una sesión nueva para él.
+    ///
+    /// ## Corrección respecto de D.2
+    ///
+    /// La versión de D.2 usaba como segunda sesión una `SinVisibilidad`. Eso era una
+    /// **fixture semánticamente incorrecta**: `sigue_en_curso()` es verdadero solo para
+    /// `Observada` y `VisibilidadPerdida`; una `SinVisibilidad` no participa en el ciclo de
+    /// vida y no puede ser reclamante elegible. Aquí ambas sesiones son `Observada`, con
+    /// `clave_proceso()` presente, y se demuestra `sigue_en_curso()` para las dos.
+    ///
+    /// Ambas comparten el AppID de Palworld (`es_grupo_de_la_sesion`) y cada una solapa el
+    /// grupo por un miembro distinto de su árbol (`mismo_arbol`), con huellas distinguibles
+    /// y fechas históricas fijas distintas.
+    ///
+    /// Contador inicial no nulo (1, dentro de la gracia) en ambas para detectar reinicios o
+    /// avances indebidos. Se ejecutan los dos órdenes del vector de sesiones.
+    ///
+    /// Es una prueba **roja esperada** con C.2.R2: el grupo se adopta y la fecha avanza; el
+    /// resultado depende del orden de las sesiones.
+    #[test]
+    fn r21_dos_sesiones_compatibles_con_un_grupo_no_acreditan_doble_continuidad() {
+        const FECHA_1: &str = "2026-11-24 18:00:10";
+        const FECHA_2: &str = "2026-11-24 18:00:20";
+        const CONTADOR_INICIAL: u32 = 1;
+
+        let grupo = grupo_topologico_desplazado(100_000);
+        let claves_grupo = claves_de_la_ejecucion(&grupo);
+        let arbol_grupo = claves_del_arbol(&grupo);
+        assert!(
+            arbol_grupo.len() >= 2 && !claves_grupo.is_empty(),
+            "el grupo debe tener árbol de varios miembros y ejecución acreditada: {arbol_grupo:?} / {claves_grupo:?}"
+        );
+
+        // Primero y último miembro del árbol: dos evidencias históricas distinguibles.
+        let clave_del_primero = arbol_grupo.first().expect("árbol no vacío").clone();
+        let clave_del_ultimo = arbol_grupo.last().expect("árbol no vacío").clone();
+        assert!(
+            clave_del_primero != clave_del_ultimo,
+            "las huellas de las dos sesiones deben ser distinguibles: {arbol_grupo:?}"
+        );
+
+        // --- Sesión 1: Observada, en curso, con clave de proceso ---
+        let mut sesion_1 = sesion_de_un_grupo("ses_historic_1", &grupo, FECHA_1);
+        sesion_1.vivos_de_la_ejecucion = claves_grupo.clone();
+        sesion_1.arbol_del_lanzamiento = vec![clave_del_primero.clone()];
+        sesion_1.ultima_observacion = Some(FECHA_1.to_string());
+        sesion_1.pasadas_sin_verlo = CONTADOR_INICIAL;
+        sesion_1.grabaciones = vec!["bench-r21-1".to_string()];
+
+        // --- Sesión 2: Observada, en curso, con clave de proceso y huella distinta ---
+        let mut sesion_2 = sesion_de_un_grupo("ses_historic_2", &grupo, FECHA_2);
+        sesion_2.vivos_de_la_ejecucion = claves_grupo.clone();
+        sesion_2.arbol_del_lanzamiento = vec![clave_del_ultimo.clone()];
+        sesion_2.ultima_observacion = Some(FECHA_2.to_string());
+        sesion_2.pasadas_sin_verlo = CONTADOR_INICIAL;
+        sesion_2.grabaciones = vec!["bench-r21-2".to_string()];
+
+        // --- Precondiciones demostradas por código ---
+        assert_eq!(
+            sesion_1.evidencia_proceso,
+            EvidenciaProceso::Observada,
+            "la sesión 1 debe estar Observada"
+        );
+        assert_eq!(
+            sesion_2.evidencia_proceso,
+            EvidenciaProceso::Observada,
+            "la sesión 2 debe estar Observada (no SinVisibilidad)"
+        );
+        assert!(
+            sesion_1.evidencia_proceso.sigue_en_curso() && sesion_2.evidencia_proceso.sigue_en_curso(),
+            "las dos sesiones deben estar en curso: 1={} 2={}",
+            sesion_1.evidencia_proceso.sigue_en_curso(),
+            sesion_2.evidencia_proceso.sigue_en_curso()
+        );
+        assert!(
+            sesion_1.clave_proceso().is_some() && sesion_2.clave_proceso().is_some(),
+            "las dos sesiones deben tener clave de proceso: 1={:?} 2={:?}",
+            sesion_1.clave_proceso(),
+            sesion_2.clave_proceso()
+        );
+        let es_de_la_sesion_1 = es_grupo_de_la_sesion(&grupo, &sesion_1);
+        let es_de_la_sesion_2 = es_grupo_de_la_sesion(&grupo, &sesion_2);
+        let mismo_arbol_1 = mismo_arbol(&grupo, &sesion_1);
+        let mismo_arbol_2 = mismo_arbol(&grupo, &sesion_2);
+        assert!(
+            es_de_la_sesion_1 && es_de_la_sesion_2,
+            "el grupo debe ser de las dos sesiones (mismo AppID): 1={es_de_la_sesion_1} 2={es_de_la_sesion_2}"
+        );
+        assert!(
+            mismo_arbol_1 && mismo_arbol_2,
+            "el grupo debe solapar la huella de ambas: 1={mismo_arbol_1} 2={mismo_arbol_2}"
+        );
+        assert!(
+            sesion_1.id != sesion_2.id,
+            "las dos sesiones deben tener identificadores distintos"
+        );
+        let huella_1: std::collections::HashSet<&String> =
+            sesion_1.arbol_del_lanzamiento.iter().collect();
+        let huella_2: std::collections::HashSet<&String> =
+            sesion_2.arbol_del_lanzamiento.iter().collect();
+        assert!(
+            huella_1.is_disjoint(&huella_2),
+            "las evidencias históricas deben ser distinguibles: {:?} / {:?}",
+            sesion_1.arbol_del_lanzamiento,
+            sesion_2.arbol_del_lanzamiento
+        );
+
+        // --- Los dos órdenes del vector de sesiones ---
+        let mut incumplidas: Vec<(&'static str, Vec<&'static str>)> = Vec::new();
+        for orden_invertido in [false, true] {
+            let etiqueta = if orden_invertido { "R21-inv" } else { "R21" };
+            let d = dir_temporal(etiqueta);
+            let mut s = servicio_en(d.join("sessions.json"));
+            s.fijar_activo(true);
+
+            let mut data = crate::sessions::SesionesData::default();
+            if orden_invertido {
+                data.sesiones.push(sesion_2.clone());
+                data.sesiones.push(sesion_1.clone());
+            } else {
+                data.sesiones.push(sesion_1.clone());
+                data.sesiones.push(sesion_2.clone());
+            }
+            s.guardar(&data).expect("sembrar las dos sesiones");
+
+            let mut sim = ObservadorSimulado::con_grupos(vec![grupo.clone()]);
+            sim.vivos = claves_grupo.clone();
+            s.observador_inyectado = Some(sim);
+
+            let estado = s.paso().expect("la pasada no debe fallar");
+            let tras = s.cargar().expect("cargar después").sesiones;
+            let despues_1 = tras
+                .iter()
+                .find(|x| x.id == "ses_historic_1")
+                .expect("la sesión 1 se conserva");
+            let despues_2 = tras
+                .iter()
+                .find(|x| x.id == "ses_historic_2")
+                .expect("la sesión 2 se conserva");
+
+            // --- Contrato de seguridad: el solapamiento ambiguo no acredita la continuidad ---
+            let mut faltas: Vec<&'static str> = Vec::new();
+            if despues_1.ultima_observacion.as_deref() != Some(FECHA_1) {
+                faltas.push("la sesión 1 refrescó su fecha por un grupo que otra sesión también reclama");
+            }
+            if despues_2.ultima_observacion.as_deref() != Some(FECHA_2) {
+                faltas.push("la sesión 2 refrescó su fecha por un grupo que otra sesión también reclama");
+            }
+            if despues_1.evidencia_proceso != EvidenciaProceso::Observada
+                || despues_1.pasadas_sin_verlo != CONTADOR_INICIAL
+            {
+                faltas.push("la sesión 1 cambió de estado o contador por el grupo compartido");
+            }
+            if despues_2.evidencia_proceso != EvidenciaProceso::Observada
+                || despues_2.pasadas_sin_verlo != CONTADOR_INICIAL
+            {
+                faltas.push("la sesión 2 cambió de estado o contador por el grupo compartido");
+            }
+            if despues_1.vivos_de_la_ejecucion != claves_grupo
+                || despues_1.arbol_del_lanzamiento != vec![clave_del_primero.clone()]
+            {
+                faltas.push("la sesión 1 adoptó o reescribió la huella del grupo compartido");
+            }
+            if despues_2.vivos_de_la_ejecucion != claves_grupo
+                || despues_2.arbol_del_lanzamiento != vec![clave_del_ultimo.clone()]
+            {
+                faltas.push("la sesión 2 adoptó o reescribió la huella del grupo compartido");
+            }
+            if despues_1.identidad != sesion_1.identidad
+                || despues_1.proceso != sesion_1.proceso
+                || despues_1.grabaciones != sesion_1.grabaciones
+                || despues_1.abierta_en != sesion_1.abierta_en
+                || despues_1.cerrada_en.is_some()
+            {
+                faltas.push("la identidad, el representante, las grabaciones o las fechas de la sesión 1 cambiaron");
+            }
+            if despues_2.identidad != sesion_2.identidad
+                || despues_2.proceso != sesion_2.proceso
+                || despues_2.grabaciones != sesion_2.grabaciones
+                || despues_2.abierta_en != sesion_2.abierta_en
+                || despues_2.cerrada_en.is_some()
+            {
+                faltas.push("la identidad, el representante, las grabaciones o las fechas de la sesión 2 cambiaron");
+            }
+            if !matches!(estado, EstadoDelObservador::Buscando) {
+                faltas.push("se publicó observación positiva atribuida a una sesión por evidencia ambigua");
+            }
+            if tras.len() != 2 {
+                faltas.push("se creó o perdió una sesión para un grupo ya reclamado");
+            }
+            if !faltas.is_empty() {
+                incumplidas.push((etiqueta, faltas));
+            }
+            let _ = std::fs::remove_dir_all(&d);
+        }
+        assert!(
+            incumplidas.is_empty(),
+            "R21: dos sesiones compatibles con el mismo grupo no pueden acreditarse la \
+             continuidad por el solo solapamiento; expectativas de seguridad incumplidas por \
+             orden: {incumplidas:?}"
+        );
+    }
+
+    /// **INC-02.D.3 · R22 — control negativo: una sesión SinVisibilidad no participa.**
+    ///
+    /// Reproduce el escenario de R21 sustituyendo la segunda sesión por una
+    /// `SinVisibilidad` (que en D.2 se usó por error como reclamante). `sigue_en_curso()` es
+    /// falso para ella: no participa en el ciclo de vida, no reclama el grupo y no impide la
+    /// continuidad legítima de la sesión `Observada`. La sesión `SinVisibilidad` permanece
+    /// intacta.
+    ///
+    /// Se ejecutan los dos órdenes del vector de sesiones. Con C.2.R2 debe **pasar**.
+    #[test]
+    fn r22_sesion_sin_visibilidad_no_participa_en_el_ciclo_de_vida() {
+        const FECHA_1: &str = "2026-11-24 18:00:10";
+
+        let grupo = grupo_topologico_desplazado(100_000);
+        let claves_grupo = claves_de_la_ejecucion(&grupo);
+        let arbol_grupo = claves_del_arbol(&grupo);
+        assert!(
+            arbol_grupo.len() >= 2 && !claves_grupo.is_empty(),
+            "el grupo debe tener árbol de varios miembros y ejecución acreditada: {arbol_grupo:?} / {claves_grupo:?}"
+        );
+        let clave_del_primero = arbol_grupo.first().expect("árbol no vacío").clone();
+        let clave_del_ultimo = arbol_grupo.last().expect("árbol no vacío").clone();
+
+        // Sesión Observada, en curso: la que sí puede acreditar continuidad.
+        let mut sesion_observada = sesion_de_un_grupo("ses_observada", &grupo, FECHA_1);
+        sesion_observada.vivos_de_la_ejecucion = claves_grupo.clone();
+        sesion_observada.arbol_del_lanzamiento = vec![clave_del_primero.clone()];
+        sesion_observada.ultima_observacion = Some(FECHA_1.to_string());
+        sesion_observada.pasadas_sin_verlo = 0;
+
+        // Sesión SinVisibilidad: no participa en el ciclo de vida y está intacta.
+        let mut sesion_sin_visibilidad =
+            sesion_de_un_grupo("ses_sin_visibilidad", &grupo, "2026-11-24 17:00:00");
+        sesion_sin_visibilidad.evidencia_proceso = EvidenciaProceso::SinVisibilidad;
+        sesion_sin_visibilidad.vivos_de_la_ejecucion = Vec::new();
+        sesion_sin_visibilidad.arbol_del_lanzamiento = vec![clave_del_ultimo.clone()];
+        sesion_sin_visibilidad.ultima_observacion = None;
+        sesion_sin_visibilidad.pasadas_sin_verlo = 0;
+        let sin_visibilidad_antes = sesion_sin_visibilidad.clone();
+
+        // --- Precondiciones ---
+        assert!(
+            sesion_observada.evidencia_proceso.sigue_en_curso(),
+            "la sesión Observada debe estar en curso"
+        );
+        assert!(
+            !sesion_sin_visibilidad.evidencia_proceso.sigue_en_curso(),
+            "una sesión SinVisibilidad NO está en curso: no participa en el ciclo de vida"
+        );
+        assert!(
+            es_grupo_de_la_sesion(&grupo, &sesion_observada)
+                && es_grupo_de_la_sesion(&grupo, &sesion_sin_visibilidad),
+            "el grupo debe corresponder a la identidad de ambas sesiones"
+        );
+        assert!(
+            mismo_arbol(&grupo, &sesion_observada) && mismo_arbol(&grupo, &sesion_sin_visibilidad),
+            "el grupo solapa la huella de ambas, pero solo la Observada es reclamante"
+        );
+        assert!(
+            sesion_observada.ultima_observacion.as_deref() == Some(FECHA_1),
+            "la sesión Observada parte de una fecha histórica fija"
+        );
+
+        // --- Los dos órdenes del vector de sesiones ---
+        let mut incumplidas: Vec<(&'static str, Vec<&'static str>)> = Vec::new();
+        for orden_invertido in [false, true] {
+            let etiqueta = if orden_invertido { "R22-inv" } else { "R22" };
+            let d = dir_temporal(etiqueta);
+            let mut s = servicio_en(d.join("sessions.json"));
+            s.fijar_activo(true);
+
+            let mut data = crate::sessions::SesionesData::default();
+            if orden_invertido {
+                data.sesiones.push(sesion_sin_visibilidad.clone());
+                data.sesiones.push(sesion_observada.clone());
+            } else {
+                data.sesiones.push(sesion_observada.clone());
+                data.sesiones.push(sesion_sin_visibilidad.clone());
+            }
+            s.guardar(&data).expect("sembrar las sesiones");
+
+            let mut sim = ObservadorSimulado::con_grupos(vec![grupo.clone()]);
+            sim.vivos = claves_grupo.clone();
+            s.observador_inyectado = Some(sim);
+
+            let estado = s.paso().expect("la pasada no debe fallar");
+            let tras = s.cargar().expect("cargar después").sesiones;
+            let obs = tras
+                .iter()
+                .find(|x| x.id == "ses_observada")
+                .expect("la sesión Observada se conserva");
+            let dormida = tras
+                .iter()
+                .find(|x| x.id == "ses_sin_visibilidad")
+                .expect("la sesión SinVisibilidad se conserva");
+
+            let mut faltas: Vec<&'static str> = Vec::new();
+            // La Observada acredita su continuidad legítima: la SinVisibilidad no la impide.
+            if obs.ultima_observacion.as_deref() == Some(FECHA_1) {
+                faltas.push("la sesión Observada debía refrescar su fecha (continuidad legítima)");
+            }
+            if obs.vivos_de_la_ejecucion != claves_grupo {
+                faltas.push("la sesión Observada debía reflejar las claves del grupo");
+            }
+            if !matches!(estado, EstadoDelObservador::Observando { .. }) {
+                faltas.push("debía publicarse el juego vivo de la sesión Observada");
+            }
+            // La SinVisibilidad permanece intacta.
+            if dormida != &sin_visibilidad_antes {
+                faltas.push("la sesión SinVisibilidad debía permanecer intacta");
+            }
+            if !dormida.vivos_de_la_ejecucion.is_empty()
+                || dormida.arbol_del_lanzamiento != vec![clave_del_ultimo.clone()]
+            {
+                faltas.push("la sesión SinVisibilidad no debía adoptar el grupo");
+            }
+            if tras.len() != 2 {
+                faltas.push("no debía crearse una tercera sesión para el grupo reclamado");
+            }
+            if !faltas.is_empty() {
+                incumplidas.push((etiqueta, faltas));
+            }
+            let _ = std::fs::remove_dir_all(&d);
+        }
+        assert!(
+            incumplidas.is_empty(),
+            "R22: la sesión SinVisibilidad no debe participar ni impedir la continuidad \
+             legítima; expectativas incumplidas por orden: {incumplidas:?}"
+        );
+    }
+
+    /// **INC-02.D.3 · R23 — la ambigüedad no impide procesar un grupo legítimo independiente.**
+    ///
+    /// Añade un grupo legítimo **independiente** (otro juego, otro AppID, claves y árbol
+    /// disjuntos de los grupos implicados en la ambigüedad). Con el escenario de R20
+    /// (sesión con huella cruzada frente a dos grupos compatibles), el grupo independiente
+    /// debe procesarse y publicarse correctamente: la ambigüedad no es un bloqueo global.
+    ///
+    /// No basta `EstadoDelObservador::Buscando`: hay un grupo legítimo adicional, así que se
+    /// comprueban las claves concretas publicadas y los registros persistidos (la sesión
+    /// nueva del grupo independiente y su huella).
+    #[test]
+    fn r23_grupo_independiente_se_procesa_aunque_haya_ambiguedad_en_otro() {
+        const FECHA_DE_OBSERVACION: &str = "2026-11-24 18:00:10";
+
+        let grupo_a = grupo_topologico_desplazado(100_000);
+        let grupo_b = grupo_topologico_desplazado(200_000);
+        let claves_a = claves_de_la_ejecucion(&grupo_a);
+        let claves_b = claves_de_la_ejecucion(&grupo_b);
+        let arbol_a = claves_del_arbol(&grupo_a);
+        let arbol_b = claves_del_arbol(&grupo_b);
+        let huella_cruzada: Vec<String> = vec![
+            arbol_a.first().expect("A tiene árbol").clone(),
+            arbol_b.first().expect("B tiene árbol").clone(),
+        ];
+        let vivos_cruzados: Vec<String> = vec![
+            claves_a.first().expect("A acredita ejecución").clone(),
+            claves_b.first().expect("B acredita ejecución").clone(),
+        ];
+
+        // Grupo legítimo independiente: juego nativo 7 Days to Die (AppID 251570), de la
+        // fixture `JUEGO_NATIVO`. Sus claves y árbol son ajenos a los grupos de Palworld.
+        let grupo_independiente = {
+            let rasgos: Vec<RasgosDeProceso> = crate::fixtures_procesos::JUEGO_NATIVO
+                .iter()
+                .map(crate::proceso_linux::pruebas_de_regresion::rasgos_para_pruebas)
+                .collect();
+            let mut gs = crate::proceso_linux::escanear_desde(&rasgos).grupos;
+            gs.remove(0)
+        };
+        let claves_independiente = claves_de_la_ejecucion(&grupo_independiente);
+        let arbol_independiente = claves_del_arbol(&grupo_independiente);
+        assert!(
+            grupo_independiente.appid == Some(251570),
+            "el grupo independiente debe ser del juego nativo (AppID 251570): {:?}",
+            grupo_independiente.appid
+        );
+        assert!(
+            !claves_independiente.is_empty(),
+            "el grupo independiente debe acreditar ejecución"
+        );
+        assert!(
+            claves_independiente.iter().all(|c| !claves_a.contains(c) && !claves_b.contains(c)),
+            "las claves del grupo independiente deben ser ajenas a los ambiguos"
+        );
+        assert!(
+            arbol_independiente.iter().all(|c| !arbol_a.contains(c) && !arbol_b.contains(c)),
+            "el árbol del grupo independiente debe ser ajeno a los ambiguos"
+        );
+
+        // La sesión ambigua (misma fixture que R20) junto al grupo independiente.
+        let mut sesion_ambigua = sesion_de_un_grupo("ses_cruzada", &grupo_a, FECHA_DE_OBSERVACION);
+        sesion_ambigua.vivos_de_la_ejecucion = vivos_cruzados.clone();
+        sesion_ambigua.arbol_del_lanzamiento = huella_cruzada.clone();
+        sesion_ambigua.ultima_observacion = Some(FECHA_DE_OBSERVACION.to_string());
+
+        let mut incumplidas: Vec<(bool, Vec<&'static str>)> = Vec::new();
+        for invertido in [false, true] {
+            let etiqueta = if invertido { "R23-inv" } else { "R23" };
+            let d = dir_temporal(etiqueta);
+            let mut s = servicio_en(d.join("sessions.json"));
+            s.fijar_activo(true);
+
+            let mut data = crate::sessions::SesionesData::default();
+            data.sesiones.push(sesion_ambigua.clone());
+            s.guardar(&data).expect("sembrar la sesión ambigua");
+
+            let mut grupos = vec![grupo_a.clone(), grupo_b.clone(), grupo_independiente.clone()];
+            if invertido {
+                grupos.reverse();
+            }
+            let mut vivos: Vec<String> = claves_a.clone();
+            vivos.extend(claves_b.iter().cloned());
+            vivos.extend(vivos_cruzados.iter().cloned());
+            vivos.extend(claves_independiente.iter().cloned());
+            let mut sim = ObservadorSimulado::con_grupos(grupos);
+            sim.vivos = vivos;
+            s.observador_inyectado = Some(sim);
+
+            let estado = s.paso().expect("la pasada no debe fallar");
+            let tras = s.cargar().expect("cargar después").sesiones;
+
+            // 1. El grupo independiente se publica con sus claves concretas.
+            let mut faltas: Vec<&'static str> = Vec::new();
+            match &estado {
+                EstadoDelObservador::Observando { juegos } => {
+                    let publicado = juegos.iter().any(|j| {
+                        j.appid == Some(251570)
+                            && j.clave == claves_independiente[0]
+                    });
+                    if !publicado {
+                        faltas.push("el juego independiente no aparece publicado con su clave concreta");
+                    }
+                }
+                _ => faltas.push("con un grupo legítimo adicional no debe quedar en Buscando"),
+            }
+
+            // 2. Persistencia: la sesión del grupo independiente existe con su árbol y claves.
+            let sesion_independiente = tras
+                .iter()
+                .find(|x| x.identidad.appid == Some(251570));
+            let Some(indep) = sesion_independiente else {
+                faltas.push("no se creó la sesión persistida del grupo independiente");
+                incumplidas.push((invertido, faltas));
+                let _ = std::fs::remove_dir_all(&d);
+                continue;
+            };
+            if indep.arbol_del_lanzamiento != arbol_independiente
+                || indep.vivos_de_la_ejecucion != claves_independiente
+            {
+                faltas.push("la sesión independiente no guardó su árbol y claves concretos");
+            }
+            if indep.evidencia_proceso != EvidenciaProceso::Observada {
+                faltas.push("la sesión independiente no quedó Observada");
+            }
+
+            if !faltas.is_empty() {
+                incumplidas.push((invertido, faltas));
+            }
+            let _ = std::fs::remove_dir_all(&d);
+        }
+        assert!(
+            incumplidas.is_empty(),
+            "R23: la ambigüedad en un grupo no debe impedir procesar y publicar un grupo \
+             legítimo independiente; expectativas incumplidas por orden: {incumplidas:?}"
+        );
     }
 }
