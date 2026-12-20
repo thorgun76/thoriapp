@@ -5,7 +5,17 @@ qué está abierto y qué no se rompe**. **No es un historial**: el historial vi
 y no se duplica aquí. Si algo discrepa, **manda el código**; para lo histórico, `STATUS.md`.
 
 - **Repositorio:** `/workspace/tauri-app` (Rust + React + TypeScript + Tauri 2).
-- **Último bloque cerrado oficialmente:** **INC-01** (guardado y continuación desde el diálogo
+- **Último bloque cerrado oficialmente:** **PUB-STEAM.2.A** (soporte público exclusivo de
+  Steam; política de soporte centralizada en Rust), **cerrado en su alcance técnico** con el
+  commit de consolidación **`ac1ed7e9d35edab1d9471144e5ed37a93ec2d58e`** (`feat: consolidar
+  PUB-STEAM.2.A y limitar el soporte inicial a Steam`), realizado y publicado por el
+  propietario, con **CI remoto verde confirmado por el propietario**. 17 archivos consolidados
+  (8 de código/pruebas + 9 documentos). **Validación local:** Rust 2183 superadas, 0 fallidas,
+  33 ignoradas (2, 4 y paralelismo predeterminado); frontend 2392 en 100 archivos; total 4575;
+  Clippy, TypeScript, build y auditorías RC=0. **Cierre documental de PUB-STEAM.2.A:
+  publicado en `ac1ed7e…`** (esta intervención, 2.A.5). **No existe aún commit documental
+  separado**: su hash no se inventa.
+- **Bloque cerrado anterior:** **INC-01** (guardado y continuación desde el diálogo
   de cambios pendientes, unificación visual de los diálogos y aislamiento del foco),
   **RESUELTA técnica y funcionalmente** y **consolidada en `2fbe44a`** (`fix: resolver INC-01 y
   unificar guardado y aislamiento del foco`), commit del propietario con **CI remoto verde
@@ -53,11 +63,11 @@ y no se duplica aquí. Si algo discrepa, **manda el código**; para lo históric
   `fd97dd8` (CI remoto verde confirmado por el propietario). Estado consolidado en el apartado
   1.1; el historial detallado está en `STATUS.md` (§6.5.E.1, §INC-06, §INC-08, §INC-01,
   §INC-02). **6.5.E.2 no iniciada**; **6.5.F y 6.5.G no iniciadas**.
-- **HEAD de partida de la intervención actual:** **`fd97dd822d7079a61d7c8a72194e37ffa9de2e12`**
-  (`fix: corregir la continuidad de sesiones de ejecución (INC-02)`), publicado en
+- **HEAD de partida de la intervención actual:** **`ac1ed7e9d35edab1d9471144e5ed37a93ec2d58e`**
+  (`feat: consolidar PUB-STEAM.2.A y limitar el soporte inicial a Steam`), publicado en
   `origin/main`. El árbol de trabajo está **limpio**; esta intervención es **exclusivamente
-  documental** (consolidación de INC-02 y preparación del traspaso a INC-03).
-- **Cualquier hash posterior puede existir.** No inventes hashes ni asumas que `fd97dd8` es el
+  documental** (cierre oficial de PUB-STEAM.2.A y traspaso a PUB-STEAM.2.B).
+- **Cualquier hash posterior puede existir.** No inventes hashes ni asumas que `ac1ed7e` es el
   HEAD actual: comprueba `git log` / `git status` antes de situarte. Las referencias de este
   documento **pueden haber quedado atrás** por commits documentales posteriores: confirma el
   `HEAD` real.
@@ -66,7 +76,7 @@ y no se duplica aquí. Si algo discrepa, **manda el código**; para lo históric
 
 | Elemento | Estado |
 |---|---|
-| **PUB-STEAM (2.A–2.A.4)** | **Decisión de producto (2026-12-20): soporte público exclusivo de Steam.** Heroic, Lutris y Heronite **temporalmente deshabilitados** (conservan implementaciones, pruebas, documentación y datos históricos). **Implementación validada localmente y auditoría externa favorable; pendiente de commit del propietario y CI remoto** (no se declara cierre oficial). Véase 1.4. |
+| **PUB-STEAM (2.A–2.A.5)** | **CERRADA en su alcance técnico el 2026-12-20.** Commit de consolidación **`ac1ed7e9d35edab1d9471144e5ed37a93ec2d58e`** (`feat: consolidar PUB-STEAM.2.A y limitar el soporte inicial a Steam`), push del propietario y **CI remoto verde confirmado por el propietario**. **Decisión de producto:** soporte público exclusivo de Steam; Heroic, Lutris y Heronite temporalmente deshabilitados. **2.A.5:** cierre documental (esta intervención). Véase 1.4. |
 | **6.5.E.0** | **CERRADA el 2026-12-13.** Commit de consolidación `6a83ea7`, push del propietario y **CI remoto verde**; **cierre documental definitivo `bb7883b`** (CI verde acreditado por el propietario). Auditoría documental aprobada. |
 | **F19.2** | **Cerrada en el alcance aprobado.** Consolidación `6e32479`. Validación integral local superada; CI remoto verde. |
 | **F19.3** | **Cerrada en el alcance aprobado.** Consolidación `0c7752a`. Auditoría r2 aprobada por ChatGPT. Validación integral local superada; CI remoto verde. |
@@ -80,7 +90,7 @@ y no se duplica aquí. Si algo discrepa, **manda el código**; para lo históric
 | **INC-01** | **CERRADA oficialmente.** **RESUELTA técnica y funcionalmente; consolidada en `2fbe44a`** (`fix: resolver INC-01 y unificar guardado y aislamiento del foco`), push del propietario y **CI remoto verde** confirmado por el propietario; validación real definitiva **G.11 9/9**; **47 regresiones `[INC-01.Rxx]`**; auditoría integral aprobada. **Cierre documental definitivo `6ce15ea`**, publicado. |
 | **INC-02** | **RESUELTA técnica y funcionalmente; consolidada en `fd97dd8`** (`fix: corregir la continuidad de sesiones de ejecución (INC-02)`), push del propietario y **CI remoto verde confirmado por el propietario**; **validación real 9/9** (E.00–E.08); **nueve nuevas pruebas Rust**; **131 pruebas** en `pruebas_reparacion_transaccional`; auditorías externas aprobadas. **Cierre documental pendiente de publicación de este cambio**; su commit aún no existe. |
 | **6.5.E** | **EN CURSO, no cerrada.** 6.5.E.1 **abierta**; INC-06, INC-08, INC-01 e INC-02 **cerradas o resueltas**; **6.5.E.2 no iniciada.** |
-| **Siguiente intervención recomendada** | **INC-03** (detección y grabaciones de Dungeons And Dynasties), **sujeta a autorización del propietario y del auditor** en una conversación nueva. **No autorizar automáticamente ninguna implementación** ni iniciar 6.5.E.2. |
+| **Siguiente intervención recomendada** | **PUB-STEAM.2.B** (observador de procesos y atribución), **pendiente de diagnóstico y diseño**, sujeta a autorización del propietario; después **PUB-STEAM.2.C** (adaptación de interfaz) y **PUB-STEAM.3** (validación real integral y CI). Véase 1.4. |
 | **Siguiente subfase planificada** | **6.5.E.2** (no iniciada): solo cuando se autorice. Después, **6.5.F / 6.5.G**. |
 | **Deudas abiertas** | **F19.1 y F19.6** (aplazadas, defectos no corregidos), **DEP-01 a DEP-04** (dependencias) e **INC-03 a INC-05, INC-07 e INC-09** (incidencias de 6.5.E, véase 1.2). Tratamiento **antes de la distribución pública**, salvo INC-09 según lo que decida el propietario. |
 
@@ -218,9 +228,11 @@ código.**
 
 ### 1.3 Orden inmediato
 
-1. **Siguiente intervención recomendada: INC-03** (detección y grabaciones de Dungeons And
-   Dynasties), **sujeta a autorización del propietario y del auditor** en una conversación
-   nueva. **No autorizar automáticamente ninguna implementación** ni iniciar 6.5.E.2.
+1. **Siguiente intervención recomendada: PUB-STEAM.2.B** (observador de procesos y atribución),
+   **pendiente de diagnóstico y diseño**, sujeta a autorización del propietario. Después
+   **PUB-STEAM.2.C** (adaptación de interfaz) y **PUB-STEAM.3** (validación real integral y
+   CI). **No autorizar automáticamente ninguna implementación** ni iniciar 6.5.E.2.
+   **INC-03 sigue abierto y parcialmente aplazado** (no cerrado).
 2. Resolución o reevaluación de las **incidencias restantes** (INC-03 a INC-05, INC-07,
    INC-09) y **validación integral de 6.5.E.1** (que sigue abierta).
 3. **Inicio de 6.5.E.2** cuando se autorice.
@@ -272,17 +284,30 @@ para reactivar lanzadores deshabilitados.
 | **PUB-STEAM.2.A.2** | Garantía de cobertura de fuentes deshabilitadas |
 | **PUB-STEAM.2.A.3** | Auditoría externa consolidada favorable |
 | **PUB-STEAM.2.A.4** | Consolidación documental |
+| **PUB-STEAM.2.A.5** | **Cierre oficial documental** de PUB-STEAM.2.A (esta intervención) |
 
-**Estado:** implementación validada localmente y auditoría externa favorable; **pendiente de
-commit del propietario y CI remoto**. **Resultados:** Rust **2183 superadas, 0 fallidas, 33
-ignoradas** (2 hilos, 4 hilos y paralelismo predeterminado); frontend **2392 pruebas en 100
-archivos**; total **4575 pruebas**; Clippy, TypeScript, build y auditorías con **RC=0** según las
-evidencias disponibles; `npm ci` con caché global **RC=243** y con caché alternativa **RC=0**;
-**DEP-01 reproducida** (seis vulnerabilidades en `npm ci` frente a cero en
-`npm audit --omit=dev`); **DEP-02 a DEP-04 abiertas**; **sin validación real de PUB-STEAM** y
-**sin CI remoto todavía**. **Limitación:** no se conservó hash contemporáneo del estado
-frontend posterior a 2.A.1; la vigencia de la evidencia frontend de 2.A.1 se apoya en la
-cronología de los logs y en que 2.A.2 solo tocó `benchmarks.rs` y `docs/CODE_MAP.md`.
+**Estado: PUB-STEAM.2.A OFICIALMENTE CERRADO en su alcance técnico** el 2026-12-20:
+commit de consolidación **`ac1ed7e9d35edab1d9471144e5ed37a93ec2d58e`**
+(`feat: consolidar PUB-STEAM.2.A y limitar el soporte inicial a Steam`), realizado y
+publicado por el propietario, con **CI remoto verde confirmado por el propietario**. 17
+archivos consolidados (8 de código/pruebas + 9 documentos).
+
+**Resultados de validación local:** Rust **2183 superadas, 0 fallidas, 33 ignoradas** (2 hilos,
+4 hilos y paralelismo predeterminado); frontend **2392 pruebas en 100 archivos**; total **4575
+pruebas**; Clippy, TypeScript, build y auditorías con **RC=0** según las evidencias
+disponibles; `npm ci` con caché global **RC=243** y con caché alternativa **RC=0**; **DEP-01
+reproducida** (seis vulnerabilidades en `npm ci` frente a cero en `npm audit --omit=dev`);
+**DEP-02 a DEP-04 abiertas**. **Sin validación real de PUB-STEAM** (le corresponde a
+**PUB-STEAM.3**). **Limitación:** no se conservó hash contemporáneo del estado frontend
+posterior a 2.A.1; la vigencia de la evidencia frontend de 2.A.1 se apoya en la cronología de
+los logs y en que 2.A.2 solo tocó `benchmarks.rs` y `docs/CODE_MAP.md`.
+
+**Alcance consolidado:** política centralizada de soporte en Rust
+(`launchers.rs::LANZADORES_SOPORTADOS` = `&["steam"]`); **Steam como único lanzador con soporte
+activo previsto para la primera versión pública**; implementaciones y pruebas de Lutris,
+Heroic y Heronite **conservadas**; datos históricos externos **conservados**; **sin cambios de
+esquema ni migraciones** (ningún formato persistido cambia; `SESSIONS_SCHEMA_VERSION` no
+cambia).
 
 **INC-03 (abierto, parcialmente aplazado por la decisión Steam).** Evidencias de diagnóstico
 consolidadas, sin repetir investigaciones: **Dungeons And Dynasties** (Heronite) → el observador
@@ -304,9 +329,14 @@ preexistentes en el inventario; **INC-04** abierto; `vacioConfirmado` a revisar 
 corregir la atribución nominal de grabaciones externas; la reincorporación futura exige validar
 **catálogo** y **observador**, no solo la constante de soporte.
 
-**Hoja de ruta:** **PUB-STEAM.2.B** (observador y atribución), **PUB-STEAM.2.C** (interfaz),
-**PUB-STEAM.3** (validación integral y CI). **6.5.E.1 abierta**; **6.5.E.2, 6.5.F y 6.5.G no
-iniciadas**. INC-03/04/05/07/09 abiertas; INC-01/02/06/08 no se reabren.
+**Hoja de ruta:** **PUB-STEAM.2.B** (observador de procesos y atribución; **pendiente de
+diagnóstico y diseño**), **PUB-STEAM.2.C** (adaptación de interfaz), **PUB-STEAM.3**
+(validación real integral y CI). **6.5.E.1 abierta**; **6.5.E.2, 6.5.F y 6.5.G no iniciadas**.
+INC-03/04/05/07/09 abiertas; INC-01/02/06/08 no se reabren. **No se declara preparada la
+primera versión pública.** **INC-03 parcialmente aplazado, no cerrado**; el diseño
+INC-03.C.1–C.5 **no está implementado** y **no se ha introducido la versión 2 del esquema de
+sesiones**. Se conservan todas las incidencias, deudas técnicas y limitaciones pendientes, y
+las obligaciones de validación futura al reactivar otros lanzadores (catálogo y observador).
 
 **Deudas UX añadidas para 6.5.F (no implementadas):** **UX-06** (arranque visual: quitar el
 destello/pantalla blanca inicial, imagen corporativa, diagnosticar primero la solución más

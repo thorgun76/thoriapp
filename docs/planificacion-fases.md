@@ -234,9 +234,11 @@ DEP-04** (dependencias), pendientes **antes de la distribución pública**. **6.
   fallos (2, 4 y paralelismo predeterminado); TypeScript, build, Clippy y `git diff --check`
   satisfactorios; `npm audit --omit=dev` 0; `cargo audit` 7 advertencias conocidas. Detalle y
   reservas de auditoría en `STATUS.md` §INC-08.
-- **Siguiente intervención recomendada: INC-03** (detección y grabaciones de Dungeons And
-  Dynasties), sujeta a autorización del propietario y del auditor en una conversación nueva.
-  **No autorizar automáticamente ninguna implementación** ni iniciar 6.5.E.2.
+- **Siguiente intervención recomendada: PUB-STEAM.2.B** (observador de procesos y atribución),
+  **pendiente de diagnóstico y diseño**, sujeta a autorización del propietario; después
+  **PUB-STEAM.2.C** (adaptación de interfaz) y **PUB-STEAM.3** (validación real integral y CI).
+  **No autorizar automáticamente ninguna implementación** ni iniciar 6.5.E.2. **INC-03 sigue
+  abierto y parcialmente aplazado** (no cerrado).
 - **6.5.E.2 no iniciada.** Solo cuando se autorice. **6.5.F y 6.5.G no iniciadas.**
 - **F19.1 y F19.6 continúan aplazadas** y **DEP-01 a DEP-04 permanecen abiertas**.
 
@@ -257,10 +259,19 @@ para reactivar lanzadores deshabilitados.
 | **PUB-STEAM.2.A.1** | Correcciones de auditoría: catálogo (`leer_de_las_fuentes_en`), inventario activo (`useLibrary.ts`) y propagación de política (`scan_all_launchers_segun`) | Implementado y validado localmente |
 | **PUB-STEAM.2.A.2** | Garantía de cobertura de fuentes deshabilitadas (`tiene_deshabilitadas`, `consulta_de_biblioteca_con`) | Implementado y validado localmente |
 | **PUB-STEAM.2.A.3** | Auditoría externa consolidada favorable (ZIP `/tmp/thoriapp-PUB-STEAM.2.A.3-auditoria.zip`) | Auditoría favorable |
-| **PUB-STEAM.2.A.4** | Consolidación documental (este cambio) | Documentado |
+| **PUB-STEAM.2.A.4** | Consolidación documental | Documentado |
+| **PUB-STEAM.2.A.5** | **Cierre oficial documental** de PUB-STEAM.2.A (este cambio) | Cerrado (documentación) |
 
-**Estado:** implementación validada localmente y auditoría externa favorable; **pendiente de
-commit del propietario y CI remoto** (no se declara cierre oficial).
+**Estado: PUB-STEAM.2.A OFICIALMENTE CERRADO en su alcance técnico** el 2026-12-20: commit de
+consolidación **`ac1ed7e9d35edab1d9471144e5ed37a93ec2d58e`** (`feat: consolidar PUB-STEAM.2.A y
+limitar el soporte inicial a Steam`), realizado y publicado por el propietario, con **CI remoto
+verde confirmado por el propietario**. 17 archivos consolidados (8 de código/pruebas + 9
+documentos). **Alcance:** política centralizada de soporte en Rust
+(`launchers.rs::LANZADORES_SOPORTADOS` = `&["steam"]`); **Steam como único lanzador con soporte
+activo previsto para la primera versión pública**; implementaciones y pruebas de Lutris,
+Heroic y Heronite **conservadas**; datos históricos externos **conservados**; **sin cambios de
+esquema ni migraciones** (ningún formato persistido cambia; `SESSIONS_SCHEMA_VERSION` no
+cambia). **No se declara preparada la primera versión pública.**
 
 **Resultados de validación local:** Rust **2183 superadas, 0 fallidas, 33 ignoradas**
 (validado con 2 hilos, 4 hilos y paralelismo predeterminado); frontend **2392 pruebas en 100
@@ -268,16 +279,22 @@ archivos**; total **4575 pruebas**. Clippy, TypeScript, build y auditorías con 
 las evidencias disponibles. `npm ci --include=dev` con caché global del entorno **RC=243**
 (EACCES); con caché alternativa **RC=0**. **DEP-01 reproducida**: `npm ci` notifica seis
 vulnerabilidades (2 moderate, 4 critical) frente a cero en `npm audit --omit=dev`.
-**DEP-02 a DEP-04 abiertas.** **Sin validación real de PUB-STEAM** y **sin CI remoto todavía**.
+**DEP-02 a DEP-04 abiertas.** **Sin validación real de PUB-STEAM** (le corresponde a
+**PUB-STEAM.3**).
 
 **Limitación registrada:** no se conservó un hash contemporáneo del estado frontend posterior
 a 2.A.1; la vigencia de la evidencia frontend de 2.A.1 se apoya en la cronología de los logs y
 en que 2.A.2 solo tocó `benchmarks.rs` y `docs/CODE_MAP.md`.
 
-**Hoja de ruta:** **PUB-STEAM.2.B** (observador y atribución), **PUB-STEAM.2.C** (interfaz),
-**PUB-STEAM.3** (validación integral y CI). **6.5.E.1 abierta**; **6.5.E.2, 6.5.F y 6.5.G no
-iniciadas**. Se conservan todas las incidencias y deudas anteriores: **INC-03/04/05/07/09
-abiertas**; **INC-01/02/06/08** no se reabren.
+**Hoja de ruta:** **PUB-STEAM.2.B** (observador de procesos y atribución; **pendiente de
+diagnóstico y diseño**), **PUB-STEAM.2.C** (adaptación de interfaz), **PUB-STEAM.3**
+(validación real integral y CI). **6.5.E.1 abierta**; **6.5.E.2, 6.5.F y 6.5.G no iniciadas**.
+Se conservan todas las incidencias y deudas anteriores: **INC-03/04/05/07/09 abiertas**;
+**INC-01/02/06/08** no se reabren. **INC-03 parcialmente aplazado, no cerrado**; el diseño
+**INC-03.C.1–C.5 no está implementado**; **no se ha introducido la versión 2 del esquema de
+sesiones**; **UX-06 y UX-07** siguen para **6.5.F**. Se conservan las limitaciones conocidas
+de PUB-STEAM.2.A y las obligaciones de validación futura al reactivar otros lanzadores
+(catálogo y observador).
 
 #### F19.4 — Heronite (**cerrada en el alcance aprobado; consolidación `fdf7170`**)
 
