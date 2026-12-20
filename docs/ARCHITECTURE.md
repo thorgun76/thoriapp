@@ -205,6 +205,15 @@ puede re-derivar el dato.
 | Operación a pedir según cardinalidad (1+1 / 1+n) | `useComparacionUnificada.ts` (`operacionDeSeleccion`) | memoria | **Es del frontend** |
 | Selección de la biblioteca histórica (6.5.E.1) | `benchmarks.rs` (`juegos_historicos_de`, pura) | derivado | Sí |
 | Biblioteca instalada tras el reescaneo (INC-06.B.2) | `launchers.rs` (`reescaneo_de_biblioteca`) → `useLibrary` (`EstadoDeFuentes`) | memoria; sin persistencia | Rust escanea y clasifica la cobertura; **`App` coordina**; `useLibrary` aplica y deriva (única `derivaDeBiblioteca`) |
+| **Lanzadores soportados (PUB-STEAM)** | **`launchers.rs::LANZADORES_SOPORTADOS`** (`&["steam"]`) | memoria | Sí — el frontend **no** duplica la política |
+
+**Política de soporte (PUB-STEAM).** La primera publicación pública soporta **solo Steam**;
+Heroic, Lutris y Heronite quedan **temporalmente deshabilitados** conservando implementaciones,
+pruebas, documentación y datos históricos (sin borrar integraciones ni migrar formatos). La
+política vive en `launchers.rs::LANZADORES_SOPORTADOS` y se aplica antes de localizar o leer la
+fuente; `EstadoDeFuente::Deshabilitado` no es ausencia ni fallo y no degrada la cobertura de
+Steam; una fuente deshabilitada **nunca** permite `NoEncontrado` para sus juegos. No hay opción
+de usuario para reactivar lanzadores.
 
 **Dos bloques de hardware independientes, a propósito.** `hardware_grabacion` (lo que escribió
 MangoHud) y `entorno` (lo detectado al analizar) no se rellenan mutuamente. Si difieren, la
@@ -609,6 +618,12 @@ aquí solo su posición:
   no es evidencia de identidad.
 - Escribe `sessions.json` periódicamente y **también cuando los bytes no cambian**, lo que
   actualiza el `mtime`. Deuda conocida y registrada en `STATUS.md`.
+- **Riesgo compartido del observador (INC-03).** Deshabilitar escáneres de lanzadores externos
+  **no elimina por sí solo** la contaminación de sesiones (evidencia D3: la sesión de Slay the
+  Spire 2 incorporó cuatro instancias de Eslabong). Este riesgo, junto con la protección del
+  observador frente a procesos externos y la atribución nominal de grabaciones externas, se
+  tratará en **PUB-STEAM.2.B**; las conclusiones de C.1–C.5 se conservan como **diseño estudiado
+  y no implementado** y **no se introduce esquema v2**.
 
 ### Concurrencia y cerrojos (C.1.D.1.B)
 

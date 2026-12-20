@@ -66,6 +66,7 @@ y no se duplica aquí. Si algo discrepa, **manda el código**; para lo históric
 
 | Elemento | Estado |
 |---|---|
+| **PUB-STEAM (2.A–2.A.4)** | **Decisión de producto (2026-12-20): soporte público exclusivo de Steam.** Heroic, Lutris y Heronite **temporalmente deshabilitados** (conservan implementaciones, pruebas, documentación y datos históricos). **Implementación validada localmente y auditoría externa favorable; pendiente de commit del propietario y CI remoto** (no se declara cierre oficial). Véase 1.4. |
 | **6.5.E.0** | **CERRADA el 2026-12-13.** Commit de consolidación `6a83ea7`, push del propietario y **CI remoto verde**; **cierre documental definitivo `bb7883b`** (CI verde acreditado por el propietario). Auditoría documental aprobada. |
 | **F19.2** | **Cerrada en el alcance aprobado.** Consolidación `6e32479`. Validación integral local superada; CI remoto verde. |
 | **F19.3** | **Cerrada en el alcance aprobado.** Consolidación `0c7752a`. Auditoría r2 aprobada por ChatGPT. Validación integral local superada; CI remoto verde. |
@@ -253,6 +254,66 @@ archivos, 2283 pruebas**; **Clippy correcto**; DEP-01 a DEP-04 abiertas. Su **ci
 `e9bb5ac`**, exclusivamente documental, también está **publicado y con CI remoto verde
 confirmado por el propietario**. **Nada de INC-06 queda pendiente de commit ni de push.**
 
+### 1.4 PUB-STEAM — soporte público exclusivo de Steam (decisión de producto)
+
+**Decisión (2026-12-20).** La primera publicación pública de Thoriapp **soporta exclusivamente
+Steam**. **Heroic, Lutris y Heronite quedan temporalmente deshabilitados**, conservando
+implementaciones, pruebas, documentación técnica y datos históricos. **No se eliminan
+integraciones ni se migran formatos persistidos.** Su reincorporación será **individual**,
+después de resolver sus incidencias y completar validación técnica y real. La **política
+central reside en Rust** (`launchers.rs::LANZADORES_SOPORTADOS`); **no existe opción de usuario**
+para reactivar lanzadores deshabilitados.
+
+| Intervención | Contenido |
+|---|---|
+| **PUB-STEAM.1 y 1.B** | Auditoría y diseño |
+| **PUB-STEAM.2.A** | Política de soporte y fronteras de escaneo |
+| **PUB-STEAM.2.A.1** | Correcciones de auditoría: catálogo, inventario activo y propagación de política |
+| **PUB-STEAM.2.A.2** | Garantía de cobertura de fuentes deshabilitadas |
+| **PUB-STEAM.2.A.3** | Auditoría externa consolidada favorable |
+| **PUB-STEAM.2.A.4** | Consolidación documental |
+
+**Estado:** implementación validada localmente y auditoría externa favorable; **pendiente de
+commit del propietario y CI remoto**. **Resultados:** Rust **2183 superadas, 0 fallidas, 33
+ignoradas** (2 hilos, 4 hilos y paralelismo predeterminado); frontend **2392 pruebas en 100
+archivos**; total **4575 pruebas**; Clippy, TypeScript, build y auditorías con **RC=0** según las
+evidencias disponibles; `npm ci` con caché global **RC=243** y con caché alternativa **RC=0**;
+**DEP-01 reproducida** (seis vulnerabilidades en `npm ci` frente a cero en
+`npm audit --omit=dev`); **DEP-02 a DEP-04 abiertas**; **sin validación real de PUB-STEAM** y
+**sin CI remoto todavía**. **Limitación:** no se conservó hash contemporáneo del estado
+frontend posterior a 2.A.1; la vigencia de la evidencia frontend de 2.A.1 se apoya en la
+cronología de los logs y en que 2.A.2 solo tocó `benchmarks.rs` y `docs/CODE_MAP.md`.
+
+**INC-03 (abierto, parcialmente aplazado por la decisión Steam).** Evidencias de diagnóstico
+consolidadas, sin repetir investigaciones: **Dungeons And Dynasties** (Heronite) → el observador
+detectó una sesión, MangoHud produjo grabaciones identificadas como **`msedgewebview2`**, se
+conservaron y **no se acreditó** que correspondieran al ejecutable principal del juego (no se
+atribuyen automáticamente); **Eslabong aislado (D2)** → detección, grabación y asociación
+verificadas; **Slay the Spire 2 → Eslabong (D3)** → contaminación acreditada, el árbol
+persistido incorporó **cuatro instancias de Eslabong**, predicado inicial exacto y envoltorio
+compartido **no acreditados**; **Lutris / Star Valor (D4)** → validación complementaria
+positiva, **no** certificación general del lanzador. C.1–C.5 se conservan como **diseño
+estudiado y no implementado**; **no se introduce esquema v2**. **Deshabilitar escáneres no
+elimina por sí solo la contaminación de sesiones**; el riesgo compartido del observador se
+tratará en **PUB-STEAM.2.B**.
+
+**Limitaciones pendientes:** lectura parcial inicial del catálogo devuelve `Fallo` y no usa el
+subconjunto leído; las fuentes habilitadas con cobertura parcial pueden conservar limitaciones
+preexistentes en el inventario; **INC-04** abierto; `vacioConfirmado` a revisar en
+**PUB-STEAM.2.C**; sin protección suficiente del observador frente a procesos externos; sin
+corregir la atribución nominal de grabaciones externas; la reincorporación futura exige validar
+**catálogo** y **observador**, no solo la constante de soporte.
+
+**Hoja de ruta:** **PUB-STEAM.2.B** (observador y atribución), **PUB-STEAM.2.C** (interfaz),
+**PUB-STEAM.3** (validación integral y CI). **6.5.E.1 abierta**; **6.5.E.2, 6.5.F y 6.5.G no
+iniciadas**. INC-03/04/05/07/09 abiertas; INC-01/02/06/08 no se reabren.
+
+**Deudas UX añadidas para 6.5.F (no implementadas):** **UX-06** (arranque visual: quitar el
+destello/pantalla blanca inicial, imagen corporativa, diagnosticar primero la solución más
+sencilla, sin retraso artificial) y **UX-07** (retirar el bloque «Tu entorno Linux / CachyOS»
+conservando la detección interna, sin sustituirlo por otro bloque innecesario, sin alterar el
+observador).
+
 ## 2. Reglas de trabajo
 
 Rigen los `AGENTS.md` que PI ya carga:
@@ -349,6 +410,7 @@ fuentes de verdad) → `docs/IPC_MAP.md` (IPC → `api.ts`).
 | Grupos de comparación (cardinalidad) | `resolver_grupos_de_comparacion` (`benchmarks.rs`); el frontend **obedece** |
 | Pertenencia de datos a un juego | `presentacionDeJuego` (Rust resuelve; el frontend obedezca) |
 | Sesiones | `sessions.rs`, `sessions_service.rs` |
+| **Lanzadores soportados (política de soporte)** | **`launchers.rs::LANZADORES_SOPORTADOS`** (`&["steam"]`); el frontend **no** duplica política |
 
 Del frontend, y **solo** presentación: `presentacionEvaluacion.ts` (cómo se muestra una
 evaluación) y `operacionDeSeleccion` en `useComparacionUnificada.ts` (qué operación pedir según
@@ -379,6 +441,10 @@ la cardinalidad 1+1 / 1+n).
   desconocidos.
 - **Cobertura de escáneres:** `PermissionDenied` **nunca** se confunde con `NotFound`; un
   fichero truncado no acredita entradas incompletas.
+- **Política de soporte (PUB-STEAM):** la decide **Rust**; `EstadoDeFuente::Deshabilitado` no
+  es ausencia ni fallo, no permite afirmar ausencia y no degrada la cobertura de Steam; una
+  fuente deshabilitada **nunca** permite `NoEncontrado` para sus juegos. No hay opción de
+  usuario para reactivarla; no se borran datos históricos ni se migran formatos.
 
 ## 8. Decisiones de UX aprobadas (6.5.D.2)
 
@@ -420,6 +486,14 @@ la cardinalidad 1+1 / 1+n).
   dos moderadas) y `npm audit` / `npm audit --omit=dev` informan **cero**; la causa de la
   discrepancia **no está acreditada**. Antes de INC-02 la distribución era tres críticas, una
   alta y dos moderadas. Detalle en §10.
+- **PUB-STEAM (soporte público solo Steam):** Heroic, Lutris y Heronite **deshabilitados**
+  temporalmente (implementaciones, pruebas y datos históricos conservados). Limitaciones
+  pendientes: lectura parcial inicial del catálogo devuelve `Fallo` sin usar el subconjunto
+  leído; cobertura parcial de fuentes habilitadas puede conservar limitaciones preexistentes en
+  el inventario; **INC-04** abierto; `vacioConfirmado` a revisar en **PUB-STEAM.2.C**; sin
+  protección suficiente del observador frente a procesos externos; sin corregir la atribución
+  nominal de grabaciones externas; la reincorporación exige validar **catálogo** y **observador**.
+  **Sin validación real de PUB-STEAM** y **sin CI remoto** todavía. Detalle en 1.4.
 
 ## 10. Deuda vigente
 
@@ -432,6 +506,8 @@ la cardinalidad 1+1 / 1+n).
 | **UX-03** | **Accesibilidad de la navegación de retorno** en detalles largos de comparaciones. Se planteó una navegación compacta persistente; **el diseño definitivo no está aprobado**. |
 | **UX-04** | **Simplificación del botón de eliminación de perfiles**: sustituir el texto «Eliminar todos los perfiles del juego» por **«Eliminar todos los perfiles»**, para evitar el salto de línea innecesario y mejorar la legibilidad. **Conservar** el carácter destructivo, el icono, el comportamiento y la confirmación completa de la operación. **Acordada con el propietario; no implementada.** |
 | **UX-05** | **Rediseño visual de Perfiles**: explorar una **cuadrícula adaptable** con carátulas similares a **Mi biblioteca**, con el **nombre del juego** y el **número de perfiles guardados** debajo de la carátula (singular y plural adecuados). Priorizar la **reutilización de componentes visuales existentes**; estudiar un **menú contextual** para las acciones de gestión y mantener el acceso a los perfiles individuales. Conservar las funciones actuales de gestión, exportación y eliminación. Los **perfiles sin asociación** van en un grupo diferenciado, **sin inventar identidades ni asociaciones**. **El diseño detallado debe auditarse y aprobarse antes de implementar**; no se autorizan cambios en persistencia, identidad, Rust ni IPC para esta propuesta. **Acordada con el propietario; no implementada.** |
+| **UX-06** | **Arranque visual**: eliminar el **destello o pantalla blanca inicial**; utilizar una **imagen corporativa de Thoriapp**; **diagnosticar primero la solución más sencilla**; **sin retraso artificial** del arranque. **Acordada; no implementada.** |
+| **UX-07** | **Simplificación de barra lateral**: retirar el bloque visual **«Tu entorno Linux / CachyOS»**; **conservar internamente la detección del entorno**; **no** sustituirlo por otro bloque innecesario; **no alterar** el funcionamiento del observador. **Acordada; no implementada.** |
 
 ### Dependencias (**antes de la distribución pública**)
 

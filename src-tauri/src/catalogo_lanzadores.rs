@@ -225,18 +225,52 @@ pub fn invalidar() {
 }
 
 /// Lectura real de todas las fuentes. Es lo caro: aquí sí se abre SQLite y se leen JSON.
+///
+/// [PUB-STEAM.2.A.1] Steam se lee **una sola vez** con estado
+/// ([`crate::steam::scan_library_en`]) y se decide con su cobertura:
+///
+/// - `Completa` o `Ausente`: la lectura es válida; si no hay entradas, el catálogo vacío es
+///   **legítimo**.
+/// - `Parcial` o `NoDisponible`: la biblioteca de Steam no se pudo leer entera. Se devuelve
+///   `Lectura::Fallo` para **conservar el último catálogo válido** y marcarlo obsoleto, en
+///   vez de sustituirlo por uno incompleto que perdería identidades.
+/// - `Deshabilitado`: no es un fallo ni una ausencia; Steam nunca está deshabilitado con la
+///   política de producción, así que se trata como `Ausente` (vacío legítimo).
+///
+/// Los lanzadores externos que no se soportan **no se consultan** (la política los corta
+/// antes de tocar el disco) y tampoco cuentan como fallo.
 fn leer_de_las_fuentes() -> Lectura {
+    leer_de_las_fuentes_en(
+        &std::env::var_os("HOME")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::path::PathBuf::from(".")),
+        crate::launchers::soportado,
+    )
+}
+
+/// [PUB-STEAM.2.A.1] Lectura con frontera inyectable para pruebas: un `home` y una política
+/// de soporte explícitos, sin tocar variables de entorno ni el disco del usuario.
+///
+/// Es el mismo camino que la producción salvo por esos dos parámetros: lee Steam con
+/// `scan_library_en(home)` y los externos con `scan_all_launchers_segun(politica)`.
+pub(crate) fn leer_de_las_fuentes_en(
+    home: &std::path::Path,
+    politica: crate::launchers::PoliticaDeSoporte,
+) -> Lectura {
+    use crate::cobertura::{CoberturaDeBiblioteca, EstadoDeFuente};
     let mut entradas: Vec<EntradaDeCatalogo> = Vec::new();
 
-    // Steam: catálogo ya existente, sin tocar.
-    for j in crate::steam::catalogo_para_identidad() {
+    // Steam se lee **una vez** con su estado: el mismo escaneo que consume el reescaneo
+    // integral, así que no hay una segunda lectura de Steam que pueda discrepar.
+    let steam = crate::steam::scan_library_en(home);
+    for j in &steam.juegos {
         entradas.push(EntradaDeCatalogo {
             id_plataforma: Some(j.appid.to_string()),
             plataforma: Some("steam".to_string()),
             launcher: "steam".to_string(),
             runner: None,
-            titulo: j.nombre,
-            install_dir: j.installdir.map(|d| format!("steamapps/common/{d}")),
+            titulo: j.name.clone(),
+            install_dir: j.install_dir.as_deref().map(|d| format!("steamapps/common/{d}")),
             // Steam no declara prefijo ni ejecutable en su catálogo: los pone en el entorno
             // al lanzar, y eso lo ve el observador en el proceso, no aquí.
             wine_prefix: None,
@@ -245,8 +279,10 @@ fn leer_de_las_fuentes() -> Lectura {
         });
     }
 
-    // Lutris, Heroic y Heronite: el escáner ya existente, sin duplicarlo.
-    for j in crate::launchers::scan_all_launchers() {
+    // Lutris, Heroic y Heronite: el escáner ya existente, sin duplicarlo. Con la política
+    // de producción los externos quedan deshabilitados y no se tocan; con una política de
+    // pruebas se consultan igual.
+    for j in crate::launchers::scan_all_launchers_segun(politica) {
         // El identificador estable es el de la plataforma cuando lo hay. `cover_key` **no**
         // se usa: es un nombre de archivo de imagen, no una identidad.
         let plataforma = match j.launcher.as_str() {
@@ -286,10 +322,29 @@ fn leer_de_las_fuentes() -> Lectura {
         });
     }
 
-    // Si no se ha leído **nada** de ninguna fuente, es un fallo de lectura, no un usuario sin
-    // juegos: alguien con la biblioteca vacía tendría al menos un lanzador instalado. Aun
-    // así, un catálogo vacío con fuentes legibles se devuelve como vacío legítimo.
-    if entradas.is_empty() && crate::launchers::hay_alguna_biblioteca() {
+    // [PUB-STEAM.2.A.1] La cobertura de Steam decide si esto es una lectura válida. Antes se
+    // usaba `hay_alguna_biblioteca()` como proxy de «hay algo que leer»: con los lanzadores
+    // externos deshabilitados devolvía `false`, así que un Steam **ilegible** (sin juegos en
+    // `catalogo_para_identidad`) y una biblioteca **vacía de verdad** se confundían. Ahora se
+    // distingue con el estado real del escaneo, que ya se hizo una vez.
+    //
+    // `Parcial`/`NoDisponible` conservan el último catálogo válido (obsoleto), no lo
+    // sustituyen por uno incompleto ni por vacío. `Completa`/`Ausente`/`Deshabilitado` son
+    // lectura válida: un vacío aquí es legítimo.
+    match steam.estado {
+        EstadoDeFuente::Parcial { .. } | EstadoDeFuente::NoDisponible { .. } => {
+            return Lectura::Fallo;
+        }
+        EstadoDeFuente::Completa
+        | EstadoDeFuente::Ausente
+        | EstadoDeFuente::Deshabilitado => {}
+    }
+
+    // Cobertura combinada de lo realmente consultado: si ninguna fuente presente pudo
+    // afirmar ausencia y además nada se leyó, se conserva la cota (hoy no puede darse con la
+    // política de producción, en que Steam siempre se mira).
+    let cobertura = crate::cobertura::cobertura_de(std::slice::from_ref(&steam.estado));
+    if entradas.is_empty() && cobertura == CoberturaDeBiblioteca::Parcial {
         return Lectura::Fallo;
     }
 
@@ -356,6 +411,12 @@ mod pruebas {
             Ok(g) => g,
             Err(e) => e.into_inner(),
         }
+    }
+
+    /// [PUB-STEAM.2.A.1] El mismo cerrojo para los tests de la lectura inyectada del módulo
+    /// hermano `pruebas_public_support_2a1`: una sola caché global exige un solo candado.
+    pub(super) fn en_exclusiva_para_2a1() -> std::sync::MutexGuard<'static, ()> {
+        en_exclusiva()
     }
 
     /// Contador propio de cada test, sin estado global.
@@ -517,5 +578,210 @@ mod pruebas {
             "se releyó tras invalidar"
         );
         invalidar();
+    }
+}
+
+#[cfg(test)]
+mod pruebas_public_support_2a1 {
+    //! [PUB-STEAM.2.A.1] Regresiones de la lectura de fuentes del catálogo con la frontera
+    //! inyectable ([`leer_de_las_fuentes_en`]): se ejerce el **camino de producción** (el
+    //! mismo que llama `obtener`), con un `home` temporal y una política explícita, en lugar
+    //! de fabricar un `Lectura::Fallo` artificial.
+    //!
+    //! Se distinguen cuatro casos de Steam y la conservación del último catálogo válido.
+
+    use super::*;
+    use crate::cobertura::EstadoDeFuente;
+
+    /// Árbol temporal mínimo con la biblioteca de Steam en la ruta que busca el lector.
+    struct Hogar {
+        base: std::path::PathBuf,
+    }
+
+    impl Hogar {
+        fn nuevo(etiqueta: &str) -> Self {
+            let base = std::env::temp_dir().join(format!(
+                "thoriapp-cat-2a1-{}-{}-{}",
+                etiqueta,
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0)
+            ));
+            let _ = std::fs::remove_dir_all(&base);
+            std::fs::create_dir_all(base.join(".local/share/Steam/steamapps")).unwrap();
+            Self { base }
+        }
+
+        fn steamapps(&self) -> std::path::PathBuf {
+            self.base.join(".local/share/Steam/steamapps")
+        }
+
+        /// Manifiesto válido de un juego de Steam.
+        fn manifiesto(&self, appid: u32, nombre: &str) {
+            std::fs::write(
+                self.steamapps().join(format!("appmanifest_{}.acf", appid)),
+                format!(
+                    "\"AppState\"\n{{\n\t\"appid\"\t\t\"{}\"\n\t\"name\"\t\t\"{}\"\n\t\"installdir\"\t\"juego\"\n}}\n",
+                    appid, nombre
+                ),
+            )
+            .unwrap();
+        }
+
+        /// `libraryfolders.vdf` que apunta a una biblioteca inexistente: lectura parcial.
+        fn biblioteca_secundaria_inaccesible(&self) {
+            std::fs::write(
+                self.steamapps().join("libraryfolders.vdf"),
+                "\"libraryfolders\"\n{\n\t\"1\"\n\t{\n\t\t\"path\"\t\t\"/ruta/que/no/existe\"\n\t}\n}\n",
+            )
+            .unwrap();
+        }
+
+        /// Un manifiesto corrupto (sin `name`) también degrada a `Parcial`.
+        fn manifiesto_invalido(&self) {
+            std::fs::write(
+                self.steamapps().join("appmanifest_999.acf"),
+                "\"AppState\"\n{\n\t\"appid\"\t\t\"999\"\n}\n",
+            )
+            .unwrap();
+        }
+    }
+
+    impl Drop for Hogar {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.base);
+        }
+    }
+
+    /// Política de las pruebas de este módulo: solo Steam (no toca externas).
+    fn solo_steam(lanzador: &str) -> bool {
+        lanzador == "steam"
+    }
+
+    fn titulos(lectura: &Lectura) -> Vec<String> {
+        match lectura {
+            Lectura::Bien(e) => e.iter().map(|x| x.titulo.clone()).collect(),
+            Lectura::Fallo => panic!("se esperaba una lectura válida"),
+        }
+    }
+
+    /// Steam **completo** con un juego: la lectura es válida y trae su entrada.
+    #[test]
+    fn steam_completo_trae_el_juego() {
+        let h = Hogar::nuevo("completo");
+        h.manifiesto(1623730, "Palworld");
+        let r = leer_de_las_fuentes_en(&h.base, solo_steam);
+        assert_eq!(titulos(&r), vec!["Palworld".to_string()]);
+    }
+
+    /// Steam **vacío pero legible**: catálogo vacío legítimo, no un fallo.
+    #[test]
+    fn steam_vacio_legitimo_no_es_fallo() {
+        let h = Hogar::nuevo("vacio");
+        let r = leer_de_las_fuentes_en(&h.base, solo_steam);
+        assert_eq!(titulos(&r), Vec::<String>::new(), "vacío legítimo, no Fallo");
+    }
+
+    /// Steam **ilegible** (biblioteca parcial): se devuelve `Fallo`, no un vacío derivado.
+    #[test]
+    fn steam_ilegible_es_fallo() {
+        let h = Hogar::nuevo("ilegible");
+        h.biblioteca_secundaria_inaccesible();
+        assert!(
+            matches!(leer_de_las_fuentes_en(&h.base, solo_steam), Lectura::Fallo),
+            "una lectura parcial de Steam no puede degradarse a vacío legítimo"
+        );
+    }
+
+    /// Steam **parcial** por manifiesto inválido: también `Fallo`.
+    #[test]
+    fn steam_parcial_es_fallo() {
+        let h = Hogar::nuevo("parcial");
+        h.manifiesto(1623730, "Palworld");
+        h.manifiesto_invalido();
+        assert!(matches!(
+            leer_de_las_fuentes_en(&h.base, solo_steam),
+            Lectura::Fallo
+        ));
+    }
+
+    /// Steam **ausente** (sin raíces): lectura válida vacía, no un fallo.
+    #[test]
+    fn steam_ausente_es_vacio_valido() {
+        let base = std::env::temp_dir().join(format!(
+            "thoriapp-cat-2a1-ausente-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let r = leer_de_las_fuentes_en(&base, solo_steam);
+        assert_eq!(titulos(&r), Vec::<String>::new());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Ruta del hogar de la prueba de caché: `Fuente = fn() -> Lectura` no captura, así que
+    /// el hogar vive en un `static` protegido por el mismo cerrojo que serializa la caché.
+    static HOGAR_CACHE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+    fn leer_hogar_cache() -> Lectura {
+        let base = HOGAR_CACHE.get().expect("hogar preparado por la prueba");
+        leer_de_las_fuentes_en(base, solo_steam)
+    }
+
+    /// La lectura parcial **no** sustituye el último catálogo válido: la caché lo conserva y
+    /// lo marca obsoleto, y una lectura posterior válida lo renueva.
+    #[test]
+    fn lectura_parcial_conserva_el_ultimo_catalogo_valido() {
+        // El mutex del módulo `pruebas` serializa frente a los demás tests de la caché.
+        let _guardia = super::pruebas::en_exclusiva_para_2a1();
+        invalidar();
+
+        let h = Hogar::nuevo("conserva");
+        h.manifiesto(1623730, "Palworld");
+        let _ = HOGAR_CACHE.set(h.base.clone());
+
+        // Primera lectura válida (completa) por el camino de producción inyectado.
+        let primera = obtener_con(leer_hogar_cache, true);
+        assert_eq!(
+            primera.iter().map(|e| e.titulo.clone()).collect::<Vec<_>>(),
+            vec!["Palworld".to_string()]
+        );
+        assert!(!esta_obsoleto());
+
+        // Ahora Steam se vuelve ilegible: la lectura falla y se conserva lo anterior.
+        h.biblioteca_secundaria_inaccesible();
+        let segunda = obtener_con(leer_hogar_cache, true);
+        assert_eq!(
+            segunda.iter().map(|e| e.titulo.clone()).collect::<Vec<_>>(),
+            vec!["Palworld".to_string()],
+            "se conserva el último catálogo válido, no se sustituye por vacío"
+        );
+        assert!(esta_obsoleto(), "se marca como no verificado");
+
+        // Se restaura la biblioteca: la lectura válida renueva y deja de estar obsoleto.
+        std::fs::remove_file(h.steamapps().join("libraryfolders.vdf")).unwrap();
+        let tercera = obtener_con(leer_hogar_cache, true);
+        assert_eq!(
+            tercera.iter().map(|e| e.titulo.clone()).collect::<Vec<_>>(),
+            vec!["Palworld".to_string()]
+        );
+        assert!(!esta_obsoleto());
+        invalidar();
+    }
+
+    /// Sin lanzadores externos consultados (política de producción) un Steam vacío sigue
+    /// siendo vacío legítimo: el vacío no depende de que haya un lanzador externo.
+    #[test]
+    fn steam_vacio_con_externos_deshabilitados_sigue_siendo_valido() {
+        let h = Hogar::nuevo("externos-off");
+        let r = leer_de_las_fuentes_en(&h.base, crate::launchers::soportado);
+        assert_eq!(titulos(&r), Vec::<String>::new());
+        let _ = EstadoDeFuente::Completa;
     }
 }

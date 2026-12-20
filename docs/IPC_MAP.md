@@ -243,6 +243,16 @@ que el recuento global de arriba **no se toca**.
   `null`), `notes` y `contexto` (por defecto `null`). El desenlace lo decide Rust; el wrapper no
   lo reinterpreta.
 
+### Contrato de cobertura de `reescaneo_de_biblioteca` (PUB-STEAM.2.A)
+
+El comando y su firma no cambian. El estado de cada fuente (`CoberturaDeFuenteIpc` en Rust /
+`CoberturaDeFuenteIpc` en `src/lib/api.ts`) admite un **quinto valor**, `deshabilitado`,
+además de `completa`, `parcial`, `ausente` y `no_disponible`. `deshabilitado` significa que la
+fuente **no se ha consultado por política** (`launchers.rs::LANZADORES_SOPORTADOS` = `&["steam"]`):
+no prueba ausencia ni desinstalación, no es fallo de lectura y **no degrada** la cobertura de
+Steam. En `useLibrary.ts`, `deshabilitado` retira la fuente del inventario activo sin afirmar
+ausencia ni borrar el histórico. El frontend **no** duplica la política; esta reside en Rust.
+
 ### Excepciones verificadas
 
 | Comando | Estado | Comprobación |

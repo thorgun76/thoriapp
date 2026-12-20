@@ -164,7 +164,7 @@ Unifica Steam, Lutris, Heroic y Heronite en un solo formato de juego.
   (comando Tauri en `main.rs`, que llama antes a `catalogo_lanzadores::actualizar()`) devuelve
   `ReescaneoDeBiblioteca`: las **cuatro** fuentes por separado (`steam`, `lutris`, `heroic`,
   `heronite`), cada una un `ResultadoDeFuenteIpc<T>` con `juegos`, `cobertura`
-  (`CoberturaDeFuenteIpc`: `ausente`, `completa`, `parcial`, `no_disponible`) y `motivo`
+  (`CoberturaDeFuenteIpc`: `ausente`, `completa`, `parcial`, `no_disponible`, `deshabilitado`) y `motivo`
   opcional; sin campo combinado. La cobertura se traduce de `EstadoDeFuente`
   (`resultado_de_fuente_ipc`) y cada fuente se consulta con su lector productivo
   (`scan_library_en`, `scan_lutris_games_con_estado_con`, `scan_heroic_games_con_estado_con`,
@@ -179,6 +179,53 @@ Unifica Steam, Lutris, Heroic y Heronite en un solo formato de juego.
   dedupe por lanzador se extrajeron de `scan_all_launchers` a `aplicar_orden_y_dedupe_externos`
   (única implementación, reutilizada por los dos). Contrato cubierto por
   `launchers.rs::pruebas_reescaneo_biblioteca_inc06b1` (R1–R17).
+
+  **[PUB-STEAM.2.A] Política de soporte**: `launchers.rs::LANZADORES_SOPORTADOS` (`&["steam"]`)
+  es el único lugar donde se decide qué lanzadores se consultan; `soportado` aplica esa
+  política y `PoliticaDeSoporte`/`soportado_con` permiten inyectar otra en pruebas (sin
+  globals mutables ni variables de entorno). Cada frontera productiva comprueba la política
+  **antes** de localizar o leer la fuente y devuelve `EstadoDeFuente::Deshabilitado` (mapeado
+  a `CoberturaDeFuenteIpc::Deshabilitado`, quinto estado del contrato) sin tocar el disco:
+  `reescaneo_de_biblioteca_en_home_con_politica` (vía `leer_lutris_con_politica`,
+  `leer_heroic_con_politica`, `leer_heronite_con_politica`),
+  `scan_{lutris,heroic,heronite}_games_con_estado_segun`, `scan_{lutris,heroic,heronite}_games_segun`,
+  `hay_alguna_biblioteca_segun` y `scan_all_launchers_segun`. Steam no pasa por la política.
+  `EstadoDeFuente::Deshabilitado` no es ausencia ni fallo: no permite afirmar ausencia y
+  `cobertura_de` no lo cuenta como fuente presente (la cobertura de Steam no se degrada).
+  El inventario distingue los espacios afirmables (`ConsultaDeBiblioteca::espacios_afirmables`,
+  `inventario_de_datos_conservados_en`): un juego externo de una fuente deshabilitada queda
+  `SinEvidencia`, no `NoEncontrado`. En el frontend, `deshabilitado` no sustituye la lista
+  aceptada, no marca `coberturaLimitada` y retira `vacioConfirmado`. Pruebas:
+  `pruebas_public_support` (A1–A4, A10, A11), `pruebas_cobertura` (A5–A6) y
+  `pruebas_quinta_correccion` (A7–A9).
+- **[PUB-STEAM.2.A.1] Correcciones de auditoría**:
+  `catalogo_lanzadores.rs::leer_de_las_fuentes_en(home, politica)` es la frontera inyectable
+  del camino de producción (`leer_de_las_fuentes` la llama con `HOME` y `soportado`): lee
+  Steam **una sola vez** con `steam::scan_library_en` y decide por `steam.estado`
+  (`Parcial`/`NoDisponible` → `Lectura::Fallo`, que conserva el último catálogo válido;
+  `Completa`/`Ausente`/`Deshabilitado` → vacío legítimo), sin usar `hay_alguna_biblioteca`.
+  `launchers.rs::scan_all_launchers_segun` propaga la política a `scan_lutris_games_segun`,
+  `scan_heroic_games_segun` y `scan_heronite_games_segun`; los wrappers de API anterior sin
+  uso productivo llevan `#[cfg_attr(not(test), allow(dead_code))]`. En `useLibrary.ts`,
+  `sustituye` incluye `deshabilitado`: retira los juegos de la fuente del inventario activo
+  sin afirmar ausencia ni borrar histórico. Pruebas: `pruebas_public_support_2a1` (A) y
+  `pruebas_public_support` c1–c6 (C).
+- **[PUB-STEAM.2.A.2] Garantía de cobertura de fuentes deshabilitadas**:
+  `benchmarks.rs::ConsultaDeBiblioteca::espacios_afirmables` devuelve siempre el conjunto
+  real (sin los espacios deshabilitados) cuando hay alguna fuente `Deshabilitado`
+  (`tiene_deshabilitadas`), aunque la cobertura global sea `Parcial`/`NoDisponible`: el
+  atajo `None` («todos los espacios») queda reservado a cuando no hay ninguna fuente
+  deshabilitada. Así ninguna fuente deshabilitada permite `NoEncontrado` para sus juegos,
+  sea cual sea el estado de Steam o de las demás fuentes.
+  `consulta_de_biblioteca_con(steam, lutris, heroic, heronite)` es la frontera inyectable de
+  `consultar_biblioteca` (mismo cálculo con los cuatro resultados de escaneo dados) que
+  usan las regresiones g1–g6 de `pruebas_quinta_correccion`.
+- **[PUB-STEAM.2.A.3] Evidencia consolidada**: auditoría externa favorable sobre el ZIP
+  `/tmp/thoriapp-PUB-STEAM.2.A.3-auditoria.zip` (48 archivos + `MANIFEST.txt` + 22 en
+  `auditoria/`). **[PUB-STEAM.2.A.4] Consolidación documental**: estado, decisión de producto e
+  INC-03 preservado en `STATUS.md` §PUB-STEAM, `THORIAPP_HANDOFF.md` §1.4,
+  `docs/planificacion-fases.md` §Estado de PUB-STEAM y el resto de documentos. Código y pruebas
+  sin cambios (hashes idénticos a 2.A.3). Pendiente de commit del propietario y CI remoto.
 - **Integración del reescaneo integral (INC-06.B.2, B.2.1/B.2.2/r1/r2 — corrige C4-A02)**:
   `src/lib/api.ts::reescaneoDeBiblioteca` invoca el comando; `hooks/useLibrary.ts` define el
   estado de fuentes (`EstadoDeFuentes`, `FUENTES_INSTALADAS`), transiciones puras

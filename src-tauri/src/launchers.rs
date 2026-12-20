@@ -7,14 +7,53 @@ use std::path::{Path, PathBuf};
 use crate::profiles::IdentidadDeJuego;
 use crate::steam::LibGame;
 
+// ==================== Política de soporte (PUB-STEAM.2.A) ====================
+
+/// Lanzadores que esta versión de la aplicación **declara soportados**.
+///
+/// [PUB-STEAM.2.A] Único lugar donde se decide. Solo Steam se soporta en la próxima
+/// versión; Heroic, Lutris y Heronite conservan su implementación y sus pruebas, pero se
+/// dejan de consultar. Reincorporar uno es añadirlo a esta lista: no hay ajuste de
+/// usuario, ni feature de Cargo, ni bandera persistida.
+///
+/// La lista es **estática**: no hay globals mutables, así que las pruebas inyectan su
+/// propia política por argumento ([`soportado_con`]) en vez de cambiar esta.
+pub const LANZADORES_SOPORTADOS: &[&str] = &["steam"];
+
+/// ¿Se soporta `lanzador` con la política de producción?
+pub fn soportado(lanzador: &str) -> bool {
+    soportado_con(|l| LANZADORES_SOPORTADOS.contains(&l), lanzador)
+}
+
+/// Política de soporte explícita, para pruebas y para reincorporar un lanzador.
+pub type PoliticaDeSoporte = fn(&str) -> bool;
+
+/// Aplica una política explícita a un lanzador.
+///
+/// Existe para que las pruebas puedan activar un lanzador sin tocar `LANZADORES_SOPORTADOS`
+/// (que es constante) ni variables de entorno.
+pub fn soportado_con(politica: PoliticaDeSoporte, lanzador: &str) -> bool {
+    politica(lanzador)
+}
+
+/// Política que acepta todos los lanzadores. **Solo en pruebas**: reproduce el
+/// comportamiento anterior a PUB-STEAM.2.A para validar los escáneres externos.
+#[cfg(test)]
+pub(crate) fn todos_los_lanzadores(_: &str) -> bool {
+    true
+}
+
 // ==================== Reescaneo integral (INC-06.B.1) ====================
 
 /// Cobertura de **una** fuente en el reescaneo integral, tal como viaja por el IPC.
 ///
 /// [INC-06.B.1] Es la forma serializable de [`crate::cobertura::EstadoDeFuente`]: conserva
-/// sus **cuatro** estados y no colapsa `Ausente` en `Completa`. La interfaz necesita esa
+/// sus estados y no colapsa `Ausente` en `Completa`. La interfaz necesita esa
 /// diferencia para distinguir «la fuente no existe» de «la fuente se consultó y no tiene
 /// juegos», y para saber cuándo puede afirmar que la biblioteca está vacía.
+///
+/// [PUB-STEAM.2.A] `Deshabilitado` es la fuente que **no se consultó** por política de
+/// soporte: no dice que el lanzador falte ni que la lectura fallara.
 ///
 /// El motivo de `Parcial` y `NoDisponible` viaja aparte, en
 /// [`ResultadoDeFuenteIpc::motivo`], para no anidar variantes en el JSON.
@@ -28,6 +67,7 @@ pub enum CoberturaDeFuenteIpc {
     Completa,
     Parcial,
     NoDisponible,
+    Deshabilitado,
 }
 
 /// Resultado de **una** fuente en el reescaneo integral.
@@ -71,6 +111,8 @@ fn resultado_de_fuente_ipc<T>(
         EstadoDeFuente::NoDisponible { motivo } => {
             (CoberturaDeFuenteIpc::NoDisponible, Some(motivo))
         }
+        // [PUB-STEAM.2.A] Sin motivo: no hubo fallo, sólo una política.
+        EstadoDeFuente::Deshabilitado => (CoberturaDeFuenteIpc::Deshabilitado, None),
     };
     ResultadoDeFuenteIpc {
         juegos: r.juegos,
@@ -133,15 +175,26 @@ pub(crate) fn aplicar_orden_y_dedupe_externos(games: &mut Vec<ExternalGame>) {
 /// Las tres listas externas pasan por [`aplicar_orden_y_dedupe_externos`] cada una por su
 /// lado (consulta futura INC-06.B.4 del diseño).
 pub(crate) fn reescaneo_de_biblioteca_en_home(home: &Path) -> ReescaneoDeBiblioteca {
+    reescaneo_de_biblioteca_en_home_con_politica(home, soportado)
+}
+
+/// [PUB-STEAM.2.A] Reescaneo integral con **política explícita**.
+///
+/// La política se aplica **antes** de localizar o leer cada fuente externa: una fuente no
+/// soportada devuelve `Deshabilitado` sin tocar el disco. Steam es la fuente soportada por
+/// defecto y su lector no pasa por la política (`soportado` solo conoce las externas).
+///
+/// Las pruebas usan esta variante con [`todos_los_lanzadores`] para seguir validando los
+/// escáneres externos sin cambiar `HOME` ni la política de producción.
+pub(crate) fn reescaneo_de_biblioteca_en_home_con_politica(
+    home: &Path,
+    politica: PoliticaDeSoporte,
+) -> ReescaneoDeBiblioteca {
     let steam = resultado_de_fuente_ipc(crate::steam::scan_library_en(home));
 
-    let lutris = resultado_de_fuente_ipc(scan_lutris_games_con_estado_con(
-        localizar_lutris_en(home),
-    ));
-    let heroic = resultado_de_fuente_ipc(scan_heroic_games_con_estado_con(
-        localizar_heroic_en(home),
-    ));
-    let heronite = resultado_de_fuente_ipc(heronite_scan_en(&home.join(".local/share/heronite")));
+    let lutris = resultado_de_fuente_ipc(leer_lutris_con_politica(home, politica));
+    let heroic = resultado_de_fuente_ipc(leer_heroic_con_politica(home, politica));
+    let heronite = resultado_de_fuente_ipc(leer_heronite_con_politica(home, politica));
 
     let mut lutris = lutris;
     aplicar_orden_y_dedupe_externos(&mut lutris.juegos);
@@ -156,6 +209,39 @@ pub(crate) fn reescaneo_de_biblioteca_en_home(home: &Path) -> ReescaneoDeBibliot
         heroic,
         heronite,
     }
+}
+
+/// Lutris bajo un `home`, con política: si no se soporta, no se localiza nada.
+fn leer_lutris_con_politica(
+    home: &Path,
+    politica: PoliticaDeSoporte,
+) -> crate::cobertura::ResultadoDeEscaneo<ExternalGame> {
+    if !soportado_con(politica, "lutris") {
+        return crate::cobertura::ResultadoDeEscaneo::deshabilitado();
+    }
+    scan_lutris_games_con_estado_con(localizar_lutris_en(home))
+}
+
+/// Heroic bajo un `home`, con política: si no se soporta, no se localiza nada.
+fn leer_heroic_con_politica(
+    home: &Path,
+    politica: PoliticaDeSoporte,
+) -> crate::cobertura::ResultadoDeEscaneo<ExternalGame> {
+    if !soportado_con(politica, "heroic") {
+        return crate::cobertura::ResultadoDeEscaneo::deshabilitado();
+    }
+    scan_heroic_games_con_estado_con(localizar_heroic_en(home))
+}
+
+/// Heronite bajo un `home`, con política: si no se soporta, no se localiza nada.
+fn leer_heronite_con_politica(
+    home: &Path,
+    politica: PoliticaDeSoporte,
+) -> crate::cobertura::ResultadoDeEscaneo<ExternalGame> {
+    if !soportado_con(politica, "heronite") {
+        return crate::cobertura::ResultadoDeEscaneo::deshabilitado();
+    }
+    heronite_scan_en(&home.join(".local/share/heronite"))
 }
 
 /// Reescaneo integral de la biblioteca en el hogar real del proceso.
@@ -581,6 +667,7 @@ pub fn leer_config_de_lutris(yml: &Path) -> Option<LutrisConfig> {
 
 /// Criterio previo de Lutris: la primera candidata con `pga.db` visible. Se conserva tal
 /// cual para [`hay_alguna_biblioteca`]; la ruta con cobertura es [`localizar_lutris`].
+#[cfg_attr(not(test), allow(dead_code))]
 fn find_lutris_dir_anterior() -> Option<PathBuf> {
     let home = home_dir();
     [
@@ -593,6 +680,7 @@ fn find_lutris_dir_anterior() -> Option<PathBuf> {
 
 /// Criterio previo de Heroic: la primera candidata visible. Se conserva tal cual para
 /// [`hay_alguna_biblioteca`]; la ruta con cobertura es [`localizar_heroic`].
+#[cfg_attr(not(test), allow(dead_code))]
 fn find_heroic_dir_anterior() -> Option<PathBuf> {
     let home = home_dir();
     [
@@ -612,10 +700,23 @@ fn find_heroic_dir_anterior() -> Option<PathBuf> {
 /// este predicado alimenta el catálogo de identidades (`catalogo_lanzadores.rs`, fuera del
 /// alcance autorizado). Limitación preexistente documentada: un lanzador presente pero
 /// inaccesible no cuenta aquí.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn hay_alguna_biblioteca() -> bool {
-    find_lutris_dir_anterior().is_some()
-        || find_heroic_dir_anterior().is_some()
-        || home_dir().join(".local/share/heronite").is_dir()
+    hay_alguna_biblioteca_segun(soportado)
+}
+
+/// [PUB-STEAM.2.A] `hay_alguna_biblioteca` con **política explícita**.
+///
+/// La política se comprueba **antes** de mirar el disco: un lanzador no soportado no
+/// provoca ni una comprobación de existencia de su directorio. Steam no entra aquí: este
+/// predicado es el de lanzadores externos y su criterio no cambia.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn hay_alguna_biblioteca_segun(politica: PoliticaDeSoporte) -> bool {
+    let lutris = soportado_con(politica, "lutris") && find_lutris_dir_anterior().is_some();
+    let heroic = soportado_con(politica, "heroic") && find_heroic_dir_anterior().is_some();
+    let heronite = soportado_con(politica, "heronite")
+        && home_dir().join(".local/share/heronite").is_dir();
+    lutris || heroic || heronite
 }
 
 /// Escanea juegos de Lutris.
@@ -731,6 +832,17 @@ fn consultar_yml(y: &Path) -> EstadoDeYml {
 /// incompleta indistinguible de «no hay juegos», que es justo lo que hacía imposible saber
 /// si faltaba un homónimo.
 pub fn scan_lutris_games_con_estado() -> crate::cobertura::ResultadoDeEscaneo<ExternalGame> {
+    scan_lutris_games_con_estado_segun(soportado)
+}
+
+/// [PUB-STEAM.2.A] Lutris con **política explícita**: si no se soporta, devuelve
+/// `Deshabilitado` sin localizar ni leer nada.
+pub(crate) fn scan_lutris_games_con_estado_segun(
+    politica: PoliticaDeSoporte,
+) -> crate::cobertura::ResultadoDeEscaneo<ExternalGame> {
+    if !soportado_con(politica, "lutris") {
+        return crate::cobertura::ResultadoDeEscaneo::deshabilitado();
+    }
     scan_lutris_games_con_estado_con(localizar_lutris())
 }
 
@@ -986,8 +1098,14 @@ pub(crate) fn scan_lutris_games_con_estado_en(
 }
 
 /// Adaptador de la API anterior: solo los juegos.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn scan_lutris_games() -> Vec<ExternalGame> {
-    scan_lutris_games_con_estado().juegos
+    scan_lutris_games_segun(soportado)
+}
+
+/// [PUB-STEAM.2.A] Adaptador sin estado con **política explícita**.
+pub(crate) fn scan_lutris_games_segun(politica: PoliticaDeSoporte) -> Vec<ExternalGame> {
+    scan_lutris_games_con_estado_segun(politica).juegos
 }
 // ==================== HEROIC ====================
 
@@ -1996,6 +2114,17 @@ fn scan_heroic_sideload_games(dir: &Path) -> (Vec<ExternalGame>, Vec<String>) {
 /// conjunto es el peor de ellos, porque un catálogo corrupto de una tienda puede ocultar
 /// justo el juego que interesa identificar.
 pub fn scan_heroic_games_con_estado() -> crate::cobertura::ResultadoDeEscaneo<ExternalGame> {
+    scan_heroic_games_con_estado_segun(soportado)
+}
+
+/// [PUB-STEAM.2.A] Heroic con **política explícita**: si no se soporta, devuelve
+/// `Deshabilitado` sin localizar ni leer nada.
+pub(crate) fn scan_heroic_games_con_estado_segun(
+    politica: PoliticaDeSoporte,
+) -> crate::cobertura::ResultadoDeEscaneo<ExternalGame> {
+    if !soportado_con(politica, "heroic") {
+        return crate::cobertura::ResultadoDeEscaneo::deshabilitado();
+    }
     scan_heroic_games_con_estado_con(localizar_heroic())
 }
 
@@ -2127,8 +2256,14 @@ fn scan_heroic_en(heroic_dir: &Path) -> crate::cobertura::ResultadoDeEscaneo<Ext
 }
 
 /// Adaptador de la API anterior: solo los juegos.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn scan_heroic_games() -> Vec<ExternalGame> {
-    scan_heroic_games_con_estado().juegos
+    scan_heroic_games_segun(soportado)
+}
+
+/// [PUB-STEAM.2.A] Adaptador sin estado con **política explícita**.
+pub(crate) fn scan_heroic_games_segun(politica: PoliticaDeSoporte) -> Vec<ExternalGame> {
+    scan_heroic_games_con_estado_segun(politica).juegos
 }
 
 // ==================== HERONITE ====================
@@ -3098,6 +3233,17 @@ fn heronite_scan_en(data_dir: &Path) -> crate::cobertura::ResultadoDeEscaneo<Ext
 }
 
 pub fn scan_heronite_games_con_estado() -> crate::cobertura::ResultadoDeEscaneo<ExternalGame> {
+    scan_heronite_games_con_estado_segun(soportado)
+}
+
+/// [PUB-STEAM.2.A] Heronite con **política explícita**: si no se soporta, devuelve
+/// `Deshabilitado` sin localizar ni leer nada.
+pub(crate) fn scan_heronite_games_con_estado_segun(
+    politica: PoliticaDeSoporte,
+) -> crate::cobertura::ResultadoDeEscaneo<ExternalGame> {
+    if !soportado_con(politica, "heronite") {
+        return crate::cobertura::ResultadoDeEscaneo::deshabilitado();
+    }
     heronite_scan_en(&heronite_data_dir())
 }
 
@@ -3105,8 +3251,14 @@ pub fn scan_heronite_games_con_estado() -> crate::cobertura::ResultadoDeEscaneo<
 ///
 /// Pasa por la **misma** ruta que la variante con estado, así que un fallo de acceso produce
 /// cero juegos por la misma razón que allí sería `NoDisponible`, y no por otra.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn scan_heronite_games() -> Vec<ExternalGame> {
-    scan_heronite_games_con_estado().juegos
+    scan_heronite_games_segun(soportado)
+}
+
+/// [PUB-STEAM.2.A] Adaptador sin estado con **política explícita**.
+pub(crate) fn scan_heronite_games_segun(politica: PoliticaDeSoporte) -> Vec<ExternalGame> {
+    scan_heronite_games_con_estado_segun(politica).juegos
 }
 
 fn heronite_scan_con_estado(
@@ -3270,32 +3422,47 @@ fn heronite_merge_meta(
 // ==================== SCAN ALL ====================
 
 pub fn scan_all_launchers() -> Vec<ExternalGame> {
+    scan_all_launchers_segun(soportado)
+}
+
+/// [PUB-STEAM.2.A] `scan_all_launchers` con **política explícita**.
+///
+/// La política se comprueba **antes** de llamar a cada escáner externo, que a su vez
+/// localiza rutas al leerlas: una fuente no soportada no provoca ni una localización ni una
+/// lectura. La salida impresa se conserva solo para las fuentes que se consultan.
+pub(crate) fn scan_all_launchers_segun(politica: PoliticaDeSoporte) -> Vec<ExternalGame> {
     let mut all_games = Vec::new();
 
     println!("[Thoriapp] ============================================");
     println!("[Thoriapp] Iniciando escaneo de launchers externos...");
     println!("[Thoriapp] ============================================");
 
-    let lutris_games = scan_lutris_games();
-    println!(
-        "[Thoriapp] Lutris: {} juegos encontrados",
-        lutris_games.len()
-    );
-    all_games.extend(lutris_games);
+    if soportado_con(politica, "lutris") {
+        let lutris_games = scan_lutris_games_segun(politica);
+        println!(
+            "[Thoriapp] Lutris: {} juegos encontrados",
+            lutris_games.len()
+        );
+        all_games.extend(lutris_games);
+    }
 
-    let heroic_games = scan_heroic_games();
-    println!(
-        "[Thoriapp] Heroic: {} juegos encontrados",
-        heroic_games.len()
-    );
-    all_games.extend(heroic_games);
+    if soportado_con(politica, "heroic") {
+        let heroic_games = scan_heroic_games_segun(politica);
+        println!(
+            "[Thoriapp] Heroic: {} juegos encontrados",
+            heroic_games.len()
+        );
+        all_games.extend(heroic_games);
+    }
 
-    let heronite_games = scan_heronite_games();
-    println!(
-        "[Thoriapp] Heronite: {} juegos encontrados",
-        heronite_games.len()
-    );
-    all_games.extend(heronite_games);
+    if soportado_con(politica, "heronite") {
+        let heronite_games = scan_heronite_games_segun(politica);
+        println!(
+            "[Thoriapp] Heronite: {} juegos encontrados",
+            heronite_games.len()
+        );
+        all_games.extend(heronite_games);
+    }
 
     // Orden estable e insensible a mayúsculas; deduplica por (nombre, launcher)
     // para no perder el mismo juego si está en dos launchers distintos.
@@ -4493,7 +4660,7 @@ mod pruebas_integracion_adaptadores {
                  "winePrefix":"/home/jugador/Games/Heronite/Prefixes/otro"}}"#,
         );
 
-        let juegos = scan_heronite_games();
+        let juegos = scan_heronite_games_segun(todos_los_lanzadores);
 
         let eslabong = juegos
             .iter()
@@ -6329,7 +6496,7 @@ mod pruebas_heronite_f194 {
             fs::copy(&f, &d).unwrap();
         }
         // Las rutas de instalación de los fixtures apuntan al dir original: siguen válidas.
-        let rr = reescaneo_de_biblioteca_en_home(&hogar.ruta);
+        let rr = reescaneo_de_biblioteca_en_home_con_politica(&hogar.ruta, todos_los_lanzadores);
         assert_eq!(
             rr.heronite.cobertura,
             CoberturaDeFuenteIpc::Completa,
@@ -7489,13 +7656,13 @@ mod pruebas_heronite_f194 {
         );
 
         // Con estado.
-        let con_estado = scan_heronite_games_con_estado();
+        let con_estado = scan_heronite_games_con_estado_segun(todos_los_lanzadores);
         assert_eq!(con_estado.estado, EstadoDeFuente::Completa);
         assert_eq!(con_estado.juegos.len(), 1);
         assert_eq!(con_estado.juegos[0].name, "Juego API");
 
         // Sin estado: el mismo resultado, por la misma ruta.
-        let sin_estado = scan_heronite_games();
+        let sin_estado = scan_heronite_games_segun(todos_los_lanzadores);
         assert_eq!(
             sin_estado.iter().map(|j| j.name.clone()).collect::<Vec<_>>(),
             con_estado.juegos.iter().map(|j| j.name.clone()).collect::<Vec<_>>(),
@@ -7504,8 +7671,8 @@ mod pruebas_heronite_f194 {
 
         // Con la raíz ausente, las dos dicen lo mismo: vacío, y `Ausente` con estado.
         fs::remove_dir_all(&base).unwrap();
-        assert_eq!(scan_heronite_games_con_estado().estado, EstadoDeFuente::Ausente);
-        assert!(scan_heronite_games().is_empty());
+        assert_eq!(scan_heronite_games_con_estado_segun(todos_los_lanzadores).estado, EstadoDeFuente::Ausente);
+        assert!(scan_heronite_games_segun(todos_los_lanzadores).is_empty());
     }
 }
 
@@ -7650,6 +7817,7 @@ mod pruebas_cobertura_inc06a {
             }
             EstadoDeFuente::Ausente => "Ausente".to_string(),
             EstadoDeFuente::Completa => "Completa".to_string(),
+            EstadoDeFuente::Deshabilitado => "Deshabilitado".to_string(),
         }
     }
 
@@ -7709,7 +7877,7 @@ mod pruebas_cobertura_inc06a {
     #[test]
     fn t01_lutris_sin_instalacion_es_ausente() {
         let hogar = crate::launchers::pruebas_integracion_adaptadores::HogarTemporal::nuevo("inc06a-t01");
-        assert_eq!(scan_lutris_games_con_estado().estado, EstadoDeFuente::Ausente);
+        assert_eq!(scan_lutris_games_con_estado_segun(todos_los_lanzadores).estado, EstadoDeFuente::Ausente);
         drop(hogar);
     }
 
@@ -7723,7 +7891,7 @@ mod pruebas_cobertura_inc06a {
         crear_pga_db(&flatpak);
         insertar_juego_lutris(&flatpak, "JuegoFlatpak", "flatpak");
 
-        let r = scan_lutris_games_con_estado();
+        let r = scan_lutris_games_con_estado_segun(todos_los_lanzadores);
         assert_eq!(r.estado, EstadoDeFuente::Completa, "la nativa sin pga.db no es un fallo");
         assert_eq!(r.juegos.len(), 1);
         assert_eq!(r.juegos[0].name, "JuegoFlatpak");
@@ -7744,7 +7912,7 @@ mod pruebas_cobertura_inc06a {
         crear_pga_db(&flatpak);
         insertar_juego_lutris(&flatpak, "JuegoFlatpak", "flatpak");
 
-        let r = scan_lutris_games_con_estado();
+        let r = scan_lutris_games_con_estado_segun(todos_los_lanzadores);
         assert!(matches!(r.estado, EstadoDeFuente::NoDisponible { .. }), "{:?}", r.estado);
         assert!(r.juegos.is_empty());
         assert_eq!(
@@ -7767,7 +7935,7 @@ mod pruebas_cobertura_inc06a {
         crear_pga_db(&flatpak);
         insertar_juego_lutris(&flatpak, "JuegoFlatpak", "flatpak");
 
-        let r = scan_lutris_games_con_estado();
+        let r = scan_lutris_games_con_estado_segun(todos_los_lanzadores);
         assert_eq!(r.estado, EstadoDeFuente::Completa);
         assert_eq!(r.juegos.len(), 1);
         assert_eq!(r.juegos[0].name, "JuegoNativo");
@@ -7798,7 +7966,7 @@ mod pruebas_cobertura_inc06a {
             ),
             "t05: el entorno no reproduce PermissionDenied en metadata(pga.db) del directorio 000"
         );
-        let r = scan_lutris_games_con_estado();
+        let r = scan_lutris_games_con_estado_segun(todos_los_lanzadores);
         assert!(
             estado_es_parcial(&r.estado),
             "lectura parcial: {:?}",
@@ -7831,7 +7999,7 @@ mod pruebas_cobertura_inc06a {
             ),
             "t06: el entorno no reproduce PermissionDenied en metadata(pga.db) del directorio 000"
         );
-        let r = scan_lutris_games_con_estado();
+        let r = scan_lutris_games_con_estado_segun(todos_los_lanzadores);
         assert!(matches!(r.estado, EstadoDeFuente::NoDisponible { .. }), "{:?}", r.estado);
         assert!(r.juegos.is_empty());
         let motivo = motivo_de(&r.estado);
@@ -7859,7 +8027,7 @@ mod pruebas_cobertura_inc06a {
             ),
             "t07: se esperaba NotADirectory al consultar pga.db bajo un fichero regular"
         );
-        let r = scan_lutris_games_con_estado();
+        let r = scan_lutris_games_con_estado_segun(todos_los_lanzadores);
         assert!(matches!(r.estado, EstadoDeFuente::NoDisponible { .. }), "{:?}", r.estado);
         assert!(
             motivo_de(&r.estado).contains("pga.db de lutris no se pudo comprobar"),
@@ -7870,7 +8038,7 @@ mod pruebas_cobertura_inc06a {
         let flatpak = hogar.ruta.join(".var/app/net.lutris.Lutris/data/lutris");
         crear_pga_db(&flatpak);
         insertar_juego_lutris(&flatpak, "JuegoFlatpak", "flatpak");
-        let r = scan_lutris_games_con_estado();
+        let r = scan_lutris_games_con_estado_segun(todos_los_lanzadores);
         assert!(estado_es_parcial(&r.estado), "{:?}", r.estado);
         assert_eq!(r.juegos.len(), 1);
         assert_eq!(r.juegos[0].name, "JuegoFlatpak");
@@ -7890,7 +8058,7 @@ mod pruebas_cobertura_inc06a {
         fs::create_dir_all(flatpak.parent().unwrap()).unwrap();
         fs::write(&flatpak, b"soy un fichero").unwrap();
 
-        let r = scan_lutris_games_con_estado();
+        let r = scan_lutris_games_con_estado_segun(todos_los_lanzadores);
         assert_eq!(r.estado, EstadoDeFuente::Completa);
         assert_eq!(r.juegos.len(), 1);
         assert_eq!(r.juegos[0].name, "JuegoNativo");
@@ -8000,7 +8168,7 @@ mod pruebas_cobertura_inc06a {
     #[test]
     fn t12_heroic_sin_instalacion_es_ausente() {
         let hogar = crate::launchers::pruebas_integracion_adaptadores::HogarTemporal::nuevo("inc06a-t12");
-        assert_eq!(scan_heroic_games_con_estado().estado, EstadoDeFuente::Ausente);
+        assert_eq!(scan_heroic_games_con_estado_segun(todos_los_lanzadores).estado, EstadoDeFuente::Ausente);
         drop(hogar);
     }
 
@@ -8031,7 +8199,7 @@ mod pruebas_cobertura_inc06a {
             ),
             "t13: el entorno no reproduce PermissionDenied al consultar el catálogo de la carpeta 0o000"
         );
-        let r = scan_heroic_games_con_estado();
+        let r = scan_heroic_games_con_estado_segun(todos_los_lanzadores);
         assert!(estado_es_parcial(&r.estado), "{:?}", r.estado);
         assert!(r.juegos.is_empty());
         assert_eq!(r.fuentes_consultadas, vec![nativa.display().to_string()]);
@@ -8056,7 +8224,7 @@ mod pruebas_cobertura_inc06a {
         fs::create_dir_all(&flatpak).unwrap();
 
         let _bloqueo = Permisos::cerrar(&flatpak, 0o000);
-        let r = scan_heroic_games_con_estado();
+        let r = scan_heroic_games_con_estado_segun(todos_los_lanzadores);
         assert_eq!(r.estado, EstadoDeFuente::Completa);
         assert_eq!(r.juegos.len(), 1);
         assert_eq!(r.juegos[0].name, "JuegoNativo");
@@ -8076,7 +8244,7 @@ mod pruebas_cobertura_inc06a {
         let inst = hogar.ruta.join("Games/Flat");
         fs::create_dir_all(&inst).unwrap();
         heroic_con_epic(&flatpak, "JuegoFlatpak", "flat", &inst);
-        let r = scan_heroic_games_con_estado();
+        let r = scan_heroic_games_con_estado_segun(todos_los_lanzadores);
         assert!(matches!(r.estado, EstadoDeFuente::NoDisponible { .. }), "{:?}", r.estado);
         assert!(r.juegos.is_empty());
         assert!(motivo_de(&r.estado).contains("tipo incompatible"), "{}", motivo_de(&r.estado));
@@ -8100,7 +8268,7 @@ mod pruebas_cobertura_inc06a {
             ),
             "t16: el entorno no reproduce PermissionDenied en metadata(nativa) con el padre 0o000"
         );
-        let r = scan_heroic_games_con_estado();
+        let r = scan_heroic_games_con_estado_segun(todos_los_lanzadores);
         assert!(matches!(r.estado, EstadoDeFuente::NoDisponible { .. }), "{:?}", r.estado);
         assert!(r.juegos.is_empty());
         assert!(motivo_de(&r.estado).contains("no consultable"), "{}", motivo_de(&r.estado));
@@ -8118,7 +8286,7 @@ mod pruebas_cobertura_inc06a {
         let flatpak = hogar.ruta.join(".var/app/com.heroicgameslauncher.hgl/config/heroic");
         fs::create_dir_all(flatpak.parent().unwrap()).unwrap();
         fs::write(&flatpak, b"x").unwrap();
-        let r = scan_heroic_games_con_estado();
+        let r = scan_heroic_games_con_estado_segun(todos_los_lanzadores);
         assert_eq!(r.estado, EstadoDeFuente::Completa);
         assert_eq!(r.juegos.len(), 1);
         assert_eq!(r.juegos[0].name, "JuegoNativo");
@@ -8576,12 +8744,12 @@ mod pruebas_cobertura_inc06a {
     #[test]
     fn t34_hay_alguna_biblioteca_conserva_semantica() {
         let hogar = crate::launchers::pruebas_integracion_adaptadores::HogarTemporal::nuevo("inc06a-t34");
-        assert!(!hay_alguna_biblioteca());
+        assert!(!hay_alguna_biblioteca_segun(todos_los_lanzadores));
         let lutris = hogar.ruta.join(".local/share/lutris");
         fs::create_dir_all(&lutris).unwrap();
-        assert!(!hay_alguna_biblioteca(), "sin pga.db no cuenta (como antes)");
+        assert!(!hay_alguna_biblioteca_segun(todos_los_lanzadores), "sin pga.db no cuenta (como antes)");
         crear_pga_db(&lutris);
-        assert!(hay_alguna_biblioteca());
+        assert!(hay_alguna_biblioteca_segun(todos_los_lanzadores));
         drop(hogar);
     }
 
@@ -8624,8 +8792,8 @@ mod pruebas_cobertura_inc06a {
             ),
             "t37: el entorno no reproduce PermissionDenied en metadata(nativa)"
         );
-        let h1 = std::thread::spawn(|| (scan_lutris_games_con_estado(), scan_heroic_games_con_estado()));
-        let h2 = std::thread::spawn(|| (scan_lutris_games_con_estado(), scan_heroic_games_con_estado()));
+        let h1 = std::thread::spawn(|| (scan_lutris_games_con_estado_segun(todos_los_lanzadores), scan_heroic_games_con_estado_segun(todos_los_lanzadores)));
+        let h2 = std::thread::spawn(|| (scan_lutris_games_con_estado_segun(todos_los_lanzadores), scan_heroic_games_con_estado_segun(todos_los_lanzadores)));
         let fuente_l = flatpak_l.join("pga.db").display().to_string();
         let fuente_h = flatpak_h.display().to_string();
         for (l, h) in [h1.join().expect("hilo 1"), h2.join().expect("hilo 2")] {
@@ -8749,7 +8917,7 @@ mod pruebas_cobertura_inc06a {
             "t38: el .yml requerido debe ser legible"
         );
 
-        let r = scan_lutris_games_con_estado();
+        let r = scan_lutris_games_con_estado_segun(todos_los_lanzadores);
         assert_eq!(r.estado, EstadoDeFuente::Completa, "{:?}", r.estado);
         let nombres: Vec<&str> = r.juegos.iter().map(|j| j.name.as_str()).collect();
         assert_eq!(nombres, vec!["JuegoNativo"]);
@@ -8796,7 +8964,7 @@ mod pruebas_cobertura_inc06a {
             ),
         }
 
-        let r = scan_lutris_games_con_estado();
+        let r = scan_lutris_games_con_estado_segun(todos_los_lanzadores);
         assert!(matches!(r.estado, EstadoDeFuente::NoDisponible { .. }), "{:?}", r.estado);
         assert!(r.juegos.is_empty());
         assert_eq!(r.fuentes_consultadas, vec![db.display().to_string()]);
@@ -8837,7 +9005,7 @@ mod pruebas_cobertura_inc06a {
             "t40: el catálogo Epic requerido debe ser legible"
         );
 
-        let r = scan_heroic_games_con_estado();
+        let r = scan_heroic_games_con_estado_segun(todos_los_lanzadores);
         assert_eq!(r.estado, EstadoDeFuente::Completa, "{:?}", r.estado);
         let nombres: Vec<&str> = r.juegos.iter().map(|j| j.name.as_str()).collect();
         assert_eq!(nombres, vec!["JuegoNativo"]);
@@ -8861,7 +9029,7 @@ mod pruebas_cobertura_inc06a {
             Ok(m) => assert!(m.is_dir(), "t41: pga.db debe ser un directorio"),
             Err(e) => panic!("t41: metadata(pga.db) debe dar Ok: {}", e),
         }
-        let r = scan_lutris_games_con_estado();
+        let r = scan_lutris_games_con_estado_segun(todos_los_lanzadores);
         assert!(matches!(r.estado, EstadoDeFuente::NoDisponible { .. }), "{:?}", r.estado);
         assert!(r.juegos.is_empty());
         assert_eq!(r.fuentes_consultadas, vec![db.display().to_string()]);
@@ -9138,6 +9306,7 @@ mod pruebas_reescaneo_biblioteca_inc06b1 {
             CoberturaDeFuenteIpc::Completa => "completa",
             CoberturaDeFuenteIpc::Parcial => "parcial",
             CoberturaDeFuenteIpc::NoDisponible => "no_disponible",
+            CoberturaDeFuenteIpc::Deshabilitado => "deshabilitado",
         }
     }
 
@@ -9279,7 +9448,7 @@ mod pruebas_reescaneo_biblioteca_inc06b1 {
         heroic_vacio(home);
         heronite_vacio(home);
 
-        let r = reescaneo_de_biblioteca_en_home(home);
+        let r = reescaneo_de_biblioteca_en_home_con_politica(home, todos_los_lanzadores);
         assert_eq!(coberturas(&r), ["completa", "completa", "completa", "completa"]);
         assert!(r.steam.juegos.is_empty());
         assert!(r.lutris.juegos.is_empty());
@@ -9311,7 +9480,7 @@ mod pruebas_reescaneo_biblioteca_inc06b1 {
     #[test]
     fn r03_las_cuatro_ausentes_es_ausente_en_cada_una() {
         let hogar = Hogar::nuevo("r03");
-        let r = reescaneo_de_biblioteca_en_home(&hogar.ruta);
+        let r = reescaneo_de_biblioteca_en_home_con_politica(&hogar.ruta, todos_los_lanzadores);
         assert_eq!(coberturas(&r), ["ausente", "ausente", "ausente", "ausente"]);
         assert!(r.steam.juegos.is_empty());
         assert!(r.lutris.juegos.is_empty());
@@ -9353,7 +9522,7 @@ mod pruebas_reescaneo_biblioteca_inc06b1 {
         lutris_vacio(home);
         heroic_vacio(home);
 
-        let r = reescaneo_de_biblioteca_en_home(home);
+        let r = reescaneo_de_biblioteca_en_home_con_politica(home, todos_los_lanzadores);
         assert_eq!(coberturas(&r), ["parcial", "completa", "completa", "parcial"]);
 
         // Steam: el juego válido viaja, con la cobertura que dice que falta otro.
@@ -9402,7 +9571,7 @@ mod pruebas_reescaneo_biblioteca_inc06b1 {
         manifiesto_steam(home, 4623570, "Deskrawl");
         heronite_con_juego(home, "soulmask", "Soulmask");
 
-        let r = reescaneo_de_biblioteca_en_home(home);
+        let r = reescaneo_de_biblioteca_en_home_con_politica(home, todos_los_lanzadores);
         assert_eq!(coberturas(&r), ["completa", "no_disponible", "no_disponible", "completa"]);
         assert!(r.lutris.juegos.is_empty());
         assert!(r.heroic.juegos.is_empty());
@@ -9446,7 +9615,7 @@ mod pruebas_reescaneo_biblioteca_inc06b1 {
             "r05b: el entorno no reproduce PermissionDenied en metadata(HOME/.local/share/heronite)"
         );
 
-        let r = reescaneo_de_biblioteca_en_home(home);
+        let r = reescaneo_de_biblioteca_en_home_con_politica(home, todos_los_lanzadores);
         assert_ne!(
             r.heronite.cobertura,
             CoberturaDeFuenteIpc::Ausente,
@@ -9496,7 +9665,7 @@ mod pruebas_reescaneo_biblioteca_inc06b1 {
         );
         escribir_catalogo(&heronite_dir(home), "store_cache/gog_library.json", "{ roto");
         // Steam, Lutris y Heroic ausentes.
-        let r = reescaneo_de_biblioteca_en_home(home);
+        let r = reescaneo_de_biblioteca_en_home_con_politica(home, todos_los_lanzadores);
         assert_eq!(coberturas(&r), ["ausente", "ausente", "ausente", "parcial"]);
         assert_eq!(r.heronite.juegos.len(), 1, "el juego legible no se pierde");
         assert_eq!(r.heronite.juegos[0].name, "Soulmask");
@@ -9504,7 +9673,7 @@ mod pruebas_reescaneo_biblioteca_inc06b1 {
 
         // Y una consulta repetida sobre el mismo disco da exactamente lo mismo: no hay
         // estado entre llamadas que arrastre una lectura previa.
-        let otra = reescaneo_de_biblioteca_en_home(home);
+        let otra = reescaneo_de_biblioteca_en_home_con_politica(home, todos_los_lanzadores);
         assert_eq!(
             serde_json::to_value(&r).unwrap(),
             serde_json::to_value(&otra).unwrap()
@@ -9541,7 +9710,7 @@ mod pruebas_reescaneo_biblioteca_inc06b1 {
         // Heronite: completa con un juego.
         heronite_con_juego(home, "soulmask", "Soulmask");
 
-        let r = reescaneo_de_biblioteca_en_home(home);
+        let r = reescaneo_de_biblioteca_en_home_con_politica(home, todos_los_lanzadores);
         assert_eq!(coberturas(&r), ["completa", "parcial", "no_disponible", "completa"]);
         assert_eq!(r.steam.juegos.len(), 1);
         // Lutris: el juego sano viaja; el del `.yml` no consultable se omite y se informa.
@@ -9571,7 +9740,7 @@ mod pruebas_reescaneo_biblioteca_inc06b1 {
         let home = &hogar.ruta;
         // Heroic como fichero regular: NoDisponible.
         escribir(&heroic_dir(home), "no soy un directorio");
-        let rota = reescaneo_de_biblioteca_en_home(home);
+        let rota = reescaneo_de_biblioteca_en_home_con_politica(home, todos_los_lanzadores);
         assert_eq!(rota.heroic.cobertura, CoberturaDeFuenteIpc::NoDisponible);
         assert!(rota.heroic.juegos.is_empty());
         assert!(rota.heroic.motivo.is_some());
@@ -9579,7 +9748,7 @@ mod pruebas_reescaneo_biblioteca_inc06b1 {
         // Se arregla la instalación: carpeta con un juego de Epic.
         fs::remove_file(heroic_dir(home)).unwrap();
         heroic_con_epic(home, "Tattoo Tycoon", "tattoo");
-        let buena = reescaneo_de_biblioteca_en_home(home);
+        let buena = reescaneo_de_biblioteca_en_home_con_politica(home, todos_los_lanzadores);
         assert_eq!(buena.heroic.cobertura, CoberturaDeFuenteIpc::Completa);
         assert_eq!(buena.heroic.motivo, None);
         assert_eq!(buena.heroic.juegos.len(), 1);
@@ -9643,7 +9812,7 @@ mod pruebas_reescaneo_biblioteca_inc06b1 {
         heroic_con_epic(home, "Tattoo Tycoon", "tattoo");
         heronite_con_juego(home, "soulmask", "Soulmask");
 
-        let r = reescaneo_de_biblioteca_en_home(home);
+        let r = reescaneo_de_biblioteca_en_home_con_politica(home, todos_los_lanzadores);
         let v = serde_json::to_value(&r).unwrap();
         let obj = v.as_object().expect("objeto raíz");
         let mut claves: Vec<&str> = obj.keys().map(|k| k.as_str()).collect();
@@ -9716,7 +9885,7 @@ mod pruebas_reescaneo_biblioteca_inc06b1 {
         // Un `NoDisponible` en JSON lleva `motivo`; una `Ausente` no.
         let h2 = hogar.hogar_extra("json-b");
         escribir(&heroic_dir(&h2), "no soy un directorio");
-        let r2 = reescaneo_de_biblioteca_en_home(&h2);
+        let r2 = reescaneo_de_biblioteca_en_home_con_politica(&h2, todos_los_lanzadores);
         let v2 = serde_json::to_value(&r2).unwrap();
         assert_eq!(v2["steam"]["cobertura"], "ausente");
         assert!(v2["steam"].get("motivo").is_none());
@@ -10046,7 +10215,7 @@ mod pruebas_reescaneo_biblioteca_inc06b1 {
             .collect();
 
         let antes = instantanea(home);
-        let r = reescaneo_de_biblioteca_en_home(home);
+        let r = reescaneo_de_biblioteca_en_home_con_politica(home, todos_los_lanzadores);
         let despues = instantanea(home);
         arbol_sin_escrituras(&antes, &despues);
         // Y de paso: la lectura sí encontró las cuatro fuentes.
@@ -10066,7 +10235,7 @@ mod pruebas_reescaneo_biblioteca_inc06b1 {
 
         // La `pga.db` en concreto: sus bytes no cambian (lectura con READ_ONLY).
         let db_antes = fs::read(lutris.join("pga.db")).unwrap();
-        let _ = reescaneo_de_biblioteca_en_home(home);
+        let _ = reescaneo_de_biblioteca_en_home_con_politica(home, todos_los_lanzadores);
         let db_despues = fs::read(lutris.join("pga.db")).unwrap();
         assert_eq!(db_antes, db_despues, "la base de Lutris se modificó");
         // Y los catálogos externos de Heronite y el manifiesto de Steam, byte a byte.
@@ -10115,7 +10284,7 @@ mod pruebas_reescaneo_biblioteca_inc06b1 {
         );
         heronite_con_juego(home, "soulmask", "Soulmask");
 
-        let r = reescaneo_de_biblioteca_en_home(home);
+        let r = reescaneo_de_biblioteca_en_home_con_politica(home, todos_los_lanzadores);
 
         // Steam: el lector del reescaneo es exactamente `scan_library_en`.
         let steam = crate::steam::scan_library_en(home);
@@ -10136,7 +10305,7 @@ mod pruebas_reescaneo_biblioteca_inc06b1 {
             v
         };
 
-        let lutris_productivo = scan_lutris_games_con_estado();
+        let lutris_productivo = scan_lutris_games_con_estado_segun(todos_los_lanzadores);
         assert_eq!(lutris_productivo.estado, EstadoDeFuente::Completa);
         assert_eq!(r.lutris.cobertura, CoberturaDeFuenteIpc::Completa);
         assert_eq!(
@@ -10144,7 +10313,7 @@ mod pruebas_reescaneo_biblioteca_inc06b1 {
             ordenado(resumen(&lutris_productivo.juegos))
         );
 
-        let heroic_productivo = scan_heroic_games_con_estado();
+        let heroic_productivo = scan_heroic_games_con_estado_segun(todos_los_lanzadores);
         assert_eq!(heroic_productivo.estado, EstadoDeFuente::Completa);
         assert_eq!(r.heroic.cobertura, CoberturaDeFuenteIpc::Completa);
         assert_eq!(
@@ -10152,7 +10321,7 @@ mod pruebas_reescaneo_biblioteca_inc06b1 {
             ordenado(resumen(&heroic_productivo.juegos))
         );
 
-        let heronite_productivo = scan_heronite_games_con_estado();
+        let heronite_productivo = scan_heronite_games_con_estado_segun(todos_los_lanzadores);
         assert_eq!(heronite_productivo.estado, EstadoDeFuente::Completa);
         assert_eq!(r.heronite.cobertura, CoberturaDeFuenteIpc::Completa);
         assert_eq!(
@@ -10165,7 +10334,7 @@ mod pruebas_reescaneo_biblioteca_inc06b1 {
     // R17 · El lector integral lee el hogar indicado y no depende de un `HOME` ajeno
     // ---------------------------------------------------------------------------------
 
-    /// R17 · `reescaneo_de_biblioteca_en_home(h)` lee **solo** `h`: dos hogares distintos
+    /// R17 · `reescaneo_de_biblioteca_en_home_con_politica(h)` lee **solo** `h`: dos hogares distintos
     /// (uno con juegos y otro vacío) dan cada uno su resultado, aunque el `HOME` del proceso
     /// sea el de la prueba. Tras la consulta, el `HOME` del proceso sigue siendo el suyo.
     #[test]
@@ -10194,8 +10363,8 @@ mod pruebas_reescaneo_biblioteca_inc06b1 {
 
         let home_antes = std::env::var_os("HOME");
 
-        let ra = reescaneo_de_biblioteca_en_home(&a);
-        let rb = reescaneo_de_biblioteca_en_home(&b);
+        let ra = reescaneo_de_biblioteca_en_home_con_politica(&a, todos_los_lanzadores);
+        let rb = reescaneo_de_biblioteca_en_home_con_politica(&b, todos_los_lanzadores);
 
         // Cada hogar: juegos, coberturas y que no aparezca nada del otro.
         // Comprueba un hogar: un único juego por fuente con la identidad de su lanzador,
@@ -10308,5 +10477,426 @@ mod pruebas_reescaneo_biblioteca_inc06b1 {
             std::env::var_os("HOME").map(PathBuf::from),
             Some(hogar.ruta.clone())
         );
+    }
+}
+
+// ==================== [PUB-STEAM.2.A] Política de soporte: pruebas A1–A4, A10, A11 ====================
+
+#[cfg(test)]
+mod pruebas_public_support {
+    use super::*;
+    use crate::launchers::pruebas_integracion_adaptadores::HogarTemporal;
+
+    // ---- Fixtures mínimos y autónomos (no dependen de helpers privados de otros módulos) ----
+
+    fn escribir(ruta: &Path, contenido: &str) {
+        fs::create_dir_all(ruta.parent().unwrap()).unwrap();
+        fs::write(ruta, contenido).unwrap();
+    }
+
+    /// Raíz de Steam presente y sin manifiestos (`Completa` con cero juegos).
+    fn steam_vacio(home: &Path) {
+        fs::create_dir_all(home.join(".local/share/Steam/steamapps")).unwrap();
+    }
+
+    /// Lutris nativo con un juego instalado (`Completa` con un juego).
+    fn lutris_con_juego(home: &Path, nombre: &str, configpath: &str) {
+        let dir = home.join(".local/share/lutris");
+        fs::create_dir_all(dir.join("games")).unwrap();
+        let conn = Connection::open(dir.join("pga.db")).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE games (
+                id INTEGER PRIMARY KEY,
+                name TEXT CHECK (name IS NOT NULL),
+                runner TEXT,
+                directory TEXT,
+                configpath TEXT,
+                service TEXT,
+                service_id TEXT,
+                installed INTEGER
+            );",
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO games (name, runner, directory, configpath, installed) \
+             VALUES (?1, 'linux', ?2, ?3, 1)",
+            rusqlite::params![
+                nombre,
+                dir.join("games").join(configpath).display().to_string(),
+                configpath
+            ],
+        )
+        .unwrap();
+        escribir(
+            &dir.join("games").join(format!("{configpath}.yml")),
+            &format!(
+                "game:\n  exe: /usr/bin/{}\n  prefix: /tmp/prefijo-de-prueba\n",
+                nombre.to_lowercase()
+            ),
+        );
+    }
+
+    /// Heroic con un juego de Epic instalado, con carpeta real dentro del hogar.
+    fn heroic_con_epic(home: &Path, titulo: &str, app: &str) {
+        let dir = home.join(".config/heroic");
+        let instalado = home.join("Games/Heroic").join(app);
+        fs::create_dir_all(&instalado).unwrap();
+        escribir(
+            &dir.join("legendaryConfig/legendary/installed.json"),
+            &format!(
+                r#"{{"{app}":{{"app_name":"{app}","title":"{titulo}",
+                     "install":{{"executable":"{titulo}.exe","install_path":"{ruta}",
+                                 "platform":"Windows","is_dlc":false}}}}}}"#,
+                ruta = instalado.display()
+            ),
+        );
+    }
+
+    /// Heronite con un juego `sideload` instalado (carpeta y `.exe` reales).
+    fn heronite_con_juego(home: &Path, clave: &str, titulo: &str) {
+        let dir = home.join(".local/share/heronite");
+        let carpeta = dir.join(format!("juegos/{clave}"));
+        fs::create_dir_all(&carpeta).unwrap();
+        fs::write(carpeta.join("juego.exe"), b"MZ").unwrap();
+        let entrada = serde_json::json!({
+            "runner": "sideload",
+            "app_name": clave,
+            "title": titulo,
+            "is_installed": true,
+            "install": {
+                "install_path": carpeta.display().to_string(),
+                "executable": "juego.exe"
+            }
+        })
+        .to_string();
+        escribir(
+            &dir.join("sideload_apps/library.json"),
+            &format!("{{\"games\":[{}]}}", entrada),
+        );
+    }
+
+    /// A1 · La política de producción declara soportado **solo** Steam. No hay ajuste de
+    /// usuario ni bandera: es una constante de módulo.
+    #[test]
+    fn a1_la_politica_de_produccion_solo_soporta_steam() {
+        assert_eq!(LANZADORES_SOPORTADOS, &["steam"]);
+        assert!(soportado("steam"));
+        assert!(!soportado("lutris"));
+        assert!(!soportado("heroic"));
+        assert!(!soportado("heronite"));
+        assert!(!soportado("cualquier-otro"));
+    }
+
+    /// A2 · Reincorporar un lanzador es una política, no un cambio de constante: con una
+    /// política que acepte solo a uno, solo ese se consulta.
+    #[test]
+    fn a2_reincorporar_cada_lanzador_por_politica_inyectada() {
+        fn solo_lutris(l: &str) -> bool {
+            l == "lutris" || l == "steam"
+        }
+        fn solo_heroic(l: &str) -> bool {
+            l == "heroic" || l == "steam"
+        }
+        fn solo_heronite(l: &str) -> bool {
+            l == "heronite" || l == "steam"
+        }
+        for (pol, esperado) in [
+            (solo_lutris as PoliticaDeSoporte, "lutris"),
+            (solo_heroic as PoliticaDeSoporte, "heroic"),
+            (solo_heronite as PoliticaDeSoporte, "heronite"),
+        ] {
+            let hogar = HogarTemporal::nuevo("pubsteam2a-a2");
+            let home = &hogar.ruta;
+            steam_vacio(home);
+            lutris_con_juego(home, "JuegoLutris", "l1");
+            heroic_con_epic(home, "JuegoHeroic", "h1");
+            heronite_con_juego(home, "h1", "JuegoHeronite");
+
+            let r = reescaneo_de_biblioteca_en_home_con_politica(home, pol);
+            assert_eq!(
+                r.steam.cobertura,
+                CoberturaDeFuenteIpc::Completa,
+                "Steam siempre se consulta"
+            );
+            for nombre in ["lutris", "heroic", "heronite"] {
+                let c = match nombre {
+                    "lutris" => &r.lutris.cobertura,
+                    "heroic" => &r.heroic.cobertura,
+                    _ => &r.heronite.cobertura,
+                };
+                if nombre == esperado {
+                    assert_ne!(
+                        *c,
+                        CoberturaDeFuenteIpc::Deshabilitado,
+                        "{nombre} reincorporado debe consultarse con su política"
+                    );
+                } else {
+                    assert_eq!(
+                        *c,
+                        CoberturaDeFuenteIpc::Deshabilitado,
+                        "{nombre} no reincorporado sigue deshabilitado"
+                    );
+                }
+            }
+        }
+    }
+
+    /// A3 · La política se aplica **antes** de tocar el disco: con las fuentes externas
+    /// deshabilitadas, ni se leen ni devuelven juegos ni rutas consultadas, aunque haya
+    /// instalaciones externas presentes.
+    #[test]
+    fn a3_deshabilitado_no_consulta_la_fuente_ni_devuelve_rutas() {
+        let hogar = HogarTemporal::nuevo("pubsteam2a-a3");
+        let home = &hogar.ruta;
+        steam_vacio(home);
+        lutris_con_juego(home, "JuegoLutris", "l1");
+        heroic_con_epic(home, "JuegoHeroic", "h1");
+        heronite_con_juego(home, "h1", "JuegoHeronite");
+
+        let r = reescaneo_de_biblioteca_en_home(home);
+        assert_eq!(r.lutris.cobertura, CoberturaDeFuenteIpc::Deshabilitado);
+        assert_eq!(r.heroic.cobertura, CoberturaDeFuenteIpc::Deshabilitado);
+        assert_eq!(r.heronite.cobertura, CoberturaDeFuenteIpc::Deshabilitado);
+        assert!(r.lutris.juegos.is_empty());
+        assert!(r.heroic.juegos.is_empty());
+        assert!(r.heronite.juegos.is_empty(), "no se leyó nada de la fuente");
+        assert_eq!(r.lutris.motivo, None, "deshabilitado no es un fallo con motivo");
+        assert_eq!(r.heroic.motivo, None);
+        assert_eq!(r.heronite.motivo, None);
+
+        // Los escáneres públicos también respetan la política de producción.
+        assert_eq!(
+            scan_lutris_games_con_estado().estado,
+            crate::cobertura::EstadoDeFuente::Deshabilitado
+        );
+        assert_eq!(
+            scan_heroic_games_con_estado().estado,
+            crate::cobertura::EstadoDeFuente::Deshabilitado
+        );
+        assert_eq!(
+            scan_heronite_games_con_estado().estado,
+            crate::cobertura::EstadoDeFuente::Deshabilitado
+        );
+        assert!(scan_lutris_games().is_empty());
+        assert!(scan_heroic_games().is_empty());
+        assert!(scan_heronite_games().is_empty());
+        assert!(!hay_alguna_biblioteca(), "con la política de producción, nunca mira externas");
+    }
+
+    /// A4 · Coherencia en todos los puntos de entrada productivos: con la política de
+    /// producción, todos informan `Deshabilitado` para las fuentes externas.
+    #[test]
+    fn a4_todos_los_puntos_de_entrada_son_coherentes() {
+        let hogar = HogarTemporal::nuevo("pubsteam2a-a4");
+        let home = &hogar.ruta;
+        steam_vacio(home);
+        lutris_con_juego(home, "JuegoLutris", "l1");
+
+        let r = reescaneo_de_biblioteca_en_home(home);
+        assert_eq!(r.lutris.cobertura, CoberturaDeFuenteIpc::Deshabilitado);
+
+        assert_eq!(
+            scan_lutris_games_con_estado().estado,
+            crate::cobertura::EstadoDeFuente::Deshabilitado
+        );
+        assert_eq!(
+            scan_heroic_games_con_estado().estado,
+            crate::cobertura::EstadoDeFuente::Deshabilitado
+        );
+        assert_eq!(
+            scan_heronite_games_con_estado().estado,
+            crate::cobertura::EstadoDeFuente::Deshabilitado
+        );
+
+        assert!(!hay_alguna_biblioteca());
+        assert!(scan_lutris_games().is_empty());
+
+        let todos = scan_all_launchers_segun(soportado);
+        assert!(
+            todos.is_empty(),
+            "ninguna fuente externa se consulta con la política de producción: {:?}",
+            todos.iter().map(|j| j.name.clone()).collect::<Vec<_>>()
+        );
+    }
+
+    /// A10 · Las identidades externas acreditadas se preservan: la política de soporte no
+    /// toca el catálogo ni las identidades, solo la consulta de la biblioteca.
+    #[test]
+    fn a10_identidades_externas_se_preservan() {
+        use crate::profiles::IdentidadDeJuego;
+        let lutris = IdentidadDeJuego::Externo {
+            lanzador: "lutris".into(),
+            espacio: None,
+            id: "vintage-story-123".into(),
+        };
+        let heroic = IdentidadDeJuego::Externo {
+            lanzador: "heroic".into(),
+            espacio: Some("epic".into()),
+            id: "control".into(),
+        };
+        let heronite = IdentidadDeJuego::Externo {
+            lanzador: "heronite".into(),
+            espacio: None,
+            id: "eslabong".into(),
+        };
+        for id in [&lutris, &heroic, &heronite] {
+            assert!(id.validar().is_ok(), "la identidad sigue siendo válida");
+            assert!(id.clave().is_some(), "conserva su clave estructurada");
+        }
+        assert_eq!(lutris.clave().as_deref(), Some("lutris:vintage-story-123"));
+        assert_eq!(heroic.clave().as_deref(), Some("heroic:epic:control"));
+        assert_eq!(heronite.clave().as_deref(), Some("heronite:eslabong"));
+    }
+
+    /// A11 · Contrato Rust–TypeScript: los cinco estados de `CoberturaDeFuenteIpc` se
+    /// serializan en `snake_case` y el frontend los declara. `Deshabilitado` viaja como
+    /// `"deshabilitado"`, distinto de `"ausente"`.
+    #[test]
+    fn a11_contrato_de_cobertura_coincide_con_el_frontend() {
+        fn json(c: &CoberturaDeFuenteIpc) -> String {
+            serde_json::to_string(c).unwrap()
+        }
+        assert_eq!(json(&CoberturaDeFuenteIpc::Ausente), "\"ausente\"");
+        assert_eq!(json(&CoberturaDeFuenteIpc::Completa), "\"completa\"");
+        assert_eq!(json(&CoberturaDeFuenteIpc::Parcial), "\"parcial\"");
+        assert_eq!(json(&CoberturaDeFuenteIpc::NoDisponible), "\"no_disponible\"");
+        assert_eq!(
+            json(&CoberturaDeFuenteIpc::Deshabilitado),
+            "\"deshabilitado\""
+        );
+
+        assert_ne!(
+            json(&CoberturaDeFuenteIpc::Deshabilitado),
+            json(&CoberturaDeFuenteIpc::Ausente),
+            "deshabilitado no es ausencia en el contrato"
+        );
+    }
+
+    // ---- [PUB-STEAM.2.A.1] Corrección C: la política se propaga a los escáneres ----
+    //
+    // Antes, `scan_all_launchers_segun` comprobaba la política para decidir si llamaba a
+    // cada escáner, pero luego llamaba al **adaptador sin política** (`scan_lutris_games()`,
+    // que usa la de producción): con una política de pruebas que reincorpora un lanzador,
+    // la comprobación pasaba pero el escáner volvía a aplicar la política de producción y
+    // devolvía vacío. El juego del fixture nunca aparecía. Ahora se propaga `politica`.
+
+    /// Política de producción: los externos no se consultan y el resultado es vacío.
+    #[test]
+    fn c1_scan_all_con_politica_de_produccion_no_trae_externos() {
+        let hogar = HogarTemporal::nuevo("pubsteam2a1-c1");
+        let home = &hogar.ruta;
+        lutris_con_juego(home, "JuegoLutris", "l1");
+        heroic_con_epic(home, "JuegoHeroic", "h1");
+        heronite_con_juego(home, "h1", "JuegoHeronite");
+        let juegos = scan_all_launchers_segun(soportado);
+        assert!(juegos.is_empty(), "con la política de producción no hay externos");
+    }
+
+    /// Reincorporación **individual** de Lutris: el juego del fixture aparece de verdad.
+    #[test]
+    fn c2_reincorporar_lutris_hace_aparecer_su_juego() {
+        fn solo_lutris(l: &str) -> bool {
+            l == "lutris"
+        }
+        let hogar = HogarTemporal::nuevo("pubsteam2a1-c2");
+        let home = &hogar.ruta;
+        lutris_con_juego(home, "JuegoLutris", "l1");
+        heroic_con_epic(home, "JuegoHeroic", "h1");
+        heronite_con_juego(home, "h1", "JuegoHeronite");
+
+        let juegos = scan_all_launchers_segun(solo_lutris);
+        assert_eq!(
+            juegos.iter().map(|g| g.name.clone()).collect::<Vec<_>>(),
+            vec!["JuegoLutris".to_string()],
+            "el juego de Lutris aparece y los demás externos no"
+        );
+        assert_eq!(juegos[0].launcher, "lutris");
+    }
+
+    /// Reincorporación **individual** de Heroic: el juego del fixture aparece de verdad.
+    #[test]
+    fn c3_reincorporar_heroic_hace_aparecer_su_juego() {
+        fn solo_heroic(l: &str) -> bool {
+            l == "heroic"
+        }
+        let hogar = HogarTemporal::nuevo("pubsteam2a1-c3");
+        let home = &hogar.ruta;
+        lutris_con_juego(home, "JuegoLutris", "l1");
+        heroic_con_epic(home, "JuegoHeroic", "h1");
+        heronite_con_juego(home, "h1", "JuegoHeronite");
+
+        let juegos = scan_all_launchers_segun(solo_heroic);
+        assert_eq!(
+            juegos.iter().map(|g| g.name.clone()).collect::<Vec<_>>(),
+            vec!["JuegoHeroic".to_string()],
+            "el juego de Heroic aparece y los demás externos no"
+        );
+        assert_eq!(juegos[0].launcher, "heroic");
+    }
+
+    /// Reincorporación **individual** de Heronite: el juego del fixture aparece de verdad.
+    #[test]
+    fn c4_reincorporar_heronite_hace_aparecer_su_juego() {
+        fn solo_heronite(l: &str) -> bool {
+            l == "heronite"
+        }
+        let hogar = HogarTemporal::nuevo("pubsteam2a1-c4");
+        let home = &hogar.ruta;
+        lutris_con_juego(home, "JuegoLutris", "l1");
+        heroic_con_epic(home, "JuegoHeroic", "h1");
+        heronite_con_juego(home, "h1", "JuegoHeronite");
+
+        let juegos = scan_all_launchers_segun(solo_heronite);
+        assert_eq!(
+            juegos.iter().map(|g| g.name.clone()).collect::<Vec<_>>(),
+            vec!["JuegoHeronite".to_string()],
+            "el juego de Heronite aparece y los demás externos no"
+        );
+        assert_eq!(juegos[0].launcher, "heronite");
+    }
+
+    /// Con la política que reincorpora los tres, los tres juegos aparecen (uno por lanzador).
+    #[test]
+    fn c5_reincorporar_los_tres_trae_los_tres_juegos() {
+        let hogar = HogarTemporal::nuevo("pubsteam2a1-c5");
+        let home = &hogar.ruta;
+        lutris_con_juego(home, "JuegoLutris", "l1");
+        heroic_con_epic(home, "JuegoHeroic", "h1");
+        heronite_con_juego(home, "h1", "JuegoHeronite");
+
+        let mut nombres: Vec<String> = scan_all_launchers_segun(todos_los_lanzadores)
+            .iter()
+            .map(|g| g.name.clone())
+            .collect();
+        nombres.sort();
+        assert_eq!(
+            nombres,
+            vec![
+                "JuegoHeroic".to_string(),
+                "JuegoHeronite".to_string(),
+                "JuegoLutris".to_string()
+            ]
+        );
+    }
+
+    /// El reescaneo integral sigue la misma política: reincorporar Lutris trae su juego
+    /// (cubre el camino `reescaneo_de_biblioteca_en_home_con_politica`).
+    #[test]
+    fn c6_reescaneo_integral_reincorpora_individualmente() {
+        fn solo_lutris(l: &str) -> bool {
+            l == "lutris" || l == "steam"
+        }
+        let hogar = HogarTemporal::nuevo("pubsteam2a1-c6");
+        let home = &hogar.ruta;
+        steam_vacio(home);
+        lutris_con_juego(home, "JuegoLutris", "l1");
+
+        let r = reescaneo_de_biblioteca_en_home_con_politica(home, solo_lutris);
+        assert_eq!(
+            r.lutris.juegos.iter().map(|g| g.name.clone()).collect::<Vec<_>>(),
+            vec!["JuegoLutris".to_string()]
+        );
+        assert_eq!(r.heroic.cobertura, CoberturaDeFuenteIpc::Deshabilitado);
+        assert_eq!(r.heronite.cobertura, CoberturaDeFuenteIpc::Deshabilitado);
     }
 }

@@ -368,3 +368,32 @@ activo en ese escenario.
 No se añadió ninguna excepción por nombre de proceso, no se relajó `dentro_del_juego` y no se
 admiten representantes sin evidencia suficiente: cuando no hay prueba, el resultado correcto
 sigue siendo **identidad desconocida**.
+
+## PUB-STEAM: alcance del observador y riesgo compartido de INC-03
+
+La decisión de producto **PUB-STEAM** limita el soporte público de Thoriapp a **Steam**;
+Heroic, Lutris y Heronite quedan **temporalmente deshabilitados** conservando implementaciones,
+pruebas y datos históricos. **Deshabilitar los escáneres de lanzadores externos no elimina por
+sí solo la contaminación de sesiones**: el observador lee `/proc` y agrupa por instancia de
+proceso, con independencia de qué lanzador esté soportado para escanear bibliotecas.
+
+Evidencias de diagnóstico conservadas (INC-03, sin repetir investigaciones):
+
+- **Dungeons And Dynasties (Heronite):** el observador detectó una sesión; MangoHud produjo
+  grabaciones identificadas como **`msedgewebview2`**; se conservaron y **no se acreditó** que
+  sus métricas correspondieran al ejecutable principal del juego. **No se atribuyen
+  automáticamente.**
+- **Eslabong aislado (D2):** detección, grabación y asociación correctas en esa ejecución.
+- **Slay the Spire 2 → Eslabong (D3):** contaminación de la sesión acreditada; el árbol
+  persistido incorporó **cuatro instancias de Eslabong**; predicado inicial exacto y envoltorio
+  compartido concreto **no acreditados**.
+- **Lutris / Star Valor (D4):** validación complementaria positiva; **no** certifica el lanzador
+  de forma general.
+
+Las conclusiones **C.1–C.5** se conservan como **diseño estudiado y no implementado**; **no se
+introduce esquema v2** (`SESSIONS_SCHEMA_VERSION` no cambia). **INC-03 permanece abierto**,
+parcialmente aplazado por la decisión Steam; el **riesgo compartido del observador** —y la
+protección frente a procesos externos y la atribución nominal de grabaciones externas— se
+tratará en **PUB-STEAM.2.B**. Las limitaciones previas de la subfase 5.3 (validación real
+limitada en este contenedor, Eslabong + Tattoo Tycoon simultáneos sin causa demostrada) siguen
+vigentes.

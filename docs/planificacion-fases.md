@@ -240,6 +240,45 @@ DEP-04** (dependencias), pendientes **antes de la distribución pública**. **6.
 - **6.5.E.2 no iniciada.** Solo cuando se autorice. **6.5.F y 6.5.G no iniciadas.**
 - **F19.1 y F19.6 continúan aplazadas** y **DEP-01 a DEP-04 permanecen abiertas**.
 
+### Estado de PUB-STEAM — soporte público exclusivo de Steam (vigente)
+
+**Decisión de producto:** la primera publicación pública de Thoriapp **soporta exclusivamente
+Steam**. **Heroic, Lutris y Heronite quedan temporalmente deshabilitados**, conservando sus
+implementaciones, pruebas, documentación técnica y datos históricos. **No se eliminan
+integraciones ni se migran formatos persistidos.** Su reincorporación será **individual**,
+después de resolver sus incidencias y completar validación técnica y real. La **política
+central reside en Rust** (`launchers.rs::LANZADORES_SOPORTADOS`) y **no existe opción de usuario**
+para reactivar lanzadores deshabilitados.
+
+| Intervención | Contenido | Estado |
+|---|---|---|
+| **PUB-STEAM.1 y 1.B** | Auditoría y diseño | Estudiado |
+| **PUB-STEAM.2.A** | Política de soporte y fronteras de escaneo (`LANZADORES_SOPORTADOS`, `EstadoDeFuente::Deshabilitado`, `espacios_afirmables`) | Implementado y validado localmente |
+| **PUB-STEAM.2.A.1** | Correcciones de auditoría: catálogo (`leer_de_las_fuentes_en`), inventario activo (`useLibrary.ts`) y propagación de política (`scan_all_launchers_segun`) | Implementado y validado localmente |
+| **PUB-STEAM.2.A.2** | Garantía de cobertura de fuentes deshabilitadas (`tiene_deshabilitadas`, `consulta_de_biblioteca_con`) | Implementado y validado localmente |
+| **PUB-STEAM.2.A.3** | Auditoría externa consolidada favorable (ZIP `/tmp/thoriapp-PUB-STEAM.2.A.3-auditoria.zip`) | Auditoría favorable |
+| **PUB-STEAM.2.A.4** | Consolidación documental (este cambio) | Documentado |
+
+**Estado:** implementación validada localmente y auditoría externa favorable; **pendiente de
+commit del propietario y CI remoto** (no se declara cierre oficial).
+
+**Resultados de validación local:** Rust **2183 superadas, 0 fallidas, 33 ignoradas**
+(validado con 2 hilos, 4 hilos y paralelismo predeterminado); frontend **2392 pruebas en 100
+archivos**; total **4575 pruebas**. Clippy, TypeScript, build y auditorías con **RC=0** según
+las evidencias disponibles. `npm ci --include=dev` con caché global del entorno **RC=243**
+(EACCES); con caché alternativa **RC=0**. **DEP-01 reproducida**: `npm ci` notifica seis
+vulnerabilidades (2 moderate, 4 critical) frente a cero en `npm audit --omit=dev`.
+**DEP-02 a DEP-04 abiertas.** **Sin validación real de PUB-STEAM** y **sin CI remoto todavía**.
+
+**Limitación registrada:** no se conservó un hash contemporáneo del estado frontend posterior
+a 2.A.1; la vigencia de la evidencia frontend de 2.A.1 se apoya en la cronología de los logs y
+en que 2.A.2 solo tocó `benchmarks.rs` y `docs/CODE_MAP.md`.
+
+**Hoja de ruta:** **PUB-STEAM.2.B** (observador y atribución), **PUB-STEAM.2.C** (interfaz),
+**PUB-STEAM.3** (validación integral y CI). **6.5.E.1 abierta**; **6.5.E.2, 6.5.F y 6.5.G no
+iniciadas**. Se conservan todas las incidencias y deudas anteriores: **INC-03/04/05/07/09
+abiertas**; **INC-01/02/06/08** no se reabren.
+
 #### F19.4 — Heronite (**cerrada en el alcance aprobado; consolidación `fdf7170`**)
 
 **Alcance: escáner exclusivamente nativo de Heronite.** Solo `.local/share/heronite`. El

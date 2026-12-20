@@ -6,6 +6,8 @@ comparar configuraciones de ejecución de juegos en Linux.
 > **Versión**: 1.2.0
 > **Estado**: fases 1–5.3 cerradas; 5.4, 6 y 7 pendientes. El observador de ejecución es
 > **experimental, opcional y apagado por defecto**.
+> **Soporte público actual: exclusivamente Steam.** Heroic, Lutris y Heronite quedan
+> temporalmente deshabilitados (véase [Compatibilidad de lanzadores](#-compatibilidad-de-lanzadores)).
 > Ver [Limitaciones conocidas](#-limitaciones-conocidas).
 
 ## 📦 Instalación
@@ -65,7 +67,15 @@ lanzadores. **Está apagado por defecto**: mientras no se active, no se lee `/pr
 
 ## 🎮 Compatibilidad de lanzadores
 
-Comprobada **en el equipo real** (CachyOS), no solo con fixtures:
+**Soporte público actual: exclusivamente Steam.** Heroic, Lutris y Heronite están
+**temporalmente deshabilitados**: Thoriapp no los escanea ni los ofrece como biblioteca
+activa. Sus integraciones, pruebas y datos históricos se conservan, y no se elimina ni migra
+ningún dato guardado. La política reside en Rust y **no hay opción de usuario** para reactivar
+un lanzador deshabilitado; la reincorporación será individual tras resolver sus incidencias y
+completar su validación.
+
+Histórico de validación **en el equipo real** (CachyOS), correspondiente a las integraciones
+conservadas — no implica soporte público actual:
 
 | Lanzador | Juego | Resultado |
 |---|---|---|
@@ -81,6 +91,9 @@ Comprobada **en el equipo real** (CachyOS), no solo con fixtures:
 
 ## ⚠️ Limitaciones conocidas
 
+- **Soporte público actual solo Steam**: Heroic, Lutris y Heronite están deshabilitados. La
+detección del observador y los datos históricos de juegos externos se conservan; un juego de
+una fuente deshabilitada **no** se marca como no instalado.
 - **Eslabong (Heronite) + Tattoo Tycoon (Heroic) simultáneos**: la detección es **incompleta**
   en ambos órdenes de lanzamiento. La causa exacta no está demostrada y la incidencia queda
   aplazada; no bloquea la fase 5.4. Reabrirla exige una captura nueva del diagnóstico con el

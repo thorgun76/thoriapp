@@ -6299,11 +6299,37 @@ fn indice_de_identidades_conocidas(
 /// (`gaming:IdentidadDeJuego::clave()`). Si viene `None`, la biblioteca **no se pudo
 /// consultar** y ningún juego se marca como instalado ni como ausente: se declara
 /// `SinEvidencia` en vez de inventar una desinstalación.
+///
+/// [PUB-STEAM.2.A] Wrapper de [`inventario_de_datos_conservados_en`] sin espacios
+/// afirmables (todos). En producción se pasa el conjunto de la consulta de biblioteca.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn inventario_de_datos_conservados(
     historial: &[Benchmark],
     comparaciones: &[SavedComparison],
     perfiles: &[crate::profiles::Profile],
     instalados: Option<&std::collections::HashSet<String>>,
+) -> Vec<JuegoConDatos> {
+    inventario_de_datos_conservados_en(
+        historial,
+        comparaciones,
+        perfiles,
+        instalados,
+        None,
+    )
+}
+
+/// [PUB-STEAM.2.A] Inventario con **espacios afirmables**.
+///
+/// `espacios_afirmables = None` significa «todos» (comportamiento anterior, que usan las
+/// pruebas con `instalados` construido a mano). En producción se pasa el conjunto de la
+/// [`ConsultaDeBiblioteca`]: un juego cuya identidad pertenece a un espacio que no se miró
+/// queda `SinEvidencia`, no `NoEncontrado`.
+pub(crate) fn inventario_de_datos_conservados_en(
+    historial: &[Benchmark],
+    comparaciones: &[SavedComparison],
+    perfiles: &[crate::profiles::Profile],
+    instalados: Option<&std::collections::HashSet<String>>,
+    espacios_afirmables: Option<&std::collections::HashSet<String>>,
 ) -> Vec<JuegoConDatos> {
     use std::collections::HashMap;
 
@@ -6508,8 +6534,16 @@ pub(crate) fn inventario_de_datos_conservados(
                 Some(claves) => {
                     if claves_del_juego.iter().any(|c| claves.contains(c)) {
                         EstadoDeInstalacion::Instalado
-                    } else {
+                    } else if claves_del_juego.iter().any(|c| {
+                        // [PUB-STEAM.2.A] Un espacio no consultado (fuente deshabilitada)
+                        // no permite afirmar ausencia: el juego queda `SinEvidencia`.
+                        espacios_afirmables.is_none_or(|e| {
+                            e.contains(c.split(':').next().unwrap_or(""))
+                        })
+                    }) {
                         EstadoDeInstalacion::NoEncontrado
+                    } else {
+                        EstadoDeInstalacion::SinEvidencia
                     }
                 }
             };
@@ -7240,8 +7274,13 @@ pub(crate) fn resolver_con_datos_cargados(
     biblioteca: &ConsultaDeBiblioteca,
     juego: ContextoDeJuegoAbierto,
 ) -> PresentacionDeJuego {
-    let inventario =
-        inventario_de_datos_conservados(historial, comparaciones, perfiles, instalados);
+    let inventario = inventario_de_datos_conservados_en(
+        historial,
+        comparaciones,
+        perfiles,
+        instalados,
+        biblioteca.espacios_afirmables(),
+    );
     let historicas = comparaciones_historicas(comparaciones);
     // [F23] La biblioteca llega **ya consultada**: una sola lectura por resolución. Antes se
     // escaneaba aquí otra vez, después de que el IPC hubiera escaneado para el inventario.
@@ -7425,7 +7464,13 @@ fn leer_inventario() -> Result<(Vec<JuegoConDatos>, CoberturaIpc), String> {
     let cobertura = CoberturaIpc::from(biblioteca.estado);
 
     Ok((
-        inventario_de_datos_conservados(&historial, &comparaciones, &perfiles, instalados),
+        inventario_de_datos_conservados_en(
+            &historial,
+            &comparaciones,
+            &perfiles,
+            instalados,
+            biblioteca.espacios_afirmables(),
+        ),
         cobertura,
     ))
 }
@@ -7515,6 +7560,19 @@ pub(crate) struct ConsultaDeBiblioteca {
     juegos: Vec<(String, String)>,
     /// Cobertura real de la consulta, según lo que informaron los escáneres.
     estado: CoberturaDeBiblioteca,
+    /// [PUB-STEAM.2.A] Espacios de identidad cuya **ausencia** se puede afirmar.
+    ///
+    /// Una fuente `Deshabilitado` no afirma que sus juegos no estén: no se miró. Este
+    /// conjunto excluye su espacio, para que la biblioteca completa de Steam no se use
+    /// para concluir nada sobre juegos externos.
+    espacios_afirmables: std::collections::HashSet<String>,
+    /// [PUB-STEAM.2.A.2] ¿Hay al menos una fuente deshabilitada por política?
+    ///
+    /// Si la hay, [`Self::espacios_afirmables`] devuelve siempre el conjunto real (sin el
+    /// espacio deshabilitado) aunque la cobertura global sea `Parcial`/`NoDisponible`:
+    /// `None` (que el consumidor interpreta como «todos los espacios») no puede reactivar
+    /// un espacio que no se miró.
+    tiene_deshabilitadas: bool,
 }
 
 /// [F18-r8] La cobertura la define el contrato de escaneo, no se deduce aquí.
@@ -7524,6 +7582,28 @@ impl ConsultaDeBiblioteca {
     /// Claves instaladas para el inventario.
     pub(crate) fn claves(&self) -> Option<&std::collections::HashSet<String>> {
         self.claves.as_ref()
+    }
+
+    /// [PUB-STEAM.2.A] Espacios cuyos juegos ausentes de la biblioteca se pueden dar por no
+    /// instalados. `None` cuando la consulta no permite afirmar ausencia de nada.
+    ///
+    /// [PUB-STEAM.2.A.2] Garantía de cobertura de fuentes deshabilitadas: una fuente
+    /// `Deshabilitado` **nunca** permite afirmar que un juego de esa fuente no está
+    /// instalado, sea cual sea la cobertura global o la de las demás fuentes. Antes de esta
+    /// garantía, con cobertura `Parcial` o `NoDisponible` este método devolvía `None`, y el
+    /// consumidor lo trataba como «todos los espacios»: un juego histórico con fuente
+    /// deshabilitada quedaba `NoEncontrado`. Ahora, si hay alguna fuente deshabilitada, se
+    /// devuelve siempre el conjunto real (sin los espacios deshabilitados) aunque la
+    /// cobertura no sea `Completa`; el atajo `None` sigue reservado al caso en que no hay
+    /// ninguna fuente deshabilitada que proteger (comportamiento anterior intacto).
+    pub(crate) fn espacios_afirmables(&self) -> Option<&std::collections::HashSet<String>> {
+        if self.tiene_deshabilitadas {
+            return Some(&self.espacios_afirmables);
+        }
+        if !self.estado.permite_afirmar_ausencia() {
+            return None;
+        }
+        Some(&self.espacios_afirmables)
     }
 
     /// [F19] Identidades instaladas que responden a `nombre`, en forma estructurada.
@@ -7559,8 +7639,6 @@ impl ConsultaDeBiblioteca {
 /// No añade almacenamiento ni caché persistente: es una lectura, la misma que ya hacía el
 /// inventario. Los escáneres no se modifican.
 pub(crate) fn consultar_biblioteca() -> ConsultaDeBiblioteca {
-    use crate::cobertura::cobertura_de;
-
     // [F18-r8] Una sola lectura por fuente, y de esa misma lectura salen a la vez los juegos
     // y su estado. La cobertura ya **no** se deduce de cuántos juegos aparecieron ni de si
     // existe la carpeta de un lanzador: sale de lo que cada escáner informa que pudo leer.
@@ -7569,6 +7647,24 @@ pub(crate) fn consultar_biblioteca() -> ConsultaDeBiblioteca {
     let heroic = crate::launchers::scan_heroic_games_con_estado();
     let heronite = crate::launchers::scan_heronite_games_con_estado();
 
+    consulta_de_biblioteca_con(steam, lutris, heroic, heronite)
+}
+
+/// [PUB-STEAM.2.A.2] Frontera inyectable de [`consultar_biblioteca`]: el mismo cálculo con
+/// los cuatro resultados de escaneo dados, sin volver a tocar el disco.
+///
+/// Es la vía que usan las regresiones de la garantía de fuentes deshabilitadas: se ejerce el
+/// **mismo** código productivo (cobertura, espacios afirmables y claves) inyectando los
+/// estados de las fuentes.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn consulta_de_biblioteca_con(
+    steam: crate::cobertura::ResultadoDeEscaneo<crate::steam::LibGame>,
+    lutris: crate::cobertura::ResultadoDeEscaneo<crate::launchers::ExternalGame>,
+    heroic: crate::cobertura::ResultadoDeEscaneo<crate::launchers::ExternalGame>,
+    heronite: crate::cobertura::ResultadoDeEscaneo<crate::launchers::ExternalGame>,
+) -> ConsultaDeBiblioteca {
+    use crate::cobertura::cobertura_de;
+
     let estados = vec![
         steam.estado.clone(),
         lutris.estado.clone(),
@@ -7576,6 +7672,24 @@ pub(crate) fn consultar_biblioteca() -> ConsultaDeBiblioteca {
         heronite.estado.clone(),
     ];
     let cobertura = cobertura_de(&estados);
+
+    // [PUB-STEAM.2.A] Un espacio solo puede afirmar ausencia si su fuente se consultó de
+    // verdad: `Deshabilitado` (no se miró) la excluye. Steam se mira siempre.
+    let mut espacios_afirmables: std::collections::HashSet<String> =
+        std::collections::HashSet::new();
+    let mut tiene_deshabilitadas = false;
+    if steam.estado.esta_deshabilitada() {
+        tiene_deshabilitadas = true;
+    } else {
+        espacios_afirmables.insert("steam".to_string());
+    }
+    for (lanzador, r) in [("lutris", &lutris), ("heroic", &heroic), ("heronite", &heronite)] {
+        if r.estado.esta_deshabilitada() {
+            tiene_deshabilitadas = true;
+        } else {
+            espacios_afirmables.insert(lanzador.to_string());
+        }
+    }
 
     let mut claves: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut juegos: Vec<(String, String)> = Vec::new();
@@ -7612,6 +7726,8 @@ pub(crate) fn consultar_biblioteca() -> ConsultaDeBiblioteca {
         claves: claves_opt,
         juegos,
         estado: cobertura,
+        espacios_afirmables,
+        tiene_deshabilitadas,
     }
 }
 
@@ -15505,6 +15621,140 @@ mod pruebas_quinta_correccion {
         assert!(juegos_historicos_de(&inv).is_empty());
     }
 
+    // ==================== [PUB-STEAM.2.A] espacios afirmables ====================
+
+    /// Espacios cuyos juegos ausentes se pueden dar por no instalados, con la política de
+    /// soporte vigente (solo Steam).
+    fn solo_steam_afirmable() -> std::collections::HashSet<String> {
+        ["steam"].into_iter().map(str::to_string).collect()
+    }
+
+    /// A7/A8 · Con Steam `Completa` y las fuentes externas `Deshabilitado`, un juego
+    /// externo ausente de la biblioteca **no** se declara `NoEncontrado`: queda
+    /// `SinEvidencia`, porque su espacio no se miró.
+    #[test]
+    fn a8_juego_externo_con_su_fuente_deshabilitada_no_es_no_encontrado() {
+        let mut perfil = perfil_de_steam("p-lutris", 0, "Vintage Story");
+        perfil.identidad = Some(crate::profiles::IdentidadDeJuego::Externo {
+            lanzador: "lutris".to_string(),
+            espacio: None,
+            id: "vintage-story-123".to_string(),
+        });
+        // La biblioteca solo miró Steam: Lutris quedó deshabilitado.
+        let instalados = biblioteca_sin(&["steam:1623730"]);
+        let espacios = solo_steam_afirmable();
+        let inv = inventario_de_datos_conservados_en(
+            &[],
+            &[],
+            &[perfil],
+            instalados.as_ref(),
+            Some(&espacios),
+        );
+        let j = buscar(&inv, "vintage story").expect("aparece por su perfil");
+        assert_eq!(
+            j.instalacion,
+            EstadoDeInstalacion::SinEvidencia,
+            "con Lutris deshabilitado no se puede afirmar que falte"
+        );
+    }
+
+    /// A7 · Un juego de **Steam** ausente sí queda `NoEncontrado` con Stean `Completa`,
+    /// aunque las fuentes externas estén deshabilitadas: la cobertura de Steam no se
+    /// degrada por las demás.
+    #[test]
+    fn a7_juego_steam_ausente_sigue_siendo_no_encontrado_con_externas_deshabilitadas() {
+        let historial = vec![con_appid_declarado(4623570, "Deskrawl")];
+        let instalados = biblioteca_sin(&["steam:1623730"]);
+        let espacios = solo_steam_afirmable();
+        let inv = inventario_de_datos_conservados_en(
+            &historial,
+            &[],
+            &[],
+            instalados.as_ref(),
+            Some(&espacios),
+        );
+        let j = buscar(&inv, "deskrawl").expect("aparece en el inventario");
+        assert_eq!(j.instalacion, EstadoDeInstalacion::NoEncontrado);
+        assert_eq!(
+            juegos_historicos_de(&inv).len(),
+            1,
+            "el ausente de Steam con pruebas sigue entrando"
+        );
+    }
+
+    /// A9 · Los datos históricos de un lanzador externo deshabilitado se conservan: el
+    /// inventario conserva sus pruebas y su identidad, y no declara desinstalación.
+    #[test]
+    fn a9_datos_historicos_externos_se_preservan_sin_falsa_desinstalacion() {
+        let mut perfil = perfil_de_steam("p-lutris", 0, "Eslabong");
+        perfil.identidad = Some(crate::profiles::IdentidadDeJuego::Externo {
+            lanzador: "lutris".to_string(),
+            espacio: None,
+            id: "eslabong-99".to_string(),
+        });
+        let clave = perfil.identidad.as_ref().unwrap().clave().expect("clave del perfil");
+        assert!(
+            clave.ends_with("lutris:eslabong-99"),
+            "identidad externa esperada, llegó {clave}"
+        );
+        let instalados = biblioteca_sin(&["steam:1"]);
+        let espacios = solo_steam_afirmable();
+        let inv =
+            inventario_de_datos_conservados_en(&[], &[], &[perfil], instalados.as_ref(), Some(&espacios));
+        let j = buscar(&inv, "eslabong").expect("el dato histórico sigue ahí");
+        assert_eq!(
+            j.clave,
+            format!("gaming:{clave}"),
+            "la identidad se conserva intacta"
+        );
+        assert_eq!(j.instalacion, EstadoDeInstalacion::SinEvidencia);
+        assert!(
+            juegos_historicos_de(&inv).is_empty(),
+            "sin pruebas no entra en la vista de históricos"
+        );
+    }
+
+    /// A9 · Con la política de producción (solo Steam), la ausencia de un juego externo
+    /// nunca se afirma aunque Steam esté completo.
+    #[test]
+    fn a9_espacios_afirmables_solo_steam() {
+        use crate::cobertura::{CoberturaDeBiblioteca, EstadoDeFuente};
+        // La cobertura global sigue siendo Completa con las externas deshabilitadas.
+        let c = crate::cobertura::cobertura_de(&[
+            EstadoDeFuente::Completa,
+            EstadoDeFuente::Deshabilitado,
+            EstadoDeFuente::Deshabilitado,
+            EstadoDeFuente::Deshabilitado,
+        ]);
+        assert_eq!(c, CoberturaDeBiblioteca::Completa);
+        // Pero un juego externo no usa esa cobertura para afirmar ausencia.
+        let mut perfil = perfil_de_steam("p-heroic", 0, "Control");
+        perfil.identidad = Some(crate::profiles::IdentidadDeJuego::Externo {
+            lanzador: "heroic".to_string(),
+            espacio: None,
+            id: "epic:control".to_string(),
+        });
+        let instalados = biblioteca_sin(&[]);
+        let espacios = solo_steam_afirmable();
+        let inv =
+            inventario_de_datos_conservados_en(&[], &[], &[perfil], instalados.as_ref(), Some(&espacios));
+        let j = buscar(&inv, "control").expect("aparece por su perfil");
+        assert_eq!(j.instalacion, EstadoDeInstalacion::SinEvidencia);
+    }
+
+    /// A9 · Sin espacios afirmables (consulta no concluyente) el comportamiento anterior se
+    /// conserva: `None` significa «todos», no «ninguno».
+    #[test]
+    fn a9_sin_espacios_afirmables_es_todos() {
+        let historial = vec![con_appid_declarado(4623570, "Deskrawl")];
+        let instalados = biblioteca_sin(&["steam:1623730"]);
+        let inv = inventario_de_datos_conservados(&historial, &[], &[], instalados.as_ref());
+        assert_eq!(
+            buscar(&inv, "deskrawl").unwrap().instalacion,
+            EstadoDeInstalacion::NoEncontrado
+        );
+    }
+
     /// Una asignación **insegura** se excluye aunque tenga pruebas y esté ausente.
     #[test]
     fn e1_asignacion_insegura_se_excluye() {
@@ -17637,6 +17887,8 @@ mod pruebas_quinta_correccion {
             claves: Some(std::collections::HashSet::new()),
             juegos: Vec::new(),
             estado: CoberturaDeBiblioteca::Parcial,
+                espacios_afirmables: ["steam", "lutris", "heroic", "heronite"].into_iter().map(str::to_string).collect(),
+                tiene_deshabilitadas: false,
         };
         assert!(
             parcial.identidades_con_ese_nombre("Palworld").is_none(),
@@ -17658,6 +17910,8 @@ mod pruebas_quinta_correccion {
             claves: Some(std::collections::HashSet::new()),
             juegos: Vec::new(),
             estado: CoberturaDeBiblioteca::Completa,
+                espacios_afirmables: ["steam", "lutris", "heroic", "heronite"].into_iter().map(str::to_string).collect(),
+                tiene_deshabilitadas: false,
         };
         assert_eq!(
             completa.identidades_con_ese_nombre("Palworld"),
@@ -17677,6 +17931,8 @@ mod pruebas_quinta_correccion {
                 ("Palworld".into(), "heroic:epic:palworld".into()),
             ],
             estado: CoberturaDeBiblioteca::Completa,
+                espacios_afirmables: ["steam", "lutris", "heroic", "heronite"].into_iter().map(str::to_string).collect(),
+                tiene_deshabilitadas: false,
         };
         let ids = bib.identidades_con_ese_nombre("Palworld").unwrap();
         assert_eq!(ids.len(), 2, "dos plataformas, dos identidades: {:?}", ids);
@@ -17713,6 +17969,8 @@ mod pruebas_quinta_correccion {
                 ("Palworld".into(), "lutris:palworld".into()),
             ],
             estado: CoberturaDeBiblioteca::Completa,
+                espacios_afirmables: ["steam", "lutris", "heroic", "heronite"].into_iter().map(str::to_string).collect(),
+                tiene_deshabilitadas: false,
         };
         let c = ContextoDeJuegoAbierto {
             appid: 1623730,
@@ -17770,6 +18028,8 @@ mod pruebas_quinta_correccion {
                 ("Palworld".into(), "heroic:epic:palworld".into()),
             ],
             estado: CoberturaDeBiblioteca::Completa,
+                espacios_afirmables: ["steam", "lutris", "heroic", "heronite"].into_iter().map(str::to_string).collect(),
+                tiene_deshabilitadas: false,
         };
         assert!(bib.claves().unwrap().contains("steam:1623730"));
         assert_eq!(
@@ -17985,6 +18245,324 @@ mod pruebas_quinta_correccion {
             otro => panic!("no debe presentar nada: {:?}", otro),
         }
     }
+
+    // ==================== [PUB-STEAM.2.A.2] Garantía de cobertura de fuentes deshabilitadas ====================
+    //
+    // Una fuente `Deshabilitado` nunca permite afirmar que un juego de esa fuente no está
+    // instalado, sea cual sea la cobertura global o la de las demás fuentes. Las pruebas
+    // ejercen el camino productivo: construyen la `ConsultaDeBiblioteca` con
+    // `consulta_de_biblioteca_con` (el mismo cálculo que `consultar_biblioteca`) y pasan su
+    // conjunto de espacios afirmables al inventario.
+
+    use crate::cobertura::ResultadoDeEscaneo as RES;
+
+    /// Juego de Steam mínimo, con identidad estructurada y clave canónica.
+    fn juego_steam(appid: u32, nombre: &str) -> crate::steam::LibGame {
+        crate::steam::LibGame {
+            appid,
+            name: nombre.to_string(),
+            install_dir: None,
+            identidad: crate::profiles::IdentidadDeJuego::Steam { appid },
+            juego_id: Some(format!("steam:{}", appid)),
+        }
+    }
+
+    /// Juego externo mínimo con identidad estructurada (lanzador y clave dados).
+    fn juego_externo(
+        lanzador: &str,
+        espacio: Option<&str>,
+        id: &str,
+        nombre: &str,
+    ) -> crate::launchers::ExternalGame {
+        let identidad = crate::profiles::IdentidadDeJuego::Externo {
+            lanzador: lanzador.to_string(),
+            espacio: espacio.map(str::to_string),
+            id: id.to_string(),
+        };
+        crate::launchers::ExternalGame {
+            name: nombre.to_string(),
+            appid: None,
+            id_de_lanzador: Some(id.to_string()),
+            origen_tienda: espacio.map(str::to_string),
+            juego_id: identidad.clave(),
+            identidad,
+            launcher: lanzador.to_string(),
+            install_path: None,
+            runner: None,
+            cover_key: None,
+            wine_prefix: None,
+            exec: None,
+            runtime_configurado: None,
+        }
+    }
+
+    /// Perfil con identidad externa acreditada (lanzador, espacio, id).
+    fn perfil_externo_con_espacio(
+        id: &str,
+        lanzador: &str,
+        espacio: Option<&str>,
+        id_externo: &str,
+        nombre: &str,
+    ) -> crate::profiles::Profile {
+        let mut p = perfil_de_steam(id, 0, nombre);
+        p.identidad = Some(crate::profiles::IdentidadDeJuego::Externo {
+            lanzador: lanzador.to_string(),
+            espacio: espacio.map(str::to_string),
+            id: id_externo.to_string(),
+        });
+        p
+    }
+
+    /// Instalación de un juego externo ausente de la biblioteca según el estado de su
+    /// fuente, con Steam en el estado dado.
+    ///
+    /// Se comprueba **en los cuatro estados de Steam** y para los tres lanzadores externos.
+    fn instalacion_externa_con_steam_en_estado(
+        lanzador: &str,
+        espacio: Option<&str>,
+        id_externo: &str,
+        estado_steam: crate::cobertura::EstadoDeFuente,
+    ) -> EstadoDeInstalacion {
+        let steam = match estado_steam {
+            crate::cobertura::EstadoDeFuente::Completa => {
+                RES::completa(vec![juego_steam(1623730, "Palworld")], vec!["Steam".to_string()])
+            }
+            crate::cobertura::EstadoDeFuente::Parcial { motivo } => {
+                RES::parcial(vec![juego_steam(1623730, "Palworld")], vec!["Steam".to_string()], motivo)
+            }
+            crate::cobertura::EstadoDeFuente::Ausente => RES::ausente(),
+            crate::cobertura::EstadoDeFuente::NoDisponible { motivo } => {
+                RES::no_disponible(vec![], vec!["Steam".to_string()], motivo)
+            }
+            crate::cobertura::EstadoDeFuente::Deshabilitado => RES::deshabilitado(),
+        };
+        // Las tres fuentes externas quedan deshabilitadas por la política de soporte.
+        let consulta = consulta_de_biblioteca_con(
+            steam,
+            RES::deshabilitado(),
+            RES::deshabilitado(),
+            RES::deshabilitado(),
+        );
+        let perfil = perfil_externo_con_espacio("p-1", lanzador, espacio, id_externo, "Juego Externo");
+        let inv = inventario_de_datos_conservados_en(
+            &[],
+            &[],
+            &[perfil],
+            consulta.claves(),
+            consulta.espacios_afirmables(),
+        );
+        let j = buscar(&inv, "juego externo").expect("el dato histórico sigue en el inventario");
+        j.instalacion
+    }
+
+    /// Matriz de cobertura: Steam `Completa`/`Parcial`/`Ausente`/`NoDisponible` con las
+    /// fuentes externas deshabilitadas → el juego externo **nunca** es `NoEncontrado`.
+    #[test]
+    fn g1_juego_externo_con_fuente_deshabilitada_nunca_es_no_encontrado() {
+        use crate::cobertura::EstadoDeFuente;
+        let estados = [
+            EstadoDeFuente::Completa,
+            EstadoDeFuente::Parcial { motivo: "vdf ilegible".into() },
+            EstadoDeFuente::Ausente,
+            EstadoDeFuente::NoDisponible { motivo: "sin permisos".into() },
+        ];
+        for estado in estados {
+            for (lanzador, espacio, id_externo) in [
+                ("lutris", None, "vintage-story-123"),
+                ("heroic", Some("epic"), "epic:control"),
+                ("heronite", None, "eslabong"),
+            ] {
+                let inst = instalacion_externa_con_steam_en_estado(
+                    lanzador,
+                    espacio,
+                    id_externo,
+                    estado.clone(),
+                );
+                assert_eq!(
+                    inst,
+                    EstadoDeInstalacion::SinEvidencia,
+                    "{lanzador} con Steam en {estado:?} y su fuente deshabilitada no puede afirmar ausencia"
+                );
+            }
+        }
+    }
+
+    /// Steam completo con un juego Steam ausente sí queda `NoEncontrado` aunque las
+    /// fuentes externas estén deshabilitadas: la cobertura de Steam no se degrada.
+    #[test]
+    fn g2_steam_completo_conserva_sus_garantias() {
+        use crate::cobertura::EstadoDeFuente;
+        let steam = RES::completa(vec![juego_steam(1623730, "Palworld")], vec!["Steam".to_string()]);
+        let consulta = consulta_de_biblioteca_con(
+            steam,
+            RES::deshabilitado(),
+            RES::deshabilitado(),
+            RES::deshabilitado(),
+        );
+        assert_eq!(
+            consulta.estado,
+            crate::cobertura::CoberturaDeBiblioteca::Completa,
+            "las fuentes deshabilitadas no degradan la cobertura de Steam"
+        );
+        let historial = vec![con_appid_declarado(4623570, "Deskrawl")];
+        let inv = inventario_de_datos_conservados_en(
+            &historial,
+            &[],
+            &[],
+            consulta.claves(),
+            consulta.espacios_afirmables(),
+        );
+        let j = buscar(&inv, "deskrawl").expect("el histórico de Steam aparece");
+        assert_eq!(
+            j.instalacion,
+            EstadoDeInstalacion::NoEncontrado,
+            "con Steam completo un ausente de Steam sí se afirma no instalado"
+        );
+        let _ = EstadoDeFuente::Completa;
+    }
+
+    /// Identidades históricas externas intactas: el inventario conserva su clave y su
+    /// identidad tal cual, sin reinterpretarlas ni inventar AppID.
+    #[test]
+    fn g3_identidades_historicas_externas_intactas() {
+        use crate::cobertura::EstadoDeFuente;
+        for (lanzador, espacio, id_externo) in [
+            ("lutris", None, "vintage-story-123"),
+            ("heroic", Some("epic"), "epic:control"),
+            ("heronite", None, "eslabong"),
+        ] {
+            let steam = RES::parcial(
+                vec![],
+                vec!["Steam".to_string()],
+                "biblioteca ilegible",
+            );
+            let consulta = consulta_de_biblioteca_con(
+                steam,
+                RES::deshabilitado(),
+                RES::deshabilitado(),
+                RES::deshabilitado(),
+            );
+            let perfil = perfil_externo_con_espacio("p-1", lanzador, espacio, id_externo, "Juego Externo");
+            let esperada = perfil.identidad.clone().unwrap().clave().unwrap();
+            let inv = inventario_de_datos_conservados_en(
+                &[],
+                &[],
+                &[perfil],
+                consulta.claves(),
+                consulta.espacios_afirmables(),
+            );
+            let j = buscar(&inv, "juego externo").expect("el dato histórico sigue");
+            assert_eq!(j.clave, format!("gaming:{esperada}"), "misma clave de identidad");
+            assert_eq!(j.appid, None, "no se le inventa AppID al juego externo");
+            assert_eq!(j.instalacion, EstadoDeInstalacion::SinEvidencia);
+            let _ = EstadoDeFuente::Deshabilitado;
+        }
+    }
+
+    /// Reincorporación individual de una fuente mediante política inyectada: si Lutris
+    /// vuelve a consultarse (`Completa`), su juego ausente sí puede ser `NoEncontrado`,
+    /// pero los de las fuentes que siguen deshabilitadas no.
+    #[test]
+    fn g4_reincorporacion_individual_de_lutris() {
+        let steam = RES::completa(vec![juego_steam(1623730, "Palworld")], vec!["Steam".to_string()]);
+        let lutris = RES::completa(
+            vec![juego_externo("lutris", None, "otro-1", "Otro Juego")],
+            vec!["Lutris".to_string()],
+        );
+        let consulta = consulta_de_biblioteca_con(
+            steam,
+            lutris,
+            RES::deshabilitado(),
+            RES::deshabilitado(),
+        );
+        // Lutris reincorporado: su juego ausente puede afirmarse no encontrado.
+        let perfil_lutris = perfil_externo_con_espacio("p-l", "lutris", None, "vintage-story-123", "Vintage Story");
+        let inv = inventario_de_datos_conservados_en(
+            &[],
+            &[],
+            &[perfil_lutris],
+            consulta.claves(),
+            consulta.espacios_afirmables(),
+        );
+        assert_eq!(
+            buscar(&inv, "vintage story").unwrap().instalacion,
+            EstadoDeInstalacion::NoEncontrado,
+            "Lutris reincorporado y completo sí puede afirmar ausencia de su propio juego"
+        );
+        // Heroic sigue deshabilitado: su juego no se afirma ausente.
+        let perfil_heroic =
+            perfil_externo_con_espacio("p-h", "heroic", Some("epic"), "epic:control", "Control");
+        let inv = inventario_de_datos_conservados_en(
+            &[],
+            &[],
+            &[perfil_heroic],
+            consulta.claves(),
+            consulta.espacios_afirmables(),
+        );
+        assert_eq!(
+            buscar(&inv, "control").unwrap().instalacion,
+            EstadoDeInstalacion::SinEvidencia,
+            "Heroic sigue deshabilitado: su juego no se afirma ausente"
+        );
+    }
+
+    /// Comportamiento anterior conservado cuando todas las fuentes están habilitadas y
+    /// completas: un juego ausente de cualquiera de ellas es `NoEncontrado`.
+    #[test]
+    fn g5_todas_las_fuentes_habilitadas_conserva_el_comportamiento_anterior() {
+        let steam = RES::completa(vec![juego_steam(1623730, "Palworld")], vec!["Steam".to_string()]);
+        let consulta = consulta_de_biblioteca_con(
+            steam,
+            RES::completa(vec![], vec!["Lutris".to_string()]),
+            RES::completa(vec![], vec!["Heroic".to_string()]),
+            RES::completa(vec![], vec!["Heronite".to_string()]),
+        );
+        assert_eq!(
+            consulta.estado,
+            crate::cobertura::CoberturaDeBiblioteca::Completa
+        );
+        for (lanzador, espacio, id_externo) in [
+            ("lutris", None, "vintage-story-123"),
+            ("heroic", Some("epic"), "epic:control"),
+            ("heronite", None, "eslabong"),
+        ] {
+            let perfil = perfil_externo_con_espacio("p-1", lanzador, espacio, id_externo, "Juego Externo");
+            let inv = inventario_de_datos_conservados_en(
+                &[],
+                &[],
+                &[perfil],
+                consulta.claves(),
+                consulta.espacios_afirmables(),
+            );
+            assert_eq!(
+                buscar(&inv, "juego externo").unwrap().instalacion,
+                EstadoDeInstalacion::NoEncontrado,
+                "{lanzador} habilitado y completo: ausencia afirmable como antes"
+            );
+        }
+    }
+
+    /// Sin fuentes deshabilitadas y con cobertura `Parcial`, el atajo `None` («todos los
+    /// espacios») sigue igual que antes: no se altera la semántica preexistente.
+    #[test]
+    fn g6_sin_deshabilitadas_y_parcial_mantiene_el_atajo_none() {
+        let steam = RES::parcial(vec![], vec!["Steam".to_string()], "vdf ilegible");
+        let consulta = consulta_de_biblioteca_con(
+            steam,
+            RES::ausente(),
+            RES::ausente(),
+            RES::ausente(),
+        );
+        assert!(
+            consulta.espacios_afirmables().is_none(),
+            "sin fuentes deshabilitadas, con cobertura parcial el atajo es None"
+        );
+        assert_eq!(
+            consulta.estado,
+            crate::cobertura::CoberturaDeBiblioteca::Parcial
+        );
+    }
+
 }
 
 /// Conjunto mixto de la subfase 5.3 (complemento final).
@@ -27533,11 +28111,22 @@ mod pruebas_f18r5_datos_reales {
     /// estas pruebas no pueden aportar homónimos reales. Se declara la cobertura
     /// explícitamente en vez de dejar que un `None` ambiguo signifique dos cosas: es una
     /// **limitación declarada**, no una biblioteca del equipo del usuario.
+    /// [PUB-STEAM.2.A] Espacios afirmables cuando todas las fuentes se consultaron
+    /// (comportamiento anterior a la política de soporte).
+    fn espacios_de_todas_las_fuentes() -> std::collections::HashSet<String> {
+        ["steam", "lutris", "heroic", "heronite"]
+            .into_iter()
+            .map(str::to_string)
+            .collect()
+    }
+
     fn biblioteca_real_vacia() -> ConsultaDeBiblioteca {
         ConsultaDeBiblioteca {
             claves: Some(std::collections::HashSet::new()),
             juegos: Vec::new(),
             estado: CoberturaDeBiblioteca::Completa,
+                espacios_afirmables: ["steam", "lutris", "heroic", "heronite"].into_iter().map(str::to_string).collect(),
+                tiene_deshabilitadas: false,
         }
     }
 
@@ -27834,5 +28423,4 @@ mod pruebas_f18r5_datos_reales {
         assert_eq!(todos.len(), antes, "ids repetidos entre juegos");
         assert_eq!(todos.len(), 10, "las diez comparaciones reales, una vez cada una");
     }
-
 }

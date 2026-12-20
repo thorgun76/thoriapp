@@ -239,6 +239,11 @@ export function useLibrary({ onNotify }: UseLibraryOptions) {
 //
 // La regla de aplicación es la aprobada en B.18:
 //   - `completa` o `ausente`: sustituye la lista aceptada de esa fuente (aunque venga vacía).
+//   - `deshabilitado`: [PUB-STEAM.2.A.1] el lanzador no se consultó, así que **retira** sus
+//     juegos del inventario **activo** (se sustituye la lista aceptada por `[]`). No afirma
+//     que estén desinstalados (`ausente` sí es una afirmación de ausencia) y no toca ningún
+//     dato histórico: perfiles, benchmarks, comparaciones y sesiones viven en Rust y aquí
+//     no se pisan. El inventario activo solo debe mostrar lo que se ha escaneado de verdad.
 //   - `parcial` o `no_disponible`: conserva la lista aceptada anterior; sus `juegos` no se
 //     incorporan (pueden estar leídos a medias).
 //   - Un rechazo IPC conserva las cuatro listas y la última cobertura, y marca `falloIpc`.
@@ -343,7 +348,9 @@ export function estadoInicialDeFuentes(): EstadoDeFuentes {
 
 /** ¿Sustituye esta cobertura la lista aceptada de su fuente? */
 function sustituye(cobertura: CoberturaDeFuenteIpc): boolean {
-  return cobertura === 'completa' || cobertura === 'ausente';
+  // [PUB-STEAM.2.A.1] `deshabilitado` sustituye por vacío: una fuente que no se consultó no
+  // aporta juegos al inventario activo. Distinto de `ausente` (sí afirma que no hay juegos).
+  return cobertura === 'completa' || cobertura === 'ausente' || cobertura === 'deshabilitado';
 }
 
 /** Convierte un juego de Steam del reescaneo (`LibGame`) al `Game` que usa la UI. */
@@ -493,6 +500,12 @@ export function derivaDeBiblioteca(p: EstadoDeFuentes): DerivadoDeBiblioteca {
     FUENTES_INSTALADAS.some(
       (f) => p.ultima![f] === 'parcial' || p.ultima![f] === 'no_disponible'
     );
+  // [PUB-STEAM.2.A] Una fuente `deshabilitado` (lanzador no soportado) no es un fallo ni
+  // limita la cobertura de las soportadas, pero **tampoco se miró**: con alguna así no se
+  // puede afirmar que la biblioteca entera esté vacía. No se avisa (sería un aviso
+  // permanente por fuentes que nunca se consultan), solo se retira el vacío confirmado.
+  const algunaDeshabilitada =
+    p.ultima !== null && FUENTES_INSTALADAS.some((f) => p.ultima![f] === 'deshabilitado');
   const totalVisible = porLauncher.steam + externosVisibles.length;
   const vacioConfirmado =
     p.ultima !== null &&
@@ -500,6 +513,7 @@ export function derivaDeBiblioteca(p: EstadoDeFuentes): DerivadoDeBiblioteca {
     !p.falloProcesamiento &&
     !p.falloPreparacion &&
     !coberturaLimitada &&
+    !algunaDeshabilitada &&
     totalVisible === 0;
   let avisoDeCobertura: string | null = null;
   if (p.falloIpc) avisoDeCobertura = AVISO_FALLO_IPC;

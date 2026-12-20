@@ -720,6 +720,9 @@ pub(crate) fn scan_library_en(home: &std::path::Path) -> crate::cobertura::Resul
             EstadoDeFuente::Ausente => ResultadoDeEscaneo::ausente(),
             // Consultada y sin bibliotecas que aportar: sigue siendo una consulta válida.
             EstadoDeFuente::Completa => ResultadoDeEscaneo::completa(Vec::new(), Vec::new()),
+            // [PUB-STEAM.2.A] Steam es soportado como fuente: hoy nunca llega aquí
+            // deshabilitado. Si llegara, no se inventa ausencia ni un fallo.
+            EstadoDeFuente::Deshabilitado => ResultadoDeEscaneo::deshabilitado(),
         };
     }
 

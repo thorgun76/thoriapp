@@ -167,11 +167,17 @@ export type CoberturaDeBibliotecaIpc = 'completa' | 'parcial' | 'no_disponible';
  * Cobertura de **una** fuente en el reescaneo integral (INC-06.B.2).
  *
  * Espejo de `CoberturaDeFuenteIpc` en `launchers.rs`, que serializa en `snake_case` y
- * conserva los **cuatro** estados: `ausente` (la fuente no existe) es distinto de
- * `completa` con cero juegos. No es `CoberturaDeBibliotecaIpc` (la de los históricos) ni
- * la `CoberturaDeBiblioteca` interna de `cobertura.rs`: son contratos distintos.
+ * conserva los **cinco** estados: `deshabilitado` (PUB-STEAM.2.A: el lanzador no está
+ * soportado y no se miró) no es `ausente` ni un fallo de lectura. No es
+ * `CoberturaDeBibliotecaIpc` (la de los históricos) ni la `CoberturaDeBiblioteca` interna
+ * de `cobertura.rs`: son contratos distintos.
  */
-export type CoberturaDeFuenteIpc = 'ausente' | 'completa' | 'parcial' | 'no_disponible';
+export type CoberturaDeFuenteIpc =
+  | 'ausente'
+  | 'completa'
+  | 'parcial'
+  | 'no_disponible'
+  | 'deshabilitado';
 
 /**
  * Resultado de **una** fuente en el reescaneo integral (`ResultadoDeFuenteIpc<T>` en

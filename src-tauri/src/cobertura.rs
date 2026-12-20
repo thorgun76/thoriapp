@@ -32,14 +32,27 @@ pub enum EstadoDeFuente {
     Parcial { motivo: String },
     /// La fuente existe pero no se pudo consultar. No es «no hay juegos».
     NoDisponible { motivo: String },
+    /// [PUB-STEAM.2.A] La fuente **no se consultó** porque esta versión de la aplicación no
+    /// la soporta.
+    ///
+    /// No es `Ausente` (no dice que el lanzador no exista) ni un fallo de lectura: no se
+    /// intentó localizar ni leer. Por eso **no permite afirmar ausencia** de juegos en ella.
+    Deshabilitado,
 }
 
 impl EstadoDeFuente {
     /// ¿Se leyó todo lo que esa fuente podía aportar?
     ///
     /// `Ausente` cuenta como completa: una fuente que no existe no oculta nada.
+    ///
+    /// `Deshabilitado` **no** cuenta: no se miró, así que no se sabe si oculta algo o no.
     pub fn permite_afirmar_ausencia(&self) -> bool {
         matches!(self, EstadoDeFuente::Ausente | EstadoDeFuente::Completa)
+    }
+
+    /// [PUB-STEAM.2.A] ¿La fuente se dejó sin consultar por política de soporte?
+    pub fn esta_deshabilitada(&self) -> bool {
+        matches!(self, EstadoDeFuente::Deshabilitado)
     }
 
     /// ¿La fuente existe y no se pudo leer del todo?
@@ -101,6 +114,17 @@ impl<T> ResultadoDeEscaneo<T> {
         }
     }
 
+    /// [PUB-STEAM.2.A] Resultado de una fuente que no se consultó por política de soporte.
+    ///
+    /// Sin juegos y sin rutas consultadas: no se localizó ni se leyó nada.
+    pub fn deshabilitado() -> Self {
+        Self {
+            juegos: Vec::new(),
+            estado: EstadoDeFuente::Deshabilitado,
+            fuentes_consultadas: Vec::new(),
+        }
+    }
+
     /// Resultado de una fuente que existe y no se pudo consultar.
     ///
     /// Puede llevar juegos si se alcanzó a leer una parte: siguen siendo válidos, pero el
@@ -133,6 +157,7 @@ impl<T> ResultadoDeEscaneo<T> {
         let mut fallos: Vec<String> = Vec::new();
         let mut alguna_consultada = false;
         let mut alguna_no_disponible = false;
+        let mut partes_deshabilitadas = false;
 
         for p in partes.drain(..) {
             juegos.extend(p.juegos);
@@ -148,6 +173,10 @@ impl<T> ResultadoDeEscaneo<T> {
                     alguna_no_disponible = true;
                     fallos.push(motivo.clone());
                 }
+                // [PUB-STEAM.2.A] Una parte deshabilitada no aporta juegos ni fallo, y
+                // tampoco convierte el resto en «ausente»: si nada se consultó, el
+                // resultado sigue siendo `Deshabilitado` y no afirma ausencia.
+                EstadoDeFuente::Deshabilitado => partes_deshabilitadas = true,
             }
         }
 
@@ -165,6 +194,8 @@ impl<T> ResultadoDeEscaneo<T> {
             }
         } else if alguna_consultada {
             EstadoDeFuente::Completa
+        } else if partes_deshabilitadas {
+            EstadoDeFuente::Deshabilitado
         } else {
             EstadoDeFuente::Ausente
         };
@@ -201,10 +232,21 @@ impl CoberturaDeBiblioteca {
 }
 
 /// Resume los estados de una lista de fuentes en una cobertura global.
+///
+/// [PUB-STEAM.2.A] `Deshabilitado` no se cuenta como fuente presente: no se consultó por
+/// política de soporte, así que no puede degradar la cobertura de las que sí se miraron
+/// (Steam completa con tres fuentes deshabilitadas sigue siendo `Completa`). La falta de
+/// conocimiento sobre esas fuentes se modela aparte, espacio por espacio, para no usar la
+/// cobertura de Steam como prueba sobre lanzadores externos.
 pub fn cobertura_de(estados: &[EstadoDeFuente]) -> CoberturaDeBiblioteca {
     let presentes: Vec<&EstadoDeFuente> = estados
         .iter()
-        .filter(|e| !matches!(e, EstadoDeFuente::Ausente))
+        .filter(|e| {
+            !matches!(
+                e,
+                EstadoDeFuente::Ausente | EstadoDeFuente::Deshabilitado
+            )
+        })
         .collect();
 
     if presentes.is_empty() {
@@ -302,5 +344,81 @@ mod pruebas_cobertura {
         let c = ResultadoDeEscaneo::combinar(vec![a, b]);
         assert_eq!(c.juegos, vec![1, 2], "no se fusiona nada aquí");
         assert_eq!(c.estado, EstadoDeFuente::Completa);
+    }
+
+    // ==================== [PUB-STEAM.2.A] Deshabilitado ====================
+
+    /// A5 · `Deshabilitado` no es ausencia ni fallo: no afirma ausencia y no se informa
+    /// como error de lectura.
+    #[test]
+    fn a5_deshabilitado_no_es_ausencia_ni_fallo() {
+        let d = EstadoDeFuente::Deshabilitado;
+        assert!(d.esta_deshabilitada());
+        assert_eq!(d, EstadoDeFuente::Deshabilitado);
+        assert_ne!(d, EstadoDeFuente::Ausente);
+        assert!(!d.permite_afirmar_ausencia(), "no se miró: no afirma ausencia");
+        #[cfg(test)]
+        assert!(!d.es_fallo(), "no es un fallo de lectura");
+        let r: ResultadoDeEscaneo<u32> = ResultadoDeEscaneo::deshabilitado();
+        assert!(r.juegos.is_empty());
+        assert!(r.fuentes_consultadas.is_empty(), "no se consultó ninguna ruta");
+        assert_eq!(r.estado, EstadoDeFuente::Deshabilitado);
+    }
+
+    /// A6 · Steam `Completa` con fuentes deshabilitadas no degrada la cobertura: sigue
+    /// siendo `Completa`. Una fuente deshabilitada no se cuenta como presente.
+    #[test]
+    fn a6_deshabilitado_no_degrada_la_cobertura() {
+        use CoberturaDeBiblioteca::{Completa, Parcial};
+        // Steam completa + tres deshabilitadas → completa, no parcial.
+        let c = cobertura_de(&[
+            EstadoDeFuente::Completa,
+            EstadoDeFuente::Deshabilitado,
+            EstadoDeFuente::Deshabilitado,
+            EstadoDeFuente::Deshabilitado,
+        ]);
+        assert_eq!(c, Completa);
+        // Y sin Steam (todas deshabilitadas) tampoco se convierte en un fallo: nada se miró.
+        let c2 = cobertura_de(&[
+            EstadoDeFuente::Deshabilitado,
+            EstadoDeFuente::Deshabilitado,
+            EstadoDeFuente::Deshabilitado,
+        ]);
+        assert_eq!(c2, Completa);
+        // Una parcial de verdad sigue siendo parcial aunque las demás estén deshabilitadas.
+        let c3 = cobertura_de(&[
+            EstadoDeFuente::Completa,
+            EstadoDeFuente::Deshabilitado,
+            EstadoDeFuente::Parcial {
+                motivo: "ilegible".into(),
+            },
+        ]);
+        assert_eq!(c3, Parcial);
+    }
+
+    /// A5 · `combinar` con solo partes deshabilitadas devuelve `Deshabilitado`, no
+    /// `Ausente`: no convierte «no se miró» en «no existe».
+    #[test]
+    fn a5_combinar_solo_deshabilitadas_no_es_ausente() {
+        let a: ResultadoDeEscaneo<u32> = ResultadoDeEscaneo::deshabilitado();
+        let b: ResultadoDeEscaneo<u32> = ResultadoDeEscaneo::deshabilitado();
+        let c = ResultadoDeEscaneo::combinar(vec![a, b]);
+        assert_eq!(c.estado, EstadoDeFuente::Deshabilitado);
+        assert_ne!(c.estado, EstadoDeFuente::Ausente);
+        assert!(!c.estado.permite_afirmar_ausencia());
+        assert!(c.juegos.is_empty());
+        assert!(c.fuentes_consultadas.is_empty());
+    }
+
+    /// A5 · Una parte deshabilitada junto a una completa no la contamina: el resultado es
+    /// `Completa` con los juegos de la consultada.
+    #[test]
+    fn a5_combinar_deshabilitada_y_completa() {
+        let a = ResultadoDeEscaneo::completa(vec![7u32], vec!["leida".into()]);
+        let b: ResultadoDeEscaneo<u32> = ResultadoDeEscaneo::deshabilitado();
+        let c = ResultadoDeEscaneo::combinar(vec![a, b]);
+        assert_eq!(c.estado, EstadoDeFuente::Completa);
+        assert_eq!(c.juegos, vec![7]);
+        assert_eq!(c.fuentes_consultadas, vec!["leida"]);
     }
 }

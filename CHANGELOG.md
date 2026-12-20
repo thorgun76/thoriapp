@@ -3,6 +3,22 @@
 Cambios relevantes de Thoriapp. El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/)
 y el proyecto usa [versionado semántico](https://semver.org/lang/es/).
 
+## [Unreleased]
+
+### Cambiado — Soporte público exclusivo de Steam (PUB-STEAM)
+
+- **Decisión de producto:** la primera publicación pública de Thoriapp soporta **exclusivamente
+  Steam**. **Heroic, Lutris y Heronite quedan temporalmente deshabilitados**, conservando sus
+  implementaciones, pruebas, documentación técnica y datos históricos. No se eliminan
+  integraciones ni se migran formatos persistidos; la reincorporación será individual.
+- La política de soporte vive en **Rust** (`launchers.rs::LANZADORES_SOPORTADOS`); **no hay
+  opción de usuario** para reactivar lanzadores deshabilitados.
+- Las fuentes deshabilitadas devuelven el estado de cobertura `deshabilitado`: no es ausencia ni
+  fallo, no degrada la cobertura de Steam y **nunca** permite marcar como no instalado un juego
+  de esa fuente. Los datos históricos externos se conservan.
+- La interfaz mínima de cobertura se adapta al nuevo estado sin cambios visuales ni avisos
+  permanentes.
+
 ## [1.2.0] — 2026-11-26
 
 Trabajo acumulado desde `v1.1.0`: fases 5.1, 5.2 y 5.3.

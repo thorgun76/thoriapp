@@ -1470,3 +1470,178 @@ describe('[INC-06.B.2.2-r1 · B58-B/C] rechazo de IPC frente a respuesta válida
     expect(AVISO_FALLO_PROCESAMIENTO).not.toMatch(/fallo de IPC|No se pudo actualizar/);
   });
 });
+
+
+// ==================== [PUB-STEAM.2.A] Cobertura `deshabilitado` ====================
+//
+// [PUB-STEAM.2.A.1] Adaptación justificada: la prueba original
+// «no sustituye la lista aceptada: conserva los juegos externos ya aceptados» afirmaba que
+// una fuente `deshabilitado` **conservaba** sus juegos en el inventario activo. Eso era el
+// defecto que corrige la auditoría externa: una fuente que no se consultó no puede seguir
+// aportando juegos al inventario **activo**. Ahora `deshabilitado` retira sus juegos (los
+// sustituye por vacío), sin afirmar ausencia (`ausente`) ni tocar datos históricos.
+
+describe('[PUB-STEAM.2.A.1] una fuente deshabilitada retira sus juegos del inventario activo', () => {
+  it('fuente activa→deshabilitado: cero juegos externos visibles y contadores coherentes', () => {
+    const conLutris = aplicarReescaneo(
+      estadoInicialDeFuentes(),
+      respuesta({
+        steam: fuente('completa', [steamIpc(1, 'Steam Uno')]),
+        lutris: fuente('completa', [externoIpc('l1', 'Lutris Uno', 'lutris')]),
+        heroic: fuente('completa', [externoIpc('h1', 'Heroic Uno', 'heroic')]),
+      })
+    );
+    expect(derivaDeBiblioteca(conLutris).externosVisibles.map((g) => g.name)).toEqual([
+      'Lutris Uno',
+      'Heroic Uno',
+    ]);
+
+    const conDeshabilitado = aplicarReescaneo(
+      conLutris,
+      respuesta({
+        steam: fuente('completa', [steamIpc(1, 'Steam Uno')]),
+        lutris: fuente('deshabilitado'),
+        heroic: fuente('deshabilitado'),
+        heronite: fuente('deshabilitado'),
+      })
+    );
+    // Una fuente no consultada no aporta juegos al inventario activo.
+    expect(conDeshabilitado.aceptado.lutris).toEqual([]);
+    expect(conDeshabilitado.aceptado.heroic).toEqual([]);
+    const d = derivaDeBiblioteca(conDeshabilitado);
+    expect(d.externosVisibles).toHaveLength(0);
+    expect(d.externosAceptados).toHaveLength(0);
+    expect(d.porLauncher).toEqual({ steam: 1, lutris: 0, heroic: 0, heronite: 0 });
+    expect(d.totalVisible).toBe(1);
+    expect(d.duplicadosOcultos).toBe(0);
+  });
+
+  it('reactivación individual: un lanzador vuelve a aportar juegos con una lectura válida', () => {
+    const deshabilitado = aplicarReescaneo(
+      estadoInicialDeFuentes(),
+      respuesta({
+        steam: fuente('completa', []),
+        lutris: fuente('deshabilitado'),
+        heroic: fuente('deshabilitado'),
+        heronite: fuente('deshabilitado'),
+      })
+    );
+    expect(derivaDeBiblioteca(deshabilitado).externosVisibles).toHaveLength(0);
+
+    const reactivado = aplicarReescaneo(
+      deshabilitado,
+      respuesta({
+        steam: fuente('completa', []),
+        lutris: fuente('completa', [externoIpc('l1', 'Lutris Uno', 'lutris')]),
+        heroic: fuente('deshabilitado'),
+        heronite: fuente('deshabilitado'),
+      })
+    );
+    const d = derivaDeBiblioteca(reactivado);
+    expect(d.externosVisibles.map((g) => g.name)).toEqual(['Lutris Uno']);
+    expect(d.porLauncher.lutris).toBe(1);
+    expect(d.porLauncher.heroic).toBe(0);
+    expect(d.totalVisible).toBe(1);
+  });
+
+  it('un fallo IPC conserva el último inventario válido aunque hubiera deshabilitadas', () => {
+    const conExterno = aplicarReescaneo(
+      estadoInicialDeFuentes(),
+      respuesta({
+        steam: fuente('completa', [steamIpc(1, 'Steam Uno')]),
+        lutris: fuente('deshabilitado'),
+        heroic: fuente('deshabilitado'),
+        heronite: fuente('deshabilitado'),
+      })
+    );
+    const trasFallo = aplicarFalloIpc(conExterno);
+    expect(trasFallo.aceptado).toEqual(conExterno.aceptado);
+    expect(trasFallo.falloIpc).toBe(true);
+    expect(derivaDeBiblioteca(trasFallo).externosVisibles).toHaveLength(0);
+    expect(derivaDeBiblioteca(trasFallo).totalVisible).toBe(1);
+  });
+
+  it('`parcial` y `no_disponible` siguen conservando la lista aceptada anterior', () => {
+    const base = aplicarReescaneo(
+      estadoInicialDeFuentes(),
+      respuesta({
+        steam: fuente('completa', []),
+        lutris: fuente('completa', [externoIpc('l1', 'Lutris Uno', 'lutris')]),
+      })
+    );
+    const parcial = aplicarReescaneo(
+      base,
+      respuesta({
+        steam: fuente('completa', []),
+        lutris: fuente('parcial', [externoIpc('l2', 'Lutris Dos', 'lutris')], 'ilegible'),
+        heroic: fuente('no_disponible', [], 'sin permiso'),
+      })
+    );
+    expect(parcial.aceptado.lutris.map((g) => g.name)).toEqual(['Lutris Uno']);
+    expect(derivaDeBiblioteca(parcial).coberturaLimitada).toBe(true);
+    expect(derivaDeBiblioteca(parcial).avisoDeCobertura).toBe(AVISO_COBERTURA_LIMITADA);
+  });
+
+  it('no borra datos históricos: el estado frontend solo contiene inventario activo', () => {
+    // El inventario activo de `EstadoDeFuentes` solo guarda listas de juegos de biblioteca;
+    // perfiles, benchmarks, comparaciones y sesiones viven en Rust y no se tocan aquí.
+    const e = aplicarReescaneo(
+      estadoInicialDeFuentes(),
+      respuesta({
+        steam: fuente('completa', []),
+        lutris: fuente('deshabilitado'),
+        heroic: fuente('deshabilitado'),
+        heronite: fuente('deshabilitado'),
+      })
+    );
+    expect(Object.keys(e)).toEqual(
+      expect.arrayContaining(['aceptado', 'ultima', 'falloIpc', 'falloProcesamiento', 'falloPreparacion'])
+    );
+    expect(Object.keys(e.aceptado).sort()).toEqual(['heroic', 'heronite', 'lutris', 'steam']);
+  });
+
+  it('no es cobertura limitada ni produce aviso permanente', () => {
+    const e = aplicarReescaneo(
+      estadoInicialDeFuentes(),
+      respuesta({
+        steam: fuente('completa', [steamIpc(1, 'Steam Uno')]),
+        lutris: fuente('deshabilitado'),
+        heroic: fuente('deshabilitado'),
+        heronite: fuente('deshabilitado'),
+      })
+    );
+    const d = derivaDeBiblioteca(e);
+    expect(d.coberturaLimitada).toBe(false);
+    expect(d.avisoDeCobertura).toBeNull();
+    expect(d.totalVisible).toBe(1);
+  });
+
+  it('retira el vacío confirmado: con una fuente deshabilitada no se afirma biblioteca vacía', () => {
+    const e = aplicarReescaneo(
+      estadoInicialDeFuentes(),
+      respuesta({
+        steam: fuente('completa', []),
+        lutris: fuente('deshabilitado'),
+        heroic: fuente('deshabilitado'),
+        heronite: fuente('deshabilitado'),
+      })
+    );
+    const d = derivaDeBiblioteca(e);
+    expect(d.totalVisible).toBe(0);
+    expect(d.vacioConfirmado).toBe(false);
+    expect(d.avisoDeCobertura).toBeNull();
+  });
+
+  it('sin fuentes deshabilitadas el vacío confirmado sigue funcionando (Steam completo y vacío)', () => {
+    const e = aplicarReescaneo(
+      estadoInicialDeFuentes(),
+      respuesta({
+        steam: fuente('completa', []),
+        lutris: fuente('ausente'),
+        heroic: fuente('ausente'),
+        heronite: fuente('ausente'),
+      })
+    );
+    expect(derivaDeBiblioteca(e).vacioConfirmado).toBe(true);
+  });
+});
