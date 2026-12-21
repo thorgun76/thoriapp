@@ -94,20 +94,27 @@ describe('LibraryView: estado vacío con contexto', () => {
   // `detectedTotal` (juegos detectados según `showExternalGames`) y `queryActive`.
   // [INC-06.B.2.2] Además, «no ha detectado ningún juego instalado» exige `vacioConfirmado`:
   // la última respuesta válida acreditó ausencia en las cuatro fuentes sin fallo posterior.
+  // [PUB-STEAM.2.C] Vacío confirmado de la biblioteca **soportada**: el detalle ya no
+  // dice «no ha detectado ningún juego instalado» (afirmaría ausencia global de juegos),
+  // sino «no se han detectado juegos instalados en las plataformas compatibles».
   const detectados = { steam: 3, lutris: 1, heroic: 0, heronite: 0 };
 
   it('1. biblioteca realmente vacía confirmada: no hay ningún juego detectado', () => {
     renderLibrary({ detectedTotal: 0, vacioConfirmado: true });
 
     expect(screen.getByText('No se encontraron juegos')).toBeTruthy();
-    expect(screen.getByText(/no ha detectado ningún juego instalado/i)).toBeTruthy();
+    expect(
+      screen.getByText(/No se han detectado juegos instalados en las plataformas compatibles/i)
+    ).toBeTruthy();
   });
 
   it('1b. vacío confirmado tiene prioridad sobre cualquier filtro activo', () => {
     // Sin juegos detectados, no importa el filtro: la causa no es el filtro.
     renderLibrary({ detectedTotal: 0, vacioConfirmado: true, launcherFilter: 'lutris', queryActive: true });
 
-    expect(screen.getByText(/no ha detectado ningún juego instalado/i)).toBeTruthy();
+    expect(
+      screen.getByText(/No se han detectado juegos instalados en las plataformas compatibles/i)
+    ).toBeTruthy();
     expect(screen.queryByText(/filtro de plataforma/i)).toBeNull();
   });
 
@@ -428,5 +435,144 @@ describe('[INC-06.B.2.2] LibraryView: vacío no confirmado, aviso de cobertura y
     expect((boton as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(boton);
     expect(onRescan).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ==================== [PUB-STEAM.2.C] Filtros de plataforma desde fuentes soportadas ====================
+//
+// La vista no supone qué lanzadores están soportados: deriva de `fuentesSoportadas`
+// (cobertura de la última respuesta válida) sus filtros de plataforma.
+
+describe('[PUB-STEAM.2.C] C.01: filtros de plataforma según fuentes soportadas', () => {
+  const juegos = [
+    { appid: 1, name: 'Steam Uno' },
+    { appid: 2, name: 'Steam Dos' },
+  ];
+
+  it('8. una sola fuente soportada: sección de filtros ausente (sin «Todos», icono ni «Plataforma»)', () => {
+    renderLibrary({
+      games: juegos,
+      detectedTotal: 2,
+      counts: { steam: 2, lutris: 0, heroic: 0, heronite: 0 },
+      fuentesSoportadas: ['steam'],
+    });
+
+    expect(screen.queryByText(/^Plataforma$/)).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Todos \(/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Steam \(/ })).toBeNull();
+    // Los juegos se siguen mostrando.
+    expect(screen.getByText('Steam Uno')).toBeTruthy();
+  });
+
+  it('9. varias fuentes soportadas: «Todos» y solo sus filtros, incluidas las de cero juegos', () => {
+    renderLibrary({
+      games: juegos,
+      detectedTotal: 2,
+      counts: { steam: 2, lutris: 0, heroic: 0, heronite: 0 },
+      fuentesSoportadas: ['steam', 'lutris', 'heroic'],
+    });
+
+    expect(screen.getByText(/^Plataforma$/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Todos \(2\)/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Steam \(2\)/ })).toBeTruthy();
+    // Fuentes soportadas con cero juegos conservan su filtro.
+    expect(screen.getByRole('button', { name: /Lutris \(0\)/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Heroic \(0\)/ })).toBeTruthy();
+    // Heronite no está soportada: no aparece.
+    expect(screen.queryByRole('button', { name: /Heronite/ })).toBeNull();
+  });
+
+  it('9b. ninguna fuente soportada o desconocida: no se muestran filtros', () => {
+    renderLibrary({
+      games: juegos,
+      detectedTotal: 2,
+      counts: { steam: 2, lutris: 0, heroic: 0, heronite: 0 },
+      fuentesSoportadas: [],
+    });
+    expect(screen.queryByText(/^Plataforma$/)).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Todos \(/ })).toBeNull();
+
+    cleanup();
+    // Sin la prop (soporte aún no conocido) tampoco se ofrecen filtros.
+    renderLibrary({ games: juegos, detectedTotal: 2 });
+    expect(screen.queryByText(/^Plataforma$/)).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Todos \(/ })).toBeNull();
+  });
+
+  it('10. la vista presenta la selección efectiva que ya resolvió App (all cuando el filtro guardado no está soportado)', () => {
+    // [PUB-STEAM.2.C-r1] El reparto de responsabilidades cambió: App calcula la selección
+    // efectiva **antes** de filtrar los juegos y la propaga por `launcherFilter`. La vista
+    // ya no deduce ese fallback: presenta la selección efectiva recibida. Aquí se comprueba
+    // que con selección efectiva `all` se presenta «Todos» como seleccionado y que una
+    // fuente no soportada (Lutris) no aparece como filtro. La regresión de que App no
+    // descarta los juegos de Steam antes de llegar aquí vive en App.test.tsx.
+    renderLibrary({
+      games: juegos,
+      detectedTotal: 2,
+      counts: { steam: 2, lutris: 0, heroic: 0, heronite: 0 },
+      launcherFilter: 'all',
+      fuentesSoportadas: ['steam', 'heroic'],
+    });
+
+    // Los juegos de Steam siguen visibles.
+    expect(screen.getByText('Steam Uno')).toBeTruthy();
+    expect(screen.getByText('Steam Dos')).toBeTruthy();
+    // «Todos» es el filtro efectivamente seleccionado.
+    expect(screen.getByRole('button', { name: /Todos \(2\)/ }).getAttribute('aria-pressed')).toBe(
+      'true'
+    );
+    expect(screen.queryByRole('button', { name: /Lutris/ })).toBeNull();
+  });
+
+  it('10b. filtro no disponible con la rejilla vacía no culpa al filtro', () => {
+    // Sin juegos detectados, el vacío real manda; con selección efectiva `all` (la que
+    // resuelve App cuando el filtro guardado no está disponible) no se dice «el filtro de
+    // plataforma no deja ningún juego».
+    renderLibrary({
+      detectedTotal: 0,
+      vacioConfirmado: true,
+      launcherFilter: 'all',
+      fuentesSoportadas: ['steam', 'heroic'],
+    });
+    expect(screen.getByText('No se encontraron juegos')).toBeTruthy();
+    expect(screen.queryByText(/el filtro de plataforma no deja ningún juego/i)).toBeNull();
+  });
+
+  it('11. conserva búsqueda, ordenación y acceso a la biblioteca histórica con varias fuentes', () => {
+    const onSort = () => {};
+    renderLibrary({
+      games: [
+        { appid: 1, name: 'Zelda' },
+        { appid: 2, name: 'Celeste' },
+      ],
+      detectedTotal: 2,
+      counts: { steam: 2, lutris: 0, heroic: 0, heronite: 0 },
+      fuentesSoportadas: ['steam', 'lutris'],
+      queryActive: true,
+      onVerNoInstalados: onSort,
+    });
+
+    // Ordenación disponible (hay más de un juego).
+    expect(screen.getByText('Ordenar')).toBeTruthy();
+    expect(screen.getByTitle('Nombre, de la Z a la A')).toBeTruthy();
+    // Acceso a la biblioteca histórica conservado.
+    expect(screen.getByRole('button', { name: /Ver no instalados/ })).toBeTruthy();
+  });
+
+  it('12. con varias fuentes soportadas se conserva el comportamiento previo: «Todos» y filtros por fuente', () => {
+    // Antes de PUB-STEAM.2.C se mostraban los cinco filtros; con todas las fuentes
+    // soportadas (ninguna deshabilitada) se mantienen «Todos» y las cuatro fuentes.
+    renderLibrary({
+      games: [{ appid: 1, name: 'Steam Uno' }, { appid: 2, name: 'Lutris Uno', launcher: 'lutris' }],
+      detectedTotal: 2,
+      counts: { steam: 1, lutris: 1, heroic: 0, heronite: 0 },
+      fuentesSoportadas: ['steam', 'lutris', 'heroic', 'heronite'],
+    });
+
+    expect(screen.getByRole('button', { name: /Todos \(2\)/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Steam \(1\)/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Lutris \(1\)/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Heroic \(0\)/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Heronite \(0\)/ })).toBeTruthy();
   });
 });

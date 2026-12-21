@@ -3,6 +3,7 @@ import { ArrowDownAZ, ArrowLeft, ArrowUpAZ, Archive, Filter, Gamepad2, Home, Ref
 import { api } from '../lib/api';
 import type { CoberturaDeBibliotecaIpc, JuegoConDatos } from '../lib/api';
 import type { Game, LauncherFilter } from '../lib/types';
+import type { FuenteInstalada } from '../hooks/useLibrary';
 import { matchesSearch } from '../lib/format';
 import { GameCard } from './GameCard';
 import { GameCardHistorica } from './GameCardHistorica';
@@ -107,12 +108,20 @@ interface LibraryViewProps {
    */
   avisoDeCobertura?: string | null;
   /**
-   * [INC-06.B.2.2] El último resultado válido acreditó que no hay ningún juego instalado
-   * (cuatro fuentes completas o ausentes, cero visibles y ningún fallo posterior). Solo con
-   * esto se puede decir «no hay juegos instalados»; sin ello (p. ej. carga inicial pendiente,
-   * cobertura limitada o fallo) el vacío no afirma ausencia.
+   * [INC-06.B.2.2 / PUB-STEAM.2.C] El último resultado válido acreditó que la biblioteca
+   * **soportada** está vacía (al menos una fuente soportada, todas completas o ausentes,
+   * cero visibles y ningún fallo posterior). Solo con esto se puede decir «no se encontraron
+   * juegos»; sin ello (p. ej. carga inicial pendiente, cobertura limitada o fallo) el vacío
+   * no afirma ausencia.
    */
   vacioConfirmado?: boolean;
+  /**
+   * [PUB-STEAM.2.C] Fuentes soportadas según la cobertura de la última respuesta válida
+   * (`derivaDeBiblioteca` en `useLibrary`). La vista **no** supone cuáles están soportadas:
+   * deriva de aquí sus filtros de plataforma. Vacío mientras no haya respuesta válida o si
+   * todas las fuentes están deshabilitadas.
+   */
+  fuentesSoportadas?: FuenteInstalada[];
   onFilterChange: (filter: LauncherFilter) => void;
   onToggleExternal: () => void;
   onRescan: () => void;
@@ -314,6 +323,7 @@ export function LibraryView({
   detectedTotal = 0,
   avisoDeCobertura = null,
   vacioConfirmado = false,
+  fuentesSoportadas,
   onVerNoInstalados,
 }: LibraryViewProps) {
   // Diagnóstico de carátulas: muestra en un modal qué archivos hay realmente en
@@ -321,6 +331,15 @@ export function LibraryView({
   const [diagnostic, setDiagnostic] = useState<string | null>(null);
   const [sortOrder, setSortOrder] = useState<SortOrder>('az');
   const shown = sortGames(games, sortOrder);
+
+  // [PUB-STEAM.2.C] Filtros de plataforma derivados de las fuentes **soportadas** según la
+  // última respuesta válida. La vista no supone qué lanzadores están soportados: si aún no
+  // hay respuesta válida la lista llega vacía y no se ofrece ningún filtro.
+  const soportadas = fuentesSoportadas ?? [];
+  // Con una sola fuente soportada no hay nada que filtrar: se oculta toda la sección.
+  const mostrarFiltros = soportadas.length > 1;
+  // La **selección efectiva** la calcula `App` antes de filtrar los juegos y llega ya
+  // resuelta en `launcherFilter`: aquí solo se presenta, sin volver a deducirla.
 
   // Por qué la rejilla está vacía. `games` llega ya filtrada, así que la longitud sola no
   // distingue los casos: hay que decir la causa con el contexto que pasa `App`. El orden
@@ -336,7 +355,7 @@ export function LibraryView({
         return {
           titulo: 'No se encontraron juegos',
           detalle:
-            'Thoriapp no ha detectado ningún juego instalado. Re-escanea si has instalado alguno con la app abierta.',
+            'No se han detectado juegos instalados en las plataformas compatibles. Re-escanea si has instalado alguno con la app abierta.',
         };
       }
       if (avisoDeCobertura !== null) {
@@ -383,32 +402,40 @@ export function LibraryView({
     }
   };
 
+  // [PUB-STEAM.2.C] Etiqueta y color de cada fuente. Se conservan los cuatro lanzadores
+  // (incluidos los externos) para reincorporarlos sin tocar la vista: la lista de filtros
+  // visibles se decide por `fuentesSoportadas`, no por esta tabla.
+  const ETIQUETAS_DE_FUENTE: Record<
+    FuenteInstalada,
+    { label: string; activeClass: string }
+  > = {
+    steam: {
+      label: `Steam (${counts.steam})`,
+      activeClass: 'bg-[#1b2838] text-white shadow-lg shadow-[#1b2838]/20',
+    },
+    lutris: {
+      label: `Lutris (${counts.lutris})`,
+      activeClass: 'bg-[#f97316] text-white shadow-lg shadow-[#f97316]/20',
+    },
+    heroic: {
+      label: `Heroic (${counts.heroic})`,
+      activeClass: 'bg-[#3b82f6] text-white shadow-lg shadow-[#3b82f6]/20',
+    },
+    heronite: {
+      label: `Heronite (${counts.heronite})`,
+      activeClass: 'bg-[#a855f7] text-white shadow-lg shadow-[#a855f7]/20',
+    },
+  };
+
   const filters: { key: LauncherFilter; label: string; activeClass: string }[] = [
     {
       key: 'all',
       label: `Todos (${counts.steam + counts.lutris + counts.heroic + counts.heronite})`,
       activeClass: 'bg-[var(--action)] text-[var(--action-fg)]',
     },
-    {
-      key: 'steam',
-      label: `Steam (${counts.steam})`,
-      activeClass: 'bg-[#1b2838] text-white shadow-lg shadow-[#1b2838]/20',
-    },
-    {
-      key: 'lutris',
-      label: `Lutris (${counts.lutris})`,
-      activeClass: 'bg-[#f97316] text-white shadow-lg shadow-[#f97316]/20',
-    },
-    {
-      key: 'heroic',
-      label: `Heroic (${counts.heroic})`,
-      activeClass: 'bg-[#3b82f6] text-white shadow-lg shadow-[#3b82f6]/20',
-    },
-    {
-      key: 'heronite',
-      label: `Heronite (${counts.heronite})`,
-      activeClass: 'bg-[#a855f7] text-white shadow-lg shadow-[#a855f7]/20',
-    },
+    // Solo las fuentes soportadas, en el orden de `FUENTES_INSTALADAS`. Una fuente
+    // soportada con cero juegos conserva su filtro.
+    ...soportadas.map((f) => ({ key: f as LauncherFilter, ...ETIQUETAS_DE_FUENTE[f] })),
   ];
 
   return (
@@ -493,24 +520,26 @@ export function LibraryView({
           rejilla de cinco botones, y el orden flotaba en otra fila más abajo. Juntos ocupan
           una línea y dejan el contenido más arriba. En ventanas estrechas hacen wrap. */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mb-4">
-        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-          <Filter className="w-4 h-4 text-[var(--action)] shrink-0" aria-hidden="true" />
-          <span className="text-xs font-semibold text-[var(--text-muted)] mr-1">Plataforma</span>
-          {filters.map((f) => (
-            <button
-              key={f.key}
-              onClick={() => onFilterChange(f.key)}
-              aria-pressed={launcherFilter === f.key}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                launcherFilter === f.key
-                  ? f.activeClass
-                  : 'bg-[var(--surface)] text-[var(--text-muted)] border border-[var(--border)] hover:border-action/50'
-              }`}
-            >
-              {f.label}
-            </button>
-          ))}
-        </div>
+        {mostrarFiltros && (
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+            <Filter className="w-4 h-4 text-[var(--action)] shrink-0" aria-hidden="true" />
+            <span className="text-xs font-semibold text-[var(--text-muted)] mr-1">Plataforma</span>
+            {filters.map((f) => (
+              <button
+                key={f.key}
+                onClick={() => onFilterChange(f.key)}
+                aria-pressed={launcherFilter === f.key}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                  launcherFilter === f.key
+                    ? f.activeClass
+                    : 'bg-[var(--surface)] text-[var(--text-muted)] border border-[var(--border)] hover:border-action/50'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+        )}
 
         {games.length > 1 && (
           <div className="flex items-center gap-2 sm:ml-auto">

@@ -1616,7 +1616,13 @@ describe('[PUB-STEAM.2.A.1] una fuente deshabilitada retira sus juegos del inven
     expect(d.totalVisible).toBe(1);
   });
 
-  it('retira el vacío confirmado: con una fuente deshabilitada no se afirma biblioteca vacía', () => {
+  it('[PUB-STEAM.2.C] el vacío confirmado ahora es de la biblioteca soportada: con las externas deshabilitadas y Steam completo y vacío, sí se confirma', () => {
+    // [PUB-STEAM.2.C] Aserción cambiada por el nuevo significado aprobado de
+    // `vacioConfirmado`: antes esta prueba afirmaba `false` porque «con una fuente
+    // deshabilitada no se afirma biblioteca vacía». Ahora el vacío confirmado es el de la
+    // biblioteca **soportada**: las fuentes `deshabilitado` quedan fuera de la
+    // comprobación (no se convierten en ausentes ni completas), y con Steam (única fuente
+    // soportada) completa y vacía el vacío sí se confirma. El aviso sigue siendo nulo.
     const e = aplicarReescaneo(
       estadoInicialDeFuentes(),
       respuesta({
@@ -1628,8 +1634,10 @@ describe('[PUB-STEAM.2.A.1] una fuente deshabilitada retira sus juegos del inven
     );
     const d = derivaDeBiblioteca(e);
     expect(d.totalVisible).toBe(0);
-    expect(d.vacioConfirmado).toBe(false);
+    expect(d.vacioConfirmado).toBe(true);
     expect(d.avisoDeCobertura).toBeNull();
+    // Las deshabilitadas no se cuentan como soportadas.
+    expect(d.fuentesSoportadas).toEqual(['steam']);
   });
 
   it('sin fuentes deshabilitadas el vacío confirmado sigue funcionando (Steam completo y vacío)', () => {
@@ -1643,5 +1651,161 @@ describe('[PUB-STEAM.2.A.1] una fuente deshabilitada retira sus juegos del inven
       })
     );
     expect(derivaDeBiblioteca(e).vacioConfirmado).toBe(true);
+  });
+});
+
+// ==================== [PUB-STEAM.2.C] Vacío confirmado de la biblioteca soportada ====================
+//
+// El nuevo significado de `vacioConfirmado` exige a la vez: respuesta válida, al menos una
+// fuente soportada, todas las soportadas en `completa` o `ausente`, total visible cero y
+// ningún fallo IPC, de procesamiento ni de preparación. Las fuentes `deshabilitado` quedan
+// fuera de la comprobación (no se convierten en ausentes ni completas).
+
+describe('[PUB-STEAM.2.C] vacioConfirmado = vacío confirmado de la biblioteca soportada', () => {
+  it('1. Steam completo y vacío, externas deshabilitadas: vacío confirmado', () => {
+    const e = aplicarReescaneo(
+      estadoInicialDeFuentes(),
+      respuesta({
+        steam: fuente('completa', []),
+        lutris: fuente('deshabilitado'),
+        heroic: fuente('deshabilitado'),
+        heronite: fuente('deshabilitado'),
+      })
+    );
+    const d = derivaDeBiblioteca(e);
+    expect(d.totalVisible).toBe(0);
+    expect(d.vacioConfirmado).toBe(true);
+    expect(d.coberturaLimitada).toBe(false);
+    expect(d.avisoDeCobertura).toBeNull();
+    expect(d.fuentesSoportadas).toEqual(['steam']);
+  });
+
+  it('2. Steam ausente, externas deshabilitadas: vacío confirmado', () => {
+    const e = aplicarReescaneo(
+      estadoInicialDeFuentes(),
+      respuesta({
+        steam: fuente('ausente'),
+        lutris: fuente('deshabilitado'),
+        heroic: fuente('deshabilitado'),
+        heronite: fuente('deshabilitado'),
+      })
+    );
+    const d = derivaDeBiblioteca(e);
+    expect(d.totalVisible).toBe(0);
+    expect(d.vacioConfirmado).toBe(true);
+    expect(d.fuentesSoportadas).toEqual(['steam']);
+  });
+
+  it('3. Steam parcial o no disponible: vacío NO confirmado', () => {
+    for (const cobertura of ['parcial', 'no_disponible'] as const) {
+      const e = aplicarReescaneo(
+        estadoInicialDeFuentes(),
+        respuesta({
+          steam: fuente(cobertura, [], 'x'),
+          lutris: fuente('deshabilitado'),
+          heroic: fuente('deshabilitado'),
+          heronite: fuente('deshabilitado'),
+        })
+      );
+      const d = derivaDeBiblioteca(e);
+      expect(d.totalVisible).toBe(0);
+      expect(d.vacioConfirmado).toBe(false);
+    }
+  });
+
+  it('4. sin respuesta válida: vacío NO confirmado y soporte aún desconocido', () => {
+    const d = derivaDeBiblioteca(estadoInicialDeFuentes());
+    expect(d.vacioConfirmado).toBe(false);
+    expect(d.fuentesSoportadas).toEqual([]);
+  });
+
+  it('5. todas las fuentes deshabilitadas: vacío NO confirmado', () => {
+    const e = aplicarReescaneo(
+      estadoInicialDeFuentes(),
+      respuesta({
+        steam: fuente('deshabilitado'),
+        lutris: fuente('deshabilitado'),
+        heroic: fuente('deshabilitado'),
+        heronite: fuente('deshabilitado'),
+      })
+    );
+    const d = derivaDeBiblioteca(e);
+    expect(d.totalVisible).toBe(0);
+    expect(d.vacioConfirmado).toBe(false);
+    // Ninguna fuente soportada, pero la respuesta válida existe: el aviso no es de cobertura.
+    expect(d.fuentesSoportadas).toEqual([]);
+    expect(d.coberturaLimitada).toBe(false);
+  });
+
+  it('6. fallos IPC, procesamiento y preparación posteriores revocan el vacío y conservan los datos anteriores', () => {
+    const vacia = aplicarReescaneo(
+      estadoInicialDeFuentes(),
+      respuesta({
+        steam: fuente('completa', []),
+        lutris: fuente('deshabilitado'),
+        heroic: fuente('deshabilitado'),
+        heronite: fuente('deshabilitado'),
+      })
+    );
+    expect(derivaDeBiblioteca(vacia).vacioConfirmado).toBe(true);
+
+    for (const fallo of [aplicarFalloIpc, aplicarFalloProcesamiento, aplicarFalloPreparacion]) {
+      const tras = fallo(vacia);
+      // Datos y cobertura anteriores intactos.
+      expect(tras.aceptado).toBe(vacia.aceptado);
+      expect(tras.ultima).toBe(vacia.ultima);
+      const d = derivaDeBiblioteca(tras);
+      expect(d.vacioConfirmado).toBe(false);
+      expect(d.totalVisible).toBe(0);
+    }
+  });
+
+  it('7. Steam con juegos: vacío NO confirmado', () => {
+    const e = aplicarReescaneo(
+      estadoInicialDeFuentes(),
+      respuesta({
+        steam: fuente('completa', [steamIpc(1, 'Steam Uno')]),
+        lutris: fuente('deshabilitado'),
+        heroic: fuente('deshabilitado'),
+        heronite: fuente('deshabilitado'),
+      })
+    );
+    const d = derivaDeBiblioteca(e);
+    expect(d.totalVisible).toBe(1);
+    expect(d.vacioConfirmado).toBe(false);
+  });
+});
+
+// ==================== [PUB-STEAM.2.C] Fuentes soportadas para los filtros de plataforma ====================
+
+describe('[PUB-STEAM.2.C] fuentesSoportadas derivadas de la última respuesta válida', () => {
+  it('una fuente deshabilitado no está soportada; los demás estados sí', () => {
+    const e = aplicarReescaneo(
+      estadoInicialDeFuentes(),
+      respuesta({
+        steam: fuente('completa', []),
+        lutris: fuente('parcial', [], 'x'),
+        heroic: fuente('no_disponible', [], 'y'),
+        heronite: fuente('deshabilitado'),
+      })
+    );
+    expect(derivaDeBiblioteca(e).fuentesSoportadas).toEqual(['steam', 'lutris', 'heroic']);
+  });
+
+  it('sin respuesta válida no se conoce el soporte: lista vacía', () => {
+    expect(derivaDeBiblioteca(estadoInicialDeFuentes()).fuentesSoportadas).toEqual([]);
+  });
+
+  it('una fuente soportada con cero juegos conserva su lugar en la lista', () => {
+    const e = aplicarReescaneo(
+      estadoInicialDeFuentes(),
+      respuesta({
+        steam: fuente('completa', [steamIpc(1, 'Steam Uno')]),
+        lutris: fuente('completa', []),
+        heroic: fuente('ausente'),
+        heronite: fuente('deshabilitado'),
+      })
+    );
+    expect(derivaDeBiblioteca(e).fuentesSoportadas).toEqual(['steam', 'lutris', 'heroic']);
   });
 });

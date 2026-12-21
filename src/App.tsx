@@ -2069,16 +2069,29 @@ function App() {
   // `useLibrary` (Steam aceptado + externos visibles por lanzador tras dedupe), no se
   // recuenta aquí.
 
+  // [PUB-STEAM.2.C] Selección efectiva de plataforma, calculada **antes** del filtrado real
+  // de juegos. Si el filtro guardado apunta a una fuente que dejó de estar soportada (p. ej.
+  // pasó a `deshabilitado`), se trata como `all` tanto para filtrar como para presentar.
+  // Con una sola fuente soportada (o ninguna) la sección de filtros está oculta: la
+  // selección efectiva es `all`. Sin estados ni efectos: valor calculado por render.
+  const fuentesSoportadas = derivado.fuentesSoportadas;
+  const filtroEfectivo: LauncherFilter =
+    fuentesSoportadas.length > 1 &&
+    launcherFilter !== 'all' &&
+    fuentesSoportadas.includes(launcherFilter as FuenteInstalada)
+      ? launcherFilter
+      : 'all';
+
   // NUEVO: Filtrar por launcher
   const filteredLib = library.filter(g => {
     const matchesQuery = matchesSearch(g.name, query);
-    const matchesLauncher = launcherFilter === 'all' || launcherFilter === 'steam';
+    const matchesLauncher = filtroEfectivo === 'all' || filtroEfectivo === 'steam';
     return matchesQuery && matchesLauncher;
   });
 
   const filteredExternalGames = externalGames.filter(g => {
     const matchesQuery = matchesSearch(g.name, query);
-    const matchesLauncher = launcherFilter === 'all' || g.launcher === launcherFilter;
+    const matchesLauncher = filtroEfectivo === 'all' || g.launcher === filtroEfectivo;
     return matchesQuery && matchesLauncher;
   });
 
@@ -3108,7 +3121,7 @@ function App() {
                 <LibraryView
                   games={combinedLibrary}
                   counts={launcherCounts}
-                  launcherFilter={launcherFilter}
+                  launcherFilter={filtroEfectivo}
                   externalCount={externalGames.length}
                   hiddenDuplicates={hiddenDuplicates}
                   // La vista recibe `games` ya filtrada, así que necesita saber si el vacío
@@ -3122,6 +3135,7 @@ function App() {
                   scanningLaunchers={scanningInstalado}
                   avisoDeCobertura={derivado.avisoDeCobertura}
                   vacioConfirmado={derivado.vacioConfirmado}
+                  fuentesSoportadas={derivado.fuentesSoportadas}
                   onFilterChange={setLauncherFilter}
                   onToggleExternal={() => setShowExternalGames(!showExternalGames)}
                   // [6.5.E.1.r2] Un reescaneo puede haber instalado o desinstalado juegos,

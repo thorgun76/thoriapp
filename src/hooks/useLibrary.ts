@@ -294,7 +294,11 @@ export interface ResumenInstalado {
   porLauncher: Record<FuenteInstalada, number>;
   /** `steam + externosVisibles`. */
   totalVisible: number;
-  /** Verdadero solo si las cuatro fuentes acreditaron ausencia o biblioteca completa sin juegos. */
+  /**
+   * Verdadero solo si hay respuesta válida, al menos una fuente soportada, todas las
+   * soportadas acreditaron ausencia o biblioteca completa, no hay nada visible y no hubo
+   * fallo IPC, de procesamiento ni de preparación. Las fuentes `deshabilitado` quedan fuera.
+   */
   vacioConfirmado: boolean;
   /** Alguna de las cuatro fuentes quedó `parcial` o `no_disponible` en la última respuesta válida. */
   coberturaLimitada: boolean;
@@ -318,8 +322,23 @@ export interface DerivadoDeBiblioteca {
   /** Contadores por fuente sobre lo visible (Steam aceptado + externos visibles). */
   porLauncher: Record<FuenteInstalada, number>;
   totalVisible: number;
+  /**
+   * Vacío confirmado de la biblioteca **soportada**: hay respuesta válida, al menos una
+   * fuente soportada, todas las soportadas tienen cobertura completa o ausente, total
+   * visible cero y ningún fallo (IPC, procesamiento ni preparación). Las fuentes
+   * `deshabilitado` quedan fuera de la comprobación.
+   */
   vacioConfirmado: boolean;
   coberturaLimitada: boolean;
+  /**
+   * Fuentes soportadas según la cobertura de la última respuesta válida: las que no están
+   * `deshabilitado`, en el orden de `FUENTES_INSTALADAS`. Vacío mientras no haya respuesta
+   * válida (el soporte aún no se conoce) o si todas están deshabilitadas.
+   *
+   * [PUB-STEAM.2.C] La interfaz deriva de aquí sus filtros de plataforma en vez de
+   * suponer qué lanzadores están soportados.
+   */
+  fuentesSoportadas: FuenteInstalada[];
   /** Aviso persistente de cobertura limitada, fallo IPC o fallo de procesamiento; `null` si no hay nada que decir. */
   avisoDeCobertura: string | null;
 }
@@ -500,20 +519,26 @@ export function derivaDeBiblioteca(p: EstadoDeFuentes): DerivadoDeBiblioteca {
     FUENTES_INSTALADAS.some(
       (f) => p.ultima![f] === 'parcial' || p.ultima![f] === 'no_disponible'
     );
-  // [PUB-STEAM.2.A] Una fuente `deshabilitado` (lanzador no soportado) no es un fallo ni
-  // limita la cobertura de las soportadas, pero **tampoco se miró**: con alguna así no se
-  // puede afirmar que la biblioteca entera esté vacía. No se avisa (sería un aviso
-  // permanente por fuentes que nunca se consultan), solo se retira el vacío confirmado.
-  const algunaDeshabilitada =
-    p.ultima !== null && FUENTES_INSTALADAS.some((f) => p.ultima![f] === 'deshabilitado');
+  // [PUB-STEAM.2.C] Fuentes soportadas según la última respuesta válida: las que no están
+  // `deshabilitado`. Mientras no haya respuesta válida (`ultima === null`) el soporte aún no
+  // se conoce y la lista queda vacía: la interfaz no ofrece filtros por suposición.
+  const fuentesSoportadas =
+    p.ultima === null
+      ? []
+      : FUENTES_INSTALADAS.filter((f) => p.ultima![f] !== 'deshabilitado');
   const totalVisible = porLauncher.steam + externosVisibles.length;
+  // [PUB-STEAM.2.C] Vacío confirmado de la biblioteca **soportada**. Las fuentes
+  // `deshabilitado` (lanzador no soportado) quedan fuera de la comprobación: no se
+  // consultaron, pero tampoco son ausentes ni completas. Lo que sí se exige es que haya
+  // al menos una fuente soportada: sin ninguna, no hay biblioteca soportada que confirmar
+  // como vacía.
   const vacioConfirmado =
     p.ultima !== null &&
+    fuentesSoportadas.length > 0 &&
     !p.falloIpc &&
     !p.falloProcesamiento &&
     !p.falloPreparacion &&
     !coberturaLimitada &&
-    !algunaDeshabilitada &&
     totalVisible === 0;
   let avisoDeCobertura: string | null = null;
   if (p.falloIpc) avisoDeCobertura = AVISO_FALLO_IPC;
@@ -527,6 +552,7 @@ export function derivaDeBiblioteca(p: EstadoDeFuentes): DerivadoDeBiblioteca {
     totalVisible,
     vacioConfirmado,
     coberturaLimitada,
+    fuentesSoportadas,
     avisoDeCobertura,
   };
 }

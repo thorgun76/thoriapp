@@ -3325,7 +3325,7 @@ function steamIpc(appid: number, name: string) {
 function externoIpc(id: string, name: string, launcher: 'lutris' | 'heroic' | 'heronite') {
   return { id, name, launcher, path: `/tmp/${id}`, source_file: null, hidden: false, covers: {} };
 }
-type CoberturaIpc = 'completa' | 'ausente' | 'parcial' | 'no_disponible';
+type CoberturaIpc = 'completa' | 'ausente' | 'parcial' | 'no_disponible' | 'deshabilitado';
 function fuenteReescaneo<T>(cobertura: CoberturaIpc, juegos: T[] = []) {
   return { cobertura, juegos };
 }
@@ -3971,12 +3971,14 @@ describe('[INC-06.B.2.2] Reescaneo integral de la biblioteca', () => {
     reescaneoDeBiblioteca.mockResolvedValueOnce(respuestaReescaneo());
     render(montar());
     await waitFor(() => expect(cuerpo()).toContain('No se encontraron juegos'));
-    expect(cuerpo()).toContain('no ha detectado ningún juego instalado');
+    // [PUB-STEAM.2.C] El detalle del vacío confirmado se refiere a las plataformas
+    // compatibles (ya no afirma ausencia global de juegos).
+    expect(cuerpo()).toContain('No se han detectado juegos instalados en las plataformas compatibles');
     expect(screen.queryByRole('status')).toBeNull();
     reescaneoDeBiblioteca.mockRejectedValueOnce(new Error('caído'));
     await pulsarRescan();
     await waitFor(() => expect(screen.getByRole('status').textContent).toMatch(/no se pudo actualizar/i));
-    expect(cuerpo()).not.toContain('no ha detectado ningún juego instalado');
+    expect(cuerpo()).not.toContain('No se han detectado juegos instalados en las plataformas compatibles');
   });
 
   it('cobertura limitada en el arranque: aviso persistente y ninguna notificación de éxito', TIMEOUT, async () => {
@@ -4056,6 +4058,130 @@ describe('[INC-06.B.2.2] Reescaneo integral de la biblioteca', () => {
     expect(cuerpo()).toContain('1 de lutris');
     expect(cuerpo()).toContain('Lutris Único');
     expect(cuerpo()).toContain('1 juego ya está en Steam');
+  });
+});
+
+// ==================== [PUB-STEAM.2.C] C.01: filtro efectivo en el filtrado real de App ====================
+//
+// Regresión de integración: `App` calcula el filtro efectivo **antes** de filtrar los
+// juegos y lo propaga a `LibraryView`. Si el filtro guardado apunta a una fuente que dejó
+// de estar soportada (`deshabilitado`), los juegos no pueden descartarse antes de tiempo:
+// la selección efectiva pasa a `all` y los juegos de Steam siguen visibles. La prueba
+// atraviesa el filtrado real de `App` (no entrega juegos ya filtrados a la vista).
+
+describe('[PUB-STEAM.2.C] C.01: filtro efectivo antes del filtrado real de App', () => {
+  const botonPorTexto = (fragmento: string) =>
+    Array.from(document.querySelectorAll('button')).find((b) =>
+      textoBoton(b).includes(fragmento)
+    );
+
+  /** Pulsa un botón de filtro de plataforma esperando a que exista. */
+  async function pulsarFiltro(fragmento: string) {
+    const b = await waitFor(() => {
+      const n = botonPorTexto(fragmento);
+      if (!n) throw new Error(`No hay botón de filtro que contenga «${fragmento}»`);
+      return n;
+    });
+    fireEvent.click(b);
+    return b;
+  }
+
+  const cuerpo = () => document.body.textContent ?? '';
+
+  it('una fuente seleccionada que pasa a deshabilitado: los juegos de Steam siguen visibles y el filtro efectivo es all', TIMEOUT, async () => {
+    // Arranque con Steam y Lutris soportadas (varias fuentes): aparecen los filtros.
+    reescaneoDeBiblioteca.mockImplementationOnce(() =>
+      Promise.resolve(
+        respuestaReescaneo({
+          steam: fuenteReescaneo('completa', [steamIpc(730, 'Juego A'), steamIpc(570, 'Juego B')]),
+          lutris: fuenteReescaneo('completa', [externoIpc('l1', 'Lutris Uno', 'lutris')]),
+        })
+      )
+    );
+    render(montar());
+    await waitFor(() => expect(cuerpo()).toContain('Juego A'));
+
+    // Se selecciona Lutris: los juegos de Steam quedan filtrados fuera.
+    await pulsarFiltro('Lutris (');
+    await waitFor(() => expect(cuerpo()).toContain('Lutris Uno'));
+    expect(cuerpo()).not.toContain('Juego A');
+
+    // Nuevo escaneo: Lutris pasa a `deshabilitado`; Steam sigue completa con juegos.
+    reescaneoDeBiblioteca.mockImplementationOnce(() =>
+      Promise.resolve(
+        respuestaReescaneo({
+          steam: fuenteReescaneo('completa', [steamIpc(730, 'Juego A'), steamIpc(570, 'Juego B')]),
+          lutris: fuenteReescaneo('deshabilitado'),
+        })
+      )
+    );
+    const rescan = await waitFor(() => {
+      const n = Array.from(document.querySelectorAll('button')).find((b) => {
+        const t = textoBoton(b);
+        return t === 'Re-escanear' || t === 'Escaneando...';
+      });
+      if (!n) throw new Error('No hay botón «Re-escanear»');
+      return n;
+    });
+    fireEvent.click(rescan);
+
+    // La selección efectiva pasa a `all`: los juegos de Steam permanecen visibles pese a
+    // que el filtro guardado apuntaba a Lutris (ya no soportada).
+    await waitFor(() => expect(cuerpo()).toContain('Juego A'));
+    expect(cuerpo()).toContain('Juego B');
+    // «Todos» es el filtro efectivamente seleccionado.
+    const todos = await waitFor(() => {
+      const n = botonPorTexto('Todos (');
+      if (!n) throw new Error('No hay botón «Todos»');
+      return n;
+    });
+    expect(todos.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('de varias fuentes soportadas a una sola: si el filtro apuntaba a esa única fuente, los juegos se muestran y se oculta la sección', TIMEOUT, async () => {
+    // Arranque con Steam y Lutris soportadas.
+    reescaneoDeBiblioteca.mockImplementationOnce(() =>
+      Promise.resolve(
+        respuestaReescaneo({
+          steam: fuenteReescaneo('completa', [steamIpc(730, 'Juego A')]),
+          lutris: fuenteReescaneo('completa', [externoIpc('l1', 'Lutris Uno', 'lutris')]),
+        })
+      )
+    );
+    render(montar());
+    await waitFor(() => expect(cuerpo()).toContain('Juego A'));
+
+    // Se selecciona Steam: solo quedan visibles los juegos de Steam.
+    await pulsarFiltro('Steam (');
+    await waitFor(() => expect(cuerpo()).toContain('Juego A'));
+
+    // Nuevo escaneo: Lutris, Heroic y Heronite pasan a `deshabilitado`: solo queda Steam
+    // como fuente soportada, y el filtro guardado (Steam) apunta a ella.
+    reescaneoDeBiblioteca.mockImplementationOnce(() =>
+      Promise.resolve(
+        respuestaReescaneo({
+          steam: fuenteReescaneo('completa', [steamIpc(730, 'Juego A')]),
+          lutris: fuenteReescaneo('deshabilitado'),
+          heroic: fuenteReescaneo('deshabilitado'),
+          heronite: fuenteReescaneo('deshabilitado'),
+        })
+      )
+    );
+    const rescan = await waitFor(() => {
+      const n = Array.from(document.querySelectorAll('button')).find((b) => {
+        const t = textoBoton(b);
+        return t === 'Re-escanear' || t === 'Escaneando...';
+      });
+      if (!n) throw new Error('No hay botón «Re-escanear»');
+      return n;
+    });
+    fireEvent.click(rescan);
+
+    // Con una sola fuente soportada los juegos de Steam se muestran y la sección de filtros
+    // se oculta (no hay «Plataforma»).
+    await waitFor(() => expect(cuerpo()).toContain('Juego A'));
+    await waitFor(() => expect(screen.queryByText(/^Plataforma$/)).toBeNull());
+    expect(botonPorTexto('Todos (')).toBeUndefined();
   });
 });
 
