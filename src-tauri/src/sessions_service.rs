@@ -254,6 +254,9 @@ pub struct ServicioDeSesiones {
     /// pruebas del pipeline tendrían que construir el catálogo por dentro y volverían a
     /// probar datos ideales en vez de lo que producción entrega.
     catalogo_inyectado: Option<Vec<crate::evidencia_proceso::EntradaDeCatalogo>>,
+    /// Política de soporte inyectada en pruebas. `None` = la central de `launchers`.
+    #[cfg(test)]
+    politica_inyectada: Option<crate::launchers::PoliticaDeSoporte>,
     /// Anzuelo de sincronización para las pruebas de concurrencia. `None` en producción.
     ///
     /// Se invoca en `paso()` **después** de cargar el snapshot (el cerrojo se suelta al
@@ -280,6 +283,146 @@ enum MotivoDeRechazo {
     YaContado,
 }
 
+// ==================== Frontera de soporte del observador (PUB-STEAM.2.B.S) ====================
+//
+// [PUB-STEAM.2.B.S] La política de lanzadores soportados vive en `launchers`
+// (`LANZADORES_SOPORTADOS`, hoy solo `steam`). Aquí solo se **aplica** al observador, con la
+// pieza mínima: un grupo se admite si el lanzador que acredita su procedencia está soportado.
+//
+// La admisión es **con servativa**: ante la duda (evidencia contradictoria, sin evidencia de
+// lanzador propio de Steam) el grupo no origina efectos positivos, pero no se declara que el
+// juego no corra ni que sea de otro lanzador. La ausencia de admisión no es una ausencia
+// observada.
+//
+// Lo que **no** hace esta frontera: no exige `SteamClientLaunch=1` ni `hijo_de_steam` para
+// continuar o refrescar una sesión ya abierta, no toca la atribución de grabaciones
+// (`evaluar_asociacion` sigue siendo la única autoridad) y no interpreta un AppID positivo
+// como prueba de procedencia Steam.
+
+/// Lanzador cuya procedencia acredita un grupo de procesos recién observado.
+///
+/// El nombre es el que entiende [`crate::launchers::soportado`]. Se traduce **solo** de
+/// evidencia observada del propio grupo:
+///
+/// - `steam`: el grupo trae evidencia de un lanzamiento de Steam — un AppID **positivo** en el
+///   entorno del proceso o en la línea de comandos (`SteamLaunch AppId=`), sin contradicción
+///   entre miembros. Un AppID 0 o ausente no dice nada: un juego de Heroic/Lutris/Heronite
+///   puede llevar `SteamAppId=0` o no llevar nada.
+/// - `lutris`, `heroic`, `heronite`: algún miembro declara el envoltorio del lanzador externo
+///   (nombre del ejecutable, ruta o `comm`).
+/// - `externo`: ni lo uno ni lo otro; la política decide y hoy no lo admite.
+fn lanzador_declarado_del_grupo(grupo: &crate::sessions::GrupoDeProcesos) -> &'static str {
+    let declara = |nombre: &str| {
+        let nombre = nombre.to_ascii_lowercase();
+        nombre.contains("lutris") || nombre.contains("heroic") || nombre.contains("umu") || nombre.contains("heronite")
+    };
+    let evidencia_externa: Vec<&str> = grupo
+        .miembros
+        .iter()
+        .flat_map(|m| {
+            [
+                m.ejecutable.as_deref(),
+                m.ruta_ejecutable.as_deref(),
+                m.ejecutable_del_juego.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+        })
+        .collect();
+    let externo = evidencia_externa.iter().copied().find(|n| declara(n));
+    if let Some(n) = externo {
+        let n = n.to_ascii_lowercase();
+        if n.contains("lutris") {
+            return "lutris";
+        }
+        if n.contains("heroic") {
+            return "heroic";
+        }
+        return "heronite";
+    }
+    // AppID positivo y no contradictorio: es la única evidencia de lanzamiento Steam que
+    // esta frontera acepta. Un `SteamAppId=0` no es un AppID: no identifica ningún juego.
+    if !grupo.appid_contradictorio && grupo.appid.is_some_and(|id| id > 0) {
+        return "steam";
+    }
+    "externo"
+}
+
+/// ¿Algún miembro del grupo **es hijo de la cadena de Steam**?
+///
+/// Evidencia de lanzamiento Steam sin exigir `SteamClientLaunch` ni `hijo_de_steam`: basta con
+/// que un proceso del grupo tenga como ancestro, dentro de lo observado en la pasada, un
+/// envoltorio de Steam (`reaper`, `steamwebhelper`, cliente `steam`, `steam-launch-wrapper`,
+/// runtime de presión de vapor).
+///
+/// No atribuye a nadie lo que no se vio: la cadena se reconstruye solo con los procesos de
+/// `escaneo.grupos`. Un juego de Heroic/Lutris/Heronite no tiene esos ancestros; los de Steam
+/// (nativo o Proton) sí, porque Steam es su padre observado.
+fn es_hijo_de_la_cadena_de_steam(
+    grupo: &crate::sessions::GrupoDeProcesos,
+    escaneo: &crate::sessions::EscaneoDeProcesos,
+) -> bool {
+    // Un eslabón de Steam se reconoce por lo que el proceso observado declara: `reaper` y
+    // `steamwebhelper` son los auxiliares con que Steam lanza un juego; su ruta o la de sus
+    // hijos va dentro de `/steam/` o de `steam-launch-wrapper`/`steam-runtime-launcher`.
+    let un_eslabon_de_steam = |r: &RasgosDeProceso| {
+        let texto = format!(
+            "{} {}",
+            r.ejecutable.as_deref().unwrap_or(""),
+            r.ruta_ejecutable.as_deref().unwrap_or("")
+        )
+        .to_ascii_lowercase();
+        texto.contains("reaper")
+            || texto.contains("steamwebhelper")
+            || texto.contains("/steam/")
+            || texto.contains("steam-launch-wrapper")
+            || texto.contains("steam-runtime-launcher")
+    };
+    let mut por_pid: std::collections::HashMap<u32, &RasgosDeProceso> =
+        std::collections::HashMap::new();
+    for g in &escaneo.grupos {
+        for m in &g.miembros {
+            por_pid.insert(m.pid, m);
+        }
+    }
+    // Solo lo observado: si un ancestro no está en el escaneo, la cadena se corta y no se
+    // inventa el eslabón que falta.
+    for m in &grupo.miembros {
+        let mut actual = m.ppid;
+        for _ in 0..64 {
+            let Some(padre) = actual else { break };
+            if padre == 0 || padre == m.pid {
+                break;
+            }
+            let Some(p) = por_pid.get(&padre) else { break };
+            if un_eslabon_de_steam(p) {
+                return true;
+            }
+            actual = p.ppid;
+        }
+    }
+    false
+}
+
+/// ¿Puede este grupo del escaneo originar efectos positivos (crear sesión, publicarse,
+/// sostener continuidad) según la política de soporte `politica`?
+///
+/// Se evalúa **después** de la resolución de ambigüedades de INC-02: un grupo ambiguo no se
+/// consulta aquí, porque no se excluye por política sino porque su evidencia no permite
+/// atribuirlo. Que no se admita tampoco lo convierte en ausencia: `data_actualizada` sigue
+/// viendo el escaneo completo y el grupo sigue contando para la continuidad de las sesiones
+/// ya abiertas.
+fn grupo_admitido(
+    grupo: &crate::sessions::GrupoDeProcesos,
+    escaneo: &crate::sessions::EscaneoDeProcesos,
+    politica: crate::launchers::PoliticaDeSoporte,
+) -> bool {
+    crate::launchers::soportado_con(politica, lanzador_declarado_del_grupo(grupo))
+        || (lanzador_declarado_del_grupo(grupo) == "externo"
+            && crate::launchers::soportado_con(politica, "steam")
+            && es_hijo_de_la_cadena_de_steam(grupo, escaneo))
+}
+
 /// Lo que la pasada deja a **esta** transacción para el resto de su recorrido.
 ///
 /// No se persiste: es un resultado en memoria que `paso()` consume en la misma llamada a
@@ -293,6 +436,11 @@ struct ResultadoDeData {
     vivos: Vec<JuegoObservado>,
     /// Índices de `escaneo.grupos` cuya evidencia es ambigua y no debe atribuirse.
     grupos_ambiguos: std::collections::HashSet<usize>,
+    /// Índices de `escaneo.grupos` no admitidos por la política de soporte.
+    ///
+    /// El grupo sigue en el escaneo —y por tanto sigue informando de la continuidad de una
+    /// sesión ya abierta— pero no crea sesión nueva ni se publica como juego observado.
+    grupos_no_admitidos: std::collections::HashSet<usize>,
 }
 
 /// Aplica las reglas de ciclo de vida a un estado **transaccional**.
@@ -313,6 +461,7 @@ fn data_actualizada(
     _pista: &Option<String>,
     ids_antes_del_escaneo: &std::collections::HashSet<String>,
     sigue_vivo: &dyn Fn(&str) -> bool,
+    politica: crate::launchers::PoliticaDeSoporte,
 ) -> ResultadoDeData {
     let mut resultado = ResultadoDeData::default();
 
@@ -384,7 +533,23 @@ fn data_actualizada(
             }
         }
     }
-    resultado.grupos_ambiguos = grupos_ambiguos;
+    resultado.grupos_ambiguos = grupos_ambiguos.clone();
+
+    // ---- Frontera de soporte (PUB-STEAM.2.B.S) ----
+    //
+    // Se decide **aquí**, después de la pertenencia y nunca antes: un grupo ambiguo no se
+    // evalúa por política, porque no se excluye por ser de otro lanzador sino porque su
+    // evidencia no permite atribuirlo. Los no admitidos se marcan para que `paso()` no los
+    // use al crear sesiones; el escaneo no se mutila y la continuidad de las sesiones ya
+    // abiertas se decide con el escaneo intacto.
+    for (i_grupo, g) in escaneo.grupos.iter().enumerate() {
+        if grupos_ambiguos.contains(&i_grupo) {
+            continue;
+        }
+        if !grupo_admitido(g, escaneo, politica) {
+            resultado.grupos_no_admitidos.insert(i_grupo);
+        }
+    }
 
     // Un **único** recorrido de ciclo de vida.
     //
@@ -428,6 +593,15 @@ fn data_actualizada(
             .first()
             .map(|&i_grupo| &escaneo.grupos[i_grupo]);
         if let Some(g) = grupo_propio {
+            // **Frontera de soporte (PUB-STEAM.2.B.S.1.R1).** Si el grupo propio está excluido
+            // por política, la sesión se conserva **tal cual**: ni fecha, ni claves, ni árbol,
+            // ni publicación positiva. Y tampoco es ausencia: la exclusión no cuenta como
+            // pasada sin verlo ni mueve la sesión a `VisibilidadPerdida`. El grupo se vio (o
+            // se habría visto, si la política lo admitiera), así que no hay evidencia de que
+            // la ejecución haya terminado.
+            if resultado.grupos_no_admitidos.contains(&reclamos[i_sesion][0]) {
+                continue;
+            }
             // Volvió a verse (o se le veía): si estaba perdida, se recupera y el contador se
             // limpia, porque la continuidad la da el PID + starttime de la clave.
             s.evidencia_proceso = EvidenciaProceso::Observada;
@@ -544,6 +718,8 @@ impl ServicioDeSesiones {
             ruta,
             observador_inyectado: None,
             catalogo_inyectado: None,
+            #[cfg(test)]
+            politica_inyectada: None,
             #[cfg(test)]
             gancho_tras_escaneo: None,
             hilo: Mutex::new(None),
@@ -794,6 +970,7 @@ impl ServicioDeSesiones {
                 &pista,
                 &ids_antes_del_escaneo,
                 &|c| self.sigue_vivo(c),
+                self.politica_de_soporte(),
             );
             let mut vivos = resultado.vivos;
             // Grupos marcados como ambiguos por `data_actualizada` (INC-02.D.3, casos C y D):
@@ -801,12 +978,22 @@ impl ServicioDeSesiones {
             // La evidencia ambigua no convierte a un grupo en una sesión nueva; tampoco se
             // llama a `sesion_de_grupo` para él.
             let grupos_ambiguos = resultado.grupos_ambiguos;
+            let grupos_no_admitidos = resultado.grupos_no_admitidos;
 
             for (i_grupo, grupo) in escaneo.grupos.iter().enumerate() {
                 if grupos_ambiguos.contains(&i_grupo) {
                     if crate::diagnostico_procesos::activo() {
                         diag.push(format!(
                             "grupo pid={} -> sesion NO creada: pertenencia ambigua",
+                            grupo.principal
+                        ));
+                    }
+                    continue;
+                }
+                if grupos_no_admitidos.contains(&i_grupo) {
+                    if crate::diagnostico_procesos::activo() {
+                        diag.push(format!(
+                            "grupo pid={} -> sesion NO creada: lanzador no soportado",
                             grupo.principal
                         ));
                     }
@@ -1338,6 +1525,18 @@ impl ServicioDeSesiones {
     /// no haya un segundo almacén de configuracion que se pueda desincronizar. Si no se
     /// puede escribir, el estado en memoria sigue cambiando: la app funciona, y el error se
     /// deja visible en vez de fingir que se guardó.
+    /// Política de soporte que aplica el observador a los grupos que ve.
+    ///
+    /// En producción es la lista central de `launchers` ([`crate::launchers::soportado`]):
+    /// aquí no hay otra verdad. Solo las pruebas pueden sustituirla.
+    fn politica_de_soporte(&self) -> crate::launchers::PoliticaDeSoporte {
+        #[cfg(test)]
+        if let Some(p) = self.politica_inyectada {
+            return p;
+        }
+        crate::launchers::soportado
+    }
+
     pub fn fijar_activo(&self, activo: bool) {
         // Al encender el observador se descarta el catálogo cacheado: entre apagarlo y
         // encenderlo pueden haber pasado horas y el usuario puede haber instalado algo.
@@ -1535,6 +1734,12 @@ impl ServicioDeSesiones {
                 let Some(índice) = grupo_exclusivo_de(&escaneo, &data.sesiones, s) else {
                     continue;
                 };
+                // Frontera de soporte también en el refresco: un grupo no admitido no
+                // aporta cobertura nueva a una sesión ya abierta. La sesión no se toca (no
+                // se cierra ni se marca ausente): simplemente no se refresca con él.
+                if !grupo_admitido(&escaneo.grupos[índice], &escaneo, self.politica_de_soporte()) {
+                    continue;
+                }
                 objetivos.push((s.id.clone(), índice));
             }
             if objetivos.is_empty() {
@@ -3677,6 +3882,9 @@ pub(crate) mod aceptacion_53 {
     fn regresion_starsector_abre_sesion_con_identidad_del_catalogo() {
         let d = dir_temporal("starsector_sesion");
         let mut s = servicio_en(d.join("sessions.json"));
+        // Starsector es Lutris: lanzador deshabilitado en producción. La prueba ejercita su
+        // escáner con una política que lo acepta, sin tocar la política real.
+        s.politica_inyectada = Some(crate::launchers::todos_los_lanzadores);
         s.catalogo_inyectado = Some(catalogo_lutris_real());
         mutar_observador_con_catalogo(
             &mut s,
@@ -3715,6 +3923,7 @@ pub(crate) mod aceptacion_53 {
     fn regresion_starsector_siete_pasadas_conservan_una_sola_sesion() {
         let d = dir_temporal("starsector_siete_pasadas");
         let mut s = servicio_en(d.join("sessions.json"));
+        s.politica_inyectada = Some(crate::launchers::todos_los_lanzadores);
         s.catalogo_inyectado = Some(catalogo_lutris_real());
         mutar_observador_con_catalogo(
             &mut s,
@@ -3765,6 +3974,7 @@ pub(crate) mod aceptacion_53 {
     fn regresion_starsector_python_y_bash_no_abren_sesion() {
         let d = dir_temporal("starsector_auxiliares");
         let mut s = servicio_en(d.join("sessions.json"));
+        s.politica_inyectada = Some(crate::launchers::todos_los_lanzadores);
         s.catalogo_inyectado = Some(catalogo_lutris_real());
         mutar_observador_con_catalogo(
             &mut s,
@@ -4139,6 +4349,7 @@ pub(crate) mod aceptacion_53 {
     fn el_nombre_comercial_confirmado_prevalece_sobre_el_observado() {
         let d = dir_temporal("nombre_comercial_gana");
         let mut s = servicio_en(d.join("sessions.json"));
+        s.politica_inyectada = Some(crate::launchers::todos_los_lanzadores);
         let catalogo = crate::sessions_service::aceptacion_53::catalogo_lutris_real();
         s.catalogo_inyectado = Some(catalogo.clone());
         mutar_observador_con_catalogo(
@@ -5000,7 +5211,11 @@ mod pruebas_continuidad_de_sesion {
     }
 
     fn servicio_con(dir: &std::path::Path) -> ServicioDeSesiones {
-        let s = servicio_en(dir.join("sessions.json"));
+        let mut s = servicio_en(dir.join("sessions.json"));
+        // Las pruebas de este bloque construyen árboles de Heroic (`umu-run`, `heroic`) y de
+        // Steam; con la política de producción solo los de Steam se admiten. La prueba del
+        // árbol de Tattoo Tycoon (Heroic) fija la política que lo acepta, sin tocar la real.
+        s.politica_inyectada = Some(crate::launchers::todos_los_lanzadores);
         s.fijar_activo(true);
         s
     }
@@ -6762,7 +6977,7 @@ mod pruebas_reparacion_transaccional {
     }
 
     /// Sesión acreditada con la evidencia completa de un grupo.
-    fn sesion_de_un_grupo(
+    pub(super) fn sesion_de_un_grupo(
         id: &str,
         grupo: &crate::sessions::GrupoDeProcesos,
         abierta_en: &str,
@@ -6800,7 +7015,7 @@ mod pruebas_reparacion_transaccional {
     /// Construye un grupo de Palworld a partir de la topología **real**, con los PIDs de
     /// todos sus miembros desplazados. Conserva los tres miembros (envoltorios incluidos) que
     /// `PALWORLD_PROTON` no tiene.
-    fn grupo_topologico_desplazado(desplazamiento: u32) -> crate::sessions::GrupoDeProcesos {
+    pub(super) fn grupo_topologico_desplazado(desplazamiento: u32) -> crate::sessions::GrupoDeProcesos {
         let desplazar = |pid: u32| -> u32 {
             if pid != 0
                 && crate::fixtures_procesos::PALWORLD_TOPOLOGIA_REAL
@@ -9200,6 +9415,721 @@ mod pruebas_reparacion_transaccional {
             incumplidas.is_empty(),
             "R23: la ambigüedad en un grupo no debe impedir procesar y publicar un grupo \
              legítimo independiente; expectativas incumplidas por orden: {incumplidas:?}"
+        );
+    }
+}
+
+// ==================== Frontera de soporte del observador (PUB-STEAM.2.B.S) ====================
+
+/// Pruebas de la frontera mínima de soporte: el observador solo admite grupos cuyo lanzador
+/// esté soportado (`launchers::LANZADORES_SOPORTADOS`), sin exigir `SteamClientLaunch=1` ni
+/// `hijo_de_steam`, sin excluir antes de resolver la ambigüedad (INC-02) y sin convertir una
+/// exclusión de política en una ausencia observada.
+#[cfg(test)]
+mod pruebas_frontera_de_soporte {
+    use super::*;
+    use crate::fixtures_procesos::ProcesoDeFixture;
+    use crate::proceso_linux::ObservadorSimulado;
+    use crate::sessions::{
+        EscaneoDeProcesos, EvidenciaProceso, GrupoDeProcesos, RasgosDeProceso, SesionDeEjecucion,
+        VentanaDeGrabacion,
+    };
+
+    fn dir_temporal(nombre: &str) -> std::path::PathBuf {
+        let d =
+            std::env::temp_dir().join(format!("thoriapp_fs_{}_{}", nombre, std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// Copia la fixture **sin** `SteamClientLaunch`: el entorno es el que el observador real
+    /// ve cuando el proceso no lo expone.
+    fn sin_steam_client_launch(fixture: &[ProcesoDeFixture]) -> Vec<ProcesoDeFixture> {
+        fixture
+            .iter()
+            .map(|p| ProcesoDeFixture {
+                entorno: p
+                    .entorno
+                    .iter()
+                    .filter(|(k, _)| *k != "SteamClientLaunch")
+                    .copied()
+                    .collect::<Vec<_>>()
+                    .leak(),
+                ..p.clone()
+            })
+            .collect()
+    }
+
+    fn escaneo_de(fixture: &[ProcesoDeFixture]) -> EscaneoDeProcesos {
+        let rasgos: Vec<RasgosDeProceso> = fixture
+            .iter()
+            .map(crate::proceso_linux::pruebas_de_regresion::rasgos_para_pruebas)
+            .collect();
+        crate::proceso_linux::escanear_desde(&rasgos)
+    }
+
+    /// Servicio con el observador simulado apuntando a `escaneo`, activo.
+    fn servicio_con_escaneo(
+        nombre: &str,
+        escaneo: EscaneoDeProcesos,
+        politica: Option<crate::launchers::PoliticaDeSoporte>,
+    ) -> (std::path::PathBuf, ServicioDeSesiones) {
+        let d = dir_temporal(nombre);
+        let mut s = servicio_en(d.join("sessions.json"));
+        s.politica_inyectada = politica;
+        let mut sim = ObservadorSimulado::con_grupos(escaneo.grupos);
+        sim.vivos = Vec::new();
+        s.observador_inyectado = Some(sim);
+        s.fijar_activo(true);
+        (d, s)
+    }
+
+    fn abiertas(s: &ServicioDeSesiones) -> Vec<SesionDeEjecucion> {
+        s.cargar()
+            .expect("cargar")
+            .sesiones
+            .into_iter()
+            .filter(|x| x.evidencia_proceso.sigue_en_curso())
+            .collect()
+    }
+
+    /// Grupo sintético con el mismo contrato que produce el escáner real: un principal, sus
+    /// miembros y el AppID (positivo y no contradictorio) si se declara.
+    fn escaneo_con_grupo(
+        miembros: Vec<RasgosDeProceso>,
+        principal: u32,
+        appid: Option<u32>,
+    ) -> EscaneoDeProcesos {
+        EscaneoDeProcesos {
+            grupos: vec![GrupoDeProcesos {
+                miembros,
+                principal,
+                evidencia: Vec::new(),
+                appid,
+                appid_contradictorio: false,
+                nombres: Vec::new(),
+                install_dirs: Vec::new(),
+                bajo_proton: false,
+            }],
+            inaccesibles: 0,
+            sin_visibilidad: None,
+        }
+    }
+
+    /// **Steam nativo** (árbol real de 7 Days to Die: `steam` → `7DaysToDie.x86_64`) sin
+    /// `SteamClientLaunch` en el entorno: abre sesión con su AppID.
+    #[test]
+    fn steam_nativo_sin_steam_client_launch_abre_sesion() {
+        let fixture = sin_steam_client_launch(crate::fixtures_procesos::JUEGO_NATIVO);
+        let (d, s) = servicio_con_escaneo("steam_nativo", escaneo_de(&fixture), None);
+        let _ = s.paso().expect("pasada");
+        let ab = abiertas(&s);
+        assert_eq!(ab.len(), 1, "un juego nativo de Steam debe abrir sesión");
+        assert_eq!(ab[0].identidad.appid, Some(251570));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// **Steam (Proton)** sin `SteamClientLaunch`: el árbol de Palworld bajo Proton abre
+    /// sesión por su AppID y por la cadena de Steam observada.
+    #[test]
+    fn steam_proton_sin_steam_client_launch_abre_sesion() {
+        let fixture = sin_steam_client_launch(crate::fixtures_procesos::PALWORLD_PROTON);
+        let (d, s) = servicio_con_escaneo("steam_proton", escaneo_de(&fixture), None);
+        let _ = s.paso().expect("pasada");
+        let ab = abiertas(&s);
+        assert_eq!(ab.len(), 1, "Palworld bajo Proton debe abrir sesión");
+        assert_eq!(ab[0].identidad.appid, Some(1623730));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// **Heroic aislado** (árbol real de Tattoo Tycoon: `umu-run` → `heroic` → juego): con la
+    /// política de producción no se admite y no abre sesión.
+    #[test]
+    fn heroic_aislado_no_admitido() {
+        let (d, s) = servicio_con_escaneo(
+            "heroic_aislado",
+            escaneo_de(crate::fixtures_procesos::TATTOO_TOPOLOGIA_REAL),
+            None,
+        );
+        let _ = s.paso().expect("pasada");
+        assert!(
+            abiertas(&s).is_empty(),
+            "Heroic no está soportado: no debe abrir sesión"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// **Lutris aislado** (árbol real de Starsector: `lutris-wrapper` → `starsector.sh` →
+    /// `java`): no admitido con la política de producción.
+    #[test]
+    fn lutris_aislado_no_admitido() {
+        let (d, s) = servicio_con_escaneo(
+            "lutris_aislado",
+            escaneo_de(crate::fixtures_procesos::STARSECTOR_NATIVO),
+            None,
+        );
+        let _ = s.paso().expect("pasada");
+        assert!(
+            abiertas(&s).is_empty(),
+            "Lutris no está soportado: no debe abrir sesión"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// **Heronite (UMU) aislado** (Eslabong con `SteamAppId=0` y `umu-run`): no admitido.
+    #[test]
+    fn heronite_aislado_no_admitido() {
+        let (d, s) = servicio_con_escaneo(
+            "heronite_aislado",
+            escaneo_de(crate::fixtures_procesos::ESLABONG_UMU),
+            None,
+        );
+        let _ = s.paso().expect("pasada");
+        assert!(
+            abiertas(&s).is_empty(),
+            "Heronite/UMU no está soportado: no debe abrir sesión"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// **Un AppID positivo no basta**: un juego de Heroic con `SteamAppId` heredado del
+    /// entorno no se admite aunque tenga el AppID de un juego de Steam.
+    #[test]
+    fn heroic_con_appid_positivo_no_es_steam() {
+        let escaneo = escaneo_con_grupo(
+            vec![
+                RasgosDeProceso {
+                    pid: 31100,
+                    ppid: Some(1),
+                    ejecutable: Some("heroic".into()),
+                    ruta_ejecutable: Some("/usr/bin/heroic".into()),
+                    ..Default::default()
+                },
+                RasgosDeProceso {
+                    pid: 31101,
+                    ppid: Some(31100),
+                    ejecutable: Some("game.exe".into()),
+                    ruta_ejecutable: Some("wine64-preloader".into()),
+                    appid_del_entorno: Some(crate::sessions::EvidenciaAppId {
+                        steam_app_id: Some("251570".into()),
+                        steam_game_id: Some("251570".into()),
+                    }),
+                    ..Default::default()
+                },
+            ],
+            31101,
+            Some(251570),
+        );
+        assert!(
+            !grupo_admitido(&escaneo.grupos[0], &escaneo, crate::launchers::soportado),
+            "un AppID positivo en un grupo de Heroic no lo convierte en Steam"
+        );
+    }
+
+    /// **PoE2-like**: una grabación de `PathOfExileSteam` con AppID 0 no se atribuye a una
+    /// sesión legítima de Steam (la atribución sigue decidiéndose por `evaluar_asociacion`
+    /// de HEAD, sin cambios).
+    #[test]
+    fn grabacion_externa_con_appid_cero_no_se_atribuye_a_una_sesion_steam() {
+        let (d, s) = servicio_con_escaneo(
+            "poe2_like",
+            escaneo_de(crate::fixtures_procesos::PALWORLD_PROTON),
+            None,
+        );
+        let _ = s.paso().expect("pasada");
+        let ab = abiertas(&s);
+        assert_eq!(ab.len(), 1);
+        let ventana = VentanaDeGrabacion {
+            inicio: Some("2026-11-24 18:05:00".into()),
+            duracion_segundos: Some(3600.0),
+        };
+        // El AppID 0 se trata como ausente (`Some(appid).filter(|a| *a != 0)`), igual que en
+        // `sesion_refrescable`.
+        let decision = evaluar_asociacion(
+            &ab[0],
+            Some(0).filter(|a| *a != 0),
+            "PathOfExileSteam",
+            &ventana,
+        );
+        assert!(
+            !decision.asociacion.permite_atribuir(),
+            "un AppID 0 no identifica al juego de la sesión: {:?}",
+            decision.asociacion
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// **Steam + Heronite simultáneos**: la pasada admite la sesión de Steam y no abre la
+    /// de Heronite; la de Steam queda con su AppID.
+    #[test]
+    fn steam_y_heronite_simultaneos_solo_se_admite_steam() {
+        let mut escaneo = escaneo_de(crate::fixtures_procesos::PALWORLD_PROTON);
+        let mut externo = escaneo_de(crate::fixtures_procesos::ESLABONG_UMU);
+        escaneo.grupos.append(&mut externo.grupos);
+        let (d, s) = servicio_con_escaneo("steam_y_heronite", escaneo, None);
+        let _ = s.paso().expect("pasada");
+        let ab = abiertas(&s);
+        assert_eq!(ab.len(), 1, "solo el grupo de Steam abre sesión");
+        assert_eq!(ab[0].identidad.appid, Some(1623730));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// **Política coherente hacia atrás**: una sesión persistida sin `hijo_de_steam` (como
+    /// las históricas del usuario) sigue siendo refrescable y sigue recibiendo atribución,
+    /// comprobado a través del **servicio real** de asociación (`asociar_grabacion_con_sesion`)
+    /// y no solo de `evaluar_asociacion`.
+    #[test]
+    fn sesion_historica_sin_hijo_de_steam_sigue_siendo_refrescable() {
+        let sesion = SesionDeEjecucion {
+            id: "historica".into(),
+            tipo: crate::sessions::TipoDeSesion::Observada,
+            identidad: crate::sessions::IdentidadDeSesion {
+                appid: Some(1623730),
+                origen: OrigenAppId::EntornoDelProceso,
+                candidatos: vec![1623730],
+                nombre_observado: Some("Palworld".into()),
+                nombre_comercial: Some("Palworld".into()),
+                evidencia: Vec::new(),
+            },
+            proceso: Some(crate::sessions::ProcesoObservado {
+                pid: 19588,
+                inicio_del_proceso: Some("2026-11-20 10:00:00".into()),
+                primera_observacion: Some("2026-11-20 10:00:05".into()),
+                ejecutable: Some("Palworld.exe".into()),
+                appid_del_entorno: None,
+                bajo_proton: Some(true),
+                hijo_de_steam: None,
+            }),
+            evidencia_proceso: EvidenciaProceso::Observada,
+            configuracion_inicial: None,
+            grabaciones: Vec::new(),
+            abierta_en: "2026-11-20 10:00:00".into(),
+            ultima_observacion: Some("2026-11-20 11:00:00".into()),
+            vivos_de_la_ejecucion: vec!["19588@2026-11-24 18:00:05".into()],
+            arbol_del_lanzamiento: Vec::new(),
+            cerrada_en: None,
+            pasadas_sin_verlo: 0,
+        };
+        // Grabación que terminó antes de la última observación: `Verificada`, atribuible.
+        // Lo que se comprueba es que la atribución no se pierde por política.
+        let ventana = VentanaDeGrabacion {
+            inicio: Some("2026-11-20 10:30:00".into()),
+            duracion_segundos: Some(600.0),
+        };
+        let ev = evaluar_asociacion(&sesion, Some(1623730), "Palworld", &ventana);
+        assert!(
+            ev.asociacion.permite_atribuir(),
+            "una sesión histórica sin hijo_de_steam conserva la atribución: {:?}",
+            ev.asociacion
+        );
+        // Lo que el 2.B descartado rompía: una sesión histórica sin `hijo_de_steam` también
+        // recibe atribución de una grabación cuyo AppID coincide (no queda `NoComprobable`).
+        let ventana2 = VentanaDeGrabacion {
+            inicio: Some("2026-11-20 10:30:00".into()),
+            duracion_segundos: Some(300.0),
+        };
+        let ev2 = evaluar_asociacion(&sesion, Some(1623730), "Palworld", &ventana2);
+        assert!(
+            ev2.asociacion.permite_atribuir(),
+            "la atribución de una sesión histórica no depende de hijo_de_steam: {:?}",
+            ev2.asociacion
+        );
+
+        // **A través del servicio real**: la sesión histórica persistida se asocia por
+        // `asociar_grabacion_con_sesion` sin que el observador intervenga.
+        let d = dir_temporal("historica_servicio");
+        let mut s = servicio_en(d.join("sessions.json"));
+        let mut data = crate::sessions::SesionesData::default();
+        data.sesiones.push(sesion);
+        s.guardar(&data).expect("sembrar la sesión histórica");
+        let r = s.asociar_grabacion_con_sesion(1623730, "Palworld", &ventana);
+        assert!(
+            r.asociacion.permite_atribuir(),
+            "el servicio real asocia la sesión histórica sin hijo_de_steam: {:?}",
+            r.asociacion
+        );
+        assert_eq!(r.sesion_id.as_deref(), Some("historica"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// **INC-02 / ambigüedad**: una sesión abierta cuya huella guardada coincide con dos
+    /// grupos compatibles del escaneo es ambigua. No se elige a ninguno: no se refresca, no
+    /// se le reescriben las claves y no se abre una sesión nueva de más (caso C de
+    /// INC-02.D.3). La ambigüedad se resuelve **antes** de la frontera de soporte.
+    #[test]
+    fn inc02_grupo_ambiguo_no_refresca_ni_duplica() {
+        // Dos grupos de Palworld Topología Real con PIDs distintos (misma identidad).
+        use crate::sessions_service::pruebas_reparacion_transaccional::{
+            grupo_topologico_desplazado, sesion_de_un_grupo,
+        };
+        let grupo_a = grupo_topologico_desplazado(100_000);
+        let grupo_b = grupo_topologico_desplazado(200_000);
+        let claves_a = claves_de_la_ejecucion(&grupo_a);
+        let claves_b = claves_de_la_ejecucion(&grupo_b);
+        let arbol_a = claves_del_arbol(&grupo_a);
+        let arbol_b = claves_del_arbol(&grupo_b);
+
+        // La sesión sembrada tiene una huella cruzada: una clave de A y una de B.
+        let mut sesion = sesion_de_un_grupo("ses_cruzada", &grupo_a, "2026-11-24 18:00:10");
+        sesion.vivos_de_la_ejecucion = vec![claves_a[0].clone(), claves_b[0].clone()];
+        sesion.arbol_del_lanzamiento = vec![arbol_a[0].clone(), arbol_b[0].clone()];
+        sesion.ultima_observacion = Some("2026-11-24 18:00:10".to_string());
+        let fecha_1 = sesion.ultima_observacion.clone();
+        let claves_1 = sesion.vivos_de_la_ejecucion.clone();
+
+        let d = dir_temporal("inc02_ambiguo");
+        let mut s = servicio_en(d.join("sessions.json"));
+        s.fijar_activo(true);
+        let mut data = crate::sessions::SesionesData::default();
+        data.sesiones.push(sesion);
+        s.guardar(&data).expect("sembrar");
+
+        let mut vivos = claves_a.clone();
+        vivos.extend(claves_b.iter().cloned());
+        let mut sim = ObservadorSimulado::con_grupos(vec![grupo_a, grupo_b]);
+        sim.vivos = vivos;
+        s.observador_inyectado = Some(sim);
+        let _ = s.paso().expect("pasada con ambigüedad");
+
+        let tras = s.cargar().expect("cargar").sesiones;
+        let ses = tras
+            .iter()
+            .find(|x| x.id == "ses_cruzada")
+            .expect("la sesión ambigua se conserva");
+        assert_eq!(
+            tras.len(),
+            1,
+            "la ambigüedad no abre sesión nueva: {:?}",
+            tras.iter().map(|x| &x.id).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            ses.ultima_observacion, fecha_1,
+            "un grupo ambiguo no refresca la sesión"
+        );
+        assert_eq!(
+            ses.vivos_de_la_ejecucion, claves_1,
+            "un grupo ambiguo no reescribe las claves de la sesión"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// **PoE2-like** (servicio real): una sesión legítima de Steam con nombre observado
+    /// `PathOfExileSteam` y una grabación con AppID 0 no se atribuye a esa sesión: el AppID 0
+    /// se trata como ausente y el nombre no coincide con el de la sesión.
+    #[test]
+    fn grabacion_poe2_like_con_appid_cero_no_se_atribuye_a_sesion_steam() {
+        let sesion = SesionDeEjecucion {
+            id: "poe2".into(),
+            tipo: crate::sessions::TipoDeSesion::Observada,
+            identidad: crate::sessions::IdentidadDeSesion {
+                appid: Some(271590),
+                origen: OrigenAppId::EntornoDelProceso,
+                candidatos: vec![271590],
+                nombre_observado: Some("PathOfExileSteam".into()),
+                nombre_comercial: Some("PathOfExileSteam".into()),
+                evidencia: Vec::new(),
+            },
+            proceso: Some(crate::sessions::ProcesoObservado {
+                pid: 20100,
+                inicio_del_proceso: Some("2026-11-24 18:00:00".into()),
+                primera_observacion: Some("2026-11-24 18:00:05".into()),
+                ejecutable: Some("PathOfExileSteam.exe".into()),
+                appid_del_entorno: None,
+                bajo_proton: Some(true),
+                hijo_de_steam: Some(true),
+            }),
+            evidencia_proceso: EvidenciaProceso::Observada,
+            configuracion_inicial: None,
+            grabaciones: Vec::new(),
+            abierta_en: "2026-11-24 18:00:00".into(),
+            ultima_observacion: Some("2026-11-24 19:00:00".into()),
+            vivos_de_la_ejecucion: vec!["20100@2026-11-24 18:00:05".into()],
+            arbol_del_lanzamiento: Vec::new(),
+            cerrada_en: None,
+            pasadas_sin_verlo: 0,
+        };
+        let d = dir_temporal("poe2_servicio");
+        let mut s = servicio_en(d.join("sessions.json"));
+        let mut data = crate::sessions::SesionesData::default();
+        data.sesiones.push(sesion);
+        s.guardar(&data).expect("sembrar la sesión PoE2-like");
+
+        let ventana = VentanaDeGrabacion {
+            inicio: Some("2026-11-24 18:30:00".into()),
+            duracion_segundos: Some(600.0),
+        };
+        // Nombre que no identifica a la sesión (p. ej. grabación de otro lanzador con AppID 0).
+        let r = s.asociar_grabacion_con_sesion(0, "OtraGrabacionExterna", &ventana);
+        assert!(
+            !r.asociacion.permite_atribuir(),
+            "una grabación con AppID 0 y nombre ajeno no se atribuye a la sesión: {:?}",
+            r.asociacion
+        );
+        assert_eq!(r.sesion_id, None);
+        // El nombre observado sí coincide: la atribución por nombre sigue funcionando y la
+        // sesión legítima se conserva.
+        let r2 = s.asociar_grabacion_con_sesion(0, "PathOfExileSteam", &ventana);
+        assert!(
+            r2.asociacion.permite_atribuir(),
+            "el nombre observado de la sesión sigue siendo evidencia sin AppID: {:?}",
+            r2.asociacion
+        );
+        assert_eq!(r2.sesion_id.as_deref(), Some("poe2"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// **R1 — el grupo propio excluido por política no actualiza la sesión ni cuenta como
+    /// ausencia.** Con una sesión abierta cuyo grupo propio es de un lanzador no admitido
+    /// (un envoltorio Heroic/UMU con el juego dentro), la pasada la conserva tal cual: fecha,
+    /// claves, árbol y evidencia intactos, contador sin incrementar y sin publicación
+    /// positiva. La ambigüedad INC-02 se resuelve antes; aquí no hay ambigüedad (un grupo).
+    #[test]
+    fn grupo_propio_no_admitido_no_actualiza_ni_cuenta_como_ausencia() {
+        // Grupo con el contrato completo que produce el escáner: envoltorio de Heroic (`umu-run`
+        // en la ruta) → juego con AppID positivo. El envoltorio lo excluye por política; el
+        // AppID positivo es su identidad (como el de un grupo real de Heroic).
+        let escaneo = escaneo_con_grupo(
+            vec![
+                RasgosDeProceso {
+                    pid: 31100,
+                    ppid: Some(1),
+                    ejecutable: Some("umu-run".into()),
+                    ruta_ejecutable: Some("/usr/bin/umu-run".into()),
+                    inicio_del_proceso: Some("2026-11-26 11:29:08".into()),
+                    ..Default::default()
+                },
+                RasgosDeProceso {
+                    pid: 31101,
+                    ppid: Some(31100),
+                    ejecutable: Some("game.exe".into()),
+                    ruta_ejecutable: Some("wine64-preloader".into()),
+                    ejecutable_del_juego: Some("game.exe".into()),
+                    inicio_del_proceso: Some("2026-11-26 11:29:10".into()),
+                    appid_del_entorno: Some(crate::sessions::EvidenciaAppId {
+                        steam_app_id: Some("251570".into()),
+                        steam_game_id: Some("251570".into()),
+                    }),
+                    ..Default::default()
+                },
+            ],
+            31101,
+            Some(251570),
+        );
+        let grupo = &escaneo.grupos[0];
+        assert!(
+            !grupo_admitido(grupo, &escaneo, crate::launchers::soportado),
+            "el envoltorio de Heroic está excluido por política"
+        );
+        let arbol = claves_del_arbol(grupo);
+        assert!(
+            !arbol.is_empty(),
+            "el grupo debe tener árbol de lanzamiento para reclamar la sesión"
+        );
+        let claves = claves_de_la_ejecucion(grupo);
+
+        let mut sesion = SesionDeEjecucion {
+            id: "ses_heroic".into(),
+            tipo: crate::sessions::TipoDeSesion::Observada,
+            identidad: crate::sessions::IdentidadDeSesion {
+                appid: Some(251570),
+                origen: OrigenAppId::EntornoDelProceso,
+                candidatos: vec![251570],
+                nombre_observado: Some("Game".into()),
+                nombre_comercial: Some("Game".into()),
+                evidencia: Vec::new(),
+            },
+            proceso: Some(crate::sessions::ProcesoObservado {
+                pid: 31101,
+                inicio_del_proceso: Some("2026-11-26 11:29:08".into()),
+                primera_observacion: Some("2026-11-26 11:29:10".into()),
+                ejecutable: Some("game.exe".into()),
+                appid_del_entorno: None,
+                bajo_proton: Some(true),
+                hijo_de_steam: None,
+            }),
+            evidencia_proceso: EvidenciaProceso::Observada,
+            configuracion_inicial: None,
+            grabaciones: Vec::new(),
+            abierta_en: "2026-11-26 11:29:08".into(),
+            ultima_observacion: Some("2026-11-26 11:29:10".into()),
+            vivos_de_la_ejecucion: claves.clone(),
+            arbol_del_lanzamiento: arbol.clone(),
+            cerrada_en: None,
+            pasadas_sin_verlo: 0,
+        };
+        sesion.configuracion_inicial = None;
+        let referencia = sesion.clone();
+
+        let mut data = crate::sessions::SesionesData::default();
+        data.sesiones.push(sesion);
+        let ids_antes: std::collections::HashSet<String> =
+            data.sesiones.iter().map(|x| x.id.clone()).collect();
+        // El grupo es el propio de la sesión (reclamo por `mismo_arbol`) y está en
+        // `grupos_no_admitidos` con la política de producción (solo Steam).
+        let resultado = data_actualizada(
+            &mut data,
+            &escaneo,
+            "2026-11-26 11:30:00",
+            &None,
+            &ids_antes,
+            &|_| false,
+            crate::launchers::soportado,
+        );
+        assert!(
+            resultado.grupos_no_admitidos.contains(&0),
+            "el grupo de Heroic está excluido por política: {:?}",
+            resultado.grupos_no_admitidos
+        );
+        let tras = &data.sesiones[0];
+        assert_eq!(
+            tras.ultima_observacion, referencia.ultima_observacion,
+            "R1: el grupo propio excluido no refresca la fecha de la sesión"
+        );
+        assert_eq!(
+            tras.vivos_de_la_ejecucion, referencia.vivos_de_la_ejecucion,
+            "R1: el grupo propio excluido no reescribe las claves"
+        );
+        assert_eq!(
+            tras.arbol_del_lanzamiento, referencia.arbol_del_lanzamiento,
+            "R1: el grupo propio excluido no reescribe el árbol"
+        );
+        assert_eq!(
+            tras.evidencia_proceso, referencia.evidencia_proceso,
+            "R1: la sesión se conserva en curso, sin pasar a VisibilidadPerdida"
+        );
+        assert_eq!(
+            tras.pasadas_sin_verlo, referencia.pasadas_sin_verlo,
+            "R1: la exclusión por política no se contabiliza como ausencia"
+        );
+        assert!(
+            resultado.vivos.is_empty(),
+            "R1: el grupo propio excluido no genera publicación positiva: {:?}",
+            resultado.vivos
+        );
+    }
+
+    /// **Observador apagado**: con el observador apagado no se abre nada y no se toca
+    /// `/proc`; una grabación guardada sigue su camino independiente (la asociación no
+    /// depende del observador).
+    #[test]
+    fn observador_apagado_no_abre_sesion_y_no_bloquea_la_asociacion() {
+        let escaneo = escaneo_de(crate::fixtures_procesos::PALWORLD_PROTON);
+        let (d, mut s) = servicio_con_escaneo(
+            "observador_apagado",
+            escaneo.clone(),
+            None,
+        );
+        s.fijar_activo(false);
+        let estado = s.paso().expect("pasada");
+        assert_eq!(estado, EstadoDelObservador::Apagado);
+        assert!(
+            abiertas(&s).is_empty(),
+            "apagado no se abre ninguna sesión"
+        );
+        // La asociación de una grabación a una sesión persistida no consulta al observador.
+        let mut e = escaneo_de(crate::fixtures_procesos::PALWORLD_PROTON);
+        for g in &mut e.grupos {
+            for m in &mut g.miembros {
+                m.pid += 1000;
+            }
+            g.principal += 1000;
+        }
+        let d2 = dir_temporal("observador_apagado_sesion");
+        let mut s2 = servicio_en(d2.join("sessions.json"));
+        let mut sim = ObservadorSimulado::con_grupos(e.grupos);
+        sim.vivos = Vec::new();
+        s2.observador_inyectado = Some(sim);
+        s2.fijar_activo(true);
+        let _ = s2.paso().expect("pasada");
+        let ab = abiertas(&s2);
+        assert_eq!(ab.len(), 1);
+        let ventana = VentanaDeGrabacion {
+            inicio: Some("2026-11-24 18:05:00".into()),
+            duracion_segundos: Some(600.0),
+        };
+        let r = s2.asociar_grabacion_con_sesion(1623730, "Palworld", &ventana);
+        assert!(
+            r.asociacion.permite_atribuir(),
+            "la asociación no depende de que el observador esté viendo: {:?}",
+            r.asociacion
+        );
+        let _ = std::fs::remove_dir_all(&d);
+        let _ = std::fs::remove_dir_all(&d2);
+    }
+
+    /// **Una exclusión de política no es una ausencia**: un grupo no admitido no cierra
+    /// sesiones existentes ni las marca terminadas.
+    #[test]
+    fn una_exclusion_de_politica_no_es_ausencia() {
+        let (d, s) = servicio_con_escaneo(
+            "exclusion_no_ausencia",
+            escaneo_de(crate::fixtures_procesos::PALWORLD_PROTON),
+            None,
+        );
+        let _ = s.paso().expect("pasada");
+        let tras = s.cargar().expect("cargar").sesiones;
+        assert_eq!(tras.len(), 1);
+
+        // Segunda pasada: solo se ve el grupo de Heronite. La sesión de Steam no está.
+        let mut s2 = servicio_en(d.join("sessions.json"));
+        let escaneo_ext = escaneo_de(crate::fixtures_procesos::ESLABONG_UMU);
+        let mut sim = ObservadorSimulado::con_grupos(escaneo_ext.grupos);
+        sim.vivos = Vec::new();
+        s2.observador_inyectado = Some(sim);
+        s2.fijar_activo(true);
+        let _ = s2.paso().expect("pasada");
+        let tras2 = s2.cargar().expect("cargar").sesiones;
+        assert_eq!(
+            tras2.len(),
+            1,
+            "la exclusión de política no borra la sesión de Steam"
+        );
+        assert!(
+            tras2[0].evidencia_proceso.sigue_en_curso(),
+            "el grupo externo no convierte la sesión de Steam en cerrada"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// **Política inyectada**: el mismo grupo de Heroic pasa la frontera cuando la política
+    /// lo acepta; la exclusión es de política, no de evidencia.
+    #[test]
+    fn con_politica_de_todos_los_lanzadores_el_grupo_heroic_pasa_la_frontera() {
+        // Grupo de Heroic tal como lo produce el escáner: `heroic` como ancestro y el juego
+        // con su AppID positivo.
+        let escaneo = escaneo_con_grupo(
+            vec![
+                RasgosDeProceso {
+                    pid: 31100,
+                    ppid: Some(1),
+                    ejecutable: Some("heroic".into()),
+                    ruta_ejecutable: Some("/usr/bin/heroic".into()),
+                    ..Default::default()
+                },
+                RasgosDeProceso {
+                    pid: 31101,
+                    ppid: Some(31100),
+                    ejecutable: Some("game.exe".into()),
+                    ruta_ejecutable: Some("wine64-preloader".into()),
+                    appid_del_entorno: Some(crate::sessions::EvidenciaAppId {
+                        steam_app_id: Some("251570".into()),
+                        steam_game_id: Some("251570".into()),
+                    }),
+                    ..Default::default()
+                },
+            ],
+            31101,
+            Some(251570),
+        );
+        let g = &escaneo.grupos[0];
+        assert!(
+            !grupo_admitido(g, &escaneo, crate::launchers::soportado),
+            "con la política de producción (solo Steam) no se admite"
+        );
+        assert!(
+            grupo_admitido(g, &escaneo, crate::launchers::todos_los_lanzadores),
+            "con la política abierta, la evidencia de Heroic vuelve a admitirse"
         );
     }
 }
