@@ -195,7 +195,8 @@ Unifica Steam, Lutris, Heroic y Heronite en un solo formato de juego.
   El inventario distingue los espacios afirmables (`ConsultaDeBiblioteca::espacios_afirmables`,
   `inventario_de_datos_conservados_en`): un juego externo de una fuente deshabilitada queda
   `SinEvidencia`, no `NoEncontrado`. En el frontend, `deshabilitado` no sustituye la lista
-  aceptada, no marca `coberturaLimitada` y retira `vacioConfirmado`. Pruebas:
+  aceptada y no marca `coberturaLimitada`; **[PUB-STEAM.2.C] queda fuera de `vacioConfirmado`**
+  (ya no lo retira: el vacío se confirma sobre la biblioteca soportada). Pruebas:
   `pruebas_public_support` (A1–A4, A10, A11), `pruebas_cobertura` (A5–A6) y
   `pruebas_quinta_correccion` (A7–A9).
 - **[PUB-STEAM.2.A.1] Correcciones de auditoría**:
@@ -226,6 +227,13 @@ Unifica Steam, Lutris, Heroic y Heronite en un solo formato de juego.
   INC-03 preservado en `STATUS.md` §PUB-STEAM, `THORIAPP_HANDOFF.md` §1.4,
   `docs/planificacion-fases.md` §Estado de PUB-STEAM y el resto de documentos. Código y pruebas
   sin cambios (hashes idénticos a 2.A.3). Pendiente de commit del propietario y CI remoto.
+- **[PUB-STEAM.2.C] Adaptación de interfaz al soporte de Steam** (consolidado `0138bc3`):
+  `useLibrary.ts::derivaDeBiblioteca` expone `fuentesSoportadas` y evalúa `vacioConfirmado`
+  sobre la biblioteca soportada (las fuentes `deshabilitado` quedan fuera); `App.tsx` resuelve
+  `filtroEfectivo` antes de filtrar y pasa `launcherFilter={filtroEfectivo}` y
+  `fuentesSoportadas` a `LibraryView.tsx`, que deriva sus filtros de plataforma de
+  `fuentesSoportadas` (oculta la sección con una sola fuente soportada o ninguna). Seis
+  archivos frontend, sin Rust, IPC, persistencia ni migraciones.
 - **Integración del reescaneo integral (INC-06.B.2, B.2.1/B.2.2/r1/r2 — corrige C4-A02)**:
   `src/lib/api.ts::reescaneoDeBiblioteca` invoca el comando; `hooks/useLibrary.ts` define el
   estado de fuentes (`EstadoDeFuentes`, `FUENTES_INSTALADAS`), transiciones puras
@@ -240,16 +248,25 @@ Unifica Steam, Lutris, Heroic y Heronite en un solo formato de juego.
   **reutilizan la derivación válida anterior sin recalcularla** (`recomputar: false`) y
   publican el estado de fallo correspondiente (`falloIpc`, `falloProcesamiento` o
   `falloPreparacion`), con aviso persistente y sin `vacioConfirmado`. El **vacío confirmado**
-  (`vacioConfirmado`) exige cobertura fiable de las cuatro fuentes (`completa` o `ausente`),
-  ausencia de juegos visibles (`totalVisible === 0`) y ausencia de fallos que invaliden la
-  confirmación. **`App.tsx` es el único coordinador** (`admitirManual`, `despachar`, `liberar`,
+  (`vacioConfirmado`) exige respuesta válida, al menos una fuente soportada, todas las
+  soportadas con cobertura fiable (`completa` o `ausente`), ausencia de juegos visibles
+  (`totalVisible === 0`) y ausencia de fallos que invaliden la confirmación; **[PUB-STEAM.2.C]
+  las fuentes `deshabilitado` quedan fuera**. El derivado expone `fuentesSoportadas` (fuentes no
+  `deshabilitado`, en orden de `FUENTES_INSTALADAS`). **[PUB-STEAM.2.C]** `App.tsx` resuelve el
+  **filtro efectivo** (`launcherFilter` → `filtroEfectivo`, con fallback a `all` si
+  `fuentesSoportadas.length <= 1` o la selección no es válida) **antes** de filtrar
+  `filteredLib`/`filteredExternalGames`, y pasa `launcherFilter={filtroEfectivo}` y
+  `fuentesSoportadas` a `LibraryView.tsx`, que oculta la sección de plataformas con
+  `soportadas.length <= 1` y solo presenta la selección recibida. **`App.tsx` es el único coordinador** (`admitirManual`, `despachar`, `liberar`,
   `lanzarInstalado`, `lanzarHistorico`; refs `instaladoOcupado`, `generacionInstalado`,
   `generacionHistorico`, `intencionPendiente`; estado `scanningInstalado`): como mucho una
   operación de biblioteca en vuelo, admisión antes de efectos, desenlace histórico pendiente
   con prioridad, avisos (`AVISO_FALLO_IPC`, `AVISO_COBERTURA_LIMITADA`,
   `AVISO_FALLO_PROCESAMIENTO`) emitidos desde `App`. `LibraryView.tsx` recibe
-  `avisoDeCobertura`, `vacioConfirmado` y la bandera de actividad; `Topbar.tsx` refleja la
-  actividad. Pruebas `useLibrary.test.ts` y `App.test.tsx` (`[r2 · R1..R8]`, B47–B62).
+  `avisoDeCobertura`, `vacioConfirmado`, `fuentesSoportadas` y la bandera de actividad; `Topbar.tsx` refleja la
+  actividad. Pruebas `useLibrary.test.ts` y `App.test.tsx` (`[r2 · R1..R8]`, B47–B62;
+  **[PUB-STEAM.2.C]** C.01/C.02: filtros derivados de `fuentesSoportadas`, filtro efectivo en
+  `App`, `vacioConfirmado` sobre la biblioteca soportada).
 - **Lógica pura TS**: `src/lib/gameView.ts`, `src/lib/appid.ts`,
   `src/lib/appidOverride.ts`, `src/lib/dedupe.ts`, `src/lib/links.ts`,
   `src/lib/navigation.ts`.

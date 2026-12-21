@@ -23,6 +23,18 @@ y el proyecto usa [versionado semántico](https://semver.org/lang/es/).
   excluido, AppID positivo no contradictorio admitido como Steam— o, en su defecto, con un
   eslabón de Steam en la cadena de padres; **no exige `SteamClientLaunch`**; conserva intactas
   las sesiones cuya exclusión sea solo de política.
+- **Interfaz adaptada al soporte exclusivo de Steam (PUB-STEAM.2.C — C.01):** los filtros de
+  plataforma de la biblioteca instalada se derivan de las **fuentes compatibles** según la
+  cobertura existente (sin duplicar en TypeScript la política de Rust); la sección de plataformas
+  se **oculta** cuando hay una sola fuente compatible o ninguna; la **selección efectiva** del
+  filtro se resuelve antes de filtrar los juegos y vuelve a `all` cuando la selección deja de
+  ser válida o no procede mostrar filtros. Se conserva la categoría «Todos».
+- **Vacío confirmado sobre la biblioteca soportada (PUB-STEAM.2.C — C.02):** las fuentes
+  **deshabilitadas** ya no impiden confirmar el vacío de las fuentes compatibles; se exige al
+  menos una fuente soportada, todas las soportadas con cobertura completa o ausente, cero juegos
+  visibles y ningún fallo posterior. Se conserva la distinción entre fuentes deshabilitadas,
+  ausentes y fallidas, el mensaje de biblioteca instalada vacía se adapta y se conservan la
+  biblioteca histórica y los datos anteriores.
 
 ## [1.2.0] — 2026-11-26
 

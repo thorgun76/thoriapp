@@ -103,9 +103,17 @@ neutro persistente** (`AVISO_FALLO_IPC` o `AVISO_FALLO_PROCESAMIENTO`, según el
 (`CoberturaDeFuenteIpc`); la lista aceptada de una fuente **se sustituye** solo con `completa`
 o `ausente`, mientras que `parcial` y `no_disponible` **conservan** su última lista aceptada y
 muestran aviso (`AVISO_COBERTURA_LIMITADA`). El **vacío confirmado** (`vacioConfirmado`) exige
-cobertura fiable de las **cuatro** fuentes (`completa` o `ausente`), ausencia de juegos
-(`totalVisible === 0`) y ningún fallo pendiente (`falloIpc`, `falloProcesamiento`,
-`falloPreparacion`) que lo invalide.
+respuesta válida, al menos **una fuente soportada**, todas las soportadas con cobertura fiable
+(`completa` o `ausente`), ausencia de juegos (`totalVisible === 0`) y ningún fallo pendiente
+(`falloIpc`, `falloProcesamiento`, `falloPreparacion`) que lo invalide. **[PUB-STEAM.2.C] Las
+fuentes `deshabilitado` quedan fuera de la comprobación y no impiden confirmar el vacío de la
+biblioteca soportada.** El derivado expone además `fuentesSoportadas` (las fuentes que no están
+`deshabilitado`, en el orden de `FUENTES_INSTALADAS`; vacío mientras no hay respuesta válida o
+si todas están deshabilitadas): la interfaz deriva de ahí sus filtros de plataforma sin duplicar
+la política de Rust. **`App` resuelve el filtro efectivo antes de filtrar los juegos**
+(`fuentesSoportadas.length > 1` y selección válida; si no, `all`) y `LibraryView` solo presenta
+la selección recibida, ocultando la sección de plataformas con una sola fuente soportada o
+ninguna.
 
 ### 2.2 Analizar un comando y guardar un perfil
 
