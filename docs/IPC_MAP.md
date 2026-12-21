@@ -245,6 +245,10 @@ que el recuento global de arriba **no se toca**.
 
 ### Contrato de cobertura de `reescaneo_de_biblioteca` (PUB-STEAM.2.A)
 
+> **PUB-STEAM.2.B** (frontera Steam del observador) no cambia la firma ni el contrato de ningún
+> comando IPC: actúa dentro de `sessions_service.rs` sobre la creación, continuidad y refresco de
+> sesiones.
+
 El comando y su firma no cambian. El estado de cada fuente (`CoberturaDeFuenteIpc` en Rust /
 `CoberturaDeFuenteIpc` en `src/lib/api.ts`) admite un **quinto valor**, `deshabilitado`,
 además de `completa`, `parcial`, `ausente` y `no_disponible`. `deshabilitado` significa que la

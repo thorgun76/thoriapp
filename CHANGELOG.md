@@ -18,6 +18,11 @@ y el proyecto usa [versionado semántico](https://semver.org/lang/es/).
   de esa fuente. Los datos históricos externos se conservan.
 - La interfaz mínima de cobertura se adapta al nuevo estado sin cambios visuales ni avisos
   permanentes.
+- El **observador de sesiones** aplica una **frontera de soporte Steam** (clasificación
+  heurística): admite los grupos de Steam —lanzador externo (`lutris`/`heroic`/`umu`/`heronite`)
+  excluido, AppID positivo no contradictorio admitido como Steam— o, en su defecto, con un
+  eslabón de Steam en la cadena de padres; **no exige `SteamClientLaunch`**; conserva intactas
+  las sesiones cuya exclusión sea solo de política.
 
 ## [1.2.0] — 2026-11-26
 

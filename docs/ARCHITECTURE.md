@@ -620,10 +620,14 @@ aquí solo su posición:
   actualiza el `mtime`. Deuda conocida y registrada en `STATUS.md`.
 - **Riesgo compartido del observador (INC-03).** Deshabilitar escáneres de lanzadores externos
   **no elimina por sí solo** la contaminación de sesiones (evidencia D3: la sesión de Slay the
-  Spire 2 incorporó cuatro instancias de Eslabong). Este riesgo, junto con la protección del
-  observador frente a procesos externos y la atribución nominal de grabaciones externas, se
-  tratará en **PUB-STEAM.2.B**; las conclusiones de C.1–C.5 se conservan como **diseño estudiado
-  y no implementado** y **no se introduce esquema v2**.
+  Spire 2 incorporó cuatro instancias de Eslabong). **PUB-STEAM.2.B** añadió una **frontera de
+  soporte Steam** en `sessions_service.rs` (creación, continuidad y refresco): admite grupos
+  clasificados heurísticamente como Steam (lanzador no externo y AppID positivo no
+  contradictorio) o, en su defecto, con un eslabón de Steam en su cadena de
+  padres; una exclusión de política **no cuenta como ausencia**. Con ello se reduce la
+  contaminación por procesos externos, pero **INC-03 permanece abierto y parcialmente
+  aplazado**; las conclusiones de C.1–C.5 se conservan como **diseño estudiado y no
+  implementado** y **no se introduce esquema v2**.
 
 ### Concurrencia y cerrojos (C.1.D.1.B)
 

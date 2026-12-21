@@ -392,8 +392,15 @@ Evidencias de diagnóstico conservadas (INC-03, sin repetir investigaciones):
 
 Las conclusiones **C.1–C.5** se conservan como **diseño estudiado y no implementado**; **no se
 introduce esquema v2** (`SESSIONS_SCHEMA_VERSION` no cambia). **INC-03 permanece abierto**,
-parcialmente aplazado por la decisión Steam; el **riesgo compartido del observador** —y la
-protección frente a procesos externos y la atribución nominal de grabaciones externas— se
-tratará en **PUB-STEAM.2.B**. Las limitaciones previas de la subfase 5.3 (validación real
-limitada en este contenedor, Eslabong + Tattoo Tycoon simultáneos sin causa demostrada) siguen
-vigentes.
+parcialmente aplazado por la decisión Steam. **PUB-STEAM.2.B (S.1.R1)** añadió la **frontera de
+soporte Steam** del observador en `sessions_service.rs`: solo se admiten grupos de Steam
+(lanzador declarado por envoltorios `lutris`/`heroic`/`umu`/`heronite` o eslabón de Steam en la
+cadena de padres; un AppID positivo aislado **no** acredita Steam por sí solo pero **puede
+determinar Steam si no hay indicios externos**; **no** se exige `SteamClientLaunch`). Se aplica de forma coherente en **creación** (`paso()`), **continuidad** y
+**refresco** (`refrescar_cobertura_de`, `data_actualizada`): una **exclusión de política no es
+ausencia** (sesión intacta, sin refresco ni contabilización de ausencia). Las ambigüedades
+INC-02 se resuelven **antes**. La clasificación de lanzador y la atribución por AppID/ruta/nombre
+siguen siendo **heurísticas**; la colisión de AppID entre grupos nuevos sin sesión previa no se
+detecta. El riesgo compartido del observador (INC-03) **no se da por cerrado**. Las limitaciones
+previas de la subfase 5.3 (validación real limitada en este contenedor, Eslabong + Tattoo Tycoon
+simultáneos sin causa demostrada) siguen vigentes.

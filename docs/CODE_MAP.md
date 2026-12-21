@@ -885,6 +885,16 @@ Arquitectura y garantías: `docs/sesiones-de-ejecucion.md`.
   `src-tauri/src/fixtures_procesos.rs` (topologías de `/proc` de prueba).
 - **Refresco bajo demanda (C.1.D.1.B)**: `benchmarks.rs::merece_una_observacion`,
   `ventana_para_asociar`; `sessions_service.rs::refrescar_cobertura_de`.
+  **Frontera de soporte del observador (PUB-STEAM.2.B, S.1.R1)**: en `sessions_service.rs`,
+  `lanzador_declarado_del_grupo`, `es_hijo_de_la_cadena_de_steam`, `grupo_admitido`,
+  `politica_de_soporte` (`politica_inyectada` `#[cfg(test)]` vía `soportado_con`),
+  `ResultadoDeData::grupos_no_admitidos`. Se aplica en creación (`paso()`, solo crea si
+  `grupo_admitido`), continuidad y refresco (`refrescar_cobertura_de`, `data_actualizada`:
+  un grupo propio excluido se conserva intacto y no cuenta como ausencia). Clasificación
+  **heurística**: envoltorios `lutris`/`heroic`/`umu`/`heronite` → lanzador externo; si no,
+  AppID positivo no contradictorio → `steam`; el resto, `externo` solo si sus padres tienen un
+  eslabón de Steam. No exige `SteamClientLaunch`. Pruebas:
+  `sessions_service.rs::pruebas_frontera_de_soporte` (15).
   **`evaluar_asociacion` es la autoridad única** de asociación e impedimento; toda regla nueva
   del observador delega en ella. Un escaneo solo se hace si el impedimento es
   `Impedimento::CoberturaTemporal`; cualquier otro se abstiene sin escanear.
@@ -903,7 +913,8 @@ Arquitectura y garantías: `docs/sesiones-de-ejecucion.md`.
 
 - **Tests**: `sessions.rs::tests`, `sessions_service.rs::tests`, `pruebas_id_de_sesion`,
   `pruebas_continuidad_de_sesion`, **`pruebas_reparacion_transaccional`** (C1–C34: guardado
-  transaccional, refresco bajo demanda, exclusividad de atribución, contadores de escaneo) ·
+  transaccional, refresco bajo demanda, exclusividad de atribución, contadores de escaneo),
+  **`pruebas_frontera_de_soporte`** (PUB-STEAM.2.B: frontera Steam del observador) ·
   `proceso_linux.rs::tests`, `pruebas_topologia_real` · `evidencia_proceso.rs` (6 módulos) ·
   `diagnostico_procesos.rs::pruebas`.
 - **Antes de tocar concurrencia**: respeta el orden de cerrojos
