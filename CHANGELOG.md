@@ -36,6 +36,33 @@ y el proyecto usa [versionado semántico](https://semver.org/lang/es/).
   ausentes y fallidas, el mensaje de biblioteca instalada vacía se adapta y se conservan la
   biblioteca histórica y los datos anteriores.
 
+### Notas — Validación real de PUB-STEAM.3 (ronda completada; resultado parcial; PUB-STEAM.3 sigue ABIERTO)
+
+- **Ronda de validación real del propietario en CachyOS, sobre `ed1354b`, completada con
+  resultado parcial.** **Seis bloques superados:** C.1 arranque y biblioteca (6/6), C.2 Hero
+  Siege (8/8), C.5 exclusión de Heroic, Lutris y Heronite (9/9), C.6 coexistencia de Steam con
+  los tres lanzadores externos (10/10), C.7 observador apagado (7/7) y C.8 persistencia e
+  historial (8/8). **Dos bloques parciales:** **C.3** (PoE 2 aislado: fallan la acreditación de
+  AppID de la grabación, la asociación verificada y el acceso desde el historial del juego) y
+  **C.4** (Steam simultáneo: Hero Siege se atribuye correctamente; PoE 2 solo queda en
+  Benchmarks). **No se observó pérdida de grabaciones ni atribuciones falsas** en los escenarios
+  probados.
+- **Sin cierre oficial:** la validación técnica integral y la CI de cierre siguen pendientes;
+  **PUB-STEAM.3 permanece ABIERTO** y no se declara preparada la primera versión pública.
+- **No se certifica** ejecución nativa ni con Proton de Hero Siege (la evidencia es
+  contradictoria). La pantalla blanca inicial de ~5 s en modo desarrollo es **UX-06**, ya
+  conocida, y no se reabre.
+- **INC-07 continúa abierta:** un arreglo localizado en `sessions.rs` y `sessions_service.rs`
+  pasó las pruebas automáticas pero **falló en la validación real**; el propietario lo revirtió
+  con `git restore` (sin commit) y **no se conserva**. **La causa exacta no está demostrada.**
+  No se autorizan atribuciones retrospectivas ni inferencias débiles de identidad.
+- **INC-09 sigue pendiente de reevaluación:** una sola pulsación de `Shift+F2` con ambos juegos
+  abiertos produjo **dos CSV independientes** (~177 ms de separación entre nacimientos); **no
+  hay evidencia de que Thoriapp duplicara un solo CSV**; el mecanismo interno no está
+  demostrado.
+- **Siguiente intervención recomendada:** diagnóstico específico de **INC-07**, sujeto a
+  autorización del propietario en una conversación nueva.
+
 ## [1.2.0] — 2026-11-26
 
 Trabajo acumulado desde `v1.1.0`: fases 5.1, 5.2 y 5.3.

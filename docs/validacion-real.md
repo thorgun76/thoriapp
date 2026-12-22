@@ -93,6 +93,15 @@ defecto.
 - Si la sesión se cerró antes de tiempo o se quedó abierta de más.
 - Diferenciar siempre **simulado** (fixture) de **real** (este protocolo).
 
+## Estado de la validación real de PUB-STEAM.3 (ronda completada, resultado parcial)
+
+La **ronda de validación real del propietario en CachyOS** (escenarios C.1–C.8) está
+**completada** con **resultado parcial**: **seis bloques superados** y **dos parciales**
+(véase `STATUS.md` §PUB-STEAM.3). **No es un cierre oficial**: la validación técnica integral y
+la CI de cierre siguen pendientes y **PUB-STEAM.3 permanece ABIERTO**. Este documento no
+sustituye ese registro ni replica sus resultados; el estado concreto de cada juego y cada
+comprobación vive en `STATUS.md`.
+
 ## Alcance de lo validado
 
 La compatibilidad **individual** está validada en el equipo en Steam, Heroic, Heronite y
