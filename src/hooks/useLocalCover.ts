@@ -3,6 +3,23 @@ import type { Game } from '../lib/types';
 import { api } from '../lib/api';
 
 /**
+ * Descriptor mínimo con lo justo para pedir la carátula local.
+ *
+ * `Game` lo cumple tal cual (`GameCard` lo sigue pasando entero), pero la
+ * biblioteca histórica no tiene un `Game` — y no debe inventarlo: no sabe su
+ * lanzador real, ni si está instalado, ni dónde. Con este tipo puede reutilizar
+ * la misma resolución de carátula local sin fabricar campos que no existen.
+ */
+export interface CoverRef {
+  launcher?: string; // "steam", "lutris", "heroic", "heronite"
+  appid?: number;
+  name?: string;
+  /** Clave con la que el launcher guarda la carátula en disco. */
+  cover_key?: string;
+  runner?: string;
+}
+
+/**
  * Caché en memoria de las carátulas locales.
  *
  * Cada carátula viaja como data URI base64 (~40 KB por imagen), así que se pide
@@ -22,7 +39,7 @@ const inFlight = new Map<string, Promise<string | null>>();
  */
 let cacheVersion = 0;
 
-const cacheKey = (game: Game) =>
+const cacheKey = (game: CoverRef) =>
   `${game.launcher ?? 'steam'}:${game.cover_key ?? game.appid ?? game.name}`;
 
 /** Vaciado para el botón "Re-escanear": el usuario pudo cambiar una portada. */
@@ -33,14 +50,14 @@ export function clearCoverCache() {
 }
 
 /**
- * Carátula que guarda en disco el launcher del juego (Lutris, Heroic, Heronite).
+ * Carátula que guarda en disco el launcher del juego (Steam, Lutris, Heroic, Heronite).
  * Devuelve `undefined` mientras carga y `null` si el launcher no tiene ninguna.
  */
-export function useLocalCover(game: Game | null | undefined): string | null | undefined {
+export function useLocalCover(game: CoverRef | Game | null | undefined): string | null | undefined {
   const key = game ? cacheKey(game) : '';
 
-  const [state, setState] = useState<{ key: string; uri: string | null } | null>(() =>
-    key && cache.has(key) ? { key, uri: cache.get(key) ?? null } : null
+  const [state, setState] = useState<{ key: string; version: number; uri: string | null } | null>(() =>
+    key && cache.has(key) ? { key, version: cacheVersion, uri: cache.get(key) ?? null } : null
   );
   const [version, setVersion] = useState(cacheVersion);
 
@@ -54,31 +71,33 @@ export function useLocalCover(game: Game | null | undefined): string | null | un
 
     // Ya resuelto (y no es de otra tarjeta): no se vuelve a consultar.
     if (cache.has(key)) {
-      setState({ key, uri: cache.get(key) ?? null });
+      setState({ key, version: cacheVersion, uri: cache.get(key) ?? null });
       return;
     }
 
     let cancelled = false;
-    const request =
+    const request: Promise<string | null> =
       inFlight.get(key) ??
       api
         // El runner importa en Heronite: indexa su arte por `<runner>:<appName>`.
         .getLocalCover(game.launcher ?? 'steam', game.appid, game.cover_key, game.runner)
-        .finally(() => inFlight.delete(key));
+        .finally(() => {
+          if (inFlight.get(key) === request) inFlight.delete(key);
+        });
     inFlight.set(key, request);
 
     request
       .then((uri) => {
-        if (cancelled) return;
+        if (cancelled || version !== cacheVersion) return;
         cache.set(key, uri);
-        setState({ key, uri });
+        setState({ key, version, uri });
       })
       .catch(() => {
         // Un fallo leyendo disco no debe romper la tarjeta: se cae al siguiente
         // origen de imagen (CDN de Steam o icono de mando).
-        if (cancelled) return;
+        if (cancelled || version !== cacheVersion) return;
         cache.set(key, null);
-        setState({ key, uri: null });
+        setState({ key, version: cacheVersion, uri: null });
       });
 
     return () => {
@@ -90,6 +109,6 @@ export function useLocalCover(game: Game | null | undefined): string | null | un
 
   if (!key) return null;
   // Si el juego cambió y aún no llegó su respuesta, no se muestra la anterior.
-  if (state?.key !== key) return cache.has(key) ? cache.get(key) : undefined;
+  if (state?.key !== key || state.version !== cacheVersion) return cache.has(key) ? cache.get(key) : undefined;
   return state.uri;
 }

@@ -13,6 +13,25 @@ beforeEach(() => {
 const lutris = { appid: 0, name: 'Juego', launcher: 'lutris', cover_key: 'slug' };
 
 describe('useLocalCover', () => {
+  it('una respuesta de la generación anterior no sobrescribe la portada vigente', async () => {
+    let resolverAnterior!: (uri: string) => void;
+    let resolverNueva!: (uri: string) => void;
+    const spy = vi.spyOn(api, 'getLocalCover')
+      .mockReturnValueOnce(new Promise(resolve => { resolverAnterior = resolve; }))
+      .mockReturnValueOnce(new Promise(resolve => { resolverNueva = resolve; }));
+    const { result, rerender } = renderHook(() => useLocalCover(lutris));
+    clearCoverCache();
+    rerender();
+    await waitFor(() => expect(spy).toHaveBeenCalledTimes(2));
+    await act(async () => { resolverAnterior('anterior'); });
+    expect(result.current).toBeUndefined();
+    const otra = renderHook(() => useLocalCover(lutris));
+    expect(spy).toHaveBeenCalledTimes(2);
+    await act(async () => { resolverNueva('nueva'); });
+    expect(result.current).toBe('nueva');
+    expect(otra.result.current).toBe('nueva');
+  });
+
   it('devuelve la carátula del launcher como data URI', async () => {
     vi.spyOn(api, 'getLocalCover').mockResolvedValue('data:image/jpeg;base64,AAAA');
 
@@ -117,5 +136,36 @@ describe('useLocalCover', () => {
     await waitFor(() => expect(result.current).toBeNull());
 
     expect(spy).toHaveBeenCalledWith('steam', 1623730, undefined, undefined);
+  });
+
+  // ---------------------------------------------------------------------------
+  // INC-05: el hook acepta un descriptor mínimo (sin `Game` completo).
+  // ---------------------------------------------------------------------------
+
+  it('acepta un descriptor mínimo con solo launcher, appid y nombre', async () => {
+    const spy = vi
+      .spyOn(api, 'getLocalCover')
+      .mockResolvedValue('data:image/jpeg;base64,LOCAL');
+
+    // Es lo que construye `GameCardHistorica`: no hay `installed`, `install_path` ni
+    // `juego_id`, y no se inventa un `Game` para reutilizar el hook.
+    const ref = { launcher: 'steam', appid: 4623570, name: 'Deskrawl' };
+    const { result } = renderHook(() => useLocalCover(ref));
+
+    await waitFor(() => expect(result.current).toBe('data:image/jpeg;base64,LOCAL'));
+    expect(spy).toHaveBeenCalledWith('steam', 4623570, undefined, undefined);
+  });
+
+  it('el descriptor mínimo sin appid no consulta el disco', async () => {
+    const spy = vi.spyOn(api, 'getLocalCover').mockResolvedValue(null);
+
+    const { result } = renderHook(() =>
+      useLocalCover({ launcher: 'steam', appid: undefined, name: 'Vintage Story' })
+    );
+
+    await waitFor(() => expect(result.current).toBeNull());
+    // Se consulta con `appid: undefined`: Rust no puede resolver arte de Steam sin
+    // número y devuelve `None` sin tocar el disco.
+    expect(spy).toHaveBeenCalledWith('steam', undefined, undefined, undefined);
   });
 });

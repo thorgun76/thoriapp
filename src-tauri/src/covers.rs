@@ -8,6 +8,7 @@
 //   Lutris   ~/.local/share/lutris/coverart/<slug>.jpg   (versiones antiguas: ~/.cache/lutris)
 //   Heroic   ~/.config/heroic/<store>_store/library_cache/ + art_cover del JSON
 //   Heronite ~/.local/share/heronite/local_library/art/
+//   Steam    <raíz de Steam>/appcache/librarycache/<appid>/...
 //
 // La imagen se devuelve como data URI base64. En Tauri 2 una ruta `file://` no
 // se puede poner en un <img>: haría falta habilitar el protocolo `asset` y la
@@ -292,6 +293,137 @@ pub fn heroic_cover(app_name: &str) -> Option<String> {
         }
     }
     None
+}
+
+// ==================== STEAM ====================
+//
+// Steam guarda en disco el arte de su biblioteca en `appcache/librarycache`:
+// es el mismo que la tienda usa para las cápsulas y, a diferencia del CDN, sigue
+// disponible cuando el juego no publica `library_600x900.jpg` (INC-05: Deskrawl,
+// AppID 4623570, devuelve 404 en el CDN y su arte local sí existe).
+//
+// Dos esquemas conviven en la misma carpeta:
+//
+//   <appid>/<hash>/library_capsule_2x.jpg   (nuevo: subdirectorio con hash)
+//   <appid>/<hash>/library_capsule.jpg
+//   <appid>/<hash>/library_600x900.jpg
+//   <appid>/library_capsule.jpg             (antiguo: directo bajo <appid>/)
+//
+// El hash lo decide Steam y cambia cuando cambia el arte, así que se acepta
+// cualquier subdirectorio: se ordenan por nombre para que la elección no
+// dependa del orden en que el sistema de archivos los devuelva.
+
+/// Raíces de datos de Steam, en orden de preferencia.
+///
+/// `~/.local/share/Steam` es la instalación nativa de la distribución,
+/// `~/.steam/steam` el enlace que usan las instalaciones antiguas (y Steam
+/// nativo moderno) y la tercera es el Flatpak oficial de Steam.
+fn steam_dirs() -> Vec<PathBuf> {
+    let home = home_dir();
+    vec![
+        home.join(".local/share/Steam"),
+        home.join(".steam/steam"),
+        home
+            .join(".var/app/com.valvesoftware.Steam/.local/share/Steam"),
+    ]
+}
+
+/// Nombres de arte de la biblioteca de Steam que sirven de carátula vertical,
+/// en orden de preferencia (±2x antes que la estándar; `library_600x900` es la
+/// misma 2:3 que pide el frontend).
+const STEAM_COVER_FILES: [&str; 3] = [
+    "library_capsule_2x.jpg",
+    "library_capsule.jpg",
+    "library_600x900.jpg",
+];
+
+/// Carátula local de un juego de Steam, buscando en [`steam_dirs`].
+///
+/// `appid` es un número y se valida igualmente: nunca se acepta `0` ni un valor
+/// que pudiera salirse de `librarycache`. Devuelve el data URI o `None`.
+pub fn steam_cover(appid: u32) -> Option<String> {
+    if appid == 0 {
+        return None;
+    }
+
+    for root in steam_dirs() {
+        let cache = root.join("appcache/librarycache");
+        if let Some(uri) = steam_cover_in(&cache, appid) {
+            return Some(uri);
+        }
+    }
+    None
+}
+
+/// Resuelve la carátula dentro de una `librarycache` concreta.
+///
+/// Se separa de [`steam_cover`] para poder ejercitarla sobre una carpeta
+/// temporal sin tocar `HOME` (ver los tests).
+fn steam_cover_in(cache: &Path, appid: u32) -> Option<String> {
+    if appid == 0 {
+        return None;
+    }
+    // La raíz de Steam puede ser un alias legítimo (p. ej. ~/.steam/steam).
+    // Dentro de librarycache no se admiten enlaces en los candidatos.
+    let cache = cache.canonicalize().ok()?;
+    let dir = cache.join(appid.to_string());
+    let real_dir = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir());
+    let leer = |p: &Path| {
+        let meta = std::fs::symlink_metadata(p).ok()?;
+        if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_COVER_BYTES {
+            return None;
+        }
+        let resolved = p.canonicalize().ok()?;
+        if resolved.as_path() != p || !resolved.starts_with(&cache) {
+            return None;
+        }
+        let file = std::fs::File::open(&resolved).ok()?;
+        if !file.metadata().ok()?.is_file() {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        file.take(MAX_COVER_BYTES + 1).read_to_end(&mut bytes).ok()?;
+        if bytes.len() as u64 > MAX_COVER_BYTES {
+            return None;
+        }
+        to_data_uri_from_bytes(&bytes)
+    };
+    if real_dir(&dir) {
+        let subdirs = subdirs_ordenados(&dir);
+        // Primero la calidad del recurso; el nombre del directorio desempata.
+        for file in STEAM_COVER_FILES {
+            for sub in &subdirs {
+                let sub = dir.join(sub);
+                if real_dir(&sub) {
+                    if let Some(uri) = leer(&sub.join(file)) {
+                        return Some(uri);
+                    }
+                }
+            }
+        }
+        for file in STEAM_COVER_FILES {
+            if let Some(uri) = leer(&dir.join(file)) {
+                return Some(uri);
+            }
+        }
+    }
+    // Caché plana de versiones anteriores, incluso sin carpeta del AppID.
+    for file in STEAM_COVER_FILES {
+        if let Some(uri) = leer(&cache.join(format!("{appid}_{file}"))) {
+            return Some(uri);
+        }
+    }
+    None
+}
+
+/// Conserva el fallback local anterior, sin cambiar las ramas de otros launchers.
+fn steam_o_lutris(
+    appid: Option<u32>,
+    steam: impl FnOnce(u32) -> Option<String>,
+    lutris: impl FnOnce(&str) -> Option<String>,
+) -> Option<String> {
+    let id = appid?;
+    steam(id).or_else(|| lutris(&format!("steam-{id}")))
 }
 
 // ==================== HERONITE ====================
@@ -620,6 +752,67 @@ fn heronite_entries(games: &serde_json::Value) -> Vec<(String, &serde_json::Valu
 
 // ==================== DIAGNÓSTICO ====================
 
+/// Lista las carpetas de `librarycache` y, por AppID, el arte reconocible que
+/// contiene (hasta 40 AppID: volcar toda la caché no cabe en el diagnóstico).
+fn diagnose_steam() -> String {
+    let mut out = String::new();
+    for root in steam_dirs() {
+        let cache = root.join("appcache/librarycache");
+        out.push_str(&format!(
+            "{}: {}\n",
+            cache.display(),
+            if cache.is_dir() { "existe" } else { "no existe" }
+        ));
+        if !cache.is_dir() {
+            continue;
+        }
+        let mut appids: Vec<String> = std::fs::read_dir(&cache)
+            .map(|rd| {
+                rd.flatten()
+                    .filter(|e| e.path().is_dir())
+                    .filter_map(|e| e.file_name().into_string().ok())
+                    .collect()
+            })
+            .unwrap_or_default();
+        appids.sort();
+        for appid in appids.iter().take(40) {
+            let dir = cache.join(appid);
+            let mut encontrados = Vec::new();
+            for file in STEAM_COVER_FILES {
+                if dir.join(file).is_file() {
+                    encontrados.push(format!("{file} (antiguo)"));
+                }
+            }
+            for sub in subdirs_ordenados(&dir) {
+                for file in STEAM_COVER_FILES {
+                    if dir.join(&sub).join(file).is_file() {
+                        encontrados.push(format!("{sub}/{file}"));
+                    }
+                }
+            }
+            if !encontrados.is_empty() {
+                out.push_str(&format!("  {}: {}\n", appid, encontrados.join(", ")));
+            }
+        }
+    }
+    out
+}
+
+/// Subdirectorios de `<appid>/`, ordenados por nombre para que el resultado no
+/// dependa del orden en que los devuelva el sistema de archivos.
+fn subdirs_ordenados(dir: &Path) -> Vec<String> {
+    let mut subdirs: Vec<String> = std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.flatten()
+                .filter(|e| e.path().is_dir())
+                .filter_map(|e| e.file_name().into_string().ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    subdirs.sort();
+    subdirs
+}
+
 /// Vuelca qué carpetas y archivos de carátulas existen realmente.
 ///
 /// Sin esto, saber por qué un juego sale con el icono de mando obliga a adivinar
@@ -627,6 +820,9 @@ fn heronite_entries(games: &serde_json::Value) -> Vec<(String, &serde_json::Valu
 /// arranque, y no lee imágenes: solo lista rutas.
 pub fn diagnose() -> String {
     let mut out = String::from("=== Carátulas: diagnóstico ===\n");
+
+    out.push_str("\n-- Steam --\n");
+    out.push_str(&diagnose_steam());
 
     out.push_str("\n-- Lutris --\n");
     for dir in lutris_cover_dirs() {
@@ -909,9 +1105,9 @@ pub fn local_cover_with_runner(
         "lutris" => lutris_cover(key),
         "heroic" => heroic_cover(key),
         "heronite" => heronite_cover_with_runner(key, runner),
-        // Steam las tiene en el CDN; si es un juego de Steam dentro de otro
-        // launcher, se aprovecha el appid como último recurso.
-        _ => appid.and_then(|id| lutris_cover(&format!("steam-{id}"))),
+        // Steam guarda el arte de su biblioteca en `appcache/librarycache`.
+        // Se prueba antes que el CDN porque es el que el usuario ve.
+        _ => steam_o_lutris(appid, steam_cover, lutris_cover),
     }
 }
 
@@ -1284,5 +1480,128 @@ mod tests {
         assert!(find_image_with_extensions(&dir.join("otro")).is_none());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // -------------------------------------------------------------------------
+    // Steam (INC-05): arte local de la biblioteca en `appcache/librarycache`.
+    // -------------------------------------------------------------------------
+
+    /// Carpeta `librarycache` de prueba con un AppID concreto.
+    fn librarycache_de_prueba(nombre: &str, appid: u32) -> PathBuf {
+        let cache = dir_temporal(nombre).join("appcache/librarycache");
+        std::fs::create_dir_all(cache.join(appid.to_string())).unwrap();
+        cache
+    }
+
+    #[test]
+    fn steam_encuentra_el_esquema_nuevo_con_subdirectorio_hash() {
+        // Esquema nuevo: `<appid>/<hash>/library_capsule.jpg`.
+        let cache = librarycache_de_prueba("steam_hash", 4623570);
+        escribir_png(
+            &cache.join("4623570/abcdef123456/library_capsule.jpg"),
+            "capsula",
+        );
+
+        let uri = steam_cover_in(&cache, 4623570).expect("debe encontrar el arte");
+        assert!(uri.starts_with("data:image/png;base64,"));
+        assert!(uri.contains(&STANDARD.encode(b"\x89PNG\r\n\x1a\ncapsula")));
+    }
+
+    #[test]
+    fn steam_prefiere_library_capsule_2x_sobre_las_demas() {
+        let cache = librarycache_de_prueba("steam_orden", 4623570);
+        escribir_png(&cache.join("4623570/hash/library_600x900.jpg"), "600x900");
+        escribir_png(&cache.join("4623570/hash/library_capsule.jpg"), "capsule");
+        escribir_png(&cache.join("4623570/hash/library_capsule_2x.jpg"), "capsule2x");
+
+        let uri = steam_cover_in(&cache, 4623570).expect("debe encontrar el arte");
+        assert!(uri.contains(&STANDARD.encode(b"\x89PNG\r\n\x1a\ncapsule2x")));
+    }
+
+    #[test]
+    fn steam_usa_el_esquema_antiguo_sin_subdirectorio() {
+        // Esquema antiguo: el arte directamente bajo `<appid>/`.
+        let cache = librarycache_de_prueba("steam_antiguo", 4623570);
+        escribir_png(&cache.join("4623570/library_capsule.jpg"), "antiguo");
+
+        let uri = steam_cover_in(&cache, 4623570).expect("debe encontrar el arte");
+        assert!(uri.contains(&STANDARD.encode(b"\x89PNG\r\n\x1a\nantiguo")));
+    }
+
+    #[test]
+    fn steam_prefiere_el_subdirectorio_al_esquema_antiguo() {
+        let cache = librarycache_de_prueba("steam_prioridad", 4623570);
+        escribir_png(&cache.join("4623570/library_capsule.jpg"), "antiguo");
+        escribir_png(&cache.join("4623570/hash/library_capsule.jpg"), "nuevo");
+
+        let uri = steam_cover_in(&cache, 4623570).expect("debe encontrar el arte");
+        assert!(uri.contains(&STANDARD.encode(b"\x89PNG\r\n\x1a\nnuevo")));
+    }
+
+    #[test]
+    fn steam_sin_arte_reconocible_devuelve_none() {
+        // El AppID existe pero no hay ninguna de las tres portadas esperadas.
+        let cache = librarycache_de_prueba("steam_sin_arte", 4623570);
+        escribir_png(&cache.join("4623570/hash/header.jpg"), "otro");
+
+        assert!(steam_cover_in(&cache, 4623570).is_none());
+    }
+
+    #[test]
+    fn steam_ignora_un_appid_sin_carpeta_o_a_cero() {
+        let cache = librarycache_de_prueba("steam_ausente", 4623570);
+        // El AppID no tiene carpeta.
+        assert!(steam_cover_in(&cache, 1623730).is_none());
+        // `0` no es un AppID válido y no se acepta ni aunque exista la carpeta.
+        std::fs::create_dir_all(cache.join("0")).unwrap();
+        escribir_png(&cache.join("0/hash/library_capsule.jpg"), "cero");
+        assert!(steam_cover_in(&cache, 0).is_none());
+        assert!(steam_cover(0).is_none());
+    }
+
+    #[test]
+    fn steam_no_acepta_un_archivo_que_no_es_imagen() {
+        let cache = librarycache_de_prueba("steam_no_img", 4623570);
+        let falso = cache.join("4623570/hash/library_capsule.jpg");
+        std::fs::create_dir_all(falso.parent().unwrap()).unwrap();
+        std::fs::write(&falso, b"<!DOCTYPE html><html>404</html>").unwrap();
+
+        assert!(steam_cover_in(&cache, 4623570).is_none());
+    }
+
+    #[test]
+    fn steam_conserva_fallback_sin_depender_de_home() {
+        assert_eq!(steam_o_lutris(Some(42), |_| None, |key| {
+            assert_eq!(key, "steam-42");
+            Some("lutris".into())
+        }).as_deref(), Some("lutris"));
+        assert_eq!(steam_o_lutris(Some(42), |_| Some("steam".into()), |_| {
+            panic!("no debe consultar Lutris")
+        }).as_deref(), Some("steam"));
+        assert!(steam_o_lutris(None, |_| panic!(), |_| panic!()).is_none());
+    }
+
+    #[test]
+    fn steam_cache_plana_y_prioridad_entre_hashes() {
+        let cache = librarycache_de_prueba("steam_c2_plana", 42);
+        escribir_png(&cache.join("99_library_600x900.jpg"), "plana");
+        assert!(steam_cover_in(&cache, 99).is_some());
+        escribir_png(&cache.join("42/a/library_capsule.jpg"), "normal");
+        escribir_png(&cache.join("42/z/library_capsule_2x.jpg"), "doble");
+        assert_eq!(steam_cover_in(&cache, 42), to_data_uri(&cache.join("42/z/library_capsule_2x.jpg")));
+        let _ = std::fs::remove_dir_all(cache.parent().unwrap().parent().unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn steam_no_sigue_enlaces_de_candidatos() {
+        use std::os::unix::fs::symlink;
+        let cache = librarycache_de_prueba("steam_c2_enlaces", 42);
+        let fuera = cache.parent().unwrap().join("fuera.jpg");
+        escribir_png(&fuera, "ajena");
+        symlink(&fuera, cache.join("42/library_capsule.jpg")).unwrap();
+        symlink(&fuera, cache.join("42_library_600x900.jpg")).unwrap();
+        assert!(steam_cover_in(&cache, 42).is_none());
+        let _ = std::fs::remove_dir_all(cache.parent().unwrap().parent().unwrap());
     }
 }

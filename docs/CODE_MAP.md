@@ -122,7 +122,9 @@ Unifica Steam, Lutris, Heroic y Heronite en un solo formato de juego.
 
 - **Rust**: `src-tauri/src/launchers.rs`, `src-tauri/src/steam.rs`,
   `src-tauri/src/steam_launch.rs` (`localconfig.vdf`, **solo lectura**),
-  `src-tauri/src/covers.rs`.
+  `src-tauri/src/covers.rs` (INC-05: `steam_cover`, `steam_cover_in`, `steam_dirs`,
+  `STEAM_COVER_FILES` — arte local en `appcache/librarycache`, esquema nuevo
+  `<appid>/<hash>/` y antiguo directo bajo `<appid>/`).
 - **IPC**: `scan_library`, `scan_external_launchers`, `refresh_library`,
   `reescaneo_de_biblioteca` (INC-06.B.1), `search_store`,
   `steam_launch_options`, `steam_launch_options_para_juego`,
@@ -141,7 +143,8 @@ Unifica Steam, Lutris, Heroic y Heronite en un solo formato de juego.
   `Path::exists()`: distingue **ausente** de **sin permiso** y nunca confunde un
   `PermissionDenied` con `NotFound`.
 - **Hook/UI**: `src/hooks/useLibrary.ts` (`toGame`, `summarizeLaunchers`),
-  `useLocalCover.ts`, `useSteamLaunch.ts` (`usarOpcionesSteam`), `useGameDetails.ts` →
+  `useLocalCover.ts` (`CoverRef`, descriptor mínimo: la histórica lo reutiliza sin
+  fabricar un `Game`), `useSteamLaunch.ts` (`usarOpcionesSteam`), `useGameDetails.ts` →
   `src/components/LibraryView.tsx`, `GameSidebar.tsx`, `GameCard.tsx`, `GameBadges.tsx`,
   `GameTabs.tsx`, `AppidPicker.tsx`, `AvisoSteamDesincronizado.tsx`.
 - **Biblioteca histórica (6.5.E.1)**: juegos que **conservan pruebas** y la biblioteca
@@ -160,6 +163,13 @@ Unifica Steam, Lutris, Heroic y Heronite en un solo formato de juego.
   dos grabaciones comparten id devuelve ambas y `proyectarPruebas` las detecta. `App.tsx`
   pide los `idsDePruebas` **ya proyectados** (selección de un juego), no el inventario
   entero.
+  **INC-05 (portadas históricas y nombre visible)**: `etiqueta` se llena con
+  `benchmarks.rs::display_game_name` (conserva mayúsculas, recorta y quita
+  `.exe`/`.x86`/`.x86_64`/`.bin`); `norm_game_name` queda solo para agrupar y comparar. La
+  tarjeta `GameCardHistorica.tsx` reutiliza `useLocalCover` con `CoverRef` mínimo
+  (`{ launcher: 'steam', appid, name }`): portada local de Steam → `coverUrl(appid)` →
+  marcador. `covers.rs::steam_cover` busca en `appcache/librarycache` (esquema
+  `<appid>/<hash>/` y antiguo `<appid>/`).
 - **Reescaneo integral (INC-06.B.1 + integración B.2)**: `launchers.rs::reescaneo_de_biblioteca`
   (comando Tauri en `main.rs`, que llama antes a `catalogo_lanzadores::actualizar()`) devuelve
   `ReescaneoDeBiblioteca`: las **cuatro** fuentes por separado (`steam`, `lutris`, `heroic`,

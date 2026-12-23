@@ -70,16 +70,15 @@ export function GameCard({
   // Mientras se consulta el disco no se pinta la del CDN para evitar que la
   // tarjeta cambie de imagen de golpe cuando llega la local.
   const waitingLocal = localCover === undefined;
-  const src = waitingLocal ? null : (localCover ?? coverUrl(game.appid));
-
-  // Se recuerda qué URL falló (no solo un booleano) para que al cambiar de
-  // juego la tarjeta no arrastre el estado de la anterior.
-  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const cdn = coverUrl(game.appid);
+  const [failedSources, setFailedSources] = useState<string[]>([]);
   useEffect(() => {
-    setFailedSrc(null);
-  }, [src]);
-
-  const showCover = !!src && failedSrc !== src;
+    setFailedSources([]);
+  }, [localCover, cdn]);
+  const src = waitingLocal ? null : [localCover, cdn].find(
+    (candidate): candidate is string => !!candidate && !failedSources.includes(candidate)
+  ) ?? null;
+  const showCover = src !== null;
 
   return (
     <button
@@ -95,7 +94,7 @@ export function GameCard({
           src={src}
           alt=""
           loading="lazy"
-          onError={() => setFailedSrc(src)}
+          onError={() => { if (src) setFailedSources(old => [...old, src]); }}
           className="absolute inset-0 w-full h-full object-cover"
         />
       ) : (

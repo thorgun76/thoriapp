@@ -1,6 +1,6 @@
 # Traspaso operativo de Thoriapp
 
-> **INC-04: CERRADA OFICIALMENTE el 2026-12-23 por no reproducción del defecto original en la implementación vigente** (commit de evaluación **`5b8565e`**, publicado en `main`, sincronizado con `origin/main`, **CI verde confirmada por el propietario**; 14/14 comprobaciones reales; auditoría documental INC-04.E.2 aprobada). **PUB-STEAM.3: CERRADA OFICIALMENTE el 2026-12-23; CI verde de `6bf19d8` confirmada por el propietario.** Base `b32ddcd`; VR-01–VR-04: 32/32, sin incidencias funcionales comunicadas. INC-07 no se reabre; INC-09 sigue abierta con prioridad baja. **INC-03, INC-05 e INC-09 permanecen abiertas** (INC-05 candidata a siguiente intervención). No se autoriza iniciar 6.5.E.2 ni se certifica la preparación pública. Las referencias anteriores a resultado parcial y evaluación pendiente describen el estado histórico previo a esta actualización. Véase la evaluación de cierre en STATUS.md.
+> **INC-04: CERRADA OFICIALMENTE el 2026-12-23 por no reproducción del defecto original en la implementación vigente** (commit de evaluación **`5b8565e`**, publicado en `main`, sincronizado con `origin/main`, **CI verde confirmada por el propietario**; 14/14 comprobaciones reales; auditoría documental INC-04.E.2 aprobada). **PUB-STEAM.3: CERRADA OFICIALMENTE el 2026-12-23; CI verde de `6bf19d8` confirmada por el propietario.** Base `b32ddcd`; VR-01–VR-04: 32/32, sin incidencias funcionales comunicadas. INC-07 no se reabre; INC-09 sigue abierta con prioridad baja. **INC-03 e INC-09 permanecen abiertas; INC-05 técnicamente validada el 2026-12-23** (auditoría independiente INC-05.C.3 aprobada y validación real INC-05.D **8/8** del propietario; **pendiente de publicación y CI verde para cierre oficial**, no se declara oficialmente cerrada). No se autoriza iniciar 6.5.E.2 ni se certifica la preparación pública. Las referencias anteriores a resultado parcial y evaluación pendiente describen el estado histórico previo a esta actualización. Véase la evaluación de cierre en STATUS.md.
 
 Documento de **traspaso operativo** para una sesión nueva de PI (`/new`). Dice **dónde mirar,
 qué está abierto y qué no se rompe**. **No es un historial**: el historial vive en `STATUS.md`
@@ -255,7 +255,7 @@ conocidas**. **Un catálogo vacío no acredita ausencia física de ejecutables.*
 |---|---|
 | **INC-03** | Detección y grabaciones de Dungeons And Dynasties. |
 | **INC-04** | Exclusión de juegos instalados de la biblioteca histórica. **CERRADA OFICIALMENTE el 2026-12-23 por no reproducción del defecto original en la implementación vigente.** Fundamentos: auditoría estática independiente de ChatGPT (INC-04.A.2); INC-04.A.3 **6/6** e INC-04.A.4 **8/8** comprobaciones reales = **14/14** favorables; sin modificación del código de producción; sin causa raíz original demostrada; sin atribuir la desaparición del defecto a ningún commit concreto; auditoría documental **INC-04.E.2 aprobada**; commit de evaluación **`5b8565e`**, publicado y con **CI verde confirmada por el propietario** (véase 1.2.1). **No se reabre.** |
-| **INC-05** | Portadas históricas. |
+| **INC-05** | Portadas históricas y nombre visible. **Técnicamente validada el 2026-12-23**: corrección implementada (`covers.rs` portada local de Steam; `GameCardHistorica` reutiliza `useLocalCover` con `CoverRef` mínimo; `display_game_name` separa el nombre visible de `norm_game_name`; fallbacks preexistentes conservados; regresiones de decodificación, invalidación de caché y respuestas IPC obsoletas corregidas). Fundamentos: auditoría independiente **INC-05.C.3 aprobada**; validación automatizada (2263 Rust, 2421 Vitest, Clippy `-D warnings`, tsc, build; `npm audit` 0 vulnerabilidades; `cargo audit` 7 avisos permitidos preexistentes); validación real **INC-05.D 8/8** del propietario el 2026-12-23 (Deskrawl, AppID 4623570; D.1.1–D.1.3, D.2.1–D.2.4, D.3.1). **Pendiente de publicación y CI verde para cierre oficial**; no se declara oficialmente cerrada. |
 | **INC-07** | Atribución de grabaciones sin identidad acreditada. **CERRADA OFICIALMENTE el 2026-12-23** (commit de consolidación **`95f9ff9`**, publicado en `main`, sincronizado con `origin/main`, **CI verde confirmada por el propietario**): **intervención cerrada oficialmente antes de PUB-STEAM.3**; **no se reabre**. Historia conservada: el intento D0 fue rechazado y retirado; un arreglo localizado posterior en `sessions.rs` y `sessions_service.rs` pasó las pruebas automáticas pero **falló en la validación real** y fue **revertido por el propietario** (`git restore`, sin commit), no se conserva. La rectificación estructural **R1.4 → R2.C.3** está **integrada, auditada y validada en entorno real** (V01–V03, 117 registros, seis grabaciones de seis, cero errores de persistencia; defecto original no reproducido; véase 1.5). No se autorizan atribuciones retrospectivas ni inferencias débiles de identidad. |
 | **INC-09** | Recogida automática, **pendiente de reevaluación**, **prioridad baja**. Una sola pulsación de `Shift+F2` con ambos juegos abiertos produjo **dos CSV independientes** con nacimientos separados ~**177 ms**; **no hay evidencia de que Thoriapp duplicara un solo CSV**. **El mecanismo interno no está demostrado.** |
 
@@ -329,8 +329,7 @@ atribución**. **No se reabre INC-07 ni PUB-STEAM. No se certifica la preparaci�
 pública.** Las capturas de INC-04.A.4 fueron inspeccionadas por ChatGPT y **no se disponen
 de ellas en este contenedor**; no se inventan archivos de evidencias.
 
-**INC-05 permanece abierta y es candidata a siguiente intervención**, pendiente de
-evaluación y autorización del propietario. **INC-03 permanece abierta y parcialmente
+**INC-05 permanece abierta** (técnicamente validada, pendiente de publicación y CI verde para cierre oficial). **INC-03 permanece abierta y parcialmente
 aplazada. INC-09 permanece abierta con prioridad baja.**
 
 **6.5.E.2 no iniciada.**
@@ -344,7 +343,7 @@ aplazada. INC-09 permanece abierta con prioridad baja.**
 3. Resolución o reevaluación de las **incidencias restantes** (**INC-03, INC-05 e INC-09**) y
    **validación integral de 6.5.E.1** (que sigue abierta). **INC-07 no está pendiente: cerrada
    oficialmente.** **INC-04 no está pendiente: oficialmente cerrada el 2026-12-23 por no
-   reproducción.** **INC-05 permanece abierta y es candidata a siguiente intervención.**
+   reproducción.** **INC-05 permanece abierta** (técnicamente validada el 2026-12-23, pendiente de publicación y CI verde para cierre oficial).
 4. **Inicio de 6.5.E.2** cuando se autorice.
 4. **Cierre documental de INC-08** — **completado y publicado**: `5dafdd1`. No reabrir.
 5. **Cierre documental de INC-06** — **completado y publicado**: `e9bb5ac`, con CI remoto verde
@@ -506,10 +505,10 @@ solo la constante de soporte.
 
 **Hoja de ruta:** **PUB-STEAM.3 CERRADA OFICIALMENTE (VR-01–VR-04, 32/32; CI verde de `6bf19d8` confirmada por el propietario).** Véase 1.4.3.
 **6.5.E.1 abierta**; **6.5.E.2, 6.5.F y 6.5.G no iniciadas**.
-INC-03, INC-05 e INC-09 abiertas; **INC-04 oficialmente cerrada el 2026-12-23 por no
+INC-03 e INC-09 abiertas; **INC-05 técnicamente validada el 2026-12-23, pendiente de
+publicación y CI verde para cierre oficial** (véase 1.2.1); **INC-04 oficialmente cerrada el 2026-12-23 por no
 reproducción** (commit de evaluación `5b8565e`, CI verde confirmada por el propietario; véase
-1.2.1); INC-01/02/06/07/08 no se reabren. **INC-05 abierta y candidata a siguiente
-intervención**, pendiente de evaluación y autorización del propietario.
+1.2.1); INC-01/02/06/07/08 no se reabren.
 **No se declara preparada la
 primera versión pública.** **INC-03 parcialmente aplazado, no cerrado**; el diseño
 INC-03.C.1–C.5 **no está implementado** y **no se ha introducido la versión 2 del esquema de

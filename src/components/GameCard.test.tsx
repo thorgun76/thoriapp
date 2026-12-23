@@ -37,6 +37,16 @@ describe('coverUrl', () => {
 const img = () => screen.queryByRole('img', { hidden: true });
 
 describe('GameCard', () => {
+  it('intenta CDN si la imagen local no se decodifica', async () => {
+    vi.spyOn(api, 'getLocalCover').mockResolvedValue('data:image/jpeg;base64,ROTA');
+    render(<GameCard game={{ appid: 42, name: 'Juego' }} onOpen={() => {}} />);
+    await waitFor(() => expect(img()?.getAttribute('src')).toContain('ROTA'));
+    fireEvent.error(img()!);
+    expect(img()?.getAttribute('src')).toContain('steamstatic');
+    fireEvent.error(img()!);
+    expect(img()).toBeNull();
+  });
+
   it('muestra la carátula del CDN de Steam cuando el launcher no tiene una', async () => {
     render(<GameCard game={{ appid: 1623730, name: 'Palworld' }} onOpen={() => {}} />);
 

@@ -3264,6 +3264,27 @@ pub(crate) fn norm_game_name(name: &str) -> String {
     lower
 }
 
+/// Nombre para **enseñar** al usuario (INC-05), no para comparar.
+///
+/// `norm_game_name` es la regla de agrupación y comparación: pasa a minúsculas
+/// para que `Deskrawl` y `deskrawl` sean el mismo juego. Eso es correcto para
+/// agrupar, pero como texto visible en la biblioteca producía la etiqueta
+/// `deskrawl` en vez de `Deskrawl`.
+///
+/// Aquí se conservan las mayúsculas/minúsculas originales y solo se recortan
+/// los espacios y se quita la extensión de ejecutable, con los mismos sufijos
+/// que [`norm_game_name`] (en el mismo orden: `.x86_64` antes que `.x86`).
+/// Del resto de la normalización de nombre no se toca nada.
+pub(crate) fn display_game_name(name: &str) -> String {
+    let trimmed = name.trim();
+    for suffix in [".x86_64", ".x86", ".exe", ".bin"] {
+        if trimmed.to_lowercase().ends_with(suffix) {
+            return trimmed[..trimmed.len() - suffix.len()].trim().to_string();
+        }
+    }
+    trimmed.to_string()
+}
+
 /// ¿`corto` es el nombre base de `largo`, que solo le añade un subtítulo?
 ///
 /// El mismo juego se llama de dos maneras según de dónde salga el nombre:
@@ -6214,8 +6235,11 @@ pub struct JuegoConDatos {
     /// distintas: dos juegos con el mismo nombre pero AppID distinto reciben claves
     /// distintas.
     pub clave: String,
-    /// Nombre normalizado para enseñar.
+    /// Nombre visible para enseñar.
     pub etiqueta: String,
+    /// Nombre de agrupación original, no forma parte del contrato IPC.
+    #[serde(skip)]
+    nombre_normalizado: String,
     /// AppID **acreditado**. `None` cuando solo hay nombre, o cuando la evidencia es
     /// insuficiente: no se inventa un número.
     pub appid: Option<u32>,
@@ -6255,6 +6279,7 @@ pub struct JuegoConDatos {
 struct GrupoEnConstruccion {
     clave: String,
     etiqueta: String,
+    nombre_normalizado: String,
     appid: Option<u32>,
     identidad: Option<Vec<String>>,
     pruebas: usize,
@@ -6270,10 +6295,11 @@ struct GrupoEnConstruccion {
 }
 
 impl GrupoEnConstruccion {
-    fn nuevo(clave: String, etiqueta: String) -> Self {
+    fn nuevo(clave: String, etiqueta: String, nombre_normalizado: String) -> Self {
         Self {
             clave,
             etiqueta,
+            nombre_normalizado,
             appid: None,
             identidad: None,
             pruebas: 0,
@@ -6478,13 +6504,23 @@ pub(crate) fn inventario_de_datos_conservados_en(
     fn hueco(
         clave: String,
         etiqueta: String,
+        nombre_normalizado: String,
         grupos: &mut Vec<GrupoEnConstruccion>,
         indice: &mut HashMap<String, usize>,
     ) -> usize {
         if let Some(i) = indice.get(&clave) {
+            let g = &mut grupos[*i];
+            // Solo sustituye una etiqueta sin mayúsculas por otra conservada
+            // del mismo nombre, nunca por una capitalización inventada.
+            if g.nombre_normalizado == nombre_normalizado
+                && !g.etiqueta.chars().any(char::is_uppercase)
+                && etiqueta.chars().any(char::is_uppercase)
+            {
+                g.etiqueta = etiqueta;
+            }
             return *i;
         }
-        grupos.push(GrupoEnConstruccion::nuevo(clave.clone(), etiqueta));
+        grupos.push(GrupoEnConstruccion::nuevo(clave.clone(), etiqueta, nombre_normalizado));
         let i = grupos.len() - 1;
         indice.insert(clave, i);
         i
@@ -6494,11 +6530,16 @@ pub(crate) fn inventario_de_datos_conservados_en(
     //    van embutidas en una comparación son copias y no se suman como pruebas.
     for b in historial {
         let id = evidencia_de_identidad_guardada(b);
+        // [INC-05] La etiqueta visible conserva mayúsculas/minúsculas y solo recorta
+        // espacios y extensión de ejecutable. La clave de agrupación (`clave`) y las
+        // comparaciones siguen usando `norm_game_name`, así que la semántica de
+        // identidad y agrupación no cambia: solo cambia el texto que se enseña.
+        let etiqueta = display_game_name(&b.game_name);
         let Some(clave) = clave_de_identidad_resuelta(&id) else {
             // Sin clave segura: se conserva accesible bajo su nombre, marcado como no
             // asignado, en vez de desaparecer o caer en el grupo de otro juego.
             let clave = format!("sin_asignar:prueba:{}", b.id);
-            let i = hueco(clave, id.nombre.clone(), &mut grupos, &mut indice);
+            let i = hueco(clave, etiqueta, id.nombre.clone(), &mut grupos, &mut indice);
             let g = &mut grupos[i];
             g.pruebas += 1;
             g.ids_de_pruebas.push(b.id.clone());
@@ -6506,7 +6547,7 @@ pub(crate) fn inventario_de_datos_conservados_en(
             g.avisar("Hay pruebas cuya identidad no permite saber a qué juego pertenecen.");
             continue;
         };
-        let i = hueco(clave, id.nombre.clone(), &mut grupos, &mut indice);
+        let i = hueco(clave, etiqueta, id.nombre.clone(), &mut grupos, &mut indice);
         let g = &mut grupos[i];
         g.pruebas += 1;
         g.ids_de_pruebas.push(b.id.clone());
@@ -6537,7 +6578,7 @@ pub(crate) fn inventario_de_datos_conservados_en(
     for c in comparaciones {
         let (baseline, test) = (&c.comparison.baseline, &c.comparison.test);
         let clase = pertenencia_de_comparacion(baseline, test);
-        let (clave, etiqueta, appid, segura, aviso) = match clase {
+        let (clave, etiqueta, nombre_normalizado, appid, segura, aviso) = match clase {
             PertenenciaDeComparacion::Asignada { appid, nombre, por_nombre } => {
                 let clave = match appid {
                     Some(a) => format!("appid:{}", a),
@@ -6550,10 +6591,15 @@ pub(crate) fn inventario_de_datos_conservados_en(
                         .unwrap_or_else(|| format!("name:{}", nombre)),
                     None => format!("name:{}", nombre),
                 };
-                (clave, nombre, appid, true, "")
+                // [INC-05] La etiqueta visible conserva mayúsculas: el nombre de la
+                // comparación sale de `Identidad::nombre`, que está normalizado para
+                // agrupar. El texto que se enseña se toma de la grabación original.
+                let visible = display_game_name(&baseline.game_name);
+                (clave, visible, nombre, appid, true, "")
             }
             PertenenciaDeComparacion::Incompatible => (
                 format!("incompatible:{}", c.id),
+                display_game_name(&baseline.game_name),
                 evidencia_de_identidad_guardada(baseline).nombre,
                 None,
                 false,
@@ -6561,6 +6607,7 @@ pub(crate) fn inventario_de_datos_conservados_en(
             ),
             PertenenciaDeComparacion::Contradictoria => (
                 format!("contradictoria:{}", c.id),
+                display_game_name(&baseline.game_name),
                 evidencia_de_identidad_guardada(baseline).nombre,
                 None,
                 false,
@@ -6568,13 +6615,14 @@ pub(crate) fn inventario_de_datos_conservados_en(
             ),
             PertenenciaDeComparacion::SinAsignar => (
                 format!("sin_asignar:comparacion:{}", c.id),
+                display_game_name(&baseline.game_name),
                 evidencia_de_identidad_guardada(baseline).nombre,
                 None,
                 false,
                 "Hay comparaciones cuya identidad no permite afirmar de qué juego son.",
             ),
         };
-        let i = hueco(clave, etiqueta, &mut grupos, &mut indice);
+        let i = hueco(clave, etiqueta, nombre_normalizado, &mut grupos, &mut indice);
         let g = &mut grupos[i];
         g.comparaciones += 1;
         g.ids_de_comparaciones.push(c.id.clone());
@@ -6605,8 +6653,8 @@ pub(crate) fn inventario_de_datos_conservados_en(
                     }
                     otra => format!("gaming:{}", otra.clave().unwrap_or(clave_identidad.clone())),
                 };
-                let etiqueta = norm_game_name(&p.game_name);
-                let i = hueco(clave, etiqueta, &mut grupos, &mut indice);
+                let etiqueta = display_game_name(&p.game_name);
+                let i = hueco(clave, etiqueta, norm_game_name(&p.game_name), &mut grupos, &mut indice);
                 let g = &mut grupos[i];
                 g.perfiles += 1;
                 g.ids_de_perfiles.push(p.id.clone());
@@ -6626,7 +6674,7 @@ pub(crate) fn inventario_de_datos_conservados_en(
                 // Perfil sin identidad acreditada: se conserva, sin colocarlo en el grupo de
                 // ningún juego concreto ni inventarle un AppID.
                 let clave = format!("sin_asignar:perfil:{}", p.id);
-                let i = hueco(clave, norm_game_name(&p.game_name), &mut grupos, &mut indice);
+                let i = hueco(clave, display_game_name(&p.game_name), norm_game_name(&p.game_name), &mut grupos, &mut indice);
                 let g = &mut grupos[i];
                 g.perfiles += 1;
                 g.ids_de_perfiles.push(p.id.clone());
@@ -6687,6 +6735,7 @@ pub(crate) fn inventario_de_datos_conservados_en(
             JuegoConDatos {
                 clave: g.clave,
                 etiqueta: g.etiqueta,
+                nombre_normalizado: g.nombre_normalizado,
                 appid: g.appid,
                 identidad: g.identidad,
                 fuentes,
@@ -6709,7 +6758,7 @@ pub(crate) fn inventario_de_datos_conservados_en(
         let peso = |j: &JuegoConDatos| j.pruebas + j.comparaciones + j.perfiles;
         peso(b)
             .cmp(&peso(a))
-            .then_with(|| a.etiqueta.cmp(&b.etiqueta))
+            .then_with(|| a.nombre_normalizado.cmp(&b.nombre_normalizado))
             .then_with(|| a.clave.cmp(&b.clave))
     });
     salida
@@ -7220,7 +7269,8 @@ pub(crate) fn resolver_presentacion_de_juego(
         // perfil v1 que no acredita nada y su etiqueta es solo el nombre que arrastraban.
         let identidades_del_juego = inventario
             .iter()
-            .filter(|j| j.etiqueta == buscado && !j.clave.starts_with("sin_asignar:"))
+            // La etiqueta visible no interviene en la resolución nominal.
+            .filter(|j| j.nombre_normalizado == buscado && !j.clave.starts_with("sin_asignar:"))
             .flat_map(|j| j.identidad.clone().unwrap_or_default())
             .collect::<BTreeSet<String>>();
 
@@ -7319,7 +7369,7 @@ pub(crate) fn resolver_presentacion_de_juego(
         // como históricas.
         let v = recoger(&|j: &JuegoConDatos| {
             j.appid.is_none()
-                && j.etiqueta == buscado
+                && j.nombre_normalizado == buscado
                 && j.comparaciones > 0
                 && !j.clave.starts_with("sin_asignar:")
         });
@@ -13347,6 +13397,41 @@ mod tests {
         assert_eq!(norm_game_name("Game.bin"), "game");
     }
 
+    // -------------------------------------------------------------------------
+    // INC-05: nombre visible de la biblioteca histórica.
+    // -------------------------------------------------------------------------
+
+    #[test]
+    fn display_game_name_conserva_mayusculas_y_minusculas() {
+        // `norm_game_name` existe para agrupar; `display_game_name` para enseñar.
+        assert_eq!(display_game_name("Deskrawl"), "Deskrawl");
+        assert_eq!(display_game_name("Hollow Knight"), "Hollow Knight");
+        assert_eq!(norm_game_name("Deskrawl"), "deskrawl");
+    }
+
+    #[test]
+    fn display_game_name_recorta_espacios_y_quita_la_extension() {
+        assert_eq!(display_game_name("  Deskrawl  "), "Deskrawl");
+        assert_eq!(display_game_name("Deskrawl.exe"), "Deskrawl");
+        assert_eq!(display_game_name("Deskrawl.x86_64"), "Deskrawl");
+        assert_eq!(display_game_name("Deskrawl.x86"), "Deskrawl");
+        assert_eq!(display_game_name("Deskrawl.bin"), "Deskrawl");
+        // Mismos sufijos que `norm_game_name`, pero sin pasar a minúsculas.
+        assert_eq!(norm_game_name("Deskrawl.x86_64"), "deskrawl");
+    }
+
+    #[test]
+    fn display_game_name_no_cambia_la_regla_de_agrupacion() {
+        // La clave de agrupación (`clave`) sigue saliendo de `norm_game_name`: dos
+        // escrituras del mismo nombre con distinta capitalización son el mismo grupo.
+        assert_eq!(
+            norm_game_name("Deskrawl"),
+            norm_game_name("deskrawl"),
+            "la agrupación no cambia con la presentación"
+        );
+        assert_eq!(norm_game_name("DESKRAWL"), norm_game_name("Deskrawl"));
+    }
+
     /// Serie de muestras con reloj real: `n` filas separadas 100 ms (como MangoHud).
     fn samples_with_clock(n: usize, fps: f64) -> Vec<Sample> {
         (0..n)
@@ -15541,8 +15626,12 @@ mod pruebas_quinta_correccion {
         }
     }
 
+    /// [INC-05] La etiqueta visible conserva mayúsculas/minúsculas originales, así
+    /// que buscar por ella se hace con el nombre normalizado: el criterio de
+    /// agrupación (`norm_game_name`) no cambia.
     fn buscar<'a>(inv: &'a [JuegoConDatos], etiqueta: &str) -> Option<&'a JuegoConDatos> {
-        inv.iter().find(|j| j.etiqueta == etiqueta)
+        inv.iter()
+            .find(|j| j.nombre_normalizado == etiqueta)
     }
 
     /// 1. Un juego que solo conserva pruebas aparece, y con la fuente correcta.
@@ -15559,6 +15648,40 @@ mod pruebas_quinta_correccion {
         assert_eq!(j.appid, Some(4623570));
         assert_eq!(j.comparaciones, 0);
         assert_eq!(j.perfiles, 0);
+    }
+
+    /// El nombre normalizado no pierde un segundo sufijo al presentar el grupo.
+    #[test]
+    fn inc05_c2_nombre_normalizado_no_se_recalcula_desde_etiqueta() {
+        let historial = vec![con_appid_declarado(42, "juego.bin.exe"),
+                            con_appid_declarado(42, "Juego.bin.EXE")];
+        let inv = inventario_de_datos_conservados(&historial, &[], &[], None);
+        assert_eq!(inv.len(), 1);
+        assert_eq!(inv[0].nombre_normalizado, "juego.bin");
+        assert_eq!(inv[0].etiqueta, "Juego.bin");
+        assert_eq!(inv[0].pruebas, 2);
+    }
+
+    /// La etiqueta conserva la capitalización sin cambiar la agrupación.
+    #[test]
+    fn inc05_la_etiqueta_conserva_mayusculas_y_no_cambia_la_agrupacion() {
+        let historial = vec![
+            con_appid_declarado(4623570, "Deskrawl"),
+            con_appid_declarado(4623570, "deskrawl"),
+        ];
+        let inv = inventario_de_datos_conservados(&historial, &[], &[], None);
+
+        // Una sola entrada: la capitalización no parte el grupo.
+        assert_eq!(inv.len(), 1, "{:?}", inv.iter().map(|j| &j.etiqueta).collect::<Vec<_>>());
+        let j = &inv[0];
+        assert_eq!(j.clave, "appid:4623570");
+        assert_eq!(j.pruebas, 2);
+        // El texto visible conserva la capitalización de la primera grabación que
+        // abrió el grupo, no la versión normalizada de `norm_game_name`.
+        assert_eq!(j.etiqueta, "Deskrawl");
+        assert_ne!(j.etiqueta, "deskrawl");
+        // Y el criterio de agrupación sigue siendo el normalizado.
+        assert_eq!(j.nombre_normalizado, "deskrawl");
     }
 
     /// 2. Un juego que solo conserva comparaciones aparece aunque no tenga historial.
@@ -15598,7 +15721,7 @@ mod pruebas_quinta_correccion {
         let inv = inventario_de_datos_conservados(&historial, &comparaciones, &perfiles, None);
         let del_juego: Vec<_> = inv
             .iter()
-            .filter(|j| j.etiqueta == "deskrawl")
+            .filter(|j| j.nombre_normalizado == "deskrawl")
             .collect();
         assert_eq!(del_juego.len(), 1, "una sola entrada por juego");
         let j = del_juego[0];
@@ -15617,7 +15740,10 @@ mod pruebas_quinta_correccion {
             con_appid_declarado(1623730, "Juego"),
         ];
         let inv = inventario_de_datos_conservados(&historial, &[], &[], None);
-        let del_nombre: Vec<_> = inv.iter().filter(|j| j.etiqueta == "juego").collect();
+        let del_nombre: Vec<_> = inv
+            .iter()
+            .filter(|j| j.nombre_normalizado == "juego")
+            .collect();
         assert_eq!(del_nombre.len(), 2, "dos juegos distintos, no uno fusionado");
         let appids: Vec<_> = del_nombre.iter().filter_map(|j| j.appid).collect();
         assert!(appids.contains(&4623570));
@@ -15959,7 +16085,10 @@ mod pruebas_quinta_correccion {
         });
         let instalados = biblioteca_sin(&[]);
         let inv = inventario_de_datos_conservados(&[], &[], &[a, b], instalados.as_ref());
-        let del_nombre: Vec<_> = inv.iter().filter(|j| j.etiqueta == "juego").collect();
+        let del_nombre: Vec<_> = inv
+            .iter()
+            .filter(|j| j.nombre_normalizado == "juego")
+            .collect();
         assert_eq!(
             del_nombre.len(), 2,
             "mismo nombre, identidad distinta: dos juegos"
@@ -16535,7 +16664,10 @@ mod pruebas_quinta_correccion {
         let inv = inventario_de_datos_conservados(&historial, &[cmp], &[], None);
 
         // Un único grupo para Palworld: no se parte en `appid:` y `name:`.
-        let palworld: Vec<_> = inv.iter().filter(|j| j.etiqueta == "palworld").collect();
+        let palworld: Vec<_> = inv
+            .iter()
+            .filter(|j| j.nombre_normalizado == "palworld")
+            .collect();
         assert_eq!(palworld.len(), 1, "el mismo juego no puede ocupar dos grupos");
         let j = palworld[0];
         assert_eq!(j.clave, "appid:1623730");
@@ -16613,7 +16745,10 @@ mod pruebas_quinta_correccion {
             None,
         );
 
-        let hades: Vec<_> = inv.iter().filter(|j| j.etiqueta == "hades").collect();
+        let hades: Vec<_> = inv
+            .iter()
+            .filter(|j| j.nombre_normalizado == "hades")
+            .collect();
         assert_eq!(hades.len(), 1, "un solo grupo, no `name:` y `gaming:` a la vez");
     }
 
@@ -17124,6 +17259,17 @@ mod pruebas_quinta_correccion {
     /// Llamada al resolver sin comparaciones históricas.
     fn resolver(inv: &[JuegoConDatos], c: &ContextoDeJuegoAbierto) -> PresentacionDeJuego {
         resolver_presentacion_de_juego(inv, c, &[])
+    }
+
+    #[test]
+    fn inc05_c2_resuelve_nombre_con_dos_sufijos_sin_perder_el_segundo() {
+        let a = historico_nominal("c2-a", "Juego.bin.exe");
+        let b = historico_nominal("c2-b", "Juego.bin.exe");
+        let cmp = comparacion_de("c2-cmp", &a, &b);
+        let inv = inventario_de_datos_conservados(&[a, b], &[cmp], &[], None);
+        let r = resolver(&inv, &ctx(0, "Juego.bin.exe", None));
+        assert!(matches!(r, PresentacionDeJuego::Resuelta { ref clave, .. }
+            if clave == "name:juego.bin"), "{r:?}");
     }
 
     /// r4 · 1. Palworld real: el juego tiene AppID (la biblioteca lo conoce) pero sus datos

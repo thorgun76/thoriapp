@@ -1,9 +1,23 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { GameCardHistorica } from './GameCardHistorica';
 import type { JuegoConDatos } from '../lib/api';
+import { api } from '../lib/api';
+import { clearCoverCache } from '../hooks/useLocalCover';
 
+// Sin cleanup el DOM se acumula entre tests y los roles se duplican.
 afterEach(cleanup);
+
+beforeEach(() => {
+  clearCoverCache();
+  // [INC-05] Por defecto el juego no tiene arte local en disco: la tarjeta cae al
+  // CDN de Steam o al marcador. Cada test sobrescribe si le interesa.
+  vi.spyOn(api, 'getLocalCover').mockResolvedValue(null);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 /** Juego histórico mínimo, con la forma que devuelve Rust. */
 const juego = (extra: Partial<JuegoConDatos> = {}): JuegoConDatos => ({
@@ -27,6 +41,16 @@ const juego = (extra: Partial<JuegoConDatos> = {}): JuegoConDatos => ({
 const img = () => document.querySelector('img');
 
 describe('GameCardHistorica', () => {
+  it('intenta CDN si la imagen local no se decodifica', async () => {
+    vi.spyOn(api, 'getLocalCover').mockResolvedValue('data:image/jpeg;base64,ROTA');
+    render(<GameCardHistorica juego={juego()} onVerPruebas={() => {}} />);
+    await waitFor(() => expect(img()?.getAttribute('src')).toContain('ROTA'));
+    fireEvent.error(img()!);
+    expect(img()?.getAttribute('src')).toContain('steamstatic');
+    fireEvent.error(img()!);
+    expect(img()).toBeNull();
+  });
+
   it('muestra el nombre y el número de pruebas que resolvió Rust', () => {
     render(<GameCardHistorica juego={juego()} onVerPruebas={() => {}} />);
     expect(screen.getByText('Deskrawl')).toBeTruthy();
@@ -38,13 +62,17 @@ describe('GameCardHistorica', () => {
     expect(screen.getByText('1 prueba guardada')).toBeTruthy();
   });
 
-  it('usa la carátula de Steam cuando el AppID está acreditado', () => {
+  it('usa la carátula de Steam cuando el AppID está acreditado', async () => {
     render(<GameCardHistorica juego={juego()} onVerPruebas={() => {}} />);
-    expect(img()?.getAttribute('src')).toContain('/steam/apps/4623570/');
+    // Primero se resuelve el arte local (aquí no hay); después cae al CDN.
+    await waitFor(() =>
+      expect(img()?.getAttribute('src')).toContain('/steam/apps/4623570/')
+    );
   });
 
-  it('la escala de grises va solo en la imagen, no en la tarjeta', () => {
+  it('la escala de grises va solo en la imagen, no en la tarjeta', async () => {
     render(<GameCardHistorica juego={juego()} onVerPruebas={() => {}} />);
+    await waitFor(() => expect(img()).toBeTruthy());
     // La tarjeta no se atenúa ni se desatura: sigue siendo interactiva y con color.
     expect(img()?.className).toContain('grayscale');
     const boton = screen.getByRole('button');
@@ -62,8 +90,9 @@ describe('GameCardHistorica', () => {
     expect(container.querySelector('svg')).toBeTruthy();
   });
 
-  it('si la carátula falla, cae al marcador en vez de dejar el hueco roto', () => {
+  it('si la carátula falla, cae al marcador en vez de dejar el hueco roto', async () => {
     const { container } = render(<GameCardHistorica juego={juego()} onVerPruebas={() => {}} />);
+    await waitFor(() => expect(img()).toBeTruthy());
     fireEvent.error(img()!);
     expect(img()).toBeNull();
     expect(container.querySelector('svg')).toBeTruthy();
@@ -109,5 +138,63 @@ describe('GameCardHistorica', () => {
     render(<GameCardHistorica juego={juego()} onVerPruebas={() => {}} />);
     // Si el rótulo contara, el lector de pantalla anunciaría el texto dos veces.
     expect(screen.getAllByText('Ver pruebas')[0].closest('[aria-hidden="true"]')).toBeTruthy();
+  });
+
+  // ---------------------------------------------------------------------------
+  // INC-05: carátula local de Steam y nombre visible con mayúsculas.
+  // ---------------------------------------------------------------------------
+
+  it('reutiliza la portada local de Steam antes que el CDN', async () => {
+    // Steam sí conserva arte local de Deskrawl en `appcache/librarycache`.
+    const local = 'data:image/jpeg;base64,LOCAL';
+    vi.spyOn(api, 'getLocalCover').mockResolvedValue(local);
+
+    render(<GameCardHistorica juego={juego()} onVerPruebas={() => {}} />);
+
+    await waitFor(() => expect(img()?.getAttribute('src')).toBe(local));
+    // El CDN no se usa cuando hay arte local.
+    expect(img()?.getAttribute('src')).not.toContain('steamstatic.com');
+  });
+
+  it('pide la portada local con el descriptor mínimo de Steam acreditado', async () => {
+    const spy = vi.spyOn(api, 'getLocalCover').mockResolvedValue('data:image/jpeg;base64,LOCAL');
+
+    render(<GameCardHistorica juego={juego()} onVerPruebas={() => {}} />);
+
+    await waitFor(() =>
+      expect(spy).toHaveBeenCalledWith('steam', 4623570, undefined, undefined)
+    );
+  });
+
+  it('sin arte local cae a la carátula del CDN de Steam', async () => {
+    vi.spyOn(api, 'getLocalCover').mockResolvedValue(null);
+
+    render(<GameCardHistorica juego={juego()} onVerPruebas={() => {}} />);
+
+    await waitFor(() =>
+      expect(img()?.getAttribute('src')).toContain('/steam/apps/4623570/')
+    );
+  });
+
+  it('sin AppID acreditado no consulta la portada local', async () => {
+    const spy = vi.spyOn(api, 'getLocalCover').mockResolvedValue(null);
+
+    render(
+      <GameCardHistorica
+        juego={juego({ appid: null, clave: 'name:vintage story', etiqueta: 'Vintage Story' })}
+        onVerPruebas={() => {}}
+      />
+    );
+
+    await waitFor(() => expect(img()).toBeNull());
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('muestra el nombre con las mayúsculas originales que resolvió Rust', () => {
+    // `etiqueta` es el nombre visible (`Deskrawl`), no la versión normalizada (`deskrawl`)
+    // que se usaba para agrupar.
+    render(<GameCardHistorica juego={juego({ etiqueta: 'Deskrawl' })} onVerPruebas={() => {}} />);
+    expect(screen.getByText('Deskrawl')).toBeTruthy();
+    expect(screen.queryByText('deskrawl')).toBeNull();
   });
 });
