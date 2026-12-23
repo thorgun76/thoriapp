@@ -123,8 +123,13 @@ Unifica Steam, Lutris, Heroic y Heronite en un solo formato de juego.
 - **Rust**: `src-tauri/src/launchers.rs`, `src-tauri/src/steam.rs`,
   `src-tauri/src/steam_launch.rs` (`localconfig.vdf`, **solo lectura**),
   `src-tauri/src/covers.rs` (INC-05: `steam_cover`, `steam_cover_in`, `steam_dirs`,
-  `STEAM_COVER_FILES` — arte local en `appcache/librarycache`, esquema nuevo
-  `<appid>/<hash>/` y antiguo directo bajo `<appid>/`).
+  `STEAM_COVER_FILES`, `subdirs_ordenados`, `steam_o_lutris` — arte local en
+  `appcache/librarycache` bajo las tres raíces de Steam; esquema con hash `<appid>/<hash>/`,
+  antiguo directo bajo `<appid>/` y **formato plano antiguo** `<appid>_<fichero>` en la raíz
+  de `librarycache`; selección determinista: calidad del recurso en orden
+  `library_capsule_2x.jpg` → `library_capsule.jpg` → `library_600x900.jpg`, subdirectorios
+  ordenados por nombre (`subdirs_ordenados`) para desempatar; se conserva el fallback local
+  preexistente de Lutris (`steam_o_lutris`) tras intentar la carátula de Steam).
 - **IPC**: `scan_library`, `scan_external_launchers`, `refresh_library`,
   `reescaneo_de_biblioteca` (INC-06.B.1), `search_store`,
   `steam_launch_options`, `steam_launch_options_para_juego`,
@@ -163,13 +168,20 @@ Unifica Steam, Lutris, Heroic y Heronite en un solo formato de juego.
   dos grabaciones comparten id devuelve ambas y `proyectarPruebas` las detecta. `App.tsx`
   pide los `idsDePruebas` **ya proyectados** (selección de un juego), no el inventario
   entero.
-  **INC-05 (portadas históricas y nombre visible)**: `etiqueta` se llena con
-  `benchmarks.rs::display_game_name` (conserva mayúsculas, recorta y quita
-  `.exe`/`.x86`/`.x86_64`/`.bin`); `norm_game_name` queda solo para agrupar y comparar. La
-  tarjeta `GameCardHistorica.tsx` reutiliza `useLocalCover` con `CoverRef` mínimo
+  **INC-05 (portadas históricas y nombre visible)**: se separa el **nombre normalizado para
+  identidad** (`benchmarks.rs::norm_game_name`, clave de agrupación y comparación) de la
+  **etiqueta visible** (`benchmarks.rs::display_game_name`: conserva mayúsculas, recorta
+  espacios y quita los sufijos `.exe`/`.x86`/`.x86_64`/`.bin`, sin pasar a minúsculas), que es
+  la que se muestra; el nombre normalizado queda solo para agrupar y comparar. La tarjeta
+  `GameCardHistorica.tsx` reutiliza `useLocalCover` con `CoverRef` mínimo
   (`{ launcher: 'steam', appid, name }`): portada local de Steam → `coverUrl(appid)` →
-  marcador. `covers.rs::steam_cover` busca en `appcache/librarycache` (esquema
-  `<appid>/<hash>/` y antiguo `<appid>/`).
+  marcador, con `waitingLocal` en espera del disco y caída al CDN si falla la imagen local.
+  `covers.rs::steam_cover`/`steam_cover_in` buscan en `appcache/librarycache` (esquema hash
+  `<appid>/<hash>/`, antiguo directo `<appid>/` y formato plano `<appid>_<fichero>`).
+  `useLocalCover.ts` protege frente a **respuestas IPC obsoletas** tras `clearCoverCache`
+  mediante una **generación de caché** (`cacheVersion` incrementada por `clearCoverCache`,
+  incluida en las dependencias del efecto y comprobada antes de fijar estado); la clave de
+  caché incluye `launcher`/`cover_key`/`appid`/`name`.
 - **Reescaneo integral (INC-06.B.1 + integración B.2)**: `launchers.rs::reescaneo_de_biblioteca`
   (comando Tauri en `main.rs`, que llama antes a `catalogo_lanzadores::actualizar()`) devuelve
   `ReescaneoDeBiblioteca`: las **cuatro** fuentes por separado (`steam`, `lutris`, `heroic`,
