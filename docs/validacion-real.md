@@ -104,18 +104,21 @@ permanece ABIERTO», ya no describe el estado vigente. Este documento no sustitu
 de resultados ni los replica; el estado concreto de cada juego y cada comprobación vive en
 `STATUS.md` §PUB-STEAM.3.
 
-**Incidencias relacionadas, estado vigente:** **INC-03 permanece abierta con alcance residual
-aplazado** (no cerrada; no bloquea el cierre de 6.5.E.1; no se declara resuelta). **INC-09**:
-**cierre técnico aprobado por ausencia de defecto acreditado en Thoriapp, pendiente de
-formalización Git y CI verde** (prioridad baja): una sola pulsación de `Shift+F2` con dos juegos
+**Incidencias relacionadas, estado vigente:** **INC-03 permanece abierta con todo su alcance
+residual aplazado** (no cerrada; no bloquea el avance dentro del alcance público exclusivo de
+Steam; no se declara resuelta). **INC-09: CERRADA OFICIALMENTE el 2026-12-23 por ausencia de
+defecto acreditado en Thoriapp** (commit de consolidación documental y acreditación del cierre
+**`478ab5c`**, publicado en `main`, sincronizado con `origin/main`, **CI verde confirmada por el
+propietario**, workflow Verificación #58; prioridad baja): una sola pulsación de `Shift+F2` con dos juegos
 abiertos produjo dos CSV independientes (~177 ms de separación entre nacimientos), sin
 evidencia de duplicación por Thoriapp y sin mecanismo interno demostrado (MangoHud no
 investigado); **criterio funcional aprobado**: un juego bajo condiciones controladas, por lo
 que la ejecución/grabación simultánea de varios juegos no es representativa ni requisito
 funcional de la primera versión pública; se conservan integridad de datos y atribución
-correcta. **6.5.E.1 (biblioteca histórica): validación completada y cierre técnico aprobado,
-pendiente de publicación documental y CI verde** (validación real integrada VR-E1 8/8,
-2026-12-23, CachyOS, base `36e3807`; véase `STATUS.md` §6.5.E.1).
+correcta. **6.5.E.1 (biblioteca histórica): CERRADA OFICIALMENTE el 2026-12-23** (commit de consolidación
+documental y acreditación del cierre **`478ab5c`**, publicado y con CI verde confirmada por el
+propietario; validación real integrada VR-E1 8/8, 2026-12-23, CachyOS, base `36e3807`;
+auditoría documental R1 aprobada; véase `STATUS.md` §6.5.E.1).
 
 ## Alcance de lo validado
 
