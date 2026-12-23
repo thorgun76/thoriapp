@@ -93,14 +93,29 @@ defecto.
 - Si la sesión se cerró antes de tiempo o se quedó abierta de más.
 - Diferenciar siempre **simulado** (fixture) de **real** (este protocolo).
 
-## Estado de la validación real de PUB-STEAM.3 (ronda completada, resultado parcial)
+## Estado de la validación real de PUB-STEAM.3 (cerrada oficialmente el 2026-12-23)
 
-La **ronda de validación real del propietario en CachyOS** (escenarios C.1–C.8) está
-**completada** con **resultado parcial**: **seis bloques superados** y **dos parciales**
-(véase `STATUS.md` §PUB-STEAM.3). **No es un cierre oficial**: la validación técnica integral y
-la CI de cierre siguen pendientes y **PUB-STEAM.3 permanece ABIERTO**. Este documento no
-sustituye ese registro ni replica sus resultados; el estado concreto de cada juego y cada
-comprobación vive en `STATUS.md`.
+**Estado vigente: PUB-STEAM.3 CERRADA OFICIALMENTE el 2026-12-23** (CI verde de `6bf19d8`
+confirmada por el propietario; validación real VR-01–VR-04 **32/32**; véase `STATUS.md`
+§PUB-STEAM.3). La ronda del propietario en CachyOS (escenarios C.1–C.8) fue **completada** el
+2026-12-22 con **resultado parcial** —seis bloques superados y dos parciales—, y **ese es
+estado histórico superado**: la nota de entonces, «no es un cierre oficial; PUB-STEAM.3
+permanece ABIERTO», ya no describe el estado vigente. Este documento no sustituye el registro
+de resultados ni los replica; el estado concreto de cada juego y cada comprobación vive en
+`STATUS.md` §PUB-STEAM.3.
+
+**Incidencias relacionadas, estado vigente:** **INC-03 permanece abierta con alcance residual
+aplazado** (no cerrada; no bloquea el cierre de 6.5.E.1; no se declara resuelta). **INC-09**:
+**cierre técnico aprobado por ausencia de defecto acreditado en Thoriapp, pendiente de
+formalización Git y CI verde** (prioridad baja): una sola pulsación de `Shift+F2` con dos juegos
+abiertos produjo dos CSV independientes (~177 ms de separación entre nacimientos), sin
+evidencia de duplicación por Thoriapp y sin mecanismo interno demostrado (MangoHud no
+investigado); **criterio funcional aprobado**: un juego bajo condiciones controladas, por lo
+que la ejecución/grabación simultánea de varios juegos no es representativa ni requisito
+funcional de la primera versión pública; se conservan integridad de datos y atribución
+correcta. **6.5.E.1 (biblioteca histórica): validación completada y cierre técnico aprobado,
+pendiente de publicación documental y CI verde** (validación real integrada VR-E1 8/8,
+2026-12-23, CachyOS, base `36e3807`; véase `STATUS.md` §6.5.E.1).
 
 ## Alcance de lo validado
 
