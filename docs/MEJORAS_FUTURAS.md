@@ -36,6 +36,7 @@ deudas vigentes se consultan allí, no aquí.
 | Ref. | Título | Área | Estado | Horizonte |
 |---|---|---|---|---|
 | **MF-001** | Diagnóstico avanzado de las causas de stuttering | Benchmarks | Propuesta pendiente de estudio | Posterior a la primera versión pública estable |
+| **MF-002** | Simplificación del observador y comunicación de privacidad | UX/UI | Propuesta pendiente de estudio | No bloqueante para PUB-STEAM.3 |
 
 ### MF-001 — Diagnóstico avanzado de las causas de stuttering
 
@@ -62,3 +63,14 @@ deudas vigentes se consultan allí, no aquí.
 tracepoints, no se ha evaluado su coste, no se ha diseñado nada y no se ha modificado código.
 El registro de esta propuesta **no** altera prioridades, fases cerradas ni el estado de
 PUB-STEAM.3.
+
+### MF-002 — Simplificación del observador y comunicación de privacidad
+
+- Registro autorizado por el propietario el 2026-12-23; prioridad orientativa baja.
+- Proponer activación por defecto, indicador de estado en la barra lateral y control
+  en configuración con explicación de las consecuencias de desactivarlo.
+- Comunicar el compromiso de procesamiento y almacenamiento local, sin envío de
+  datos de usuario a servidores ni telemetría. Antes de publicar garantías absolutas,
+  verificar comunicaciones de red y dependencias; no se certifica todavía su cumplimiento.
+- El observador vigente sigue siendo opcional y apagado por defecto según AGENTS.md.
+- No se autoriza implementación ni cambio de reglas vigentes; requiere evaluación y autorización.

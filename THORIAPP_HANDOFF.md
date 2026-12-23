@@ -1,5 +1,7 @@
 # Traspaso operativo de Thoriapp
 
+> **PUB-STEAM.3: validación funcional conforme (2026-12-23), pendiente de cierre oficial y CI documental.** Base `b32ddcd`; VR-01–VR-04: 32/32, sin incidencias funcionales comunicadas. INC-07 no se reabre; INC-09 sigue abierta con prioridad baja. No se autoriza iniciar 6.5.E.2 ni se certifica la preparación pública. Las referencias anteriores a resultado parcial y evaluación pendiente describen el estado histórico previo a esta actualización. Véase la evaluación de cierre en STATUS.md.
+
 Documento de **traspaso operativo** para una sesión nueva de PI (`/new`). Dice **dónde mirar,
 qué está abierto y qué no se rompe**. **No es un historial**: el historial vive en `STATUS.md`
 y no se duplica aquí. Si algo discrepa, **manda el código**; para lo histórico, `STATUS.md`.
@@ -33,15 +35,8 @@ y no se duplica aquí. Si algo discrepa, **manda el código**; para lo históric
   verde confirmada por el propietario: PUB-STEAM.2.C está OFICIALMENTE CERRADO** y es el
   **último subbloque PUB-STEAM cerrado oficialmente**. **No se declara preparada la primera versión
   pública.** Véase 1.4.2.
-- **PUB-STEAM.3 — validación real iniciada y sin cerrar.** La **ronda de validación real del
-  propietario en CachyOS está hecha** con resultado **parcial**: **seis bloques superados**
-  (C.1 6/6, C.2 8/8, C.5 9/9, C.6 10/10, C.7 7/7, C.8 8/8) y **dos parciales**
-  (**C.3 — PoE 2 aislado** y **C.4 — Steam simultáneo**), con **tres fallos en C.3** (acreditación
-  de AppID de la grabación, asociación verificada y acceso desde el historial del juego). **No
-  hubo pérdida de grabaciones ni atribuciones falsas demostradas en los escenarios probados.**
-  **La validación técnica integral y la CI de cierre siguen pendientes: PUB-STEAM.3 permanece
-  ABIERTO** y **no se declara PUB-STEAM completo ni la primera versión pública preparada.**
-  **PUB-STEAM.3 no está cerrada** y su evaluación formal de cierre sigue pendiente.
+- **PUB-STEAM.3 ABIERTO: validación funcional conforme (VR-01–VR-04, 32/32); pendiente de cierre oficial y CI documental.** Validación en CachyOS; C.1–C.8 conformes en el alcance evaluado.
+  La ronda original parcial queda documentada en 1.4.3. No se declara preparada la primera versión pública.
   **Estado vigente de INC-07 (2026-12-23): CERRADA OFICIALMENTE** por certificación de ChatGPT,
   con commit de consolidación **`95f9ff9`** publicado en `main`, sincronizado con
   `origin/main` y con **CI verde confirmada por el propietario** (véase 1.5). **Última
@@ -118,15 +113,7 @@ y no se duplica aquí. Si algo discrepa, **manda el código**; para lo históric
   documental publicado en `c721217`. Estado consolidado en el apartado
   1.1; el historial detallado está en `STATUS.md` (§6.5.E.1, §INC-06, §INC-08, §INC-01,
   §INC-02). **6.5.E.2 no iniciada**; **6.5.F y 6.5.G no iniciadas**.
-- **HEAD de partida de la intervención actual:** **`b7165ebf981e05fff2948587bd78709a31be5389`**
-  (`docs: consolidar validación parcial de PUB-STEAM.3 y registrar mejoras futuras`), `main`,
-  con **árbol de trabajo sucio**: seis `M` (`benchmarks.rs`, `evidencia_proceso.rs`, `main.rs`,
-  `proceso_linux.rs`, `sessions.rs`, `sessions_service.rs`) y tres `??`
-  (`diagnostico_captura.rs`, `diagnostico_captura_tests.rs`,
-  `regresion_inc07_a52b_r2a.rs`), más `THORIAPP_HANDOFF.md` modificado. Esa suciedad es el
-  estado **heredado y sin commit** del trabajo de INC-07.A.5.2.B (R2.A / R2.A.1), no un cambio
-  de esta intervención documental. La intervención actual es **exclusivamente documental**
-  (corrección del informe de R2.A.1 y de este traspaso).
+- **HEAD de partida de esta consolidación:** `b32ddcd4d040d97308091e2274c327dc9309bb47`, main, limpio según recopilación A.2. Verificar de nuevo antes de integrar.
 - **Cualquier hash posterior puede existir.** No inventes hashes ni asumas que `b7165eb` es el
   HEAD actual: comprueba `git log` / `git status` antes de situarte. Las referencias de este
   documento **pueden haber quedado atrás** por commits documentales posteriores: confirma el
@@ -138,7 +125,7 @@ y no se duplica aquí. Si algo discrepa, **manda el código**; para lo históric
 |---|---|
 | **PUB-STEAM (2.A–2.A.5)** | **CERRADA en su alcance técnico el 2026-12-20.** Commit de consolidación **`ac1ed7e9d35edab1d9471144e5ed37a93ec2d58e`** (`feat: consolidar PUB-STEAM.2.A y limitar el soporte inicial a Steam`), push del propietario y **CI remoto verde confirmado por el propietario**. **Decisión de producto:** soporte público exclusivo de Steam; Heroic, Lutris y Heronite temporalmente deshabilitados. **2.A.5:** cierre documental en `e991d8f`. Véase 1.4. |
 | **PUB-STEAM.2.C** | **CERRADA oficialmente** (alcance técnico el 2026-12-21; cierre oficial con la CI documental verde de `ed1354b`, confirmada por el propietario). Commit de consolidación **`0138bc3e83bea72e7be69a05fb5a822cfe826127`** (`feat: adaptar la interfaz al soporte de Steam (PUB-STEAM.2.C)`), publicado en `main` por el propietario y **CI técnica remota verde confirmada por el propietario**. **Seis archivos frontend** (sin Rust, IPC, persistencia, dependencias ni migraciones): filtros de plataforma derivados de `fuentesSoportadas` (ocultos con una sola fuente soportada o ninguna), filtro efectivo resuelto en `App` antes de filtrar y fallback a `all`, `vacioConfirmado` sobre la biblioteca **soportada** (las fuentes `deshabilitado` quedan fuera). **Frontend 2411 aprobadas en 100 archivos**, Rust **2198 / 33 ignoradas / 0 fallidas**, total **4609**; Clippy, TypeScript, build, `git diff --check` y auditorías RC=0. **Validación real del propietario: 8/8** (C.V01–C.V08). **Consolidación documental publicada en `ed1354b`** (`docs: consolidar PUB-STEAM.2.C y preparar traspaso a PUB-STEAM.3`), con **CI documental verde confirmada por el propietario**. Es el **último subbloque PUB-STEAM cerrado oficialmente** (la **última intervención oficialmente cerrada** es **INC-07**, `95f9ff9`, 2026-12-23). Véase 1.4.2. |
-| **PUB-STEAM.3** | **ABIERTO. Ronda de validación real del propietario en CachyOS completada, con resultado parcial.** **Seis bloques superados:** C.1 arranque/biblioteca **6/6**, C.2 Hero Siege **8/8**, C.5 exclusión de Heroic, Lutris y Heronite **9/9**, C.6 coexistencia de Steam con los tres lanzadores externos **10/10**, C.7 observador apagado **7/7**, C.8 persistencia e historial **8/8**. **Dos bloques parciales** (**C.3** y **C.4**): PoE 2 no acredita AppID de grabación, no asocia y no aparece en el historial del juego. **No hubo pérdida de grabaciones ni atribuciones falsas en los escenarios probados.** **La validación técnica integral y la CI de cierre siguen pendientes**; **no es un cierre oficial** y no se declara preparada la primera versión pública. Véase 1.4.3. |
+| **PUB-STEAM.3** | **PUB-STEAM.3 ABIERTO: validación funcional conforme (VR-01–VR-04, 32/32); pendiente de cierre oficial y CI documental.** C.1–C.8 conformes en el alcance evaluado; evidencias y límites en 1.4.3 y STATUS.md. No se declara preparada la primera versión pública. |
 | **PUB-STEAM.2.B** | **CERRADA en su alcance técnico el 2026-12-21.** Commit de consolidación **`c52f8d6f612d769f2bdc982acd4d7c509f2ab954`** (`feat: simplificar frontera Steam del observador (PUB-STEAM.2.B)`), publicado en `main` por el propietario y **CI remoto verde confirmado por el propietario**. **Solución definitiva S.1.R1:** solo `src-tauri/src/sessions_service.rs` (**+934/−4**; 248 líneas de producción y 686 de pruebas). **Rust 2198 superadas / 0 fallidas / 33 ignoradas** (2, 4 y predeterminado); Clippy y `cargo audit` (7 advertencias conocidas) RC=0; `git diff --check` favorable. **Arquitectura A–F inicial descartada** por complejidad y regresión real de atribución Steam. **Validación real acotada del propietario** (PoE2; Eslabong excluido; coexistencia) — **no es certificación integral**. **Consolidación documental: publicada en `9b78c2b`** (`docs: cerrar PUB-STEAM.2.B y preparar traspaso a 2.C`). Véase 1.4.1. |
 | **6.5.E.0** | **CERRADA el 2026-12-13.** Commit de consolidación `6a83ea7`, push del propietario y **CI remoto verde**; **cierre documental definitivo `bb7883b`** (CI verde acreditado por el propietario). Auditoría documental aprobada. |
 | **F19.2** | **Cerrada en el alcance aprobado.** Consolidación `6e32479`. Validación integral local superada; CI remoto verde. |
@@ -153,7 +140,7 @@ y no se duplica aquí. Si algo discrepa, **manda el código**; para lo históric
 | **INC-01** | **CERRADA oficialmente.** **RESUELTA técnica y funcionalmente; consolidada en `2fbe44a`** (`fix: resolver INC-01 y unificar guardado y aislamiento del foco`), push del propietario y **CI remoto verde** confirmado por el propietario; validación real definitiva **G.11 9/9**; **47 regresiones `[INC-01.Rxx]`**; auditoría integral aprobada. **Cierre documental definitivo `6ce15ea`**, publicado. |
 | **INC-02** | **CERRADA oficialmente.** **RESUELTA técnica y funcionalmente; consolidada en `fd97dd8`** (`fix: corregir la continuidad de sesiones de ejecución (INC-02)`), push del propietario y **CI remoto verde confirmado por el propietario**; **validación real 9/9** (E.00–E.08); **nueve nuevas pruebas Rust**; **131 pruebas** en `pruebas_reparacion_transaccional`; auditorías externas aprobadas. **Cierre documental publicado en `c721217`.** **No reabrir.** |
 | **6.5.E** | **EN CURSO, no cerrada.** 6.5.E.1 **abierta**; INC-06, INC-08, INC-01 e INC-02 **cerradas oficialmente**; **6.5.E.2 no iniciada.** |
-| **Siguiente actuación identificada** | **Evaluación formal de cierre de PUB-STEAM.3** (pendiente; la ronda de validación real del propietario está hecha con resultado parcial). **INC-07 CERRADA OFICIALMENTE el 2026-12-23** (commit de consolidación `95f9ff9`, publicado en `main`, sincronizado con `origin/main`, **CI verde confirmada por el propietario**): es la **última intervención oficialmente cerrada**. **PUB-STEAM.2.C sigue siendo el último subbloque PUB-STEAM cerrado oficialmente.** **PUB-STEAM.3 sigue ABIERTO.** Véase 1.5 y 1.4.3. **No iniciar ninguna intervención por iniciativa propia.** |
+| **Siguiente actuación identificada** | **Consolidación documental y CI de cierre de PUB-STEAM.3** (pendientes). **INC-07 CERRADA OFICIALMENTE el 2026-12-23** (commit de consolidación `95f9ff9`, publicado en `main`, sincronizado con `origin/main`, **CI verde confirmada por el propietario**): es la **última intervención oficialmente cerrada**. **PUB-STEAM.2.C sigue siendo el último subbloque PUB-STEAM cerrado oficialmente.** **PUB-STEAM.3 sigue ABIERTO.** Véase 1.5 y 1.4.3. **No iniciar ninguna intervención por iniciativa propia.** |
 | **Siguiente subfase planificada** | **6.5.E.2** (no iniciada): solo cuando se autorice. Después, **6.5.F / 6.5.G**. |
 | **Deudas abiertas** | **F19.1 y F19.6** (aplazadas, defectos no corregidos), **DEP-01 a DEP-04** (dependencias) e **INC-03 a INC-05 e INC-09** (incidencias de 6.5.E, véase 1.2). Tratamiento **antes de la distribución pública**, salvo INC-09 según lo que decida el propietario. **INC-07 no está en esta lista: oficialmente cerrada el 2026-12-23** (no se reabre). **MF-001** (diagnóstico avanzado de las causas de stuttering) es **mejora futura**, no incidencia: sigue registrada en `docs/MEJORAS_FUTURAS.md`, sin compromiso de implementación. |
 
@@ -294,13 +281,11 @@ compartido del observador en PUB-STEAM.2.B **no cierra INC-03**.
 
 ### 1.3 Orden inmediato
 
-1. **Evaluación formal de cierre de PUB-STEAM.3**, pendiente. **INC-07 está CERRADA
+1. **Consolidación documental y CI de cierre de PUB-STEAM.3** (pendientes). **INC-07 está CERRADA
    OFICIALMENTE el 2026-12-23** (commit de consolidación `95f9ff9`, publicado en `main`,
    sincronizado con `origin/main`, **CI verde confirmada por el propietario**): es la **última
    intervención oficialmente cerrada** y **no se reabre**. Véase 1.5 y 1.4.3.
-2. **PUB-STEAM.3 sigue ABIERTO**: la ronda de validación real del propietario está hecha con
-   resultado **parcial** (véase 1.4.3) y su evaluación formal de cierre sigue pendiente. **No se
-   declara PUB-STEAM completo ni se anticipan resultados.**
+2. **PUB-STEAM.3 ABIERTO: validación funcional conforme (VR-01–VR-04, 32/32); pendiente de cierre oficial y CI documental.** Véase 1.4.3. **No se declara PUB-STEAM completo ni se anticipan resultados de CI.**
 3. Resolución o reevaluación de las **incidencias restantes** (INC-03 a INC-05, INC-09) y
    **validación integral de 6.5.E.1** (que sigue abierta). **INC-07 no está pendiente: cerrada
    oficialmente.**
@@ -441,8 +426,7 @@ permisiva que ya asumían, sin tocar sus aserciones.
 **Validación real acotada del propietario (no es certificación integral):** **PoE2 detectado**,
 grabación **atribuida al historial** y **terminación correcta**; **Eslabong excluido**;
 **coexistencia PoE2/Eslabong correcta**. **Heroic y Flatpak no se validaron realmente** en esta
-intervención. **La validación integral de PUB-STEAM le corresponde a PUB-STEAM.3, que sigue
-ABIERTO** (véase 1.4.3).
+intervención. La validación integral corresponde a PUB-STEAM.3: conforme funcionalmente, pendiente de cierre oficial (véase 1.4.3).
 
 **Clasificación heurística y limitaciones pendientes.** La clasificación de lanzador
 (Steam vs Heroic/Lutris/Heronite) y la atribución por **AppID, ruta y nombre** siguen siendo
@@ -463,10 +447,9 @@ externos (la frontera 2.B la reduce, no la cierra); queda la atribución nominal
 grabaciones externas; la reincorporación futura exige validar **catálogo** y **observador**, no
 solo la constante de soporte.
 
-**Hoja de ruta:** **PUB-STEAM.3** (validación real integral y CI), **ABIERTO**: ronda de validación
-real hecha con resultado parcial (véase 1.4.3), **pendientes la validación técnica integral y la CI
-de cierre**. **6.5.E.1 abierta**; **6.5.E.2, 6.5.F y 6.5.G no iniciadas**.
-INC-03/04/05/07/09 abiertas; INC-01/02/06/08 no se reabren. **No se declara preparada la
+**Hoja de ruta:** **PUB-STEAM.3 ABIERTO: validación funcional conforme (VR-01–VR-04, 32/32); pendiente de cierre oficial y CI documental.** Véase 1.4.3.
+**6.5.E.1 abierta**; **6.5.E.2, 6.5.F y 6.5.G no iniciadas**.
+INC-03/04/05/09 abiertas; INC-01/02/06/07/08 no se reabren. **No se declara preparada la
 primera versión pública.** **INC-03 parcialmente aplazado, no cerrado**; el diseño
 INC-03.C.1–C.5 **no está implementado** y **no se ha introducido la versión 2 del esquema de
 sesiones**. Se conservan todas las incidencias, deudas técnicas y limitaciones pendientes, y
@@ -538,19 +521,19 @@ estado vacío se validó con pruebas automatizadas, no con una comprobación rea
 se exigió matriz de 2/4 hilos porque la intervención no modifica persistencia, concurrencia ni
 código Rust.
 
-**Siguiente actuación identificada: evaluación formal de cierre de PUB-STEAM.3** (pendiente;
-véase
-1.4.3). **INC-07 está CERRADA OFICIALMENTE el 2026-12-23** (commit de consolidación **`95f9ff9`**,
+**Siguiente actuación identificada:** **Consolidación documental y CI de cierre de PUB-STEAM.3** (pendientes). Véase 1.4.3.
+**INC-07 está CERRADA OFICIALMENTE el 2026-12-23** (commit de consolidación **`95f9ff9`**,
 publicado en `main`, sincronizado con `origin/main`, **CI verde confirmada por el propietario**);
-es la **última intervención oficialmente cerrada** (véase 1.5). **PUB-STEAM.3 sigue ABIERTO** con la ronda de validación real ya
-hecha (véase 1.4.3). **No se declara PUB-STEAM completo ni se anticipan resultados.**
+es la **última intervención oficialmente cerrada** (véase 1.5). **PUB-STEAM.3 ABIERTO: validación funcional conforme (VR-01–VR-04, 32/32); pendiente de cierre oficial y CI documental.** **No se declara PUB-STEAM completo ni se anticipan resultados.**
+### 1.4.3 PUB-STEAM.3 — validación funcional conforme; cierre pendiente
 
-### 1.4.3 PUB-STEAM.3 — validación real integral y CI (**ABIERTO; ronda de validación real hecha, resultado parcial**)
+**PUB-STEAM.3: validación funcional conforme (2026-12-23), pendiente de cierre oficial y CI documental.** Base `b32ddcd`; VR-01–VR-04: 32/32, sin incidencias funcionales comunicadas. INC-07 no se reabre; INC-09 sigue abierta con prioridad baja. No se autoriza iniciar 6.5.E.2 ni se certifica la preparación pública. Véase STATUS.md para la matriz VR y sus límites. MF-002 registrada sin implementación.
 
-**Estado:** **ABIERTO, no cerrado.** La **ronda de validación real del propietario en CachyOS**
-sobre `ed1354b` está **completada**; sus resultados son **parciales** y **no equivalen a un cierre
-oficial**. **Quedan pendientes la validación técnica integral y la CI de cierre.** No se declara
-preparada la primera versión pública.
+**Antecedentes históricos (ronda original):**
+
+**Estado histórico sobre `ed1354b`:** ronda real en CachyOS completada con resultado parcial.
+En ese momento quedaban pendientes la validación técnica integral y la CI de cierre;
+no equivalía a cierre oficial ni a preparación pública.
 
 | Bloque | Escenario | Resultado |
 |---|---|---|
@@ -580,7 +563,7 @@ atribuciones retrospectivas ni inferencias débiles.
 produjo **dos CSV independientes** con nacimientos separados ~**177 ms**. **No hay evidencia de
 que Thoriapp duplicara un solo CSV**; **el mecanismo interno no está demostrado**.
 
-**Siguiente paso recomendado:** **evaluación formal de cierre de PUB-STEAM.3**, pendiente.
+**Siguiente paso recomendado:** **Consolidación documental y CI de cierre de PUB-STEAM.3** (pendientes).
 **INC-07 está CERRADA OFICIALMENTE el 2026-12-23** (commit `95f9ff9`, publicado en `main`,
 sincronizado con `origin/main`, **CI verde confirmada por el propietario**; véase 1.5); es la
 **última intervención oficialmente cerrada** y **no se reabre**. **PUB-STEAM.2.C sigue siendo el
@@ -654,7 +637,7 @@ atribución no reproducido**.
 - **INC-07 CERRADA OFICIALMENTE el 2026-12-23** (commit de consolidación `95f9ff9`, publicado en
   `main`, sincronizado con `origin/main`, **CI verde confirmada por el propietario**); **no se
   reabre**. Es la **última intervención oficialmente cerrada**.
-- **PUB-STEAM.3 permanece abierta** hasta su evaluación formal de cierre. **PUB-STEAM.2.C sigue
+- **PUB-STEAM.3 ABIERTO: validación funcional conforme (VR-01–VR-04, 32/32); pendiente de cierre oficial y CI documental.** **PUB-STEAM.2.C sigue
   siendo el último subbloque PUB-STEAM oficialmente cerrado.**
 - **INC-09 permanece abierta** con prioridad baja. El propietario observa que **`Shift+F2` activa
   MangoHud en ambos juegos cuando coexisten**; las ventanas temporales coincidentes de las
@@ -891,11 +874,9 @@ la cardinalidad 1+1 / 1+n).
   automatizadas, no con una comprobación real específica); la reincorporación exige validar
   **catálogo** y **observador**.
   **Validación real acotada del propietario en 2.B** (PoE2, Eslabong excluido, coexistencia)
-  **no es certificación integral**: **Heroic y Flatpak no se validaron realmente**. La **ronda de
-  validación real de PUB-STEAM.3** ya se hizo con **resultado parcial** (seis bloques superados,
-  dos parciales; véase 1.4.3); **siguen pendientes la validación técnica integral y la CI de
-  cierre**. **PUB-STEAM.3 permanece ABIERTO**; **no se declara preparada la primera versión
-  pública.** **INC-07: CERRADA OFICIALMENTE el 2026-12-23** (commit `95f9ff9`, publicado en
+  **no es certificación integral**: **Heroic y Flatpak no se validaron realmente** en 2.B.
+  **PUB-STEAM.3 ABIERTO: validación funcional conforme (VR-01–VR-04, 32/32); pendiente de cierre oficial y CI documental.** Véase 1.4.3. **No se declara preparada la primera versión pública.**
+  **INC-07: CERRADA OFICIALMENTE el 2026-12-23** (commit `95f9ff9`, publicado en
   `main`, sincronizado con `origin/main`, **CI verde confirmada por el propietario**): es la
   **última intervención oficialmente cerrada** y **no se reabre**; antes del **D0 rechazado y retirado**, un arreglo
   localizado posterior **pasó las pruebas automáticas pero falló en la validación real** y fue
@@ -1154,9 +1135,8 @@ cargo audit --file Cargo.lock
    definitivo **`6ce15ea`**); **INC-02 CERRADA oficialmente**: resuelta técnica y
    funcionalmente y consolidada en **`fd97dd8`** (CI remoto verde confirmado por el
    propietario; validación real **9/9**), con **cierre documental publicado en `c721217`**.
-   **PUB-STEAM.3 permanece ABIERTO**: ronda de validación real hecha con resultado **parcial**
-   (seis bloques superados, dos parciales; véase 1.4.3), **pendientes validación técnica integral y
-   CI de cierre**. **INC-07 CERRADA OFICIALMENTE el 2026-12-23** (commit `95f9ff9`, publicado en
+   **PUB-STEAM.3 ABIERTO: validación funcional conforme (VR-01–VR-04, 32/32); pendiente de cierre oficial y CI documental.** Véase 1.4.3.
+   **INC-07 CERRADA OFICIALMENTE el 2026-12-23** (commit `95f9ff9`, publicado en
    `main`, sincronizado con `origin/main`, **CI verde confirmada por el propietario**; véase 1.5):
    es la **última intervención oficialmente cerrada** y **no se reabre**. **PUB-STEAM.2.C
    sigue siendo el último subbloque PUB-STEAM cerrado oficialmente.** **6.5.E.2 no iniciada**, como siguiente
@@ -1180,8 +1160,8 @@ cargo audit --file Cargo.lock
    `c721217`**. **PUB-STEAM.2.C** está **CERRADA en su alcance técnico** con consolidación
    **`0138bc3`** (publicado, CI técnica remota verde) y su consolidación documental **publicada
    en `ed1354b`**, con **CI documental verde confirmada por el propietario: PUB-STEAM.2.C
-   OFICIALMENTE CERRADO** y **último subbloque PUB-STEAM cerrado oficialmente**. **PUB-STEAM.3 está ABIERTO**
-   (ronda de validación real parcial; véase 1.4.3).
+   OFICIALMENTE CERRADO** y **último subbloque PUB-STEAM cerrado oficialmente**.
+   **PUB-STEAM.3 ABIERTO: validación funcional conforme (VR-01–VR-04, 32/32); pendiente de cierre oficial y CI documental.** Véase 1.4.3.
    **INC-07 está CERRADA OFICIALMENTE el 2026-12-23**: consolidación **`95f9ff9`** (publicado
    en `main`, sincronizado con `origin/main`, **CI verde confirmada por el propietario**); es la
    **última intervención oficialmente cerrada**.

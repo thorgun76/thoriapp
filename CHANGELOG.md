@@ -5,6 +5,11 @@ y el proyecto usa [versionado semántico](https://semver.org/lang/es/).
 
 ## [Unreleased]
 
+### Notas — Validación funcional de PUB-STEAM.3 (2026-12-23)
+
+- **PUB-STEAM.3: validación funcional conforme (2026-12-23), pendiente de cierre oficial y CI documental.** Base `b32ddcd`; VR-01–VR-04: 32/32, sin incidencias funcionales comunicadas. INC-07 no se reabre; INC-09 sigue abierta con prioridad baja. No se autoriza iniciar 6.5.E.2 ni se certifica la preparación pública.
+- Registro de MF-002 autorizado; sin cambios de código. Véase STATUS.md §PUB-STEAM.3.
+
 ### Cambiado — Soporte público exclusivo de Steam (PUB-STEAM)
 
 - **Decisión de producto:** la primera publicación pública de Thoriapp soporta **exclusivamente
