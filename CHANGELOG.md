@@ -36,10 +36,15 @@ y el proyecto usa [versionado semántico](https://semver.org/lang/es/).
   ausentes y fallidas, el mensaje de biblioteca instalada vacía se adapta y se conservan la
   biblioteca histórica y los datos anteriores.
 
-### Notas — INC-07.A.5.2.B (R1.4 → R2.C.3): rectificación estructural de identidad (resuelta funcionalmente; pendiente de CI y cierre oficial)
+### Notas — INC-07.A.5.2.B (R1.4 → R2.C.3): rectificación estructural de identidad (**cerrada oficialmente el 2026-12-23**)
 
-- **INC-07 queda RESUELTA funcionalmente y validada en entorno real**, **pendiente de CI y cierre
-  oficial**; **no se declara cerrada oficialmente**.
+- **INC-07 CERRADA OFICIALMENTE el 2026-12-23.** El propietario confirmó la **CI verde** del
+  commit de consolidación **`95f9ff9ae71d7cb2de458282167bc20e5693cd4d`**
+  (`fix: corregir la atribución de grabaciones y consolidar INC-07`), **publicado en `main` y
+  sincronizado con `origin/main`**; **ChatGPT certificó el cierre oficial con fecha 2026-12-23**.
+  Es la **última intervención oficialmente cerrada** y **no se reabre**; **PUB-STEAM.2.C sigue
+  siendo el último subbloque PUB-STEAM oficialmente cerrado**. Las evidencias técnicas,
+  funcionales y limitaciones que siguen se conservan íntegras.
 - **R1.4** corrige la causa raíz del cierre diagnóstico: el código tras `.run(...)` en `main()`
   nunca se ejecutaba (`tao::EventLoop::run` no retorna). Se sustituye por `.build(...).run(...)`
   con un callback que observa `tauri::RunEvent::Exit` y llama a `diagnostico_captura::cerrar_captura()`.
@@ -65,12 +70,14 @@ y el proyecto usa [versionado semántico](https://semver.org/lang/es/).
   SHA-256 `84ed4eb8…`). **Agregado:** tres escenarios superados, **117 registros JSON válidos**,
   **seis grabaciones acreditadas de seis**, **cero errores de persistencia**, **defecto original
   no reproducido**.
-- **Límites:** **PUB-STEAM.3 sigue ABIERTO**; **PUB-STEAM.2.C sigue siendo el último bloque
-  oficialmente cerrado**; **INC-09 abierta con prioridad baja** (el propietario observa que
+- **Límites (históricos, conservados):** **PUB-STEAM.3 sigue ABIERTO**; **PUB-STEAM.2.C sigue siendo el último subbloque
+  PUB-STEAM oficialmente cerrado**; **INC-09 abierta con prioridad baja** (el propietario observa que
   `Shift+F2` activa MangoHud en ambos juegos cuando coexisten, sin auditoría interna de MangoHud;
   no se amplía el alcance a grabaciones simultáneas); no se afirma demostrada la ruta original del
   `lsass` histórico; sin atribución retrospectiva ni migración; **no se declara preparada la
-  primera versión pública**.
+  primera versión pública**. **MF-001** (diagnóstico avanzado de las causas de stuttering) sigue
+  como mejora futura en `docs/MEJORAS_FUTURAS.md`, sin compromiso.
+- **Siguiente paso:** **evaluación formal de cierre de PUB-STEAM.3** (pendiente).
 
 ### Notas — Validación real de PUB-STEAM.3 (ronda completada; resultado parcial; PUB-STEAM.3 sigue ABIERTO)
 
