@@ -84,6 +84,21 @@ static CERROJO_SESIONES: Mutex<()> = Mutex::new(());
 /// las pérdidas frente a anotaciones y confirmaciones es la transacción de `paso()`.
 static CERROJO_DE_PASADAS: Mutex<()> = Mutex::new(());
 
+#[cfg(test)]
+thread_local! {
+    static REFRESCOS_PRUEBA: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+#[cfg(test)]
+pub(crate) fn refrescos_para_prueba() -> u64 { REFRESCOS_PRUEBA.with(|c| c.get()) }
+
+// Solo para la prueba de integración ejecutada en aislamiento (sin otros tests).
+#[cfg(test)]
+pub(crate) fn comprobar_cerrojos_libres_para_prueba() {
+    assert!(CERROJO_DE_PASADAS.try_lock().is_ok(), "E/S bajo CERROJO_DE_PASADAS");
+    assert!(CERROJO_SESIONES.try_lock().is_ok(), "E/S bajo CERROJO_SESIONES");
+}
+
+
 // ==================== INTERVALOS DE SONDEO ====================
 
 /// Intervalo buscando un juego. Es el más corto porque es cuando hay algo que ganar: el
@@ -234,6 +249,44 @@ pub struct EstadoCompartido {
 }
 
 // ==================== SERVICIO ====================
+
+/// Resultado real de `anotar_grabacion`, tal como lo observó el diagnóstico (bloque 6).
+#[derive(Debug, Clone)]
+pub(crate) struct AnotacionObservada {
+    pub sesion_encontrada: bool,
+    pub ya_presente: bool,
+    pub escrito: bool,
+    pub resultado: &'static str,
+}
+
+
+/// Observación de la identidad de una sesión en sus tres fases (bloque 2 del diagnóstico).
+///
+/// Son copias de lo que la regla de producción calculó; el diagnóstico no decide ni
+/// recalcula nada.
+#[derive(Debug, Clone)]
+struct ObservacionDeSesion {
+    sesion_id: String,
+    identidad_1: crate::diagnostico_captura::IdentidadObservada,
+    identidad_2: crate::diagnostico_captura::IdentidadObservada,
+    identidad_3: crate::diagnostico_captura::IdentidadObservada,
+}
+
+/// Copia una identidad de sesión a la forma del diagnóstico.
+///
+/// No enriquece ni completa nada: lo que no hay queda `None`.
+pub(crate) fn identidad_a_observada(
+    i: &crate::sessions::IdentidadDeSesion,
+) -> crate::diagnostico_captura::IdentidadObservada {
+    crate::diagnostico_captura::IdentidadObservada {
+        appid: i.appid,
+        nombre_observado: i.nombre_observado.clone(),
+        nombre_comercial: i.nombre_comercial.clone(),
+        origen: Some(i.origen.como_texto().to_string()),
+        candidatos: i.candidatos.clone(),
+        evidencia: i.evidencia.clone(),
+    }
+}
 
 /// Servicio único de sesiones.
 pub struct ServicioDeSesiones {
@@ -840,6 +893,21 @@ impl ServicioDeSesiones {
     /// error de por medio. La garantía de no publicar sin persistir vale dentro de `paso()`,
     /// no para el hilo.
     pub fn paso(&self) -> Result<EstadoDelObservador, String> {
+        // La captura acotada se toma **antes** del cuerpo y se vacía **después** de
+        // soltar `CERROJO_DE_PASADAS`: la E/S de diagnóstico nunca ocurre con un cerrojo
+        // de negocio tomado (C03).
+        let captura = crate::diagnostico_captura::captura_activa();
+        let productor = captura.as_ref().and_then(|c| c.admitir_productor());
+        let resultado = self.paso_bajo_cerrojo(productor.as_ref());
+        if let Some(c) = captura.as_ref() {
+            c.volcar_pendientes();
+        }
+        resultado
+    }
+
+    /// Cuerpo de `paso()` con `CERROJO_DE_PASADAS` tomado. No hace E/S de diagnóstico:
+    /// los eventos se encolan y `paso()` los vuelca al soltar el cerrojo.
+    fn paso_bajo_cerrojo(&self, captura: Option<&crate::diagnostico_captura::GuardiaDeProductor<'_>>) -> Result<EstadoDelObservador, String> {
         // ---- 0. Exclusión de pasadas (nivel superior; se toma antes de cualquier otra cosa)
         let _pasada = CERROJO_DE_PASADAS.lock().unwrap_or_else(|e| e.into_inner());
 
@@ -962,6 +1030,9 @@ impl ServicioDeSesiones {
         // no sobre una copia anterior.
         let mut publicable: Option<EstadoDelObservador> = None;
         let mut diag: Vec<String> = Vec::new();
+        // Captura acotada del diagnóstico (INC-07.A.5.2.B). Se toma **antes** de la
+        // transacción y no se toca dentro: los eventos se encolan bajo el cerrojo y se
+        // vuelcan después, fuera de `CERROJO_SESIONES`.
         let _data = self.actualizar(|data| {
             let resultado = data_actualizada(
                 data,
@@ -999,7 +1070,7 @@ impl ServicioDeSesiones {
                     }
                     continue;
                 }
-                let creada = self.sesion_de_grupo(
+                let creada = self.sesion_de_grupo_observada(
                     grupo,
                     &catalogo,
                     &catalogo_completo,
@@ -1008,7 +1079,7 @@ impl ServicioDeSesiones {
                 );
                 if crate::diagnostico_procesos::activo() {
                     diag.push(match &creada {
-                        Ok(x) => format!(
+                        Ok((x, _)) => format!(
                             "grupo pid={} -> sesion CREADA appid={:?} nombre={:?}",
                             grupo.principal, x.identidad.appid, x.identidad.nombre_observado
                         ),
@@ -1022,7 +1093,31 @@ impl ServicioDeSesiones {
                         ),
                     });
                 }
-                if let Ok(sesion) = creada {
+                // Bloque 2 del diagnóstico: la identidad de la sesión en sus tres fases, tal
+                // como la produjo la regla. Se encola **dentro** de la transacción (sin E/S)
+                // y se vuelca después, fuera de todo cerrojo de negocio.
+                if let Ok((sesion, observacion)) = creada {
+                    if let Some(captura) = captura.as_ref() {
+                        let operacion_id = format!(
+                            "sesion-{}-{}",
+                            observacion.sesion_id,
+                            captura.siguiente_operacion()
+                        );
+                        let identidad_cambiada =
+                            observacion.identidad_1 != observacion.identidad_3;
+                        captura.encolar(
+                            crate::diagnostico_captura::Evento::Sesion {
+                                sesion_id: observacion.sesion_id.clone(),
+                                fase: "creacion".to_string(),
+                                operacion_id,
+                                identidad_1: observacion.identidad_1.clone(),
+                                identidad_2: observacion.identidad_2.clone(),
+                                identidad_3: observacion.identidad_3.clone(),
+                                identidad_cambiada,
+                            },
+                            crate::diagnostico_captura::ahora_utc_milisegundos(),
+                        );
+                    }
                     // Las sesiones **creadas en esta pasada** también son juego vivo: sin
                     // esto, el primer escaneo de un juego no lo publicaba y la interfaz
                     // decía «Buscando» justo cuando acababa de encontrarlo.
@@ -1046,9 +1141,10 @@ impl ServicioDeSesiones {
         })?;
 
         // ---- 4. Publicación: solo si la escritura se consolidó ----
-        // `actualizar` devolvió `Ok`, luego el archivo contiene `data`. Se vuelca el
-        // diagnóstico ya sin cerrojos y se publica el estado. Si hubiera fallado, el `?` de
-        // arriba habría salido sin publicar nada.
+        // `actualizar` devolvió `Ok`, luego el archivo contiene `data`.
+        //
+        // Los eventos encolados en la transacción (sesiones creadas) se escriben al soltar
+        // `CERROJO_DE_PASADAS`, en `paso()` (C03): aquí solo se encola.
         if crate::diagnostico_procesos::activo() && !escaneo.grupos.is_empty() {
             let mut inf = crate::diagnostico_procesos::Informe {
                 grupos: escaneo.grupos.len(),
@@ -1226,6 +1322,31 @@ impl ServicioDeSesiones {
         // transacción sin autobloquearse, porque `Mutex` en `std` no es reentrante.
         estado: &SesionesData,
     ) -> Result<SesionDeEjecucion, MotivoDeRechazo> {
+        self.sesion_de_grupo_observada(
+            grupo,
+            catalogo,
+            catalogo_completo,
+            ahora,
+            estado,
+        )
+        .map(|(sesion, _)| sesion)
+    }
+
+    /// Igual que [`Self::sesion_de_grupo`], pero devuelve también la observación de la
+    /// identidad en sus tres fases (bloque 2 del diagnóstico).
+    ///
+    /// La variante con diagnóstico **no** cambia ninguna decisión: las tres identidades son
+    /// copias de lo que la función de producción calculó, tomadas en el punto exacto en que
+    /// existieron (la propuesta por `resolver_identidad_con_catalogo`, la ajustada tras
+    /// aplicar el AppID del grupo y el nombre comercial, y la devuelta dentro de la sesión).
+    fn sesion_de_grupo_observada(
+        &self,
+        grupo: &GrupoDeProcesos,
+        catalogo: &[crate::sessions::JuegoDeBiblioteca],
+        catalogo_completo: &[crate::evidencia_proceso::EntradaDeCatalogo],
+        ahora: &str,
+        estado: &SesionesData,
+    ) -> Result<(SesionDeEjecucion, ObservacionDeSesion), MotivoDeRechazo> {
         // Sin miembro principal no hay ni juego que identificar: es «sin identidad», no un
         // duplicado.
         let Some(principal) = grupo
@@ -1256,6 +1377,8 @@ impl ServicioDeSesiones {
             catalogo,
             catalogo_completo,
         );
+        // Fase 1: la identidad **propuesta** por la resolución (antes de los ajustes).
+        let identidad_1 = identidad_a_observada(&identidad);
 
         // El AppID del grupo puede venir de un hermano (el `.exe` lo hereda, pero no
         // siempre). Se usa solo si no contradice lo ya resuelto.
@@ -1326,6 +1449,9 @@ impl ServicioDeSesiones {
             );
         }
         identidad.evidencia.extend(grupo.evidencia.iter().cloned());
+        // Fase 2: la identidad **ajustada** (AppID del grupo, nombre comercial, evidencia
+        // del grupo) antes de crear la sesión.
+        let identidad_2 = identidad_a_observada(&identidad);
 
         let clave = clave_de(&principal);
         // Ya seguido (en disco o en esta misma pasada): no se duplica.
@@ -1421,7 +1547,15 @@ impl ServicioDeSesiones {
         // La huella del lanzamiento, para reconocer la misma partida si cambia el
         // representante. No acredita ejecución: solo continuidad.
         sesion.arbol_del_lanzamiento = claves_del_arbol(grupo);
-        Ok(sesion)
+        // Fase 3: la identidad **devuelta** dentro de la sesión (la que se conserva).
+        let identidad_3 = identidad_a_observada(&sesion.identidad);
+        let observacion = ObservacionDeSesion {
+            sesion_id: sesion.id.clone(),
+            identidad_1,
+            identidad_2,
+            identidad_3,
+        };
+        Ok((sesion, observacion))
     }
 
     /// La configuración que la interfaz tenía puesta al abrir la sesión.
@@ -1666,9 +1800,35 @@ impl ServicioDeSesiones {
         nombre: &str,
         ventana: &VentanaDeGrabacion,
     ) -> Result<Option<SesionesData>, String> {
+        // C03/B04: la captura se toma **antes** del cuerpo (bajo `CERROJO_DE_PASADAS`) y se
+        // vacía **después** de soltarlo. Ninguna ruta de esta función hace E/S de
+        // diagnóstico con un cerrojo de negocio tomado, tampoco los retornos tempranos.
+        let captura = crate::diagnostico_captura::captura_activa();
+        let r = self.refrescar_cobertura_bajo_cerrojo(appid, nombre, ventana);
+        if let Some(c) = captura.as_ref() {
+            c.volcar_pendientes();
+        }
+        r
+    }
+
+    /// Adquiere CERROJO_DE_PASADAS. Solo encola; el llamador debe volcar
+    /// después de liberar todos sus cerrojos de negocio.
+    pub(crate) fn refrescar_cobertura_bajo_cerrojo(
+        &self,
+        appid: u32,
+        nombre: &str,
+        ventana: &VentanaDeGrabacion,
+    ) -> Result<Option<SesionesData>, String> {
         // Mismo nivel que `paso()`: serializa el escaneo con las pasadas periódicas y
         // permite comprobar la preferencia ya con el turno tomado.
+        #[cfg(test)]
+        REFRESCOS_PRUEBA.with(|c| c.set(c.get() + 1));
         let _pasada = CERROJO_DE_PASADAS.lock().unwrap_or_else(|e| e.into_inner());
+
+        // C02: este refresco también es productor de la captura (emite `refresco` y
+        // escaneos). La guardia cubre toda la función, también los retornos tempranos.
+        let captura_col = crate::diagnostico_captura::captura_activa();
+        let captura = captura_col.as_ref().and_then(|c| c.admitir_productor());
 
         // El observador tiene que estar activo al **iniciar** la observación. Si se apaga
         // durante ella, se termina igual, como cualquier pasada en curso.
@@ -1718,8 +1878,17 @@ impl ServicioDeSesiones {
         // identidad, cobertura y pertenencia se evalúan sobre el estado vigente, no sobre
         // una copia anterior al escaneo.
         let mut refrescadas: Vec<String> = Vec::new();
+        // Bloque 3: el "antes" de cada sesión refrescada, capturado dentro de la
+        // transacción (sin E/S). El "después" se lee del estado devuelto por `actualizar`.
+        struct AntesDeRefresco {
+            sesion_id: String,
+            identidad_antes: crate::diagnostico_captura::IdentidadObservada,
+            ultima_antes: Option<String>,
+        }
+        let mut antes_de_refresco: Vec<AntesDeRefresco> = Vec::new();
         let aplicado = self.actualizar(|data| {
             refrescadas.clear();
+            antes_de_refresco.clear();
             // Qué sesiones merecen el refresco, decidido por la regla compartida, **y** a
             // qué grupo del escaneo se las puede atribuir de forma exclusiva.
             //
@@ -1759,6 +1928,15 @@ impl ServicioDeSesiones {
                         continue;
                     }
                 }
+                // Bloque 3: el refresco puede cambiar la identidad de la sesión (lo que se
+                // guarda de ella). Se registra el antes para comparar con el después.
+                if captura.is_some() {
+                    antes_de_refresco.push(AntesDeRefresco {
+                        sesion_id: s.id.clone(),
+                        identidad_antes: identidad_a_observada(&s.identidad),
+                        ultima_antes: s.ultima_observacion.clone(),
+                    });
+                }
                 s.ultima_observacion = Some(ahora.clone());
                 // Las claves se actualizan junto con la fecha: son lo que la respalda.
                 s.vivos_de_la_ejecucion = claves_de_la_ejecucion(g);
@@ -1767,6 +1945,33 @@ impl ServicioDeSesiones {
             }
             !refrescadas.is_empty()
         })?;
+
+        // Bloque 3 del diagnóstico: se emite el refresco con la identidad de antes y la
+        // conservada después, ya sin `CERROJO_SESIONES`.
+        if let Some(c) = captura.as_ref() {
+            for antes in &antes_de_refresco {
+                if let Some(s) = aplicado.sesiones.iter().find(|s| s.id == antes.sesion_id) {
+                    let despues = identidad_a_observada(&s.identidad);
+                    c.encolar(
+                        crate::diagnostico_captura::Evento::Refresco {
+                            sesion_id: antes.sesion_id.clone(),
+                            operacion_id: format!(
+                                "refresco-{}-{}",
+                                antes.sesion_id,
+                                c.siguiente_operacion()
+                            ),
+                            origen_cambio: "refresco_de_cobertura".to_string(),
+                            identidad_antes: antes.identidad_antes.clone(),
+                            identidad_despues: despues.clone(),
+                            identidad_cambiada: antes.identidad_antes != despues,
+                            ultima_observacion_antes: antes.ultima_antes.clone(),
+                            ultima_observacion_despues: s.ultima_observacion.clone(),
+                        },
+                        crate::diagnostico_captura::ahora_utc_milisegundos(),
+                    );
+                }
+            }
+        }
 
         // `actualizar` devuelve el estado releído. Si no se cambió nada, no hay evidencia
         // nueva que acredite: `Ok(None)` para que el llamador conserve su decisión.
@@ -1798,14 +2003,42 @@ impl ServicioDeSesiones {
         nombre: &str,
         ventana: &VentanaDeGrabacion,
     ) -> AsociacionConSesion {
+        // B04: esta función puede llamarse con `CERROJO_BENCHMARKS` tomado (desde el
+        // guardado). Solo **encola**; el vaciado lo hace el llamador cuando ya no tiene
+        // ningún cerrojo de negocio (el cierre del ámbito del guardado, o
+        // `volcar_diagnostico`).
+        let estado_captura = crate::diagnostico_captura::captura_activa();
+        let productor = estado_captura.as_ref().and_then(|c| c.admitir_productor());
         let Ok(data) = self.cargar() else {
+            // Bloque 4: «no se pudo leer» es distinto de «no hay sesión». El diagnóstico
+            // lo distingue; la decisión de producción no cambia.
+            if let Some(c) = productor.as_ref() {
+                c.encolar(
+                    crate::diagnostico_captura::Evento::LecturaFallida {
+                        operacion_id: format!("lectura-{}", c.siguiente_operacion()),
+                        error: "no se pudieron leer las sesiones".to_string(),
+                        entrada_appid: appid,
+                        entrada_nombre: nombre.to_string(),
+                    },
+                    crate::diagnostico_captura::ahora_utc_milisegundos(),
+                );
+            }
             return AsociacionConSesion {
                 sesion_id: None,
                 asociacion: Asociacion::NoComprobable,
                 sesion: None,
             };
         };
-        asociar_en(&data, appid, nombre, ventana)
+        asociar_en(&data, appid, nombre, ventana, "inicial", productor.as_ref())
+    }
+
+    /// Vuelca los eventos de diagnóstico encolados por `asociar_en` cuando ya no se
+    /// tiene ningún cerrojo de negocio. Se llama desde el flujo de guardado, después de
+    /// la asociación.
+    pub(crate) fn volcar_diagnostico(&self) {
+        if let Some(c) = crate::diagnostico_captura::captura_activa() {
+            c.volcar_pendientes();
+        }
     }
 
     /// Anota una grabación en la sesión a la que se atribuyó.
@@ -1814,16 +2047,43 @@ impl ServicioDeSesiones {
     /// benchmark conserva su instantánea y sigue siendo legible. Ese es el motivo de que el
     /// enlace sea opcional y de que la instantánea no dependa de la sesión.
     pub fn anotar_grabacion(&self, sesion_id: &str, benchmark_id: &str) {
-        let _ = self.actualizar(|data| {
+        let _ = self.anotar_grabacion_observada(sesion_id, benchmark_id);
+    }
+
+    /// Igual que [`Self::anotar_grabacion`], pero describe el **resultado real** del
+    /// descartado para el diagnóstico (bloque 6): si la sesión no existía, si la grabación
+    /// ya estaba anotada y si la escritura se aplicó. La firma pública no cambia.
+    pub(crate) fn anotar_grabacion_observada(
+        &self,
+        sesion_id: &str,
+        benchmark_id: &str,
+    ) -> AnotacionObservada {
+        let mut encontrada = false;
+        let mut ya_presente = false;
+        let escrito = self.actualizar(|data| {
             let Some(s) = data.sesiones.iter_mut().find(|s| s.id == sesion_id) else {
                 return false;
             };
+            encontrada = true;
             if s.grabaciones.iter().any(|g| g == benchmark_id) {
+                ya_presente = true;
                 return false;
             }
             s.grabaciones.push(benchmark_id.to_string());
             true
         });
+        let resultado = match &escrito {
+            Err(_) => "error",
+            Ok(_) if !encontrada => "sesion_no_encontrada",
+            Ok(_) if ya_presente => "ya_presente",
+            Ok(_) => "anotado",
+        };
+        AnotacionObservada {
+            sesion_encontrada: encontrada,
+            ya_presente,
+            escrito: escrito.is_ok(),
+            resultado,
+        }
     }
 
     /// Sesión de un benchmark, si sigue existiendo.
@@ -1846,10 +2106,19 @@ impl ServicioDeSesiones {
         if appid == 0 {
             return Err("un AppID 0 no identifica ningún juego".into());
         }
+        // Bloque 3: la asignación manual es un cambio de identidad de la sesión. Se
+        // registra el antes dentro de la transacción (sin E/S) y el después del estado
+        // devuelto.
+        let estado_captura = crate::diagnostico_captura::captura_activa();
+        let captura = estado_captura.as_ref().and_then(|c| c.admitir_productor());
+        let mut identidad_antes: Option<crate::diagnostico_captura::IdentidadObservada> = None;
         let encontrada = self.actualizar(|data| {
             let Some(s) = data.sesiones.iter_mut().find(|s| s.id == sesion_id) else {
                 return false;
             };
+            if captura.is_some() {
+                identidad_antes = Some(identidad_a_observada(&s.identidad));
+            }
             s.identidad = IdentidadDeSesion {
                 appid: Some(appid),
                 origen: OrigenAppId::ConfimadoPorUsuario,
@@ -1861,6 +2130,32 @@ impl ServicioDeSesiones {
             };
             true
         })?;
+        if let Some(c) = captura.as_ref() {
+            if let (Some(antes), Some(s)) = (
+                identidad_antes,
+                encontrada.sesiones.iter().find(|s| s.id == sesion_id),
+            ) {
+                let despues = identidad_a_observada(&s.identidad);
+                c.encolar(
+                    crate::diagnostico_captura::Evento::Refresco {
+                        sesion_id: sesion_id.to_string(),
+                        operacion_id: format!(
+                            "asignacion-{}-{}",
+                            sesion_id,
+                            c.siguiente_operacion()
+                        ),
+                        origen_cambio: "asignacion_manual".to_string(),
+                        identidad_antes: antes.clone(),
+                        identidad_despues: despues.clone(),
+                        identidad_cambiada: antes != despues,
+                        ultima_observacion_antes: s.ultima_observacion.clone(),
+                        ultima_observacion_despues: s.ultima_observacion.clone(),
+                    },
+                    crate::diagnostico_captura::ahora_utc_milisegundos(),
+                );
+                c.volcar_pendientes();
+            }
+        }
         if !encontrada.sesiones.iter().any(|s| s.id == sesion_id) {
             return Err(format!("no existe la sesión {}", sesion_id));
         }
@@ -1886,7 +2181,9 @@ pub(crate) fn asociar_en_el_estado(
     nombre: &str,
     ventana: &VentanaDeGrabacion,
 ) -> AsociacionConSesion {
-    asociar_en(data, appid, nombre, ventana)
+    let estado_captura = crate::diagnostico_captura::captura_activa();
+    let productor = estado_captura.as_ref().and_then(|c| c.admitir_productor());
+    asociar_en(data, appid, nombre, ventana, "tras_refresco", productor.as_ref())
 }
 
 fn asociar_en(
@@ -1894,21 +2191,86 @@ fn asociar_en(
     appid: u32,
     nombre: &str,
     ventana: &VentanaDeGrabacion,
+    fase: &str,
+    captura: Option<&crate::diagnostico_captura::GuardiaDeProductor<'_>>,
 ) -> AsociacionConSesion {
     // Se recogen **todas** las candidatas (no solo la mejor encontrada hasta ahora) para
     // que el resultado no dependa del orden de `data.sesiones`. Antes se conservaba la
     // primera en empate, lo que atribuía según el orden del archivo.
     let mut candidatas: Vec<(Asociacion, &SesionDeEjecucion)> = Vec::new();
+    let mut detalle: Vec<crate::diagnostico_captura::CandidataDeAsociacion> = Vec::new();
     for s in &data.sesiones {
-        let a = decidir_asociacion(s, Some(appid).filter(|a| *a != 0), nombre, ventana);
+        let appid_grabacion = Some(appid).filter(|a| *a != 0);
+        let a = decidir_asociacion(s, appid_grabacion, nombre, ventana);
         if a.permite_atribuir() {
-            candidatas.push((a, s));
+            candidatas.push((a.clone(), s));
+        }
+        // Bloque 4: se copia la evaluación **tal como la calculó la regla** (asociación,
+        // impedimento y evidencia de `evaluar_asociacion`), más la fuerza con la que
+        // desempata. No se recalcula ni se enriquece nada.
+        if captura.is_some() {
+            let ev = evaluar_asociacion(s, appid_grabacion, nombre, ventana);
+            detalle.push(crate::diagnostico_captura::CandidataDeAsociacion {
+                sesion_id: s.id.clone(),
+                tipo: "sesion".to_string(),
+                identidad_efectiva: identidad_a_observada(&s.identidad),
+                evaluacion: crate::diagnostico_captura::EvaluacionObservada {
+                    asociacion: ev.asociacion.como_texto().to_string(),
+                    impedimento: ev.impedimento.como_texto().to_string(),
+                    evidencia: super::sessions::Evaluacion::evidencia_de_identidad(
+                        s,
+                        appid_grabacion,
+                        nombre,
+                    )
+                    .como_texto()
+                    .to_string(),
+                },
+                fuerza: fuerza(&ev.asociacion),
+                elegida: false,
+            });
         }
     }
+    // Resultado agregado que se anota en el diagnóstico.
+    let resultado = |elegida: Option<&SesionDeEjecucion>, asociacion: &Asociacion| {
+        if let Some(c) = captura.as_ref() {
+            let maxima = candidatas.iter().map(|(a, _)| fuerza(a)).max().unwrap_or(0);
+            let n_elegidas = candidatas.iter().filter(|(a, _)| fuerza(a) == maxima).count();
+            let mut det = detalle.clone();
+            if let Some(id) = elegida {
+                for d in det.iter_mut() {
+                    if d.sesion_id == id.id {
+                        d.elegida = true;
+                    }
+                }
+            }
+            c.encolar(
+                crate::diagnostico_captura::Evento::Asociacion {
+                    fase: fase.to_string(),
+                    operacion_id: format!("asociacion-{}", c.siguiente_operacion()),
+                    entrada_appid: appid,
+                    entrada_nombre: nombre.to_string(),
+                    entrada_ventana_inicio: ventana.inicio.clone(),
+                    entrada_ventana_fin: ventana.fin_estimado(),
+                    candidatas: det,
+                    resultado: crate::diagnostico_captura::ResultadoDeAsociacion {
+                        asociacion: asociacion.como_texto().to_string(),
+                        sesion_id: elegida.map(|s| s.id.clone()),
+                        elegida: elegida.map(|s| s.id.clone()),
+                        n_elegidas,
+                        maxima,
+                        ambigua: matches!(asociacion, Asociacion::Ambigua),
+                    },
+                },
+                crate::diagnostico_captura::ahora_utc_milisegundos(),
+            );
+        }
+    };
     if candidatas.is_empty() {
+        let a = Asociacion::NoComprobable;
+        resultado(None, &a);
         return AsociacionConSesion {
             sesion_id: None,
-            asociacion: Asociacion::NoComprobable,
+            asociacion: a,
             sesion: None,
         };
     }
@@ -1926,14 +2288,17 @@ fn asociar_en(
     // Empate en la máxima fuerza: no se elige. Antes se devolvía la primera silenciosamente
     // (el comentario decía que no se atribuía, pero el código sí lo hacía).
     if mejores.len() > 1 {
+        let a = Asociacion::Ambigua;
+        resultado(None, &a);
         return AsociacionConSesion {
             sesion_id: None,
-            asociacion: Asociacion::Ambigua,
+            asociacion: a,
             sesion: None,
         };
     }
 
     let (asociacion, sesion) = mejores[0];
+    resultado(Some(sesion), asociacion);
     AsociacionConSesion {
         sesion_id: Some(sesion.id.clone()),
         asociacion: asociacion.clone(),
@@ -6038,7 +6403,7 @@ mod pruebas_continuidad_de_sesion {
 // ==================== C.1.D.1.B: REPARACIÓN TRANSACCIONAL ====================
 
 #[cfg(test)]
-mod pruebas_reparacion_transaccional {
+pub(crate) mod pruebas_reparacion_transaccional {
     use super::*;
     use crate::proceso_linux::ObservadorSimulado;
     use crate::sessions::{EvidenciaProceso, RasgosDeProceso};
@@ -7137,6 +7502,7 @@ mod pruebas_reparacion_transaccional {
                 vivos,
                 clave_viva: None,
                 escaneos: Default::default(),
+                rasgos_para_escanear: None,
             });
 
             let otro = servicio_en(d.join("sessions.json"));
@@ -7325,6 +7691,7 @@ mod pruebas_reparacion_transaccional {
             vivos,
             clave_viva: None,
             escaneos: Default::default(),
+            rasgos_para_escanear: None,
         });
 
         let otro = servicio_en(d.join("sessions.json"));
@@ -7431,7 +7798,7 @@ mod pruebas_reparacion_transaccional {
     ///
     /// Las fechas se construyen relativas a ahora, así que el hueco existe siempre y la
     /// prueba no depende del reloj ni del planificador.
-    fn hueco_temporal(
+    pub(crate) fn hueco_temporal(
         nombre: &str,
         hace_inicio_seg: i64,
         duracion_seg: f64,
@@ -7566,6 +7933,43 @@ mod pruebas_reparacion_transaccional {
     /// El grupo que ve el observador simulado del servicio, para comparar claves.
     fn antes_grupo(s: &ServicioDeSesiones) -> crate::sessions::GrupoDeProcesos {
         s.escanear().grupos.into_iter().next().expect("un grupo")
+    }
+
+    pub(crate) fn activar_escaneo_r13(s: &mut ServicioDeSesiones) -> std::sync::Arc<std::sync::atomic::AtomicU64> {
+        let rasgos = crate::fixtures_procesos::PALWORLD_PROTON.iter()
+            .map(crate::proceso_linux::pruebas_de_regresion::rasgos_para_pruebas)
+            .collect();
+        s.observador_inyectado.as_mut().unwrap().rasgos_para_escanear = Some(rasgos);
+        escaneos_de(s)
+    }
+
+    #[test]
+    #[ignore = "comprueba cerrojos globales; ejecutar aisladamente con un hilo"]
+    fn r13_refresco_activo_emite_escaneo_y_refresco() {
+        let (d, mut s, id, ventana, _) = hueco_temporal("r13-activo", 100, 60.0, 90);
+        let contador = activar_escaneo_r13(&mut s);
+        let ruta = d.join("r13.jsonl");
+        let captura = std::sync::Arc::new(crate::diagnostico_captura::EstadoDeCaptura::con_id(
+            ruta.clone(), "r13-activo".into(),
+        ));
+        crate::diagnostico_captura::con_captura_de_prueba(captura.clone(),
+            comprobar_cerrojos_libres_para_prueba, || {
+                let data = s.refrescar_cobertura_de(1623730, "Palworld", &ventana)
+                    .expect("refresco").expect("sesión refrescada");
+                assert_eq!(escaneos_hechos(&contador), 1);
+                let sesion = data.sesiones.iter().find(|x| x.id == id).unwrap();
+                assert_eq!(evaluar_asociacion(sesion, Some(1623730), "Palworld", &ventana).asociacion,
+                    Asociacion::Verificada);
+                captura.cerrar();
+                assert!(captura.fue_completa());
+            });
+        let contenido = std::fs::read_to_string(&ruta).unwrap();
+        let notas: Vec<String> = contenido.lines().map(|l| {
+            let v: serde_json::Value = serde_json::from_str(l).unwrap();
+            v["nota"].as_str().unwrap().to_string()
+        }).collect();
+        assert_eq!(notas, ["captura_inicio", "escaneo", "refresco", "captura_fin"]);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// C13 — Una asociación ya `Verificada` no necesita escaneo.
@@ -10131,5 +10535,36 @@ mod pruebas_frontera_de_soporte {
             grupo_admitido(g, &escaneo, crate::launchers::todos_los_lanzadores),
             "con la política abierta, la evidencia de Heroic vuelve a admitirse"
         );
+    }
+}
+
+// ============ Ayudantes de pruebas para el ciclo temporal (R2.C.1) ============
+//
+// **Solo pruebas.** Estos accesos existen para que un módulo de pruebas externo
+// (`regresion_inc07_a52b_r2c1_arranque`) pueda ejercitar el **ciclo de vida real** del
+// servicio —`paso()`, identidad, persistencia— sin duplicar la lógica ni abrir los campos
+// privados a producción. No se compilan fuera de `cfg(test)`.
+#[cfg(test)]
+pub(crate) mod ayudas_de_prueba_r2c1 {
+    use super::*;
+
+    /// Clave estable de un proceso, en la misma forma que usa el servicio.
+    pub(crate) fn clave_de_proceso(r: &RasgosDeProceso) -> String {
+        super::clave_de(r)
+    }
+
+    /// Inyecta en el servicio el observador simulado y el catálogo, tal como haría una
+    /// prueba del propio módulo. Devuelve los pids de los representantes de cada grupo.
+    pub(crate) fn inyectar(
+        s: &mut ServicioDeSesiones,
+        escaneo: crate::sessions::EscaneoDeProcesos,
+        catalogo: Vec<crate::evidencia_proceso::EntradaDeCatalogo>,
+        claves: Vec<String>,
+    ) {
+        use crate::proceso_linux::ObservadorSimulado;
+        let mut sim = ObservadorSimulado::con_grupos(escaneo.grupos);
+        sim.vivos = claves;
+        s.observador_inyectado = Some(sim);
+        s.catalogo_inyectado = Some(catalogo);
     }
 }

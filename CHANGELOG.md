@@ -36,6 +36,42 @@ y el proyecto usa [versionado semántico](https://semver.org/lang/es/).
   ausentes y fallidas, el mensaje de biblioteca instalada vacía se adapta y se conservan la
   biblioteca histórica y los datos anteriores.
 
+### Notas — INC-07.A.5.2.B (R1.4 → R2.C.3): rectificación estructural de identidad (resuelta funcionalmente; pendiente de CI y cierre oficial)
+
+- **INC-07 queda RESUELTA funcionalmente y validada en entorno real**, **pendiente de CI y cierre
+  oficial**; **no se declara cerrada oficialmente**.
+- **R1.4** corrige la causa raíz del cierre diagnóstico: el código tras `.run(...)` en `main()`
+  nunca se ejecutaba (`tao::EventLoop::run` no retorna). Se sustituye por `.build(...).run(...)`
+  con un callback que observa `tauri::RunEvent::Exit` y llama a `diagnostico_captura::cerrar_captura()`.
+  **Validación real del cierre superada.**
+- **R2.C.3** (parche preparado por ChatGPT, integrado exactamente en
+  `INC-07.A.5.2.B.R2.C.3-integracion.zip`, SHA-256
+  `f0f5f84019973666b2ffd4a4c7ab3445600a6e94fc37aa48e52c9653a1ac0a0d`): conserva la **evidencia
+  contextual del ejecutable**, **excluye ejecutables del sistema** como representantes
+  ilegítimos, **selección contextual conservadora bajo Wine** (preloader Wine, `comm` exacto y
+  único, ruta Windows no de sistema, primer candidato ejecutado) y evidencia transitoria
+  (`#[serde(skip)]`, sin rutas). **Sin cambios en persistencia ni IPC**; sin cambio de las
+  expectativas históricas. Cuatro ficheros modificados: `evidencia_proceso.rs`,
+  `proceso_linux.rs`, `regresion_inc07_a52b_r2a.rs`, `regresion_inc07_a52b_r2c1_arranque.rs`.
+- **Validación integral:** Rust **2247 superadas / 0 fallidas / 36 ignoradas** (2 hilos, 4 hilos y
+  paralelismo predeterminado); tres pruebas ignoradas de R1 superadas aisladamente; **Clippy
+  estricto RC=0**; **cargo audit RC=0** (0 vulnerabilidades, 7 avisos preexistentes); **npm run
+  build RC=0**; **git diff --check RC=0**; **almacenes persistidos intactos**.
+- **Validación real auditada por ChatGPT (2026-12-23):** **V01** PoE 2 aislado (`poe2-aislado.jsonl`,
+  25 registros, AppID 2694490, SHA-256 `3cd57d62…`), **V02** Hero Siege aislado
+  (`hero-siege-aislado.jsonl`, 26 registros, AppID 269210, SHA-256 `da521084…`), **V03**
+  coexistencia (`coexistencia.jsonl`, 66 registros, 46 eventos de escaneo, dos sesiones
+  diferenciadas, `lsass` auxiliar, 4 grabaciones acreditadas, 11 comprobaciones visuales,
+  SHA-256 `84ed4eb8…`). **Agregado:** tres escenarios superados, **117 registros JSON válidos**,
+  **seis grabaciones acreditadas de seis**, **cero errores de persistencia**, **defecto original
+  no reproducido**.
+- **Límites:** **PUB-STEAM.3 sigue ABIERTO**; **PUB-STEAM.2.C sigue siendo el último bloque
+  oficialmente cerrado**; **INC-09 abierta con prioridad baja** (el propietario observa que
+  `Shift+F2` activa MangoHud en ambos juegos cuando coexisten, sin auditoría interna de MangoHud;
+  no se amplía el alcance a grabaciones simultáneas); no se afirma demostrada la ruta original del
+  `lsass` histórico; sin atribución retrospectiva ni migración; **no se declara preparada la
+  primera versión pública**.
+
 ### Notas — Validación real de PUB-STEAM.3 (ronda completada; resultado parcial; PUB-STEAM.3 sigue ABIERTO)
 
 - **Ronda de validación real del propietario en CachyOS, sobre `ed1354b`, completada con
@@ -52,7 +88,8 @@ y el proyecto usa [versionado semántico](https://semver.org/lang/es/).
 - **No se certifica** ejecución nativa ni con Proton de Hero Siege (la evidencia es
   contradictoria). La pantalla blanca inicial de ~5 s en modo desarrollo es **UX-06**, ya
   conocida, y no se reabre.
-- **INC-07 continúa abierta:** un arreglo localizado en `sessions.rs` y `sessions_service.rs`
+- **INC-07 (estado en la fecha de esa ronda; superado por la Nota de INC-07.A.5.2.B):** un arreglo
+  localizado en `sessions.rs` y `sessions_service.rs`
   pasó las pruebas automáticas pero **falló en la validación real**; el propietario lo revirtió
   con `git restore` (sin commit) y **no se conserva**. **La causa exacta no está demostrada.**
   No se autorizan atribuciones retrospectivas ni inferencias débiles de identidad.
@@ -60,8 +97,8 @@ y el proyecto usa [versionado semántico](https://semver.org/lang/es/).
   abiertos produjo **dos CSV independientes** (~177 ms de separación entre nacimientos); **no
   hay evidencia de que Thoriapp duplicara un solo CSV**; el mecanismo interno no está
   demostrado.
-- **Siguiente intervención recomendada:** diagnóstico específico de **INC-07**, sujeto a
-  autorización del propietario en una conversación nueva.
+- **Siguiente intervención recomendada (en la fecha de esa ronda; superada por la Nota de
+  INC-07.A.5.2.B):** diagnóstico específico de **INC-07**.
 
 ## [1.2.0] — 2026-11-26
 

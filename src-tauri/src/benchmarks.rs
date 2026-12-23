@@ -42,6 +42,25 @@ pub enum OrigenComando {
 
 // ==================== Instantánea de configuración (subfase 5.2) ====================
 
+impl Procedencia {
+    /// Nombre estable de la procedencia, el que se escribe en el diagnóstico.
+    pub fn como_texto(&self) -> &'static str {
+        match self {
+            Procedencia::MotorRust => "motor_rust",
+            Procedencia::ConfiguradoEnThoriapp => "configurado_en_thoriapp",
+            Procedencia::LeidoDeSteam => "leido_de_steam",
+            Procedencia::RegistradoPorMangohud => "registrado_por_mangohud",
+            Procedencia::DetectadoEnSistema => "detectado_en_sistema",
+            Procedencia::DeclaradoPorUsuario => "declarado_por_usuario",
+            Procedencia::VerificadoEnEjecucion => "verificado_en_ejecucion",
+            Procedencia::ObservadoEnProceso => "observado_en_proceso",
+            Procedencia::ConfirmadoPorUsuario => "confirmado_por_usuario",
+            Procedencia::Inferido => "inferido",
+            Procedencia::Desconocido => "desconocido",
+        }
+    }
+}
+
 /// De dónde salió un dato de la instantánea.
 ///
 /// Existe porque «está registrado» y «es cierto» no son lo mismo. Un comando leído del
@@ -3433,6 +3452,38 @@ pub(crate) fn asociacion_desde_texto(texto: &str) -> Option<Asociacion> {
 /// El orden importa: el AppID del fichero manda, pero **no** demuestra por sí solo una
 /// observación directa (`Documentacion`), y si el snapshot observó otro distinto se conserva
 /// la contradicción en lugar de elegir.
+/// Copia la identidad efectiva de una grabación (la que resolvió la regla de
+/// producción, `evidencia_de_identidad_guardada`) a la forma del diagnóstico.
+///
+/// No enriquece ni recalcula: lo que la regla decidió es lo que se anota.
+pub(crate) fn identidad_de_grabacion(
+    id: &Identidad,
+) -> crate::diagnostico_captura::IdentidadDeGrabacion {
+    let calidad = match id.calidad {
+        CalidadDeIdentidad::Acreditada => "acreditada",
+        CalidadDeIdentidad::Probable => "probable",
+        CalidadDeIdentidad::Desconocida => "desconocida",
+        CalidadDeIdentidad::Contradictoria => "contradictoria",
+    };
+    let pertenencia = match id.pertenencia {
+        Pertenencia::Acreditada => "acreditada",
+        Pertenencia::PorNombre => "por_nombre",
+        Pertenencia::Pendiente => "pendiente",
+        Pertenencia::Desconocida => "desconocida",
+        Pertenencia::Contradictoria => "contradictoria",
+    };
+    crate::diagnostico_captura::IdentidadDeGrabacion {
+        appid: id.appid,
+        nombre: id.nombre.clone(),
+        calidad: calidad.to_string(),
+        procedencia: id.procedencia.como_texto().to_string(),
+        appid_observado: id.appid_observado,
+        asociacion: id.asociacion.as_ref().map(|a| a.como_texto().to_string()),
+        pertenencia: pertenencia.to_string(),
+        acredita_appid: id.acredita_appid(),
+    }
+}
+
 pub(crate) fn evidencia_de_identidad_guardada(b: &Benchmark) -> Identidad {
     let nombre = norm_game_name(&b.game_name);
     let observado = b
@@ -5123,9 +5174,15 @@ fn save_benchmark_con(
     notes: Option<String>,
     contexto: Option<ContextoDeCaptura>,
 ) -> Result<ResultadoDeGuardado, String> {
-    let _turno = CERROJO_BENCHMARKS.lock().unwrap_or_else(|e| e.into_inner());
-    let mut data = load_benchmarks_data_para_editar()?;
-
+    // C02: el cierre detecta a este productor. La guardia se suelta al salir
+    // de la función, también por `Err`. No hace E/S.
+    let captura = crate::diagnostico_captura::captura_activa();
+    let productor = captura.as_ref().and_then(|c| c.admitir_productor());
+    // El closure delimita el cerrojo incluso en return y ?. El volcado se hace
+    // después de que termine el closure, con el productor todavía admitido.
+    let r = (|| -> Result<ResultadoDeGuardado, String> {
+        let _turno = CERROJO_BENCHMARKS.lock().unwrap_or_else(|e| e.into_inner());
+        let mut data = load_benchmarks_data_para_editar()?;
     // ---- 0. Duplicado por identidad de origen ---------------------------------------
     //
     // Se comprueba **dentro** de la sección crítica y antes de tocar nada: el precheck del
@@ -5205,7 +5262,7 @@ fn save_benchmark_con(
             // Un fallo del refresco no es un fallo del guardado: `Err` aquí significa
             // «no hay evidencia nueva», no «la hay mala». Si no se refresca nada se
             // conserva la asociación respaldada por la evidencia que ya había.
-            match servicio.refrescar_cobertura_de(benchmark.appid, &benchmark.game_name, &ventana)
+            match servicio.refrescar_cobertura_bajo_cerrojo(benchmark.appid, &benchmark.game_name, &ventana)
             {
                 // La asociación definitiva sale del **mismo estado** que se persistió.
                 Ok(Some(data)) => {
@@ -5410,7 +5467,34 @@ fn save_benchmark_con(
         .filter(|b| game_key(b) == clave)
         .count();
 
-    save_benchmarks_data(&data)?;
+    // Bloque 5: se captura el **Result real** de la escritura del historial antes del `?`.
+    // El diagnóstico lo anota tal cual; el flujo de producción no cambia.
+    let persistido = save_benchmarks_data(&data);
+    if let Err(e) = persistido {
+        if let Some(c) = productor.as_ref() {
+            c.encolar(
+                crate::diagnostico_captura::Evento::Acreditacion {
+                    operacion_id: format!("acreditacion-{}", c.siguiente_operacion()),
+                    benchmark_id: benchmark.id.clone(),
+                    fase: "guardado".to_string(),
+                    appid_entrada: appid,
+                    identidad_efectiva: identidad_de_grabacion(
+                        &evidencia_de_identidad_guardada(&benchmark),
+                    ),
+                    appid_final: benchmark.appid,
+                    benchmarks_escrito: false,
+                    sesion_id: benchmark.sesion_id.clone(),
+                    sesion_encontrada: None,
+                    grabacion_ya_presente: None,
+                    sesiones_escrito: None,
+                    anotacion_resultado: "no_intentada".to_string(),
+                    error_persistencia: Some(e.clone()),
+                },
+                crate::diagnostico_captura::ahora_utc_milisegundos(),
+            );
+        }
+        return Err(e);
+    }
 
     // 5. La anotación en la sesión va **después** de persistir, y solo en este desenlace:
     //    aquí ya consta que la grabación está en el archivo (se aplicó el plan y se
@@ -5419,7 +5503,52 @@ fn save_benchmark_con(
     //    Antes se decidía con `data.benchmarks.iter().any(|b| b.id == benchmark.id)`, que
     //    acertaba por casualidad y fallaba si el `id` ya existía en otro registro.
     if let Some(sesion_id) = &benchmark.sesion_id {
-        servicio.anotar_grabacion(sesion_id, &benchmark.id);
+        // Bloque 6: se captura el **Result real** del descartado en `anotar_grabacion`
+        // (la firma pública no cambia).
+        let anotacion = servicio.anotar_grabacion_observada(sesion_id, &benchmark.id);
+        if let Some(c) = productor.as_ref() {
+            c.encolar(
+                crate::diagnostico_captura::Evento::Acreditacion {
+                    operacion_id: format!("acreditacion-{}", c.siguiente_operacion()),
+                    benchmark_id: benchmark.id.clone(),
+                    fase: "guardado".to_string(),
+                    appid_entrada: benchmark.appid,
+                    identidad_efectiva: identidad_de_grabacion(
+                        &evidencia_de_identidad_guardada(&benchmark),
+                    ),
+                    appid_final: benchmark.appid,
+                    benchmarks_escrito: true,
+                    sesion_id: Some(sesion_id.clone()),
+                    sesion_encontrada: Some(anotacion.sesion_encontrada),
+                    grabacion_ya_presente: Some(anotacion.ya_presente),
+                    sesiones_escrito: Some(anotacion.escrito),
+                    anotacion_resultado: anotacion.resultado.to_string(),
+                    error_persistencia: None,
+                },
+                crate::diagnostico_captura::ahora_utc_milisegundos(),
+            );
+        }
+    } else if let Some(c) = productor.as_ref() {
+        c.encolar(
+            crate::diagnostico_captura::Evento::Acreditacion {
+                operacion_id: format!("acreditacion-{}", c.siguiente_operacion()),
+                benchmark_id: benchmark.id.clone(),
+                fase: "guardado".to_string(),
+                appid_entrada: benchmark.appid,
+                identidad_efectiva: identidad_de_grabacion(
+                    &evidencia_de_identidad_guardada(&benchmark),
+                ),
+                appid_final: benchmark.appid,
+                benchmarks_escrito: true,
+                sesion_id: None,
+                sesion_encontrada: None,
+                grabacion_ya_presente: None,
+                sesiones_escrito: None,
+                anotacion_resultado: "sin_sesion".to_string(),
+                error_persistencia: None,
+            },
+            crate::diagnostico_captura::ahora_utc_milisegundos(),
+        );
     }
 
     Ok(ResultadoDeGuardado::Guardada {
@@ -5427,7 +5556,15 @@ fn save_benchmark_con(
         expulsadas,
         total_tras_guardar,
     })
+
+    })();
+    // C03: el vaciado de diagnóstico va **fuera** de `CERROJO_BENCHMARKS`.
+    if let Some(c) = captura.as_ref() {
+        c.volcar_pendientes();
+    }
+    r
 }
+
 
 #[tauri::command]
 pub fn load_benchmarks() -> Result<Vec<Benchmark>, String> {
@@ -26152,6 +26289,103 @@ mod pruebas_guardado_transaccional {
 
     fn huella() -> Option<Vec<u8>> {
         fs::read(get_benchmarks_file()).ok()
+    }
+
+    // Ejecutar explícitamente con --ignored --test-threads=1: try_lock comprueba
+    // cerrojos globales y no distingue a un hilo de prueba ajeno.
+    #[test]
+    #[ignore = "requiere ejecución aislada; ejecutar explícitamente en R1.1"]
+    fn r11_guardado_real_sin_escritura_diagnostica_bajo_cerrojos() {
+        let servicio = servicio_aislado(vec![]);
+        let (_d, ()) = sin_comandos(PREFIJO, "r11-cerrojos", |dir| {
+            escribir_historial(&historial_vacio());
+            let ruta = dir.ruta().join("r11-captura.jsonl");
+            let captura = std::sync::Arc::new(crate::diagnostico_captura::EstadoDeCaptura::con_id(ruta.clone(), "r11".into()));
+            crate::diagnostico_captura::con_captura_de_prueba(captura.clone(), || {
+                assert!(CERROJO_BENCHMARKS.try_lock().is_ok(), "E/S bajo CERROJO_BENCHMARKS");
+                crate::sessions_service::comprobar_cerrojos_libres_para_prueba();
+            }, || {
+                let guardar = |ruta: &str| save_benchmark_con(
+                    &servicio, candidata(ruta, "2026-12-01 10:00:00"),
+                    String::new(), "7DaysToDie".into(), 251570, String::new(),
+                    None, None, None, None,
+                );
+                assert!(matches!(guardar("/tmp/r11-nueva.csv"), Ok(ResultadoDeGuardado::Guardada { .. })));
+                assert!(ruta.exists(), "la prueba debe ejercer E/S real");
+                assert!(matches!(guardar("/tmp/r11-nueva.csv"), Ok(ResultadoDeGuardado::Duplicada { .. })));
+                let tmp = dir.ruta().join("benchmarks.json.tmp");
+                fs::create_dir(&tmp).expect("forzar error de escritura");
+                assert!(guardar("/tmp/r11-error.csv").is_err());
+                fs::remove_dir(&tmp).expect("retirar obstáculo de prueba");
+                // Fuerza la rama de refresco por cobertura temporal. El servicio
+                // aislado está apagado: acredita la llamada y su retorno temprano,
+                // no un escaneo activo (queda para validación específica).
+                let servicio_cobertura = servicio_aislado(vec![sesion_viva(
+                    251570, "7DaysToDie", "2026-11-30 14:56:52", "2026-11-30 15:06:00",
+                )]);
+                let mut nueva = candidata("/tmp/7DaysToDie_2026-11-30_15-05-00.csv", "2026-11-30 15:05:00");
+                // Fin 15:06:30: posterior a la última observación (15:06:00),
+                // pero dentro del margen de asociación de 60 s. Con 600 s el
+                // fin era 15:15:00 y el impedimento real era Otro.
+                nueva.duracion_medida = Some(90.0);
+                let ventana = ventana_para_asociar(&nueva).expect("ventana válida");
+                let inicial = atribuir_a_sesion(&servicio_cobertura, &nueva);
+                assert_eq!(inicial.calidad, Some(crate::sessions::Asociacion::Probable));
+                let sesion = inicial.sesion.as_ref().expect("sesión atribuida");
+                assert_eq!(crate::sessions::evaluar_asociacion(
+                    sesion, Some(nueva.appid), &nueva.game_name, &ventana,
+                ).impedimento, crate::sessions::Impedimento::CoberturaTemporal);
+                assert!(merece_una_observacion(&inicial, &nueva, &ventana));
+                let antes = crate::sessions_service::refrescos_para_prueba();
+                assert!(matches!(save_benchmark_con(&servicio_cobertura, nueva, String::new(),
+                    "7DaysToDie".into(), 251570, String::new(), None, None, None, None),
+                    Ok(ResultadoDeGuardado::Guardada { .. })));
+                assert_eq!(crate::sessions_service::refrescos_para_prueba(), antes + 1,
+                    "debe ejercer la llamada transitiva al refresco");
+                captura.cerrar();
+                assert!(captura.fue_completa());
+            });
+        });
+    }
+
+    #[test]
+    #[ignore = "comprueba cerrojos globales; ejecutar aisladamente con un hilo"]
+    fn r13_guardado_con_observador_activo() {
+        use crate::sessions_service::pruebas_reparacion_transaccional::{hueco_temporal, activar_escaneo_r13};
+        let (_d, ()) = sin_comandos(PREFIJO, "r13-activo", |dir| {
+            escribir_historial(&historial_vacio());
+            let (d, mut servicio, id, ventana, csv) = hueco_temporal("r13-guardado", 100, 60.0, 90);
+            let contador = activar_escaneo_r13(&mut servicio);
+            let mut nueva = base("Palworld", 1623730);
+            nueva.log_path = csv;
+            nueva.timestamp = ventana.inicio.clone().unwrap();
+            nueva.duracion_medida = Some(60.0);
+            let inicial = atribuir_a_sesion(&servicio, &nueva);
+            assert_eq!(inicial.calidad, Some(crate::sessions::Asociacion::Probable));
+            assert!(merece_una_observacion(&inicial, &nueva, &ventana));
+            let ruta = dir.ruta().join("r13-activo.jsonl");
+            let captura = std::sync::Arc::new(crate::diagnostico_captura::EstadoDeCaptura::con_id(ruta.clone(), "r13".into()));
+            crate::diagnostico_captura::con_captura_de_prueba(captura.clone(), || {
+                assert!(CERROJO_BENCHMARKS.try_lock().is_ok());
+                crate::sessions_service::comprobar_cerrojos_libres_para_prueba();
+            }, || {
+                let r = save_benchmark_con(&servicio, nueva, String::new(), "Palworld".into(),
+                    1623730, String::new(), None, None, None, None).expect("guardado");
+                let ResultadoDeGuardado::Guardada { grabacion, .. } = r else { panic!("no guardada") };
+                assert_eq!(grabacion.sesion_id.as_deref(), Some(id.as_str()));
+                assert_eq!(grabacion.asociacion_sesion.as_deref().and_then(asociacion_desde_texto), Some(crate::sessions::Asociacion::Verificada));
+                assert_eq!(contador.load(std::sync::atomic::Ordering::SeqCst), 1);
+                captura.cerrar();
+                assert!(captura.fue_completa());
+            });
+            let contenido = fs::read_to_string(ruta).unwrap();
+            let notas: Vec<String> = contenido.lines().map(|l| {
+                let v: serde_json::Value = serde_json::from_str(l).unwrap();
+                v["nota"].as_str().unwrap().to_string()
+            }).collect();
+            assert_eq!(notas, ["captura_inicio", "asociacion", "escaneo", "refresco", "asociacion", "acreditacion", "captura_fin"]);
+            let _ = fs::remove_dir_all(d);
+        });
     }
 
     // ---- T1 --------------------------------------------------------------------------

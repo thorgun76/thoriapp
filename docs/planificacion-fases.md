@@ -27,8 +27,10 @@ confirmado por el propietario**); **cierre documental definitivo de INC-01 publi
 `c721217`**; **6.5.E.2 no iniciada**; **6.5.F y 6.5.G no iniciadas**. **PUB-STEAM.3 está
 ABIERTO**: ronda de validación real del propietario **completada con resultado parcial** (seis
 bloques superados, dos parciales); **pendientes validación técnica integral y CI de cierre**.
-**Siguiente intervención recomendada: diagnóstico específico de INC-07**, sujeto a autorización del
-propietario. **No autorizar
+**Siguiente intervención recomendada: consolidación documental de INC-07 (previa al commit del
+propietario y CI)**; después, evaluación formal de cierre de PUB-STEAM.3. **INC-07 RESUELTA
+funcionalmente y validada en entorno real** (R1.4 → R2.C.3), pendiente de CI y cierre oficial.
+**No autorizar
 automáticamente ninguna implementación.**
 
 **La validación empírica de la metodología estadística designada como C–F está aplazada por
@@ -225,11 +227,19 @@ DEP-04** (dependencias), pendientes **antes de la distribución pública**. **6.
   §INC-02.
 - **Incidencias pendientes, no resueltas**: INC-03 (detección y grabaciones de Dungeons And
   Dynasties), INC-04 (exclusión de juegos instalados de la biblioteca histórica), INC-05
-  (portadas históricas), INC-07 (atribución de grabaciones sin identidad acreditada; el intento
-  D0 fue rechazado y retirado, y un arreglo localizado posterior pasó las pruebas automáticas
-  pero **falló en la validación real** y fue revertido por el propietario con `git restore`,
-  sin commit; **su causa exacta no está demostrada**) e INC-09 (recogida automática, pendiente de
-  reevaluación).
+  (portadas históricas) e INC-09 (recogida automática, pendiente de reevaluación).
+  **INC-07 — atribución de grabaciones sin identidad acreditada: RESUELTA funcionalmente y
+  validada en entorno real (R1.4 → R2.C.3), pendiente de CI y cierre oficial; no cerrada
+  oficialmente.** Historia: el intento D0 fue rechazado y retirado; un arreglo localizado
+  posterior pasó las pruebas automáticas pero **falló en la validación real** y fue revertido
+  por el propietario con `git restore`, sin commit; su causa exacta no está demostrada. La
+  rectificación estructural conserva la **evidencia contextual del ejecutable**, **excluye
+  ejecutables del sistema** como representantes ilegítimos y aplica **selección contextual
+  conservadora bajo Wine**, sin cambios en persistencia ni IPC; validación integral Rust 2247
+  superadas / 0 fallidas / 36 ignoradas (2, 4 y paralelismo predeterminado); validación real
+  auditada por ChatGPT V01–V03 (117 registros, seis grabaciones acreditadas de seis, cero
+  errores de persistencia, defecto original no reproducido). **No se declara INC-07 cerrada
+  oficialmente.**
 - **INC-08 — Navegación desde la biblioteca histórica**: **CERRADA oficialmente el
   2026-12-16** con el commit de consolidación **`c19285c`** (`fix: corregir navegación desde la
   biblioteca histórica (INC-08)`), push del propietario y **CI remoto verde** confirmado por el
@@ -239,10 +249,11 @@ DEP-04** (dependencias), pendientes **antes de la distribución pública**. **6.
   fallos (2, 4 y paralelismo predeterminado); TypeScript, build, Clippy y `git diff --check`
   satisfactorios; `npm audit --omit=dev` 0; `cargo audit` 7 advertencias conocidas. Detalle y
   reservas de auditoría en `STATUS.md` §INC-08.
-- **Siguiente intervención recomendada: diagnóstico específico de INC-07**, sujeto a
-  autorización del propietario en una conversación nueva. **PUB-STEAM.3 sigue ABIERTO**
-  (validación real parcial; véase §PUB-STEAM.3). **No autorizar automáticamente ninguna
-  implementación** ni iniciar 6.5.E.2. **INC-03 sigue
+- **Siguiente intervención recomendada: consolidación documental de INC-07 (previa al commit del
+  propietario y CI)**, y después evaluación formal de cierre de PUB-STEAM.3 (validación real
+  parcial; véase §PUB-STEAM.3). **PUB-STEAM.3 sigue ABIERTO**. **INC-07 RESUELTA funcionalmente y
+  validada en entorno real**, pendiente de CI y cierre oficial. **No autorizar automáticamente
+  ninguna implementación** ni iniciar 6.5.E.2. **INC-03 sigue
   abierto y parcialmente aplazado** (no cerrado).
 - **6.5.E.2 no iniciada.** Solo cuando se autorice. **6.5.F y 6.5.G no iniciadas.**
 - **F19.1 y F19.6 continúan aplazadas** y **DEP-01 a DEP-04 permanecen abiertas**.
@@ -336,17 +347,20 @@ nativa ni con Proton de Hero Siege (evidencia contradictoria); la pantalla blanc
 integral y la CI de cierre siguen pendientes: PUB-STEAM.3 permanece ABIERTO.** Un arreglo
 localizado de **INC-07** en `sessions.rs` y `sessions_service.rs` pasó las pruebas automáticas
 pero **falló en la validación real** y fue **revertido** por el propietario (`git restore`, sin
-commit); **su causa exacta no está demostrada**. **INC-09** sigue pendiente de reevaluación: una
+commit); **su causa exacta no está demostrada**. **INC-07 RESUELTA funcionalmente y validada en
+entorno real** (R1.4 → R2.C.3), **pendiente de CI y cierre oficial**; **no cerrada oficialmente**.
+**INC-09** sigue pendiente de reevaluación: una
 pulsación de `Shift+F2` con dos juegos abiertos produjo dos CSV independientes (~177 ms de
 separación) y **no hay evidencia de que Thoriapp duplicara un solo CSV**. Véase `STATUS.md`
-§PUB-STEAM.3.
+§PUB-STEAM.3 y §INC-07.
 
-**Hoja de ruta:** **diagnóstico específico de INC-07**, **siguiente intervención
-recomendada**, sujeta a autorización del propietario en una conversación nueva. **PUB-STEAM.3
+**Hoja de ruta:** **consolidación documental de INC-07** (previa al commit del propietario y CI)
+y evaluación formal de cierre de PUB-STEAM.3. **INC-07 RESUELTA funcionalmente y validada en
+entorno real** (R1.4 → R2.C.3), pendiente de CI y cierre oficial. **PUB-STEAM.3
 sigue ABIERTO** (validación real parcial; pendientes validación técnica integral y CI de
 cierre). **6.5.E.1 abierta**; **6.5.E.2, 6.5.F y 6.5.G no iniciadas**.
-Se conservan todas las incidencias y deudas anteriores: **INC-03/04/05/07/09 abiertas**;
-**INC-01/02/06/08** no se reabren. **INC-03 parcialmente aplazado, no cerrado**; el diseño
+Se conservan las incidencias y deudas anteriores: **INC-03/04/05/09 abiertas**; **INC-07 resuelta
+funcionalmente, pendiente de CI y cierre oficial**; **INC-01/02/06/08** no se reabren. **INC-03 parcialmente aplazado, no cerrado**; el diseño
 **INC-03.C.1–C.5 no está implementado**; **no se ha introducido la versión 2 del esquema de
 sesiones**; **UX-06 y UX-07** siguen para **6.5.F**. Se conservan las limitaciones conocidas
 de PUB-STEAM.2.A y las obligaciones de validación futura al reactivar otros lanzadores

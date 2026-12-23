@@ -4,6 +4,9 @@ mod catalogo_lanzadores;
 mod cobertura;
 mod covers;
 mod cpu_rank;
+mod diagnostico_captura;
+#[cfg(test)]
+mod diagnostico_captura_tests;
 mod diagnostico_procesos;
 mod engine;
 mod evaluacion;
@@ -21,6 +24,10 @@ mod mangohud;
 mod net;
 mod preflight;
 mod proceso_linux;
+#[cfg(test)]
+mod regresion_inc07_a52b_r2a;
+#[cfg(test)]
+mod regresion_inc07_a52b_r2c1_arranque;
 mod profiles;
 mod proton_pulse;
 mod requirements;
@@ -912,6 +919,10 @@ fn main() {
     sessions_service::servicio().hidratar_preferencia();
     sessions_service::servicio().arrancar();
 
+    // Captura acotada de diagnóstico (INC-07.A.5.2.B): solo si la variable de entorno está
+    // puesta. Apagada no hace nada: ni fichero, ni cerrojo, ni evento.
+    diagnostico_captura::activar_por_entorno();
+
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             get_hardware,
@@ -1003,8 +1014,14 @@ fn main() {
             fijar_pista_de_juego,
             fijar_configuracion_de_sesion,
         ])
-        .run(tauri::generate_context!())
-        .expect("error al iniciar la app");
+        .build(tauri::generate_context!())
+        .expect("error al iniciar la app")
+        .run(|_app_handle, evento| {
+            // Exit es definitivo; ExitRequested puede cancelarse.
+            if matches!(evento, tauri::RunEvent::Exit) {
+                diagnostico_captura::cerrar_captura();
+            }
+        });
 }
 
 // ==================== TESTS ====================

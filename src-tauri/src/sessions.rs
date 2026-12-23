@@ -132,6 +132,19 @@ impl OrigenAppId {
                 | OrigenAppId::CatalogoDeLanzador
         )
     }
+
+    /// Nombre estable del origen, el que se escribe en el diagnóstico.
+    pub fn como_texto(&self) -> &'static str {
+        match self {
+            OrigenAppId::EntornoDelProceso => "entorno_del_proceso",
+            OrigenAppId::Ejecutable => "ejecutable",
+            OrigenAppId::DirectorioDeInstalacion => "directorio_de_instalacion",
+            OrigenAppId::InferidoPorNombre => "inferido_por_nombre",
+            OrigenAppId::CatalogoDeLanzador => "catalogo_de_lanzador",
+            OrigenAppId::ConfimadoPorUsuario => "confirmado_por_usuario",
+            OrigenAppId::Desconocido => "desconocido",
+        }
+    }
 }
 
 /// Identidad del juego de una sesión, con la incertidumbre a la vista.
@@ -406,6 +419,18 @@ pub struct RasgosDeProceso {
     /// De una ruta Windows solo se conserva el **nombre del fichero**: el resto es la ruta
     /// del usuario y no hace falta para nada.
     pub ruta_del_juego: Option<String>,
+    /// ¿El ejecutable del juego de este proceso pertenece al **sistema Windows**
+    /// (`C:\windows\…`)?
+    ///
+    /// Es la evidencia estructural que **no** sobrevive a la normalización del nombre: la ruta
+    /// original se descarta por privacidad, así que la pertenencia se decide cuando la ruta
+    /// aún está a la vista y viaja como indicador asociado al **ejecutable elegido de este
+    /// proceso**, nunca como hecho de la línea de comandos completa.
+    ///
+    /// `true` solo si hay evidencia positiva: es lo que impide que un componente del sistema
+    /// invitado sea `EjecutableDelJuego` o represente al juego. `false` (por defecto, ruta
+    /// desconocida o dato ausente) **no** es evidencia de nada y no descarta al proceso.
+    pub ejecutable_del_juego_del_sistema: bool,
     /// La carpeta que el proceso **declara** como su instalación
     /// (`STEAM_COMPAT_INSTALL_PATH`, ya reducida a `steamapps/common/<carpeta>`).
     ///
@@ -770,6 +795,17 @@ impl EvidenciaDeIdentidad {
     }
 }
 
+impl Impedimento {
+    /// Nombre estable del impedimento, el que se escribe en el diagnóstico.
+    pub fn como_texto(&self) -> &'static str {
+        match self {
+            Impedimento::Ninguno => "ninguno",
+            Impedimento::CoberturaTemporal => "cobertura_temporal",
+            Impedimento::Otro => "otro",
+        }
+    }
+}
+
 /// Nombres que **no** identifican un juego: son el runtime, el envoltorio o el lanzador.
 ///
 /// Si la única pista que queda para casar una grabación es `wine`, `steam` o `proton`,
@@ -1027,6 +1063,18 @@ pub enum Impedimento {
 pub struct Evaluacion {
     pub asociacion: Asociacion,
     pub impedimento: Impedimento,
+}
+
+impl Evaluacion {
+    /// Copia de `asociacion`, `impedimento` y la evidencia que la regla uso, para el
+    /// diagnostico. No recalcula nada: esto es lo que la regla ya decidio.
+    pub fn evidencia_de_identidad(
+        sesion: &SesionDeEjecucion,
+        appid_grabacion: Option<u32>,
+        nombre_grabacion: &str,
+    ) -> EvidenciaDeIdentidad {
+        evidencia_de_identidad(sesion, appid_grabacion, nombre_grabacion)
+    }
 }
 
 /// Evalúa una grabación contra una sesión y dice, además, **qué la frena**.

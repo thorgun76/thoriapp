@@ -203,6 +203,39 @@ pub struct EvidenciaDeArgumentos {
     pub posicion_del_programa: Option<usize>,
     /// Posición del **primer ejecutable de juego** visto.
     pub posicion_del_ejecutable: Option<usize>,
+    /// ¿Algún **ejecutable** de juego de la línea tenía forma de ruta del sistema Windows
+    /// (`C:\windows\…`)?
+    ///
+    /// Se calcula sobre el argumento **original**, en el mismo paso en que exista la ruta, y
+    /// no sobre el nombre ya normalizado: `de_argumentos` conserva solo el nombre de fichero
+    /// y con él la pertenencia al sistema deja de poder reconocerse.
+    ///
+    /// Es un dato de la **línea de comandos completa**, no de un argumento concreto. Para
+    /// razonar por candidato está [`posicion_del_ejecutable_sistema`], y para el paso a
+    /// [`RasgosDeProceso`] está [`EjecutableElegido::del_sistema_de_windows`].
+    ///
+    /// Lo añadido posteriormente la deja en `false`: ausencia de evidencia no es evidencia.
+    #[serde(default)]
+    pub hay_ejecutable_del_sistema: bool,
+    /// Posición del **primer** argumento que es un ejecutable y además pertenece al sistema
+    /// Windows.
+    ///
+    /// Vincula la evidencia a un candidato concreto: un argumento secundario que mencione
+    /// una ruta Windows no marca a los demás ejecutables de la misma línea.
+    pub posicion_del_ejecutable_sistema: Option<usize>,
+    /// Posición original de **cada** candidato de [`Self::ejecutables`], en el mismo orden.
+    ///
+    /// `ejecutables` guarda solo el nombre de fichero (política de privacidad: la ruta no se
+    /// conserva); esta lista permite volver a decidir **por candidato** cuál es del sistema
+    /// Windows cuando la línea trae varios (el `wineboot.exe` antepuesto y el `.exe` detrás).
+    ///
+    /// Se alimenta en el mismo paso que `ejecutables` y no sale de la transformación: es la
+    /// posición del argumento, no su texto.
+    #[serde(default)]
+    pub posiciones_de_ejecutables: Vec<usize>,
+    /// Evidencia transitoria por aparición, incluso si se repite el nombre.
+    #[serde(skip)]
+    candidatos_contextuales: Vec<(String, bool, bool)>,
 }
 
 impl EvidenciaDeArgumentos {
@@ -223,8 +256,20 @@ impl EvidenciaDeArgumentos {
                     if e.posicion_del_ejecutable.is_none() {
                         e.posicion_del_ejecutable = Some(i);
                     }
+                    // La pertenencia al sistema Windows se decide **aquí**, con el argumento
+                    // original (que es donde todavía hay ruta). Después solo queda el nombre de
+                    // fichero y el criterio ya no puede reconocerla.
+                    let del_sistema = es_ruta_del_sistema_de_windows(arg);
+                    if del_sistema {
+                        e.hay_ejecutable_del_sistema = true;
+                        if e.posicion_del_ejecutable_sistema.is_none() {
+                            e.posicion_del_ejecutable_sistema = Some(i);
+                        }
+                    }
+                    e.candidatos_contextuales.push((n.clone(), del_sistema, es_ruta_de_windows(arg)));
                     if !e.ejecutables.iter().any(|x| x.eq_ignore_ascii_case(&n)) {
                         e.ejecutables.push(n);
+                        e.posiciones_de_ejecutables.push(i);
                     }
                 }
                 ArgumentoRelevante::AppId(id) => {
@@ -268,6 +313,54 @@ impl EvidenciaDeArgumentos {
         }
     }
 
+    /// Sin contexto del proceso, el orden no demuestra la ejecución de otro candidato.
+    pub fn ejecutable_elegido(&self) -> Option<EjecutableElegido> {
+        let nombre = self.ejecutables.first()?.clone();
+        Some(EjecutableElegido {
+            nombre,
+            del_sistema_de_windows: self.posicion_del_ejecutable.is_some()
+                && self.posicion_del_ejecutable == self.posicion_del_ejecutable_sistema,
+            ejecuta_de_verdad: self.lo_ejecuta_y_no_solo_lo_menciona(),
+        })
+    }
+
+    /// El preloader de Wine puede anteponer infraestructura al programa Windows real.
+    /// Solo se sustituye el primer candidato con corroboración independiente del comm
+    /// y del ejecutable Linux. No se promocionan argumentos de otros envoltorios.
+    pub fn ejecutable_con_contexto(
+        &self,
+        comm: Option<&str>,
+        exe_linux: Option<&str>,
+    ) -> Option<EjecutableElegido> {
+        let primero = self.ejecutable_elegido()?;
+        if !primero.del_sistema_de_windows || primero.ejecuta_de_verdad != Some(true) {
+            return Some(primero);
+        }
+        let (Some(comm), Some(exe)) = (comm, exe_linux) else {
+            return Some(primero);
+        };
+        let runtime = nombre_de_fichero(exe);
+        if !matches!(runtime.as_str(), "wine-preloader" | "wine64-preloader")
+            || es_auxiliar(comm)
+        {
+            return Some(primero);
+        }
+        let mut coincidencias = self.candidatos_contextuales.iter()
+            .filter(|(nombre, _, _)| nombre.eq_ignore_ascii_case(comm));
+        if let Some((nombre, sistema, ruta_windows)) = coincidencias.next() {
+            if !sistema && *ruta_windows && coincidencias.next().is_none()
+                && nombre.to_ascii_lowercase().ends_with(".exe")
+            {
+                return Some(EjecutableElegido {
+                    nombre: nombre.clone(),
+                    del_sistema_de_windows: false,
+                    ejecuta_de_verdad: Some(true),
+                });
+            }
+        }
+        Some(primero)
+    }
+
     /// AppID si la línea de comandos da **uno solo**. Dos AppID distintos en el mismo
     /// proceso no se resuelven eligiendo: se deja sin afirmar.
     pub fn appid_unico(&self) -> Option<u32> {
@@ -276,6 +369,24 @@ impl EvidenciaDeArgumentos {
             _ => None,
         }
     }
+}
+
+/// Ejecutable que representa a un proceso en la clasificación, con la evidencia estructural
+/// que solo existe mientras la ruta original está a la vista.
+///
+/// Existe para no perder esa evidencia al normalizar el nombre: la ruta completa no se
+/// conserva (política de privacidad), pero la **pertenencia al sistema Windows** sí, y va
+/// pegada al candidato al que pertenece.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct EjecutableElegido {
+    /// Nombre de fichero del ejecutable elegido, sin ruta.
+    pub nombre: String,
+    /// ¿Su ruta original era de un componente del sistema Windows (`C:\windows\…`)?
+    ///
+    /// `false` cuando no hay evidencia que lo afirme: una ruta desconocida o ilegible no
+    /// convierte al proceso en componente del sistema.
+    pub del_sistema_de_windows: bool,
+    pub ejecuta_de_verdad: Option<bool>,
 }
 
 // ==================== RUTAS Y NOMBRES ====================
@@ -900,6 +1011,19 @@ pub enum PapelEnElLanzamiento {
     Auxiliar,
 }
 
+impl PapelEnElLanzamiento {
+    /// Nombre estable del papel, el que se escribe en el diagnóstico.
+    pub fn como_texto(&self) -> &'static str {
+        match self {
+            PapelEnElLanzamiento::Ancla => "Ancla",
+            PapelEnElLanzamiento::Envoltorio => "Envoltorio",
+            PapelEnElLanzamiento::EjecutableDelJuego => "EjecutableDelJuego",
+            PapelEnElLanzamiento::CandidatoSinConfirmar => "CandidatoSinConfirmar",
+            PapelEnElLanzamiento::Auxiliar => "Auxiliar",
+        }
+    }
+}
+
 /// Decide el papel de cada proceso del grupo.
 ///
 /// `es_raiz[i]` dice si el padre de `procesos[i]` no está en el grupo.
@@ -916,6 +1040,44 @@ pub fn repartir_papeles_con_catalogo(
         .iter()
         .enumerate()
         .map(|(i, p)| {
+            // 0. Un ejecutable identificado **positivamente** como componente del sistema
+            //    Windows no es el juego por ninguna vía: ni por la carpeta declarada, ni por
+            //    la ruta nativa, ni por el catálogo del lanzador.
+            //
+            //    Por qué aquí y no dentro de cada vía: las tres vías (`dentro_del_juego`,
+            //    `declara_la_carpeta_del_juego` y `indice.confirma`) se escribieron por
+            //    separado y cada una mira un dato distinto (el binario Linux, la carpeta que
+            //    declara el lanzador, la ficha del catálogo). Si la exclusión viviera en una
+            //    sola, las otras la invalidaban. Aquí es donde convergen, y es una regla
+            //    sobre la **identidad del ejecutable**, no sobre ninguna de esas vías.
+            //
+            //    No es un corte previo de la clasificación: el proceso sigue disponible
+            //    para la topología del grupo (sigue siendo miembro, con su papel de
+            //    `Envoltorio`/`Auxiliar`/`Ancla` según lo que haga), porque la marca habla
+            //    del ejecutable, no de su parentesco con el grupo. Se necesita
+            //    exactamente esto: que nunca sea `EjecutableDelJuego` ni `CandidatoSinConfirmar`.
+            //
+            //    Y la marca **solo** se activa con evidencia positiva y ligada al candidato
+            //    elegido: ruta desconocida o una mención en otro argumento dejan la marca
+            //    en `false` y todo el comportamiento anterior intacto.
+            if p.ejecutable_del_juego_del_sistema {
+                // La marca es evidencia **positiva** de que el ejecutable elegido es un
+                // componente del sistema Windows. Un proceso así no puede ser
+                // `EjecutableDelJuego`: se excluye por la marca a secas, sin comparar con
+                // ningún otro proceso.
+                //
+                // R2.C.2 — rectificación de la selección de identidad en origen.
+                //
+                // R2.C comparaba aquí con `hay_otro_candidato`: solo excluía al marcado si
+                // ya había otro proceso legítimo en el grupo. Eso hacía que la
+                // clasificación dependiera de la **presencia** de otro proceso, y producía
+                // el defecto de escenario A: con el auxiliar solo, quedaba
+                // `EjecutableDelJuego` y abría sesión con su nombre (`lsass`).
+                //
+                // La selección contextual solo sustituye al componente cuando existe
+                // corroboración independiente del candidato legítimo.
+                return PapelEnElLanzamiento::Auxiliar;
+            }
             // 1. ¿Ejecuta el juego? Es la única prueba que puede hacer «el juego» a algo.
             //
             // Ojo con la trampa que hizo falta descubrir en la prueba real de Deskrawl: un
@@ -1101,6 +1263,13 @@ fn declara_la_carpeta_del_juego(p: &RasgosDeProceso) -> Option<String> {
         if es_ruta_del_sistema_de_windows(nombre) {
             return None;
         }
+        // Y si el ejecutable viene con la evidencia **positiva** de pertenecer al sistema
+        // Windows —el indicador que el observador calculó con la ruta original, que ya no
+        // existe aquí— tampoco. Es la misma regla que la línea de arriba, aplicada al caso
+        // en que el nombre ya viene normalizado y el criterio por texto no alcanza.
+        if p.ejecutable_del_juego_del_sistema {
+            return None;
+        }
         if let Some(ruta) = p.ruta_del_juego.as_deref() {
             let absoluta = MapeoDeUnidades::nuevo(vec![('Z', "/"), ('C', "/")]).traducir(ruta);
             let dentro = absoluta
@@ -1140,6 +1309,11 @@ fn ejecuta_el_juego(
     p: &RasgosDeProceso,
     indice: Option<&crate::proceso_linux::IndiceDelCatalogo>,
 ) -> bool {
+    // La exclusión de los componentes del sistema Windows **no** vive aquí: vive en
+    // [`repartir_papeles_con_catalogo`], donde convergen las tres vías de elegibilidad
+    // (ruta nativa, carpeta declarada y catálogo del lanzador). Ponerla aquí obligaba a
+    // repetirla en cada vía, y la que se olvidara dejaba una puerta abierta.
+    //
     // Camino corto: el ejecutable Linux vive en la carpeta del juego (juego nativo).
     if dentro_del_juego(p) {
         return true;
@@ -1312,7 +1486,11 @@ pub fn dentro_del_juego_publico(p: &RasgosDeProceso) -> bool {
     dentro_del_juego(p)
 }
 
-fn raices(procesos: &[RasgosDeProceso]) -> Vec<bool> {
+/// Marca qué procesos son la raíz de su cadena: su padre no está en el grupo.
+///
+/// Es la misma regla que usa `elegir_principal_con_catalogo`; se expone dentro del crate para
+/// que el diagnóstico de grupos (INC-07.A.5.2.B) obtenga los papeles sin duplicar el criterio.
+pub(crate) fn raices(procesos: &[RasgosDeProceso]) -> Vec<bool> {
     procesos
         .iter()
         .map(|p| match p.ppid {
@@ -2185,6 +2363,7 @@ mod pruebas_multilanzador {
                 auxiliar: false,
                 appid_de_argumentos: None,
                 ejecuta_de_verdad: Some(false),
+                ejecutable_del_juego_del_sistema: false,
             },
             // Proceso 2: auxiliar de Windows dentro del prefijo.
             RasgosDeProceso {
@@ -2203,6 +2382,11 @@ mod pruebas_multilanzador {
                 auxiliar: false,
                 appid_de_argumentos: None,
                 ejecuta_de_verdad: Some(false),
+                // La ruta original de `tabtip.exe` es `C:\windows\system32\tabtip.exe`, pero
+                // este literal representa un proceso **anterior** al indicador estructural:
+                // se deja en `false` a propósito para que la prueba siga midiendo lo que
+                // midía (la lista de auxiliares) y no pase a depender del indicador nuevo.
+                ejecutable_del_juego_del_sistema: false,
             },
             // Proceso 3: el ejecutable real del juego.
             RasgosDeProceso {
@@ -2221,6 +2405,7 @@ mod pruebas_multilanzador {
                 auxiliar: false,
                 appid_de_argumentos: None,
                 ejecuta_de_verdad: Some(true),
+                ejecutable_del_juego_del_sistema: false,
             },
         ]
     }

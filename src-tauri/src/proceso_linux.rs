@@ -485,29 +485,13 @@ impl ObservadorDeProc {
         // completa no se guarda: solo se usa para decidir.
         let en_carpeta_del_juego = ev.install_dir.clone();
 
-        // Nombre del juego: el primero de los ejecutables es el del juego en un lanzamiento
-        // real (`Deskrawl.exe`), porque el envoltorio pasa el mismo nombre.
-        let ejecutable_del_juego = ev
-            .ejecutables
-            .first()
-            .map(|e| crate::evidencia_proceso::nombre_de_juego_de_ejecutable(e));
+        let elegido = ev.ejecutable_con_contexto(comm.as_deref(), exe.as_deref());
+        let ejecutable_del_juego = elegido.as_ref()
+            .map(|e| crate::evidencia_proceso::nombre_de_juego_de_ejecutable(&e.nombre));
+        let ejecutable_del_juego_del_sistema = elegido.as_ref()
+            .map(|e| e.del_sistema_de_windows).unwrap_or(false);
+        let ejecuta_de_verdad = elegido.as_ref().and_then(|e| e.ejecuta_de_verdad);
         let appid_de_argumentos = ev.appid_unico();
-
-        // ¿Menciona el `.exe`, o lo ejecuta?
-        //
-        // La línea de comandos de un envoltorio de Proton **pasa** el juego al runtime, así
-        // que nombra el mismo `.exe` que el juego. Mencionarlo no es ejecutarlo, y hasta ahora
-        // los dos casos eran indistinguibles: por eso `pv-adverb` pasaba por juego.
-        //
-        // El criterio es estructural y no depende del nombre del juego: **el primer argumento
-        // es el programa y el resto son sus argumentos**. Si el `.exe` es el primer argumento
-        // real, el proceso es el juego; si aparece detrás (`reaper SteamLaunch … Deskrawl.exe`),
-        // es un envoltorio reenviándolo.
-        //
-        // Los argumentos ya vienen sin el `argv[0]` de cabecera de algunos lanzadores, así que
-        // se busca el primero que sea un ejecutable de juego y se compara su posición con la
-        // del primer argumento que no sea una bandera ni una marca de lanzamiento.
-        let ejecuta_de_verdad = ev.lo_ejecuta_y_no_solo_lo_menciona();
 
         let nombre_linux = exe
             .as_deref()
@@ -559,6 +543,7 @@ impl ObservadorDeProc {
             auxiliar,
             appid_de_argumentos,
             ejecuta_de_verdad,
+            ejecutable_del_juego_del_sistema,
         }
     }
 }
@@ -574,6 +559,8 @@ impl ObservadorDeProc {
     /// El orden importa para el coste: primero UID y nombre (barato, sin abrir nada del
     /// proceso), y solo a los candidatos se les leen `stat`, `cmdline` y `environ`.
     pub fn escanear(&self) -> EscaneoDeProcesos {
+        let estado_captura = crate::diagnostico_captura::captura_activa();
+        let captura = estado_captura.as_ref().and_then(|c| c.admitir_productor());
         let Some(uid) = Self::uid_propio() else {
             return EscaneoDeProcesos {
                 sin_visibilidad: Some("no se pudo leer el UID propio de /proc/self/status".into()),
@@ -672,10 +659,18 @@ impl ObservadorDeProc {
 
         // Agrupación por árbol de procesos: un juego, una sesión.
         let mut grupos: Vec<GrupoDeProcesos> = Vec::new();
+        // Captura acotada (INC-07.A.5.2.B): la procedencia de nombres y los papeles se
+        // construyen en el mismo paso que arma el grupo, no se reconstruyen después.
+        let mut grupos_diagnosticados: Vec<crate::diagnostico_captura::GrupoDiagnosticado> =
+            Vec::new();
         for indices in agrupar_con_topologia(&procesos, &topologia) {
             let miembros: Vec<RasgosDeProceso> =
                 indices.iter().map(|i| procesos[*i].clone()).collect();
-            if let Some(g) = armar_grupo_con_catalogo(miembros, Some(&indice)) {
+            if let Some((g, d)) = armar_grupo_observado(miembros, Some(&indice), captura.is_some()) {
+                if let Some(mut d) = d {
+                    d.indice = grupos.len();
+                    grupos_diagnosticados.push(d);
+                }
                 grupos.push(g);
             }
         }
@@ -685,6 +680,14 @@ impl ObservadorDeProc {
             inaccesibles,
             sin_visibilidad,
         };
+        if let Some(c) = captura.as_ref() {
+            c.encolar(
+                crate::diagnostico_captura::Evento::Escaneo {
+                    grupos_detalle: grupos_diagnosticados,
+                },
+                crate::diagnostico_captura::ahora_utc_milisegundos(),
+            );
+        }
         if diagnosticar {
             let mut inf = crate::diagnostico_procesos::Informe {
                 grupos: escaneo.grupos.len(),
@@ -795,9 +798,32 @@ fn armar_grupo_con_catalogo(
     miembros: Vec<RasgosDeProceso>,
     indice: Option<&IndiceDelCatalogo>,
 ) -> Option<GrupoDeProcesos> {
+    armar_grupo_observado(miembros, indice, false).map(|(g, _)| g)
+}
+
+/// Igual que [`armar_grupo_con_catalogo`], pero devuelve además la procedencia de los nombres
+/// y los papeles del grupo (bloque 1 del diagnóstico).
+///
+/// La procedencia se construye **en el mismo paso** que decide los nombres: no se reconstruye
+/// después, y la variante con diagnóstico nunca cambia la decisión ni el orden.
+/// Arma un grupo de procesos y, **solo si `lleva_diagnostico`**, su observación diagnóstica.
+///
+/// B07: cuando el diagnóstico está apagado, no se construye ninguna estructura
+/// `GrupoDiagnosticado` ni `ProcedenciaDeNombre`: el coste es el del camino sin diagnóstico.
+/// La selección de representante, el orden y la deduplicación son los mismos con y sin
+/// diagnóstico: las listas de diagnóstico son copias de lo que la regla ya calculó.
+fn armar_grupo_observado(
+    miembros: Vec<RasgosDeProceso>,
+    indice: Option<&IndiceDelCatalogo>,
+    lleva_diagnostico: bool,
+) -> Option<(GrupoDeProcesos, Option<crate::diagnostico_captura::GrupoDiagnosticado>)> {
     if miembros.is_empty() {
         return None;
     }
+    let es_raiz = crate::evidencia_proceso::raices(&miembros);
+    let papeles_todos = crate::evidencia_proceso::repartir_papeles_con_catalogo(
+        &miembros, &es_raiz, indice,
+    );
     let principal = crate::evidencia_proceso::elegir_principal_con_catalogo(&miembros, indice)?;
     let p = miembros[principal].clone();
 
@@ -891,31 +917,125 @@ fn armar_grupo_con_catalogo(
     // nombre observado salía de un proceso que no era el que ejecuta este juego. El resto se
     // conserva detrás, como contexto, pero no puede adelantar al representante.
     let mut vistos_nombre = std::collections::HashSet::new();
-    let nombres: Vec<String> = p
-        .ejecutable_del_juego
-        .clone()
-        .into_iter()
-        .chain(miembros.iter().filter_map(|m| m.ejecutable_del_juego.clone()))
-        .filter(|n| vistos_nombre.insert(n.clone()))
-        .collect();
+    // Procedencia de cada nombre, en el mismo orden que `nombres`. El representante va
+    // primero; los demás miembros aportan el suyo si no está repetido; el repetido se
+    // registra como descartado, con el PID que lo aportó antes.
+    //
+    // B07: con el diagnóstico apagado no se construye la procedencia ni sus hashmaps.
+    let mut procedencia: Vec<crate::diagnostico_captura::ProcedenciaDeNombre> = Vec::new();
+    if lleva_diagnostico {
+        let mut origen_de_nombre: std::collections::HashMap<String, u32> =
+            std::collections::HashMap::new();
+        if let Some(n) = p.ejecutable_del_juego.clone() {
+            if vistos_nombre.insert(n.clone()) {
+                origen_de_nombre.insert(n.clone(), p.pid);
+                procedencia.push(crate::diagnostico_captura::ProcedenciaDeNombre {
+                    nombre: n,
+                    origen: "representante",
+                    pid: p.pid,
+                    papel: Some(papeles_todos[principal].como_texto().to_string()),
+                    duplicado_de: None,
+                });
+            }
+        }
+        for (i, m) in miembros.iter().enumerate() {
+            let Some(n) = m.ejecutable_del_juego.clone() else {
+                continue;
+            };
+            let papel = Some(papeles_todos[i].como_texto().to_string());
+            if vistos_nombre.insert(n.clone()) {
+                origen_de_nombre.insert(n.clone(), m.pid);
+                procedencia.push(crate::diagnostico_captura::ProcedenciaDeNombre {
+                    nombre: n,
+                    origen: "miembro",
+                    pid: m.pid,
+                    papel,
+                    duplicado_de: None,
+                });
+            } else {
+                procedencia.push(crate::diagnostico_captura::ProcedenciaDeNombre {
+                    nombre: n.clone(),
+                    origen: "duplicado_descartado",
+                    pid: m.pid,
+                    papel,
+                    duplicado_de: origen_de_nombre.get(&n).copied(),
+                });
+            }
+        }
+    }
+    // `nombres` es exactamente lo que sobrevivió a la deduplicación, en el mismo orden que
+    // `procedencia`: el representante primero y luego el resto de miembros. Se deriva de las
+    // entradas **no descartadas** para que no pueda divergir de la procedencia.
+    //
+    // B07: con el diagnóstico apagado se conserva **el mismo orden y la misma
+    // deduplicación**, sin construir `ProcedenciaDeNombre` ni `GrupoDiagnosticado`.
+    let nombres: Vec<String> = if lleva_diagnostico {
+        procedencia
+            .iter()
+            .filter(|pr| pr.origen != "duplicado_descartado")
+            .map(|pr| pr.nombre.clone())
+            .collect()
+    } else {
+        let mut ordenados: Vec<String> = Vec::new();
+        let mut vistos = std::collections::HashSet::new();
+        if let Some(n) = p.ejecutable_del_juego.clone() {
+            if vistos.insert(n.clone()) {
+                ordenados.push(n);
+            }
+        }
+        for m in miembros.iter() {
+            if let Some(n) = m.ejecutable_del_juego.clone() {
+                if vistos.insert(n.clone()) {
+                    ordenados.push(n);
+                }
+            }
+        }
+        ordenados
+    };
 
     let bajo_proton = miembros.iter().any(|m| m.bajo_proton == Some(true));
     let install_dirs: Vec<String> = install.into_iter().collect();
 
-    Some(GrupoDeProcesos {
-        miembros,
-        principal: p.pid,
-        evidencia,
-        appid: if appid_contradictorio {
-            None
-        } else {
-            appids.first().copied()
+    let diagnostico = if lleva_diagnostico {
+        let papeles_diag: Vec<crate::diagnostico_captura::PapelDeMiembro> = miembros
+            .iter()
+            .enumerate()
+            .map(|(i, m)| crate::diagnostico_captura::PapelDeMiembro {
+                pid: m.pid,
+                papel: Some(papeles_todos[i].como_texto().to_string()),
+                principal: m.pid == p.pid,
+            })
+            .collect();
+        Some(crate::diagnostico_captura::GrupoDiagnosticado {
+            indice: 0,
+            principal: p.pid,
+            miembros: miembros.iter().map(|m| m.pid).collect(),
+            papeles: papeles_diag,
+            nombres: nombres.clone(),
+            nombre_elegido: nombres.first().cloned(),
+            procedencia_de_nombres: procedencia,
+        })
+    } else {
+        None
+    };
+
+    Some((
+        GrupoDeProcesos {
+            miembros,
+            principal: p.pid,
+            evidencia,
+            appid: if appid_contradictorio {
+                None
+            } else {
+                appids.first().copied()
+            },
+            appid_contradictorio,
+            nombres,
+            install_dirs,
+            bajo_proton,
         },
-        appid_contradictorio,
-        nombres,
-        install_dirs,
-        bajo_proton,
-    })
+        diagnostico,
+    ))
 }
 
 impl ObservadorDeProcesos for ObservadorDeProc {
@@ -1014,6 +1134,8 @@ pub fn escanear_desde_con_catalogo(
     procesos: &[crate::sessions::RasgosDeProceso],
     indice: Option<&IndiceDelCatalogo>,
 ) -> EscaneoDeProcesos {
+    let estado_captura = crate::diagnostico_captura::captura_activa();
+    let captura = estado_captura.as_ref().and_then(|c| c.admitir_productor());
     let validos: Vec<RasgosDeProceso> = procesos
         .iter()
         .filter(|p| puede_ser_juego(p, indice))
@@ -1022,11 +1144,24 @@ pub fn escanear_desde_con_catalogo(
 
     let mut grupos: Vec<GrupoDeProcesos> = Vec::new();
     // La topología es **todo** lo observado; `validos` solo dice quién puede ser miembro.
+    let mut grupos_diagnosticados: Vec<crate::diagnostico_captura::GrupoDiagnosticado> = Vec::new();
     for indices in crate::evidencia_proceso::agrupar_con_topologia(&validos, procesos) {
         let miembros: Vec<RasgosDeProceso> = indices.iter().map(|i| validos[*i].clone()).collect();
-        if let Some(g) = armar_grupo_con_catalogo(miembros, indice) {
+        if let Some((g, d)) = armar_grupo_observado(miembros, indice, captura.is_some()) {
+            if let Some(mut d) = d {
+                d.indice = grupos.len();
+                grupos_diagnosticados.push(d);
+            }
             grupos.push(g);
         }
+    }
+    if let Some(c) = captura.as_ref() {
+        c.encolar(
+            crate::diagnostico_captura::Evento::Escaneo {
+                grupos_detalle: grupos_diagnosticados,
+            },
+            crate::diagnostico_captura::ahora_utc_milisegundos(),
+        );
     }
     EscaneoDeProcesos {
         grupos,
@@ -1106,6 +1241,8 @@ pub struct ObservadorSimulado {
     /// Instrumentación **de pruebas**: queda fuera del binario de producción.
     #[cfg(test)]
     pub escaneos: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    #[cfg(test)]
+    pub rasgos_para_escanear: Option<Vec<RasgosDeProceso>>,
 }
 
 impl ObservadorSimulado {
@@ -1120,6 +1257,8 @@ impl ObservadorSimulado {
             clave_viva: None,
             #[cfg(test)]
             escaneos: Default::default(),
+            #[cfg(test)]
+            rasgos_para_escanear: None,
         }
     }
 
@@ -1135,6 +1274,8 @@ impl ObservadorSimulado {
             clave_viva: None,
             #[cfg(test)]
             escaneos: Default::default(),
+            #[cfg(test)]
+            rasgos_para_escanear: None,
         }
     }
 
@@ -1150,6 +1291,10 @@ impl ObservadorDeProcesos for ObservadorSimulado {
         #[cfg(test)]
         self.escaneos
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        #[cfg(test)]
+        if let Some(rasgos) = &self.rasgos_para_escanear {
+            return escanear_desde(rasgos);
+        }
         self.escaneo.clone()
     }
 
@@ -1297,6 +1442,7 @@ pub mod pruebas_de_regresion {
     fn rasgos_de(p: &ProcesoDeFixture) -> RasgosDeProceso {
         let args = argumentos_de_cmdline(p.cmdline.as_bytes());
         let ev = EvidenciaDeArgumentos::de_argumentos(&args);
+        let elegido = ev.ejecutable_con_contexto(Some(p.comm), p.exe);
         let nombre_linux = p
             .exe
             .map(crate::evidencia_proceso::nombre_de_fichero)
@@ -1340,10 +1486,9 @@ pub mod pruebas_de_regresion {
                     || p.comm.to_ascii_lowercase().contains("wine")
                     || es_auxiliar(p.comm),
             ),
-            ejecutable_del_juego: ev
-                .ejecutables
-                .first()
-                .map(|e| crate::evidencia_proceso::nombre_de_juego_de_ejecutable(e)),
+            ejecutable_del_juego: elegido
+                .as_ref()
+                .map(|e| crate::evidencia_proceso::nombre_de_juego_de_ejecutable(&e.nombre)),
             // `clone()`: `ev` se sigue usando justo debajo y mover el campo lo invalidaría.
             ruta_del_juego: ev
                 .install_dir
@@ -1364,7 +1509,11 @@ pub mod pruebas_de_regresion {
             auxiliar: nombre_linux.as_deref().map(es_auxiliar).unwrap_or(false)
                 || es_auxiliar(p.comm),
             appid_de_argumentos: ev.appid_unico(),
-            ejecuta_de_verdad: ev.lo_ejecuta_y_no_solo_lo_menciona(),
+            ejecuta_de_verdad: elegido.as_ref().and_then(|e| e.ejecuta_de_verdad),
+            ejecutable_del_juego_del_sistema: elegido
+                .as_ref()
+                .map(|e| e.del_sistema_de_windows)
+                .unwrap_or(false),
         }
     }
 
@@ -1432,6 +1581,7 @@ pub mod pruebas_de_regresion {
                 auxiliar: false,
                 appid_de_argumentos: None,
                 ejecuta_de_verdad: Some(true),
+                ejecutable_del_juego_del_sistema: false,
             }),
             &[],
         );
@@ -1503,6 +1653,31 @@ pub mod pruebas_de_regresion {
 
     fn indice_real() -> IndiceDelCatalogo {
         IndiceDelCatalogo::de_catalogo(&catalogo_real())
+    }
+
+    // ---- Ayudantes de pruebas para el ciclo temporal (INC-07.A.5.2.B.R2.C.1) ----
+    //
+    // Exponen a un módulo de pruebas externo lo que ya usan las pruebas de este módulo:
+    // el catálogo real de fixtures y el escaneo con catálogo. **Solo pruebas**: nada de esto
+    // se compila en producción ni abre lógica nueva.
+
+    /// Catálogo real de fixtures (Steam + Lutris/Heroic/Heronite).
+    pub(crate) fn catalogo_real_publico() -> Vec<crate::evidencia_proceso::EntradaDeCatalogo> {
+        catalogo_real()
+    }
+
+    /// Escaneo con catálogo sobre una fixture, por la misma vía que la producción.
+    pub(crate) fn escanear_fixture_con_catalogo(
+        fixture: &[ProcesoDeFixture],
+        catalogo: &[crate::evidencia_proceso::EntradaDeCatalogo],
+    ) -> EscaneoDeProcesos {
+        let indice = IndiceDelCatalogo::de_catalogo(catalogo);
+        let admitidos: Vec<RasgosDeProceso> = fixture
+            .iter()
+            .filter(|p| indice.admite(&prueba_de_fixture(p)).is_some())
+            .map(rasgos_de)
+            .collect();
+        escanear_desde_con_catalogo(&admitidos, Some(&indice))
     }
 
     /// **Starsector**: el prefiltro debe admitir el `java` que ejecuta el juego.
