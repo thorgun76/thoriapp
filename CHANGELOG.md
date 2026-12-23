@@ -5,6 +5,10 @@ y el proyecto usa [versionado semántico](https://semver.org/lang/es/).
 
 ## [Unreleased]
 
+### Notas — INC-04 evaluada favorablemente para cierre por no reproducción (2026-12-23)
+
+- **INC-04 (exclusión de juegos instalados de la biblioteca histórica): EVALUADA FAVORABLEMENTE PARA CIERRE POR NO REPRODUCCIÓN.** Auditoría estática independiente de ChatGPT (INC-04.A.2) y validación real del propietario: **14/14** comprobaciones (INC-04.A.3 6/6 habituales + INC-04.A.4 8/8 de transición con Deskrawl, AppID 4623570). **Pendiente de publicación y CI verde**; no se declara todavía el cierre oficial definitivo. La desaparición del defecto no se atribuye a ningún commit o corrección concreta; no se ha aplicado parche ni se han ejecutado suites de pruebas de producción en esta intervención documental. Limitaciones conservadas: la cobertura parcial no acredita ausencia física ni desinstalación; «juegos no detectados» no equivale necesariamente a desinstalados; no se demuestra causa raíz. INC-05 queda candidata a siguiente intervención, pendiente de evaluación y autorización del propietario. Sin cambios de código. Véase STATUS.md §INC-04.
+
 ### Notas — Validación funcional de PUB-STEAM.3 (2026-12-23)
 
 - **PUB-STEAM.3: CERRADA OFICIALMENTE el 2026-12-23; CI verde de `6bf19d8` confirmada por el propietario.** Base `b32ddcd`; VR-01–VR-04: 32/32, sin incidencias funcionales comunicadas. INC-07 no se reabre; INC-09 sigue abierta con prioridad baja. No se autoriza iniciar 6.5.E.2 ni se certifica la preparación pública.

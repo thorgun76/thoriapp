@@ -254,7 +254,7 @@ conocidas**. **Un catálogo vacío no acredita ausencia física de ejecutables.*
 | Ref. | Contenido |
 |---|---|
 | **INC-03** | Detección y grabaciones de Dungeons And Dynasties. |
-| **INC-04** | Exclusión de juegos instalados de la biblioteca histórica. |
+| **INC-04** | Exclusión de juegos instalados de la biblioteca histórica. **EVALUADA FAVORABLEMENTE PARA CIERRE POR NO REPRODUCCIÓN** (auditoría estática INC-04.A.2 + validación real del propietario INC-04.A.3 6/6 e INC-04.A.4 8/8 = **14/14**; véase 1.2.1). **Pendiente de publicación y CI verde**; **no se declara todavía el cierre oficial definitivo**. La desaparición del defecto no se atribuye a ningún commit o corrección concreta y no se aplicó parche. |
 | **INC-05** | Portadas históricas. |
 | **INC-07** | Atribución de grabaciones sin identidad acreditada. **CERRADA OFICIALMENTE el 2026-12-23** (commit de consolidación **`95f9ff9`**, publicado en `main`, sincronizado con `origin/main`, **CI verde confirmada por el propietario**): **intervención cerrada oficialmente antes de PUB-STEAM.3**; **no se reabre**. Historia conservada: el intento D0 fue rechazado y retirado; un arreglo localizado posterior en `sessions.rs` y `sessions_service.rs` pasó las pruebas automáticas pero **falló en la validación real** y fue **revertido por el propietario** (`git restore`, sin commit), no se conserva. La rectificación estructural **R1.4 → R2.C.3** está **integrada, auditada y validada en entorno real** (V01–V03, 117 registros, seis grabaciones de seis, cero errores de persistencia; defecto original no reproducido; véase 1.5). No se autorizan atribuciones retrospectivas ni inferencias débiles de identidad. |
 | **INC-09** | Recogida automática, **pendiente de reevaluación**, **prioridad baja**. Una sola pulsación de `Shift+F2` con ambos juegos abiertos produjo **dos CSV independientes** con nacimientos separados ~**177 ms**; **no hay evidencia de que Thoriapp duplicara un solo CSV**. **El mecanismo interno no está demostrado.** |
@@ -274,6 +274,55 @@ pendiente de corrección de código ni de documentación.** **No reabrir.**
 
 **INC-03 sigue abierto y parcialmente aplazado** (no cerrado): el tratamiento del riesgo
 compartido del observador en PUB-STEAM.2.B **no cierra INC-03**.
+
+### 1.2.1 INC-04 — evaluada favorablemente para cierre por no reproducción
+
+**Estado vigente (2026-12-23): EVALUADA FAVORABLEMENTE PARA CIERRE POR NO REPRODUCCIÓN;**
+**pendiente de publicación y CI verde**. **No se declara todavía el cierre oficial
+definitivo.** La desaparición del defecto original **no se atribuye a ningún commit ni
+corrección concreta**; **no se ha desarrollado ni aplicado un parche**; **no se han
+ejecutado nuevas suites de pruebas de producción** durante la intervención documental.
+
+- **INC-04.A.1 — recopilación:** paquete `/tmp/INC-04.A.1-recopilacion.zip` (SHA-256
+  `e7cca9f00c28f2f79dcc1c9743b0b9bb9e4e8cf3a9ef69966b86be2f66790c13`), **281 archivos** del
+  repositorio recopilados y **288 hashes internos** verificados.
+- **INC-04.A.2 — auditoría estática independiente de ChatGPT:** el selector
+  `juegos_historicos_de` excluye los juegos clasificados como instalados; la selección
+  histórica y la identidad corresponden a Rust; el frontend presenta la selección recibida;
+  **no se ha acreditado un defecto** en el coordinador de biblioteca ni en la navegación; la
+  semántica vigente de cobertura parcial permite clasificar como no encontrados juegos cuya
+  ausencia física no está acreditada; **esa limitación no se ha demostrado como causa** del
+  defecto original de INC-04.
+- **INC-04.A.3 — validación real habitual del propietario: 6/6** (arranque y biblioteca
+  instalada; juegos instalados con grabaciones; acceso a biblioteca histórica; exclusión
+  correcta de juegos instalados; comprobación de avisos de cobertura; reescaneo y nueva
+  consulta histórica).
+- **INC-04.A.4 — validación real de transición del propietario con Deskrawl (AppID 4623570):
+  8/8** (estado inicial instalado y exclusión del histórico; desinstalación mediante Steam;
+  reescaneo; aparición en la biblioteca histórica; conservación y acceso a la grabación;
+  reinstalación mediante Steam; reescaneo; regreso a instalados, exclusión del histórico y
+  conservación de la grabación). ChatGPT inspeccionó **tres capturas del propietario**
+  (biblioteca histórica; historial de Deskrawl; detalle de la grabación en solo lectura).
+  Grabación conservada: fecha **23/12/2026, 14:08:21**, media **40,9 FPS**, AppID **4623570**.
+
+**Balance:** **14/14** comprobaciones reales superadas según confirmación del propietario
+(6/6 + 8/8). **INC-04 es candidata a cierre por no reproducción** del defecto original en la
+implementación vigente.
+
+**Observaciones registradas para evaluar en INC-05 (sin afirmar causa común):** ausencia de
+portada histórica y nombre `deskrawl` en minúsculas; la pertenencia «no consta» observada en
+el detalle histórico **no demuestra por sí sola un defecto de atribución**.
+
+**Limitaciones que se conservan:** la cobertura parcial **no acredita** ausencia física ni
+desinstalación; «juegos no detectados» **no equivale necesariamente** a juegos desinstalados;
+no se certifica el comportamiento ante todos los fallos de escaneo; se conserva la
+**semántica vigente sin modificaciones**; no se demuestra una **causa raíz** del defecto
+original de INC-04. **No se reabre INC-07 ni PUB-STEAM. No se certifica la preparación
+pública.** Las capturas de INC-04.A.4 fueron inspeccionadas por ChatGPT y **no se disponen
+de ellas en este contenedor**; no se inventan archivos de evidencias.
+
+**INC-05 queda identificada como candidata a siguiente intervención**, pendiente de
+evaluación y autorización del propietario. **INC-03 e INC-09 permanecen abiertas.**
 
 **6.5.E.2 no iniciada.**
 
@@ -438,7 +487,7 @@ INC-03.C.1–C.5 no se implementa y no hay esquema v2.
 
 **Limitaciones pendientes (2.A, vigentes):** lectura parcial inicial del catálogo devuelve
 `Fallo` y no usa el subconjunto leído; las fuentes habilitadas con cobertura parcial pueden
-conservar limitaciones preexistentes en el inventario; **INC-04** abierto; `vacioConfirmado` ya
+conservar limitaciones preexistentes en el inventario; **INC-04** evaluada favorablemente para cierre por no reproducción, pendiente de publicación y CI verde (véase 1.2.1); `vacioConfirmado` ya
 revisado en **PUB-STEAM.2.C** para el alcance soportado; sin protección suficiente del observador frente a procesos
 externos (la frontera 2.B la reduce, no la cierra); queda la atribución nominal heurística de
 grabaciones externas; la reincorporación futura exige validar **catálogo** y **observador**, no
@@ -446,7 +495,10 @@ solo la constante de soporte.
 
 **Hoja de ruta:** **PUB-STEAM.3 CERRADA OFICIALMENTE (VR-01–VR-04, 32/32; CI verde de `6bf19d8` confirmada por el propietario).** Véase 1.4.3.
 **6.5.E.1 abierta**; **6.5.E.2, 6.5.F y 6.5.G no iniciadas**.
-INC-03/04/05/09 abiertas; INC-01/02/06/07/08 no se reabren. **No se declara preparada la
+INC-03/05/09 abiertas; INC-04 evaluada favorablemente para cierre por no reproducción,
+pendiente de publicación y CI verde (véase 1.2.1); INC-01/02/06/07/08 no se reabren. **INC-05
+candidata a siguiente intervención**, pendiente de evaluación y autorización del propietario.
+**No se declara preparada la
 primera versión pública.** **INC-03 parcialmente aplazado, no cerrado**; el diseño
 INC-03.C.1–C.5 **no está implementado** y **no se ha introducido la versión 2 del esquema de
 sesiones**. Se conservan todas las incidencias, deudas técnicas y limitaciones pendientes, y
@@ -864,7 +916,8 @@ la cardinalidad 1+1 / 1+n).
   la colisión de AppID **entre grupos nuevos** (sin sesión previa) no se detecta; **INC-03**
   parcialmente aplazado y **no cerrado**; sin protección suficiente frente a procesos externos;
   lectura parcial inicial del catálogo devuelve `Fallo` sin usar el subconjunto leído;
-  cobertura parcial de fuentes habilitadas; **INC-04** abierto; `vacioConfirmado` ya revisado
+  cobertura parcial de fuentes habilitadas; **INC-04** evaluada favorablemente para cierre por no
+  reproducción, pendiente de publicación y CI verde (véase 1.2.1); `vacioConfirmado` ya revisado
   en **PUB-STEAM.2.C** para el alcance soportado (el estado vacío se validó con pruebas
   automatizadas, no con una comprobación real específica); la reincorporación exige validar
   **catálogo** y **observador**.

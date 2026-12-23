@@ -1,6 +1,6 @@
 # Planificación de fases — requisitos registrados
 
-> **PUB-STEAM.3: CERRADA OFICIALMENTE el 2026-12-23; CI verde de `6bf19d8` confirmada por el propietario.** Base `b32ddcd`; VR-01–VR-04: 32/32, sin incidencias funcionales comunicadas. INC-07 no se reabre; INC-09 sigue abierta con prioridad baja. No se autoriza iniciar 6.5.E.2 ni se certifica la preparación pública. Las referencias anteriores a resultado parcial y evaluación pendiente describen el estado histórico previo a esta actualización. Véase la evaluación de cierre en STATUS.md.
+> **PUB-STEAM.3: CERRADA OFICIALMENTE el 2026-12-23; CI verde de `6bf19d8` confirmada por el propietario.** Base `b32ddcd`; VR-01–VR-04: 32/32, sin incidencias funcionales comunicadas. INC-07 no se reabre; INC-09 sigue abierta con prioridad baja. **INC-04 evaluada favorablemente para cierre por no reproducción** (14/14 comprobaciones reales; **pendiente de publicación y CI verde**, no se declara cierre oficial definitivo). No se autoriza iniciar 6.5.E.2 ni se certifica la preparación pública. Las referencias anteriores a resultado parcial y evaluación pendiente describen el estado histórico previo a esta actualización. Véase la evaluación de cierre en STATUS.md.
 
 Este documento existe para que una sesión nueva recupere los requisitos sin depender del
 historial de conversación. **Nada de lo de aquí está implementado salvo donde se diga
@@ -226,8 +226,14 @@ DEP-04** (dependencias), pendientes **antes de la distribución pública**. **6.
   documental publicado en `c721217`**. Detalle en `STATUS.md`
   §INC-02.
 - **Incidencias pendientes, no resueltas**: INC-03 (detección y grabaciones de Dungeons And
-  Dynasties), INC-04 (exclusión de juegos instalados de la biblioteca histórica), INC-05
-  (portadas históricas) e INC-09 (recogida automática, pendiente de reevaluación).
+  Dynasties), INC-05 (portadas históricas) e INC-09 (recogida automática, pendiente de
+  reevaluación). **INC-04 — exclusión de juegos instalados de la biblioteca histórica:
+  EVALUADA FAVORABLEMENTE PARA CIERRE POR NO REPRODUCCIÓN** (auditoría estática INC-04.A.2 +
+  validación real del propietario INC-04.A.3 6/6 e INC-04.A.4 8/8 = **14/14**; **pendiente de
+  publicación y CI verde**; **no se declara todavía el cierre oficial definitivo**; véase
+  `STATUS.md` §INC-04). La desaparición del defecto no se atribuye a ningún commit o corrección
+  concreta y no se aplicó parche. **INC-05 queda identificada como candidata a siguiente
+  intervención**, pendiente de evaluación y autorización del propietario.
   **INC-07 — atribución de grabaciones sin identidad acreditada: CERRADA OFICIALMENTE el
   2026-12-23** (commit de consolidación **`95f9ff9`**, publicado en `main`, sincronizado con
   `origin/main`, **CI verde confirmada por el propietario**; certificación de cierre oficial de
@@ -360,7 +366,7 @@ separación) y **no hay evidencia de que Thoriapp duplicara un solo CSV**. Véas
 **Hoja de ruta:** **Evaluación de prioridades pendientes y autorización del propietario antes de iniciar otra intervención.** **INC-07 CERRADA
 OFICIALMENTE el 2026-12-23** (commit de consolidación `95f9ff9`, publicado en `main`,
 sincronizado con `origin/main`, **CI verde confirmada por el propietario**): **intervención cerrada oficialmente antes de PUB-STEAM.3**; no se reabre. **PUB-STEAM.3 CERRADA OFICIALMENTE (VR-01–VR-04, 32/32; CI verde de `6bf19d8` confirmada por el propietario).** **6.5.E.1 abierta**; **6.5.E.2, 6.5.F y 6.5.G no iniciadas**.
-Se conservan las incidencias y deudas anteriores: **INC-03/04/05/09 abiertas**; **INC-07 oficialmente cerrada el 2026-12-23** (no se reabre); **INC-01/02/06/08** no se reabren. **MF-001** (diagnóstico avanzado de las causas de stuttering) sigue como mejora futura en `docs/MEJORAS_FUTURAS.md`, sin compromiso. **INC-03 parcialmente aplazado, no cerrado**; el diseño
+Se conservan las incidencias y deudas anteriores: **INC-03/05/09 abiertas**; **INC-04 evaluada favorablemente para cierre por no reproducción**, pendiente de publicación y CI verde (véase `STATUS.md` §INC-04); **INC-07 oficialmente cerrada el 2026-12-23** (no se reabre); **INC-01/02/06/08** no se reabren. **INC-05 candidata a siguiente intervención**, pendiente de evaluación y autorización del propietario. **MF-001** (diagnóstico avanzado de las causas de stuttering) sigue como mejora futura en `docs/MEJORAS_FUTURAS.md`, sin compromiso. **INC-03 parcialmente aplazado, no cerrado**; el diseño
 **INC-03.C.1–C.5 no está implementado**; **no se ha introducido la versión 2 del esquema de
 sesiones**; **UX-06 y UX-07** siguen para **6.5.F**. Se conservan las limitaciones conocidas
 de PUB-STEAM.2.A y las obligaciones de validación futura al reactivar otros lanzadores
