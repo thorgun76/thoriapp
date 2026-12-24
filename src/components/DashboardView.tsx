@@ -106,6 +106,7 @@ export function DashboardView() {
         <DetalleGrabacion
           bench={detalle.abierto.bench}
           procedencia={detalle.abierto.procedencia}
+          destinoVolver={selected ? 'comparacion' : 'comparaciones'}
           onCopy={copyText}
           onVolver={detalle.cerrar}
         />

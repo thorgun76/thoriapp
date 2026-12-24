@@ -5,16 +5,22 @@ import { GAME_TABS, GameTabs } from './GameTabs';
 afterEach(cleanup);
 
 describe('GameTabs', () => {
-  it('pinta una pestaña por sección con su resumen', () => {
+  it('pinta una pestaña compacta por sección y conserva su resumen accesible', () => {
     render(<GameTabs view="recommendations" onSelect={() => {}} />);
 
     const tabs = screen.getAllByRole('tab');
     expect(tabs).toHaveLength(GAME_TABS.length);
     expect(screen.getByText('Compatibilidad')).toBeTruthy();
     expect(screen.getByText('Optimización')).toBeTruthy();
-    // El resumen es lo que hace la tarjeta legible sin abrirla.
-    expect(screen.getByText(/anti-cheat y ProtonDB/i)).toBeTruthy();
-    expect(screen.getByText(/ajustes avanzados/i)).toBeTruthy();
+    // El resumen no aumenta la altura de la cabecera pero sigue siendo accesible.
+    expect(screen.getByText(/anti-cheat y ProtonDB/i).classList.contains('sr-only')).toBe(true);
+    expect(screen.getByText(/ajustes avanzados/i).classList.contains('sr-only')).toBe(true);
+    expect(tabs[0].getAttribute('title')).toBe(GAME_TABS[0].hint);
+    expect(tabs[1].getAttribute('title')).toBe(GAME_TABS[1].hint);
+    const lista = screen.getByRole('tablist');
+    expect(lista.classList.contains('flex-wrap')).toBe(true);
+    expect(lista.classList.contains('grid-cols-2')).toBe(false);
+    expect(lista.classList.contains('max-w-full')).toBe(true);
   });
 
   it('marca como seleccionada solo la pestaña activa', () => {

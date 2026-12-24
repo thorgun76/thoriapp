@@ -115,7 +115,7 @@ export function PruebaN({ bench, onCopy, className = '', compacto = false }: Pru
         // «Comando» se distinga del resto.
         aria-label={`Comando de la ${etiqueta}`}
         onClick={() => setAbierto((v) => !v)}
-        className="shrink-0 inline-flex items-center gap-1 rounded px-1 py-0.5 text-xs font-semibold text-[var(--action)] transition-colors hover:bg-[var(--action)]/10 focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--action)]"
+        className="shrink-0 inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-hover)] bg-[var(--surface)] px-2 py-1.5 text-xs font-semibold text-[var(--action)] transition-colors hover:border-[var(--action)] hover:bg-[var(--action)]/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--action)]"
       >
         <Terminal className="h-3 w-3 shrink-0" aria-hidden="true" />
         Comando

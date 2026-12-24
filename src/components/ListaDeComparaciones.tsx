@@ -197,7 +197,7 @@ export function ListaDeComparaciones({
         const pctCambio = test.fps_change_percent;
 
         return (
-          <li key={test.id} className="relative group flex items-stretch">
+          <li key={test.id} className="relative flex items-stretch">
             {/*
               H1 · [6.4.D] Aquí había un `<div role="button">` que **contenía** el botón
               de eliminar: contenido interactivo anidado dentro de un control. El HTML
@@ -211,20 +211,20 @@ export function ListaDeComparaciones({
               foco. El `stopPropagation` y el `onKeyDown` defensivos desaparecen: ya no
               hay propagación que detener porque no hay anidamiento.
 
-              La fila sigue siendo compacta: el botón de abrir ocupa el ancho
-              disponible y el de eliminar se superpone a su derecha, fuera del flujo.
+              El botón de abrir ocupa el ancho disponible y muestra una acción explícita.
+              El de eliminar reserva su propio espacio en el flujo.
             */}
             <button
               type="button"
               onClick={() => onAbrir(test)}
-              aria-label={`${nombreLegible(test.game_name)}: ${et.antes} ${test.before_fps.toFixed(1)} FPS, ${et.despues} ${test.after_fps.toFixed(1)} FPS. ${titulo}`}
-              className="flex-1 min-w-0 flex items-center gap-3 pl-3 sm:pl-4 pr-16 sm:pr-20 py-2.5 text-left hover:bg-[var(--bg)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--action)]"
+              aria-label={`${nombreLegible(test.game_name)}: ${et.antes} ${test.before_fps.toFixed(1)} FPS, ${et.despues} ${test.after_fps.toFixed(1)} FPS. ${titulo}. Ver comparación`}
+              className="group flex-1 min-w-0 flex flex-wrap items-center gap-3 pl-3 sm:pl-4 pr-2 py-2.5 text-left hover:bg-[var(--bg)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--action)]"
             >
               {/* Juego (solo cuando cambia) y la línea de identificación.
                   [6.4.D · F03] El juego deja de ser una línea más: es lo que identifica
                   la fila. La conclusión ya no se trunca a una línea corta, porque
                   truncarla perdía justo lo que dice el veredicto. */}
-              <div className="min-w-0 flex-1">
+              <div className="min-w-0 flex-1 basis-48">
                 <p
                   className={`text-[15px] font-semibold text-[var(--text)] ${
                     mismoJuego ? 'sr-only' : 'truncate'
@@ -264,7 +264,7 @@ export function ListaDeComparaciones({
                   diferencia observada. Antes los FPS iban a 12 px dentro de un párrafo y
                   el porcentaje a 14 px, así que la fila no se podía leer de un vistazo.
                   El color NO sale del signo: la magnitud va en texto normal. */}
-              <div className="flex items-center gap-3 shrink-0 sm:gap-5">
+              <div className="flex flex-wrap items-center gap-3 min-w-0 sm:gap-5">
                 <div
                   className="text-right whitespace-nowrap"
                   data-testid={`fps-${test.id}`}
@@ -292,29 +292,23 @@ export function ListaDeComparaciones({
                   <p className="text-[11px] text-[var(--text-dim)]">observado</p>
                 </div>
               </div>
+              <span className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-hover)] bg-[var(--surface)] px-2 py-1.5 text-xs font-semibold text-[var(--text)] group-hover:border-[var(--action)] group-hover:text-[var(--action)]">
+                Ver comparación
+                <ChevronRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+              </span>
             </button>
 
-            {/*
-              H1 · el segundo control, **hermano** del anterior y no dentro de él. Se
-              superpone a la derecha de la fila para que el conjunto siga siendo compacto,
-              y por eso el botón de abrir reserva ese hueco con `pr-16 sm:pr-20`.
-            */}
-            <div className="absolute inset-y-0 right-0 flex items-center gap-1 pr-3 sm:pr-4 pointer-events-none">
+            {/* H1 · Eliminar sigue siendo un control independiente, fuera del botón de abrir. */}
+            <div className="shrink-0 flex items-center pr-3 sm:pr-4">
               <button
                 type="button"
                 onClick={() => onEliminar(test)}
-                className="pointer-events-auto p-1.5 rounded-lg text-[var(--text-dim)] hover:text-[var(--error)] hover:bg-error/10 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--error)]"
+                className="p-1.5 rounded-lg text-[var(--text-dim)] hover:text-[var(--error)] hover:bg-error/10 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--error)]"
                 title="Eliminar esta comparación"
                 aria-label={`Eliminar la comparación de ${test.game_name || 'este juego'}`}
               >
                 <Trash2 className="w-4 h-4" aria-hidden="true" />
               </button>
-
-              {/* La flecha es decorativa: no es un control y no debe capturar el puntero. */}
-              <ChevronRight
-                className="pointer-events-none w-4 h-4 text-[var(--text-dim)] group-hover:text-[var(--action)] transition-colors"
-                aria-hidden="true"
-              />
             </div>
           </li>
         );

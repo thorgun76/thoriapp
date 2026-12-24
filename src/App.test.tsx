@@ -1095,7 +1095,7 @@ async function editar() {
 }
 
 /**
- * ¿Sigue abierta la ficha? Se reconoce por su breadcrumb («← Biblioteca / Juego A»), que
+ * ¿Sigue abierta la ficha? Se reconoce por su breadcrumb («← Biblioteca» y «Juego A»), que
  * solo se pinta dentro de la ficha. Buscar «Comando de lanzamiento» no sirve: también es
  * el `aria-label` del editor de la barra lateral.
  */
@@ -1412,6 +1412,74 @@ describe('6.5.D.3 · Pruebas del juego integradas en el área principal', () => 
     await abrirJuegoDesdeBiblioteca();
     await entrarEnPruebas();
   }
+
+  it(
+    '[6.5.F.2] la cabecera persistente reúne una sola vez las pestañas y el acceso a pruebas',
+    async () => {
+      render(montar());
+      await abrirJuegoDesdeBiblioteca();
+      const cabecera = screen.getByRole('navigation', { name: 'Navegación de la ficha del juego' });
+      expect(cabecera.classList.contains('sticky')).toBe(true);
+      expect(cabecera.classList.contains('top-0')).toBe(true);
+      expect(cabecera.classList.contains('flex-wrap')).toBe(true);
+      expect(cabecera.querySelector('p')?.parentElement).toBe(cabecera);
+      expect(screen.getByRole('tablist', { name: 'Secciones del juego' }).parentElement).toBe(cabecera);
+      expect(botonPruebas()?.parentElement).toBe(cabecera);
+      expect(cabecera.querySelector('strong')?.classList.contains('truncate')).toBe(true);
+      expect(cabecera.querySelector('strong')?.getAttribute('title')).toBeTruthy();
+      const scroller = cabecera.closest('.overflow-y-auto');
+      expect(scroller?.classList.contains('scroll-pt-40')).toBe(true);
+      expect(scroller?.classList.contains('md:scroll-pt-28')).toBe(true);
+      expect(scroller?.classList.contains('xl:scroll-pt-16')).toBe(true);
+      expect(cabecera.querySelectorAll('[role="tab"]')).toHaveLength(2);
+      expect(screen.getAllByRole('button', { name: 'Pruebas del juego' })).toHaveLength(1);
+      expect(cabecera.contains(botonPruebas()!)).toBe(true);
+      const compat = screen.getByRole('tab', { name: /Compatibilidad/ });
+      const optim = screen.getByRole('tab', { name: /Optimización/ });
+      const inicio = document.getElementById('secciones-del-juego')!;
+      expect(inicio).not.toBeNull();
+      const salto = vi.fn();
+      Object.defineProperty(inicio, 'scrollIntoView', { configurable: true, value: salto });
+      fireEvent.click(compat);
+      expect(compat.getAttribute('aria-selected')).toBe('true');
+      expect(optim.getAttribute('aria-selected')).toBe('false');
+      fireEvent.click(optim);
+      expect(optim.getAttribute('aria-selected')).toBe('true');
+      expect(await screen.findByLabelText('Buscar ajuste')).toBeTruthy();
+      expect(salto).toHaveBeenCalledTimes(2);
+      expect(salto).toHaveBeenCalledWith({ block: 'start', behavior: 'auto' });
+    },
+    D3
+  );
+
+  it(
+    '[6.5.F.2] al entrar desde una ficha desplazada y volver restaura posición y el mismo botón',
+    async () => {
+      render(montar());
+      await abrirJuegoDesdeBiblioteca();
+      const b = botonPruebas()!;
+      const scroller = b.closest('.overflow-y-auto') as HTMLDivElement;
+      expect(scroller).not.toBeNull();
+      scroller.scrollTop = 320;
+      await entrarEnPruebas();
+      expect(screen.queryByRole('button', { name: 'Pruebas del juego' })).toBeNull();
+      expect(scroller.classList.contains('scroll-pt-56')).toBe(true);
+      expect(scroller.classList.contains('md:scroll-pt-44')).toBe(true);
+      expect(scroller.classList.contains('xl:scroll-pt-28')).toBe(true);
+      const cabecera = screen.getByTestId('navegacion-pruebas-juego');
+      expect(cabecera.classList.contains('sticky')).toBe(true);
+      expect(cabecera.closest('.overflow-y-auto')).toBe(scroller);
+      scroller.scrollTop = 80;
+      fireEvent.click(document.querySelector('[aria-label="Volver a la ficha del juego"]')!);
+      await waitFor(() => {
+        expect(scroller.scrollTop).toBe(320);
+        expect(document.activeElement).toBe(b);
+      }, { timeout: 10000 });
+      expect(botonPruebas()).toBe(b);
+      expect(scroller.classList.contains('scroll-pt-40')).toBe(true);
+    },
+    D3
+  );
 
   it(
     'la vista de pruebas es descendiente del main, no un modal flotante',

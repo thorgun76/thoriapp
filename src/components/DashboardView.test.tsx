@@ -398,8 +398,8 @@ describe('Comparaciones · detalle individual de un participante (C.1.D.3)', () 
     fireEvent.click(antes);
     expect(screen.getByTestId('detalle-grabacion')).toBeTruthy();
 
-    // Y se puede volver para consultar el otro lado.
-    fireEvent.click(screen.getByTestId('detalle-volver'));
+    // Y se puede volver para consultar el otro lado, con destino explícito.
+    fireEvent.click(screen.getByRole('button', { name: 'Volver a la comparación' }));
     fireEvent.click(await screen.findByTestId('abrir-detalle-participante-test1'));
     expect(screen.getByTestId('detalle-grabacion')).toBeTruthy();
   });
@@ -572,7 +572,8 @@ describe('Comparaciones · detalle individual de un participante (C.1.D.3)', () 
     rerender(<DashboardView />);
     expect(screen.getByTestId('detalle-grabacion')).toBeTruthy();
 
-    expect(() => fireEvent.click(screen.getByTestId('detalle-volver'))).not.toThrow();
+    // No anuncia una comparación que ya no consta: vuelve a su listado.
+    expect(() => fireEvent.click(screen.getByRole('button', { name: 'Volver a Comparaciones' }))).not.toThrow();
     expect(screen.queryByTestId('detalle-grabacion')).toBeNull();
   });
 

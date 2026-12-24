@@ -33,16 +33,9 @@ export const GAME_TABS: TabDef[] = [
 ];
 
 /**
- * Selector de pestaña de la vista de juego.
- *
- * Son dos tarjetas grandes (icono en un cuadro de color + título + resumen) en
- * vez de pestañas finas: es la decisión que más cambia lo que se ve debajo, y
- * como pestaña de texto competía en peso con el comando de lanzamiento.
- *
- * Siguen siendo pestañas (`role="tab"` + `aria-selected`), no enlaces: cambian el
- * contenido de la misma pantalla. La activa se marca con tres señales a la vez
- * (fondo teñido, borde de 2 px a color y título en blanco) para que no dependa
- * solo del color.
+ * Selector compacto de la cabecera persistente de la ficha.
+ * Conserva la semántica y las tres señales de selección (fondo, borde y título).
+ * Los resúmenes siguen disponibles al lector de pantalla y como ayuda al pasar el ratón.
  */
 export function GameTabs({
   view,
@@ -54,7 +47,7 @@ export function GameTabs({
 }) {
   return (
     <div
-      className="mb-6 grid grid-cols-1 sm:grid-cols-2 gap-4"
+      className="flex flex-wrap items-center gap-2 min-w-0 max-w-full"
       role="tablist"
       aria-label="Secciones del juego"
     >
@@ -67,30 +60,31 @@ export function GameTabs({
             type="button"
             aria-selected={active}
             onClick={() => onSelect(id)}
-            className={`group flex items-center gap-3 p-3.5 rounded-xl border-2 text-left cursor-pointer transition-colors duration-200 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-action focus-visible:ring-offset-[var(--bg)] ${
+            title={hint}
+            className={`group flex min-w-0 max-w-full items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border-2 text-left cursor-pointer transition-colors duration-200 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-action focus-visible:ring-offset-[var(--bg)] ${
               active
                 ? 'bg-action/10 border-action'
                 : 'bg-[var(--surface)] border-[var(--border)] hover:border-action/40 hover:bg-[var(--card-hover)]'
             }`}
           >
             <span
-              className={`flex items-center justify-center w-10 h-10 rounded-lg shrink-0 transition-colors duration-200 motion-reduce:transition-none ${
+              className={`hidden sm:flex items-center justify-center w-5 h-5 rounded shrink-0 transition-colors duration-200 motion-reduce:transition-none ${
                 active
                   ? 'bg-action text-[var(--bg)]'
                   : 'bg-action/15 text-[var(--action)] group-hover:bg-action/25'
               }`}
             >
-              <Icon className="w-5 h-5" aria-hidden="true" />
+              <Icon className="w-4 h-4" aria-hidden="true" />
             </span>
             <span className="min-w-0">
               <span
-                className={`block text-base font-bold leading-tight ${
+                className={`block text-sm font-semibold leading-tight break-words ${
                   active ? 'text-white' : 'text-[var(--text)]'
                 }`}
               >
                 {label}
               </span>
-              <span className="block text-xs text-[var(--text-muted)] mt-0.5">{hint}</span>
+              <span className="sr-only">{hint}</span>
             </span>
           </button>
         );

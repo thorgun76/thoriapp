@@ -581,7 +581,10 @@ describe('PruebasJuego (historial del juego abierto)', () => {
 
   it('el cierre no borra nada', async () => {
     const { onClose } = renderVista();
-    fireEvent.click(screen.getByLabelText('Volver a la ficha del juego'));
+    const volver = screen.getByRole('button', { name: 'Volver a la ficha del juego' });
+    expect(volver.textContent?.trim()).toBe('← Volver a la ficha');
+    expect(volver.classList.contains('border')).toBe(true);
+    fireEvent.click(volver);
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(deleteBenchmark).not.toHaveBeenCalled();
     expect(deleteBenchmarksForGame).not.toHaveBeenCalled();
@@ -864,7 +867,11 @@ describe('PruebasJuego · detalle individual (C.1.D.3)', () => {
     await screen.findByText('Historial de 2 grabaciones');
 
     await abrirDetalle('d1');
-    fireEvent.click(screen.getByTestId('detalle-volver'));
+    const cabecera = screen.getByTestId('navegacion-pruebas-juego');
+    const volver = within(cabecera).getByRole('button', { name: 'Volver al historial' });
+    expect(screen.getAllByRole('button', { name: 'Volver al historial' })).toHaveLength(1);
+    expect(within(screen.getByTestId('detalle-grabacion')).queryByTestId('detalle-volver')).toBeNull();
+    fireEvent.click(volver);
 
     const origen = await screen.findByTestId('abrir-detalle-d1');
     expect(document.activeElement).toBe(origen);
@@ -994,6 +1001,8 @@ describe('PruebasJuego · comparaciones guardadas (6.5.D.1)', () => {
     renderVista();
     const historial = await screen.findByRole('tab', { name: 'Historial' });
     expect(historial.getAttribute('aria-selected')).toBe('true');
+    const panelHistorial = screen.getByRole('tabpanel', { name: 'Historial' });
+    expect(historial.getAttribute('aria-controls')).toBe(panelHistorial.id);
 
     const comparaciones = screen.getByRole('tab', { name: /Comparaciones guardadas/ });
     expect(comparaciones.getAttribute('aria-selected')).toBe('false');
@@ -1001,6 +1010,8 @@ describe('PruebasJuego · comparaciones guardadas (6.5.D.1)', () => {
     fireEvent.click(comparaciones);
     expect(comparaciones.getAttribute('aria-selected')).toBe('true');
     expect(historial.getAttribute('aria-selected')).toBe('false');
+    expect(comparaciones.getAttribute('aria-controls')).toBe(screen.getByRole('tabpanel', { name: /Comparaciones guardadas/ }).id);
+    expect(historial.hasAttribute('aria-controls')).toBe(false);
   });
 
   it('muestra solo las comparaciones que Rust asocia al juego, no las que coinciden por nombre', async () => {
@@ -1068,6 +1079,110 @@ describe('PruebasJuego · comparaciones guardadas (6.5.D.1)', () => {
     fireEvent.click(botones[0]);
     return screen.getByTestId('detalle-grabacion');
   };
+
+  it('integrada: el retorno sticky usa el área principal y consultar un participante conserva scroll y foco', async () => {
+    loadComparisons.mockResolvedValue([guardada('cmp_1')]);
+    presentacionDeJuego.mockResolvedValue(resolucionDe(['cmp_1']));
+    const ref = { current: null as HTMLDivElement | null };
+    render(
+      <div ref={ref} className="overflow-y-auto scroll-pt-56 md:scroll-pt-44 xl:scroll-pt-28">
+        <PruebasJuego
+          appid={1623730}
+          gameName="Palworld"
+          onClose={vi.fn()}
+          onMedir={vi.fn()}
+          contenedorDesplazamiento={ref}
+        />
+      </div>
+    );
+    fireEvent.click(await screen.findByRole('tab', { name: /Comparaciones guardadas/ }));
+    fireEvent.click(await screen.findByTestId('guardada-cmp_1'));
+    const retorno = await screen.findByRole('button', { name: 'Volver al listado de comparaciones' });
+    const cabecera = screen.getByTestId('navegacion-pruebas-juego');
+    expect(within(cabecera).getByRole('button', { name: 'Volver a la ficha del juego' })).toBeTruthy();
+    expect(within(cabecera).getAllByRole('tab')).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: 'Volver al listado de comparaciones' })).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Volver a Comparaciones' })).toBeNull();
+    expect(retorno.closest('header')).toBe(screen.getByTestId('navegacion-pruebas-juego'));
+    expect(screen.getByTestId('navegacion-pruebas-juego').classList.contains('sticky')).toBe(true);
+    expect(retorno.closest('.overflow-y-auto')).toBe(ref.current);
+    expect(retorno.closest('.overflow-hidden')).toBeNull();
+    expect(ref.current).not.toBeNull();
+
+    const participante = (await screen.findAllByTestId(/^abrir-detalle-participante-/))[0];
+    const idOrigen = participante.getAttribute('data-testid')!;
+    ref.current!.scrollTop = 220;
+    fireEvent.click(participante);
+    expect(ref.current!.scrollTop).toBe(0);
+    const volverParticipante = within(cabecera).getByRole('button', { name: 'Volver a la comparación' });
+    expect(screen.getAllByRole('button', { name: 'Volver a la comparación' })).toHaveLength(1);
+    expect(within(screen.getByTestId('detalle-grabacion')).queryByTestId('detalle-volver')).toBeNull();
+    fireEvent.click(volverParticipante);
+    expect(ref.current!.scrollTop).toBe(220);
+    expect(document.activeElement).toBe(screen.getByTestId(idOrigen));
+    expect(screen.getByRole('button', { name: 'Volver al listado de comparaciones' }).closest('.overflow-y-auto')).toBe(ref.current);
+
+    // Al salir del detalle, se recupera el listado original y la pestaña recibe el foco.
+    fireEvent.click(within(cabecera).getByRole('button', { name: 'Volver al listado de comparaciones' }));
+    expect(await screen.findByTestId('guardada-cmp_1')).toBeTruthy();
+    expect(within(cabecera).queryByRole('button', { name: 'Volver al listado de comparaciones' })).toBeNull();
+    expect(document.activeElement).toBe(within(cabecera).getByRole('tab', { name: /Comparaciones guardadas/ }));
+    expect(ref.current!.scrollTop).toBe(0);
+  });
+
+
+  it('[6.5.F.2.C.6] cambiar de pestaña reinicia su lectura y Escape solo cierra el detalle visible', async () => {
+    loadBenchmarksForGame.mockResolvedValue([bench('d1', 1)]);
+    loadComparisons.mockResolvedValue([guardada('cmp_1')]);
+    presentacionDeJuego.mockResolvedValue(resolucionDe(['cmp_1']));
+    const { onClose } = renderVista();
+    const cabecera = screen.getByTestId('navegacion-pruebas-juego');
+    const historial = within(cabecera).getByRole('tab', { name: 'Historial' });
+    const comparaciones = within(cabecera).getByRole('tab', { name: /Comparaciones guardadas/ });
+    expect(within(cabecera).queryByTestId('detalle-volver')).toBeNull();
+
+    fireEvent.click(await screen.findByTestId('abrir-detalle-d1'));
+    expect(within(cabecera).getByRole('button', { name: 'Volver al historial' })).toBeTruthy();
+    cuerpo().scrollTop = 320;
+    fireEvent.click(comparaciones);
+    expect(cuerpo().scrollTop).toBe(0);
+    expect(within(cabecera).queryByTestId('detalle-volver')).toBeNull();
+    fireEvent.click(await screen.findByTestId('guardada-cmp_1'));
+    fireEvent.click((await screen.findAllByTestId(/^abrir-detalle-participante-/))[0]);
+    expect(within(cabecera).getByRole('button', { name: 'Volver a la comparación' })).toBeTruthy();
+
+    fireEvent.click(historial);
+    expect(within(cabecera).getByRole('button', { name: 'Volver al historial' })).toBeTruthy();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('detalle-grabacion')).toBeNull();
+    expect(await screen.findByTestId('abrir-detalle-d1')).toBeTruthy();
+    fireEvent.click(comparaciones);
+    expect(within(cabecera).getByRole('button', { name: 'Volver a la comparación' })).toBeTruthy();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(within(cabecera).getByRole('button', { name: 'Volver al listado de comparaciones' })).toBeTruthy();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(await screen.findByTestId('guardada-cmp_1')).toBeTruthy();
+    expect(within(cabecera).queryByRole('button', { name: 'Volver al listado de comparaciones' })).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('[6.5.F.2.C.6] si la comparación desaparece, anuncia retorno al listado y enfoca su pestaña', async () => {
+    loadComparisons.mockResolvedValue([guardada('cmp_1')]);
+    presentacionDeJuego.mockResolvedValue(resolucionDe(['cmp_1']));
+    renderVista();
+    await abrirDetalleDeParticipante();
+    const cabecera = screen.getByTestId('navegacion-pruebas-juego');
+    loadComparisons.mockResolvedValue([]);
+    presentacionDeJuego.mockResolvedValue(resolucionDe([]));
+    fireEvent(window, new Event('thoriapp:comparisons-changed'));
+    const retorno = await within(cabecera).findByRole('button', { name: 'Volver al listado de comparaciones' });
+    expect(screen.getByTestId('detalle-grabacion')).toBeTruthy();
+    expect(within(cabecera).queryByRole('button', { name: 'Volver a la comparación' })).toBeNull();
+    fireEvent.click(retorno);
+    expect(screen.queryByTestId('detalle-grabacion')).toBeNull();
+    expect(await screen.findByText(/Este juego no tiene comparaciones guardadas/)).toBeTruthy();
+    expect(document.activeElement).toBe(within(cabecera).getByRole('tab', { name: /Comparaciones guardadas/ }));
+  });
 
   it('[F24] desplegar una sección conserva la posición de lectura', async () => {
     loadComparisons.mockResolvedValue([guardada('cmp_1')]);
@@ -2020,12 +2135,12 @@ describe('PruebasJuego · F25/F29 flujo completo de guardado', () => {
     await waitFor(() =>
       expect(screen.getByText(/01\/11\/2026|01-11-2026|2026-11-01/)).toBeTruthy()
     );
-    // El detalle de la comparación guardada está abierto (sustituye al listado).
-    // El detalle de la comparación guardada está abierto (sustituye al listado).
-    // [6.5.D.3] Ahora conviven dos botones que dicen «Volver»: el de la vista y el del
-    // detalle. La aserción es la misma que antes —hay un «volver» con el que salir del
-    // detalle— pero acotada al que pertenece al detalle, no a una coincidencia cualquiera.
-    expect(screen.getAllByRole('button', { name: /Volver|Atrás/i }).length).toBeGreaterThan(1);
+    // Los dos retornos tienen destinos distintos y el de la comparación es persistente.
+    expect(screen.getByRole('button', { name: 'Volver a la ficha del juego' })).toBeTruthy();
+    const retorno = screen.getByRole('button', { name: 'Volver al listado de comparaciones' });
+    expect(retorno.closest('header')).toBe(screen.getByTestId('navegacion-pruebas-juego'));
+    expect(screen.getByTestId('navegacion-pruebas-juego').classList.contains('sticky')).toBe(true);
+    expect(screen.getByTestId('navegacion-pruebas-juego').classList.contains('top-0')).toBe(true);
 
     // 10. Abrir no pide ninguna evaluación nueva.
     expect(compareBenchmarksEvaluada.mock.calls.length).toBe(evaluaciones);

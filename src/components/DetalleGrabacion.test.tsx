@@ -522,11 +522,38 @@ describe('DetalleGrabacion · controles', () => {
     expect(onVolver).toHaveBeenCalledTimes(1);
   });
 
+  it('[6.5.F.2.C.6] si la cabecera externa ofrece el retorno, no duplica el botón ni oculta la procedencia', () => {
+    renderDetalle(base(), { procedencia: 'comparacion_guardada', onVolver: undefined });
+    expect(screen.queryByTestId('detalle-volver')).toBeNull();
+    expect(screen.getByText('De una comparación guardada')).toBeTruthy();
+    expect(screen.getByTestId('detalle-grabacion')).toBeTruthy();
+  });
+
   it('el acceso al detalle es un botón accesible', () => {
     renderDetalle(base());
     const volver = screen.getByTestId('detalle-volver');
+    expect(volver.classList.contains('border')).toBe(true);
     expect(volver.tagName).toBe('BUTTON');
-    expect(volver.textContent).toContain('Volver');
+    expect(volver.textContent?.trim()).toBe('Volver al historial');
+  });
+
+  it('distingue el retorno a la comparación de su procedencia registrada', () => {
+    const onVolver = vi.fn();
+    const { rerender } = renderDetalle(base(), { procedencia: 'comparacion_guardada', onVolver });
+    fireEvent.click(screen.getByRole('button', { name: 'Volver a la comparación' }));
+    expect(onVolver).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <DetalleGrabacion
+        bench={base()}
+        procedencia="comparacion_guardada"
+        destinoVolver="comparaciones"
+        onVolver={onVolver}
+      />
+    );
+    expect(screen.getByText('De una comparación guardada')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Volver a Comparaciones' }));
+    expect(onVolver).toHaveBeenCalledTimes(2);
   });
 
   it('no registra listeners propios de Escape: la prioridad la lleva el contenedor', () => {

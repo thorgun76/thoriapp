@@ -90,6 +90,12 @@ describe('ListaDeComparaciones (6.5.C.2)', () => {
     // Un control de apertura por registro (su nombre accesible acaba en los FPS).
     const abrir = screen.getAllByRole('button', { name: /FPS\./ });
     expect(abrir).toHaveLength(2);
+    expect(screen.getAllByText('Ver comparación')).toHaveLength(2);
+    for (const boton of abrir) {
+      expect(boton.textContent).toContain('Ver comparación');
+      expect(boton.querySelector('button')).toBeNull();
+      expect(boton.getAttribute('aria-label')).toContain('Ver comparación');
+    }
 
     fireEvent.click(abrir[1]!);
     expect(onAbrir).toHaveBeenCalledWith(registros[1]);
@@ -97,6 +103,7 @@ describe('ListaDeComparaciones (6.5.C.2)', () => {
     // La acción de borrar es un control **hermano**, y borra la fila a la que se pulsa.
     fireEvent.click(screen.getAllByRole('button', { name: /^Eliminar la comparación/ })[0]!);
     expect(onEliminar).toHaveBeenCalledWith(registros[0]);
+    expect(onAbrir).toHaveBeenCalledTimes(1);
   });
 
   it('sin evaluación guardada se declara que no la hay, sin inventar veredicto', () => {

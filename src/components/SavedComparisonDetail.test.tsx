@@ -131,14 +131,14 @@ function evaluacionConMetricas(
 
 function renderDetail(
   c: BenchmarkComparison,
-  handlers: Partial<{ onDelete: () => void; onCopy: (t: string) => void }> = {},
+  handlers: Partial<{ onBack: () => void; onDelete: () => void; onCopy: (t: string) => void }> = {},
   evaluacion: EvaluacionPersistida | null = evaluacionDe(c)
 ) {
   return render(
     <SavedComparisonDetail
       comparison={c}
       evaluacion={evaluacion}
-      onBack={() => {}}
+      onBack={handlers.onBack ?? (() => {})}
       onDelete={handlers.onDelete ?? (() => {})}
       onCopy={handlers.onCopy ?? (() => {})}
     />
@@ -327,6 +327,28 @@ describe('SavedComparisonDetail: comandos', () => {
 });
 
 describe('SavedComparisonDetail: acciones y accesibilidad', () => {
+  it('conserva un único retorno persistente que llama al callback original', () => {
+    const onBack = vi.fn();
+    renderDetail(cmp(), { onBack });
+    const retornos = screen.getAllByRole('button', { name: 'Volver a Comparaciones' });
+    expect(retornos).toHaveLength(1);
+    expect(retornos[0].classList.contains('border')).toBe(true);
+    expect(retornos[0].parentElement?.classList.contains('sticky')).toBe(true);
+    expect(retornos[0].parentElement?.classList.contains('top-0')).toBe(true);
+    fireEvent.click(retornos[0]);
+    expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('[6.5.F.2.C.6] no duplica el retorno cuando la cabecera externa lo gestiona', () => {
+    const c = cmp();
+    const onDelete = vi.fn();
+    render(<SavedComparisonDetail comparison={c} evaluacion={evaluacionDe(c)} onDelete={onDelete} onCopy={vi.fn()} />);
+    expect(screen.queryByRole('button', { name: 'Volver a Comparaciones' })).toBeNull();
+    expect(screen.getByText('Comparación guardada')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Eliminar comparación/i }));
+    expect(onDelete).toHaveBeenCalledTimes(1);
+  });
+
   it('el botón Eliminar pide confirmación al padre', () => {
     const onDelete = vi.fn();
     renderDetail(cmp(), { onDelete });
@@ -582,6 +604,7 @@ describe('SavedComparisonDetail: panel VS', () => {
     const botones = screen.getAllByRole('button', { name: /^Comando de la / });
     expect(botones).toHaveLength(2);
     expect(botones[0].getAttribute('aria-expanded')).toBe('false');
+    expect(botones.every((boton) => boton.classList.contains('border'))).toBe(true);
 
     // Cerrado no hay comando a la vista; se abre con el botón de su propia prueba.
     expect(document.body.textContent).not.toContain('PROTON_ENABLE_NVAPI=1');
@@ -1022,6 +1045,7 @@ describe('SavedComparisonDetail · F4 «Ver detalle» siempre visible', () => {
       );
       expect(rotulo).toBeTruthy();
       expect(rotulo!.textContent).toBe('Ver detalle');
+      expect(boton.classList.contains('border')).toBe(true);
       // Ni el rótulo ni sus ancestros deciden ocultarlo por ancho: el botón tampoco era
       // una zona pulsable más grande, así que no hay motivo para esconder el texto.
       let actual: Element | null = rotulo!;

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { RefObject } from 'react';
-import { AlertTriangle, ArrowRight, Check, Info, Save } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, ArrowRight, Check, Info, Save } from 'lucide-react';
 import type { Benchmark } from '../lib/types';
 import { useBenchmarks } from '../hooks/useBenchmarks';
 import { useConfirm, useToast } from '../hooks/useConfirm';
@@ -308,10 +308,9 @@ export function PruebasJuego({
   /**
    * [C.1.D.3 · F2] Desplazamiento y foco del acceso de origen.
    *
-   * Aquí el contenedor que desplaza **no** es el de `App.tsx`: es el cuerpo de esta misma
-   * ventana (`div.flex-1.overflow-y-auto`, más abajo). Por eso se guarda una referencia al
-   * elemento y no se busca el de la página: hay un solo propietario del scroll por superficie
-   * y confundirlos restauraría una posición en el contenedor equivocado.
+   * El cuerpo es el fallback del montaje aislado; en App el propietario efectivo es el
+   * contenedor recibido por referencia (D3-A2). No se busca subiendo por los ancestros:
+   * capturar y restaurar deben actuar siempre sobre el mismo nodo.
    */
   const cuerpoRef = useRef<HTMLDivElement | null>(null);
   const desplazamientoPrevio = useRef<number | null>(null);
@@ -454,6 +453,7 @@ export function PruebasJuego({
    * comparaciones guardadas son una consulta puntual.
    */
   const [pestana, setPestana] = useState<'historial' | 'comparaciones'>('historial');
+  const pestanaComparacionesRef = useRef<HTMLButtonElement>(null);
 
   const guardadas = useSavedComparisons(notify);
 
@@ -646,11 +646,29 @@ export function PruebasJuego({
     // [D3-A2] Mismo propietario efectivo que el resto de la vista; ver `contenedorDesplazable`.
     scroller: contenedorDesplazable,
     origenDelFoco: () =>
-      document.querySelector<HTMLElement>('[data-testid^="abrir-detalle-participante-"]'),
+      document.querySelector<HTMLElement>('[data-testid^="abrir-detalle-participante-"]') ??
+      pestanaComparacionesRef.current,
     bloqueadoPorConfirmacion: !!confirmState,
     // El orden de Escape lo decide el listener único de esta ventana (hay cuatro niveles).
     gestionaEscape: false,
   });
+
+  // [6.5.F.2.C.6] La cabecera es la única zona de navegación de la subvista. En App
+  // todas sus vistas comparten el scroller externo; el montaje aislado conserva su cuerpo.
+  const navegacionIntegrada = !!contenedorDesplazamiento;
+
+  // Se deriva del panel VISIBLE: cambiar de pestaña no descarta el detalle de la otra.
+  // No hay un segundo estado de navegación ni un segundo propietario del retorno.
+  let nivelDeRetorno: 'participante' | 'comparacion' | 'grabacion' | null = null;
+  if (pestana === 'comparaciones') {
+    if (detalleGuardada.abierto) nivelDeRetorno = 'participante';
+    else if (seleccionada) nivelDeRetorno = 'comparacion';
+  } else if (detalle) {
+    nivelDeRetorno = 'grabacion';
+  }
+  let etiquetaDeRetorno = 'Volver al listado';
+  if (nivelDeRetorno === 'grabacion') etiquetaDeRetorno = 'Volver al historial';
+  else if (nivelDeRetorno === 'participante' && seleccionada) etiquetaDeRetorno = 'Volver a la comparación';
 
   /**
    * Durante un guardado pendiente no se navega.
@@ -768,9 +786,13 @@ export function PruebasJuego({
         avisarBloqueado();
         return;
       }
+      if (nueva === pestana) return;
+      // Ahora se puede cambiar de pestaña desde cualquier posición de lectura.
+      // No se arrastra el desplazamiento de un panel a otro ni se descartan sus detalles.
+      desplazar(contenedorDesplazable(), 0);
       setPestana(nueva);
     },
-    [avisarBloqueado]
+    [avisarBloqueado, contenedorDesplazable, pestana]
   );
   const cerrarSiSePuede = useCallback(() => {
     if (guardadoEnVueloRef.current) {
@@ -780,63 +802,43 @@ export function PruebasJuego({
     onClose();
   }, [notify, onClose]);
 
+  // El control de cabecera y Escape recorren los mismos niveles visibles. Los retornos
+  // de grabaciones conservan sus efectos originales de restauración de scroll y foco.
+  const volverContextual = useCallback(() => {
+    if (guardadoEnVueloRef.current) {
+      avisarBloqueado();
+      return;
+    }
+    if (nivelDeRetorno === 'participante') {
+      detalleGuardada.cerrar();
+    } else if (nivelDeRetorno === 'grabacion') {
+      setDetalle(null);
+    } else if (nivelDeRetorno === 'comparacion') {
+      // El botón contextual desaparece al mostrar el listado. La pestaña estable queda
+      // como destino de foco, y el listado se presenta desde su comienzo.
+      setComparacionAbierta(null);
+      desplazar(contenedorDesplazable(), 0);
+      pestanaComparacionesRef.current?.focus({ preventScroll: true });
+    }
+  }, [nivelDeRetorno, detalleGuardada.cerrar, avisarBloqueado, contenedorDesplazable]);
+
   /**
-   * Escape, con la prioridad **en el contenedor** (C.1.D.3 · §9).
-   *
-   * `useConfirm` y esta ventana registran listeners en `window`, y `stopPropagation` no evita
-   * que otro listener del mismo `window` se ejecute. Por eso el orden se decide aquí, en un
-   * único listener, en vez de añadir uno en `DetalleGrabacion` que competiría con ellos:
-   *
-   *  1. Confirmación abierta → la cierra su listener; esta ventana no hace nada.
-   *  2. Detalle de participante dentro de una comparación guardada.
-   *  3. Detalle de la comparación guardada (vuelve al listado).
-   *  4. Detalle de una grabación del historial.
-   *  5. Sin nada abierto → se cierra la ventana, como siempre.
-   *
-   * La rama 1 se acredita además con una prueba que abre la confirmación con el detalle
-   * abierto y comprueba que el detalle sigue visible.
-   *
-   * [6.5.D.1] El efecto se declara **después** de `detalle`, `pestana`, `seleccionada` y
-   * `detalleGuardada`: los necesita en su lista de dependencias.
+   * Escape mantiene un único listener: primero la confirmación, luego el detalle del
+   * panel visible, finalmente la salida a la ficha con su guarda de guardado pendiente.
+   * Un detalle conservado en la otra pestaña nunca intercepta este gesto.
    */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      // Un solo listener decide el orden de los cuatro niveles (6.5.D.1). `stopPropagation`
-      // no bastaría: los demás listeners están en el mismo `window` y se ejecutarían igual.
-      //   1. Confirmación abierta → la cierra `useConfirm`; aquí no se hace nada.
-      //   2. Detalle de participante dentro de una comparación guardada.
-      //   3. Detalle de la comparación guardada (vuelve al listado).
-      //   4. Detalle de una grabación del historial.
-      //   5. Nada abierto → se cierra la ventana.
-      if (confirmState) return;
-      if (detalleGuardada.abierto) {
-        detalleGuardada.cerrar();
+      if (e.key !== 'Escape' || confirmState) return;
+      if (nivelDeRetorno) {
+        volverContextual();
         return;
       }
-      if (pestana === 'comparaciones' && seleccionada) {
-        setComparacionAbierta(null);
-        return;
-      }
-      if (detalle) {
-        setDetalle(null);
-        return;
-      }
-      // [6.5.D.2] Con un guardado pendiente, Escape no cierra la ventana: la operación
-      // puede estar escribiendo. Se avisa y se conserva todo lo demás. Al terminar, esta
-      // rama vuelve a comportarse como siempre.
       cerrarSiSePuede();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [
-    cerrarSiSePuede,
-    detalle,
-    confirmState,
-    detalleGuardada,
-    pestana,
-    seleccionada,
-  ]);
+  }, [cerrarSiSePuede, confirmState, nivelDeRetorno, volverContextual]);
 
   /**
    * ¿Se puede ofrecer el guardado de la pareja presentada?
@@ -905,96 +907,112 @@ export function PruebasJuego({
       región, pero desaparece `role="dialog"`/`aria-modal`: no hay diálogo que atrapar.
     */
     <section aria-labelledby="titulo-pruebas-juego" className="flex flex-col">
-      {/* [6.5.D.1] Todo el panel participa de una sola altura: el cuerpo es quien desplaza
-          (`min-h-0` + `overflow-y-auto`) para que el pie y las pestañas no se muevan. */}
-      <div className="relative flex flex-col rounded-2xl bg-[var(--bg)] border border-[var(--border)] overflow-hidden">
-        <header className="flex items-start justify-between gap-3 px-6 py-4 border-b border-[var(--border)] bg-[var(--surface)] shrink-0">
-          <div className="min-w-0">
+      {/* La cabecera sticky debe quedar en el scroller real, sin los overflow del antiguo modal. */}
+      <div className={`relative flex flex-col rounded-2xl bg-[var(--bg)] border border-[var(--border)] ${
+        navegacionIntegrada ? 'overflow-visible' : 'overflow-hidden'
+      }`}>
+        <header
+          data-testid="navegacion-pruebas-juego"
+          className="sticky top-0 z-10 flex min-w-0 flex-col gap-2 px-3 sm:px-6 py-2 border-b border-[var(--border)] bg-[var(--surface)] shrink-0 rounded-t-2xl"
+        >
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0">
             <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--text-dim)]">
               Pruebas del juego
             </p>
-            <h2 id="titulo-pruebas-juego" className="text-lg font-bold text-[var(--text)] truncate">
+            <h2 id="titulo-pruebas-juego" title={gameName} className="min-w-0 text-base font-bold text-[var(--text)] truncate">
               {gameName}
             </h2>
           </div>
-          {/*
-            [6.5.D.3 · D3-F3] La X del modal pasa a ser «volver», como en la ficha. Sigue
-            deshabilitada durante un guardado y su etiqueta accesible es la misma que usa
-            la navegación de la ficha, para que no haya dos formas de decir «volver».
-          */}
-          <button
-            type="button"
-            onClick={cerrarSiSePuede}
-            disabled={navegacionBloqueada}
-            className="shrink-0 flex items-center gap-1.5 px-2 py-1 rounded-lg text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--action)] hover:underline transition-colors disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:no-underline"
-            aria-label="Volver a la ficha del juego"
-          >
-            ← Volver
-          </button>
+          <nav aria-label="Navegación de las pruebas del juego" className="flex min-w-0 flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={cerrarSiSePuede}
+              disabled={navegacionBloqueada}
+              className="inline-flex shrink-0 max-w-full items-center gap-1.5 rounded-lg border border-[var(--border-hover)] bg-[var(--surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text)] transition-colors hover:border-[var(--action)] hover:text-[var(--action)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--action)] disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:border-[var(--border-hover)] disabled:hover:text-[var(--text)]"
+              aria-label="Volver a la ficha del juego"
+            >
+              ← Volver a la ficha
+            </button>
+            <div
+              role="tablist"
+              aria-label="Contenido de las pruebas del juego"
+              className="flex min-w-0 max-w-full flex-wrap items-center gap-2"
+            >
+              <button
+                type="button"
+                role="tab"
+                id="pestana-historial"
+                aria-selected={pestana === 'historial'}
+                aria-controls={pestana === 'historial' ? 'panel-historial' : undefined}
+                onClick={() => cambiarPestana('historial')}
+                className={`max-w-full rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--action)] ${
+                  pestana === 'historial'
+                    ? 'bg-action/10 border-[var(--action)] text-[var(--text)]'
+                    : 'bg-[var(--surface)] border-[var(--border-hover)] text-[var(--text-muted)] hover:border-[var(--action)] hover:text-[var(--text)]'
+                }`}
+              >
+                Historial
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id="pestana-comparaciones"
+                ref={pestanaComparacionesRef}
+                aria-selected={pestana === 'comparaciones'}
+                aria-controls={pestana === 'comparaciones' ? 'panel-comparaciones' : undefined}
+                onClick={() => cambiarPestana('comparaciones')}
+                className={`max-w-full rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--action)] ${
+                  pestana === 'comparaciones'
+                    ? 'bg-action/10 border-[var(--action)] text-[var(--text)]'
+                    : 'bg-[var(--surface)] border-[var(--border-hover)] text-[var(--text-muted)] hover:border-[var(--action)] hover:text-[var(--text)]'
+                }`}
+              >
+                Comparaciones guardadas
+                {contadorDeComparaciones !== null && (
+                  <span className="ml-1.5 text-xs text-[var(--text-dim)] tabular-nums">
+                    ({contadorDeComparaciones})
+                  </span>
+                )}
+              </button>
+            </div>
+
+            {nivelDeRetorno && (
+              <button
+                type="button"
+                onClick={volverContextual}
+                disabled={navegacionBloqueada}
+                aria-label={etiquetaDeRetorno === 'Volver al listado' ? 'Volver al listado de comparaciones' : undefined}
+                data-testid={nivelDeRetorno === 'comparacion' ? undefined : 'detalle-volver'}
+                className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[var(--border-hover)] bg-[var(--surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text)] transition-colors hover:border-[var(--action)] hover:text-[var(--action)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--action)] disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <ArrowLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
+                {etiquetaDeRetorno}
+              </button>
+            )}
+          </nav>
         </header>
 
-        {/*
-          Pestañas. Los contadores solo se muestran cuando el dato es fiable: el de
-          comparaciones sale del inventario resuelto por Rust, y no se pinta mientras se
-          está cargando, si falló o si la identidad no permite afirmar cuáles son del juego.
-          Un número inventado o desactualizado sería peor que ninguno.
-        */}
         <div
-          role="tablist"
-          aria-label="Contenido de las pruebas del juego"
-          className="flex items-center gap-1 px-4 sm:px-6 pt-3 border-b border-[var(--border)] shrink-0"
+          ref={cuerpoRef}
+          role="tabpanel"
+          id={`panel-${pestana}`}
+          aria-labelledby={`pestana-${pestana}`}
+          className={`flex-1 min-h-0 p-6 space-y-5 ${
+            navegacionIntegrada ? 'overflow-visible' : 'overflow-y-auto scroll-pt-14'
+          }`}
         >
-          <button
-            type="button"
-            role="tab"
-            id="pestana-historial"
-            aria-selected={pestana === 'historial'}
-            aria-controls="panel-historial"
-            onClick={() => cambiarPestana('historial')}
-            className={`px-3 py-2 text-sm font-semibold rounded-t-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--action)] ${
-              pestana === 'historial'
-                ? 'text-[var(--text)] border-b-2 border-[var(--action)]'
-                : 'text-[var(--text-muted)] hover:text-[var(--text)] border-b-2 border-transparent'
-            }`}
-          >
-            Historial
-          </button>
-          <button
-            type="button"
-            role="tab"
-            id="pestana-comparaciones"
-            aria-selected={pestana === 'comparaciones'}
-            aria-controls="panel-comparaciones"
-            onClick={() => cambiarPestana('comparaciones')}
-            className={`px-3 py-2 text-sm font-semibold rounded-t-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--action)] ${
-              pestana === 'comparaciones'
-                ? 'text-[var(--text)] border-b-2 border-[var(--action)]'
-                : 'text-[var(--text-muted)] hover:text-[var(--text)] border-b-2 border-transparent'
-            }`}
-          >
-            Comparaciones guardadas
-            {contadorDeComparaciones !== null && (
-              <span className="ml-1.5 text-xs text-[var(--text-dim)] tabular-nums">
-                ({contadorDeComparaciones})
-              </span>
-            )}
-          </button>
-        </div>
-
-        <div ref={cuerpoRef} className="flex-1 min-h-0 overflow-y-auto p-6 space-y-5">
           {/* [C.1.D.3] Detalle individual. Se pinta **antes** que la lista y los avisos y
               los sustituye: es navegación interna dentro de esta misma ventana, no un modal
               encima. La ventana, el header y su botón de cerrar siguen siendo los mismos, así
               que no hay dos capas que puedan cerrarse a la vez. */}
           {pestana === 'comparaciones' ? (
-            <div role="tabpanel" id="panel-comparaciones" aria-labelledby="pestana-comparaciones" className="space-y-4">
+            <div className="space-y-4">
               {/* Nivel 1 del detalle: la comparación guardada sustituye al listado. */}
               {detalleGuardada.abierto ? (
                 <DetalleGrabacion
                   bench={detalleGuardada.abierto.bench}
                   procedencia={detalleGuardada.abierto.procedencia}
                   onCopy={copiarComando}
-                  onVolver={detalleGuardada.cerrar}
                 />
               ) : seleccionada ? (
                 /* Nivel 2: la comparación entera. La evaluación se transporta **tal cual**
@@ -1004,7 +1022,6 @@ export function PruebasJuego({
                   evaluacion={seleccionada.evaluacion}
                   estadoDeLaEvaluacion={seleccionada.estado_de_la_evaluacion}
                   savedAt={seleccionada.saved_at}
-                  onBack={() => setComparacionAbierta(null)}
                   onDelete={() => askEliminarComparacion(seleccionada)}
                   onCopy={copiarComando}
                   onOpenDetalle={(b) =>
@@ -1079,7 +1096,6 @@ export function PruebasJuego({
               identidad={detalle.identidad}
               estadoIdentidad={detalle.estadoIdentidad}
               onCopy={copiarComando}
-              onVolver={() => setDetalle(null)}
             />
           ) : (
           <>
@@ -1238,7 +1254,7 @@ export function PruebasJuego({
           )}
         </div>
 
-        <footer className="px-6 py-4 border-t border-[var(--border)] bg-[var(--surface)] shrink-0 flex items-center justify-between gap-3">
+        <footer className="px-6 py-4 border-t border-[var(--border)] bg-[var(--surface)] shrink-0 flex items-center justify-between gap-3 rounded-b-2xl">
           <p className="text-[11px] text-[var(--text-dim)] leading-relaxed">
             Pulsa «Ver detalle» en cada grabación para consultar sus datos, su comando y su
             identidad sin salir de esta vista.

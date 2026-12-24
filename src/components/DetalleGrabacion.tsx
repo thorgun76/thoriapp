@@ -81,8 +81,13 @@ export interface DetalleGrabacionProps {
   estadoIdentidad?: 'pendiente' | 'resuelta' | 'fallida';
   /** Copia el comando al portapapeles. Si falta, no se ofrece el botón. */
   onCopy?: (texto: string) => void;
-  /** Vuelve a la superficie de origen. Obligatorio: el detalle no se cierra solo. */
-  onVolver: () => void;
+  /**
+   * Destino de navegación, separado de la procedencia de la evidencia. Si la comparación
+   * de origen deja de estar disponible, el padre puede anunciar el retorno al listado.
+   */
+  destinoVolver?: 'historial' | 'comparacion' | 'comparaciones';
+  /** Vuelve a la superficie de origen. Si el padre ofrece el retorno en su cabecera, se omite. */
+  onVolver?: () => void;
 }
 
 /**
@@ -649,6 +654,7 @@ export function DetalleGrabacion({
   identidad,
   estadoIdentidad,
   onCopy,
+  destinoVolver = procedencia === 'comparacion_guardada' ? 'comparacion' : 'historial',
   onVolver,
 }: DetalleGrabacionProps) {
   /**
@@ -669,15 +675,21 @@ export function DetalleGrabacion({
   return (
     <div className="space-y-3" data-testid="detalle-grabacion">
       <div className="flex items-center justify-between gap-3">
-        <button
-          type="button"
-          onClick={onVolver}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text)] transition-colors hover:border-[var(--border-hover)] hover:bg-[var(--bg)]"
-          data-testid="detalle-volver"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          Volver
-        </button>
+        {onVolver && (
+          <button
+            type="button"
+            onClick={onVolver}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border-hover)] bg-[var(--surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text)] transition-colors hover:border-[var(--action)] hover:text-[var(--action)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--action)]"
+            data-testid="detalle-volver"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+            {destinoVolver === 'comparacion'
+              ? 'Volver a la comparación'
+              : destinoVolver === 'comparaciones'
+                ? 'Volver a Comparaciones'
+                : 'Volver al historial'}
+          </button>
+        )}
         <span className="text-[12px] text-[var(--text-dim)]">
           {procedencia === 'comparacion_guardada'
             ? 'De una comparación guardada'

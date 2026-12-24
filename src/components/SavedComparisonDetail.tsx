@@ -609,7 +609,7 @@ function Participante({
       {/* Fila del nombre con altura fija: la insignia «Mejor resultado» solo existe en un lado,
           así que si la fila creciera con ella los dos FPS quedarían a distinta altura y
           el duelo se vería descuadrado. Con `min-h` las dos filas miden lo mismo. */}
-      <div className="flex items-center gap-2 min-w-0 min-h-[24px]">
+      <div className="flex flex-wrap items-center gap-2 min-w-0 min-h-[32px]">
         <span className={`shrink-0 ${colorTexto}`}>
           <IconoParticipante lado={lado} peor={peor} />
         </span>
@@ -623,7 +623,7 @@ function Participante({
           <button
             type="button"
             onClick={() => onOpenDetalle(bench)}
-            className="shrink-0 inline-flex items-center gap-1 rounded px-1 py-0.5 text-xs font-semibold text-[var(--text-muted)] transition-colors hover:bg-[var(--bg)] hover:text-[var(--action)] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--action)]"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border-hover)] bg-[var(--surface)] px-2 py-1.5 text-xs font-semibold text-[var(--text)] transition-colors hover:border-[var(--action)] hover:text-[var(--action)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--action)]"
             aria-label={`Ver el detalle de ${etiquetaPrueba(bench)}`}
             title={`Ver el detalle de ${etiquetaPrueba(bench)}`}
             data-testid={`abrir-detalle-participante-${bench.id}`}
@@ -1658,7 +1658,8 @@ export function SavedComparisonDetail({
    * deducirla: solo Rust sabe si un registro ilegible estaba ahí.
    */
   estadoDeLaEvaluacion?: SavedComparison['estado_de_la_evaluacion'] | null;
-  onBack: () => void;
+  /** Se omite si la superficie que integra el detalle ofrece el retorno en su cabecera. */
+  onBack?: () => void;
   onDelete: () => void;
   onCopy: (t: string) => void;
   /**
@@ -1728,14 +1729,20 @@ export function SavedComparisonDetail({
 
   return (
     <div className="max-w-5xl mx-auto p-4 sm:p-8 space-y-4 sm:space-y-6">
-      <button
-        type="button"
-        onClick={onBack}
-        className="flex items-center gap-2 text-sm font-semibold text-[var(--text-muted)] hover:text-[var(--text)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--action)] rounded"
-      >
-        <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-        Volver a Comparaciones
-      </button>
+      {/* [6.5.F.2] Un solo retorno, en el flujo y pegado al borde del scroller real.
+          El fondo opaco mantiene legible el control mientras pasa el contenido por debajo. */}
+      {onBack && (
+        <div className="sticky top-0 z-10 bg-[var(--bg)] py-2 border-b border-[var(--border)]">
+          <button
+            type="button"
+            onClick={onBack}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border-hover)] bg-[var(--surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text)] transition-colors hover:border-[var(--action)] hover:text-[var(--action)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--action)]"
+          >
+            <ArrowLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
+            Volver a Comparaciones
+          </button>
+        </div>
+      )}
 
       {/* 1. Cabecera */}
       <header className="flex flex-wrap items-start justify-between gap-4">

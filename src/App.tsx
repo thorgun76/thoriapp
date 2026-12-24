@@ -426,6 +426,8 @@ function App() {
   const desplazamientoDeLaFicha = useRef<number | null>(null);
   /** [D3-A2] Contenedor que desplaza de verdad en `App` (ver su comentario en el JSX). */
   const contenidoRef = useRef<HTMLDivElement | null>(null);
+  /** Inicio común del contenido de Compatibilidad/Optimización, no otro scroller. */
+  const seccionesDeJuegoRef = useRef<HTMLDivElement | null>(null);
   const [view, setView] = useState<View>('recommendations');
   // Hardware: detectado una sola vez por su propio hook (ver src/hooks/useHardware.ts)
   const { hw } = useHardware();
@@ -1404,6 +1406,12 @@ function App() {
     setView(next);
     if (next === 'compatibility' || next === 'recommendations') {
       rememberTab(current?.appid ?? 0, next);
+      // [6.5.F.2] La pestaña ahora se elige desde la cabecera persistente, incluso
+      // por encima del comando o desde el final de una lista. Llevar a su inicio
+      // mantiene visible el destino sin arrastrar la posición de la otra pestaña.
+      // El nodo es común a ambas y scroll-padding reserva la cabecera; no se
+      // cambia el foco ni se introduce un segundo propietario del scroll.
+      seccionesDeJuegoRef.current?.scrollIntoView?.({ block: 'start', behavior: 'auto' });
     }
   };
 
@@ -3110,7 +3118,25 @@ function App() {
         {/* [D3-A2] Este `div` es el propietario efectivo del desplazamiento vertical de las
             vistas integradas: ningún ancestro acota la altura de la vista de pruebas, así
             que el scroll ocurre aquí y no en su cuerpo. */}
-        <div ref={contenidoRef} className="flex-1 overflow-y-auto">
+        <div
+          ref={contenidoRef}
+          className={`flex-1 overflow-y-auto${
+            // [6.5.F.2] Reserva para el retorno sticky de las comparaciones: al tabular,
+            // el navegador puede llevar el foco por debajo de la barra. No es padding de
+            // layout y no cambia scrollTop ni las restauraciones explícitas.
+            sidebarView === 'library' && subvistaDeJuego === 'pruebas'
+              // La cabecera de Pruebas reúne ahora todos los retornos y puede envolver.
+              ? ' scroll-pt-56 md:scroll-pt-44 xl:scroll-pt-28'
+              : sidebarView === 'tests'
+                ? ' scroll-pt-14'
+                : sidebarView === 'library' && current && !gameLoading && !gameError && rules && info && subvistaDeJuego === 'ficha'
+                  // La cabecera compacta puede envolver controles según el ancho y los
+                  // cambios sin guardar. Reserva conservadora; también afecta a los
+                  // saltos de SectionNav, sin modificar ese componente ni su observer.
+                  ? ' scroll-pt-40 md:scroll-pt-28 xl:scroll-pt-16'
+                  : ''
+          }`}
+        >
           <AnimatePresence mode="wait">
             {/* LIBRARY VIEW — [6.5.E.1.r1 / A01] Solo se monta cuando **no** está abierta la
                 biblioteca histórica ni sus pruebas: son vistas excluyentes, no secciones
@@ -3293,55 +3319,48 @@ function App() {
               <div hidden={subvistaDeJuego === 'pruebas'}>
               <motion.div key="game" initial={false} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="p-4 lg:p-6 xl:p-8">
                 <div className="max-w-6xl mx-auto">
-                  {/* Breadcrumb navegable: antes era texto plano que parecía un
-                      enlace. Volver a la biblioteca es la salida natural de la vista. */}
-                  <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-                    <p className="text-xs text-[var(--text-muted)] min-w-0">
+                  {/* [6.5.F.2] Una única cabecera de ficha, dentro del mismo scroller.
+                      Conserva las transiciones originales; al quedar oculta con la ficha
+                      tampoco añade controles accesibles durante las pruebas. */}
+                  <nav
+                    aria-label="Navegación de la ficha del juego"
+                    className="sticky top-0 z-10 mb-4 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 bg-[var(--bg)] py-2 border-b border-[var(--border)]"
+                  >
+                    <p className="flex min-w-0 flex-[1_1_12rem] items-center text-xs text-[var(--text-muted)]">
                       <button
                         onClick={() => abandonarFicha(cerrarFicha)}
-                        className="hover:text-[var(--action)] hover:underline transition-colors"
+                        className="shrink-0 hover:text-[var(--action)] hover:underline transition-colors"
                       >
                         ← Biblioteca
                       </button>
-                      <span className="mx-2">/</span>
-                      <strong className="text-white">{current.name}</strong>
+                      <span aria-hidden="true" className="mx-2 h-4 shrink-0 border-l border-[var(--border)]" />
+                      <strong className="min-w-0 truncate text-white" title={`Juego: ${current.name}`}>{current.name}</strong>
                     </p>
-                    {/*
-                      [6.5.D.1] «Pruebas del juego» sube aquí, junto al nombre: antes vivía
-                      al final de «Acciones rápidas», en la columna lateral, y había que bajar
-                      para encontrarlo. Estar en la cabecera no lo hace más importante que los
-                      ajustes: lo deja siempre a la vista, que es lo que se pidió.
-
-                      Turquesa propio (`--pruebas`) y no el de veredicto (`--compatible`): uno
-                      dice «este botón» y el otro «el motor acreditó compatibilidad». Se
-                      conservan icono, texto y comportamiento.
-                    */}
-                    <div className="flex items-center gap-3">
-                      <button
-                        ref={botonDePruebasRef}
-                        onClick={() => {
-                          // [D3-A3] Se mide **antes** de cambiar el estado, con el DOM aún en
-                          // su sitio; después el contenido cambia y la posición se recorta.
-                          // El contenedor con scroll es el de App, no la ficha.
-                          desplazamientoDeLaFicha.current =
-                            contenidoRef.current?.scrollTop ?? null;
-                          setSubvistaDeJuego('pruebas');
-                        }}
-                        className="flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-semibold bg-[var(--pruebas)] text-[var(--bg)] border border-[var(--pruebas)] hover:bg-[var(--pruebas-hover)] hover:border-[var(--pruebas-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pruebas)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]"
+                    {hasUnsavedChanges && (
+                      <span
+                        className="flex shrink-0 items-center gap-1.5 text-xs font-semibold text-[var(--caution)]"
+                        title="Has cambiado ajustes desde el último perfil guardado"
                       >
-                        <ListChecks className="w-4 h-4" aria-hidden="true" /> Pruebas del juego
-                      </button>
-                      {hasUnsavedChanges && (
-                        <span
-                          className="flex items-center gap-1.5 text-xs font-semibold text-[var(--caution)]"
-                          title="Has cambiado ajustes desde el último perfil guardado"
-                        >
-                          <span className="w-2 h-2 rounded-full bg-[var(--caution)]" />
-                          Cambios sin guardar
-                        </span>
-                      )}
-                    </div>
-                  </div>
+                        <span className="w-2 h-2 rounded-full bg-[var(--caution)]" />
+                        Cambios sin guardar
+                      </span>
+                    )}
+                    <GameTabs view={view} onSelect={selectView} />
+                    <button
+                      ref={botonDePruebasRef}
+                      onClick={() => {
+                        // [D3-A3] Se mide **antes** de cambiar el estado, con el DOM aún en
+                        // su sitio; después el contenido cambia y la posición se recorta.
+                        // El contenedor con scroll es el de App, no la ficha.
+                        desplazamientoDeLaFicha.current =
+                          contenidoRef.current?.scrollTop ?? null;
+                        setSubvistaDeJuego('pruebas');
+                      }}
+                      className="ml-auto flex max-w-full shrink-0 items-center justify-center gap-2 px-3 py-1.5 rounded-lg text-sm font-semibold bg-[var(--pruebas)] text-[var(--bg)] border border-[var(--pruebas)] hover:bg-[var(--pruebas-hover)] hover:border-[var(--pruebas-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pruebas)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]"
+                    >
+                      <ListChecks className="w-4 h-4" aria-hidden="true" /> Pruebas del juego
+                    </button>
+                  </nav>
 
                   <CommandBox
                     gameName={current.name}
@@ -3439,9 +3458,6 @@ function App() {
                     onQuitar={(indice) => void motor.quitarSegmento(indice)}
                   />
 
-                  {/* TABS: Compatibilidad, Optimización */}
-                  <GameTabs view={view} onSelect={selectView} />
-
                   {/* Resumen del perfil: qué se está tocando y con qué respaldo.
                       Va a todo el ancho y después de las pestañas, para que la
                       columna estrecha de la derecha no lo aplaste. */}
@@ -3453,8 +3469,8 @@ function App() {
                     reports={info.total}
                   />
 
-                  {/* Content según tab seleccionado */}
-                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                  {/* Content según tab seleccionado. El nodo permanece al cambiar de pestaña. */}
+                  <div ref={seccionesDeJuegoRef} id="secciones-del-juego" className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                     {/* Main Column */}
                     <div className="lg:col-span-2">
                       {/* TAB: COMPATIBILIDAD */}
