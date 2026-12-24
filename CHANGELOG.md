@@ -5,11 +5,11 @@ y el proyecto usa [versionado semántico](https://semver.org/lang/es/).
 
 ## [Unreleased]
 
-### Notas — 6.5.E.C (2026-12-24)
+### Notas — 6.5.E CERRADA OFICIALMENTE (2026-12-24)
 
-- Evaluación documental 6.5.E.2.A conforme (8/8, con límites de trazabilidad); el propietario autoriza descartar 6.5.E.2 por innecesariedad técnica, sin implementación, y reorganizar el roadmap sin renumerar 6.5.F ni 6.5.G. El objetivo global de 6.5.E está satisfecho en el alcance exclusivo de Steam; cierre técnico aprobado, formalización oficial pendiente de publicación y CI verde. Véase `STATUS.md` §6.5.E.C.
+- **6.5.E CERRADA OFICIALMENTE el 2026-12-24.** Commit de consolidación documental y acreditación del cierre **`8df3123`**, publicado en `main`, sincronizado con `origin/main` y con **CI verde confirmada por el propietario**. ChatGPT aprueba oficialmente el cierre global tras la auditoría independiente favorable de 6.5.E.C. Evaluación documental 6.5.E.2.A conforme (matriz E2-A01–E2-A08: 8/8, con límites de trazabilidad); el propietario autoriza descartar 6.5.E.2 por innecesariedad técnica, sin implementación, y reorganizar el roadmap sin renumerar 6.5.F ni 6.5.G. El objetivo global de 6.5.E está satisfecho en el alcance exclusivo de Steam. Véase `STATUS.md` §6.5.E.C.
 - MF-003 (Diagnóstico y optimización inteligente del sistema) incorporada al registro de propuestas futuras, sin fase asignada ni autorización de implementación.
-- INC-03 continúa abierta con alcance residual aplazado; F19.1/F19.6 no corregidas, DEP-01 a DEP-04 pendientes y restantes obligaciones conservadas. No se inicia 6.5.F ni se certifica preparación pública. Sin cambios de código ni nuevas validaciones funcionales.
+- INC-03 continúa abierta con alcance residual aplazado; F19.1/F19.6 no corregidas, DEP-01 a DEP-04 pendientes y restantes obligaciones conservadas. 6.5.F y 6.5.G no iniciadas; no se certifica preparación pública. Sin cambios de código ni nuevas validaciones funcionales. La siguiente actuación es la evaluación, diagnóstico y definición del alcance de 6.5.F — Limpieza UX/UI, previa autorización del propietario.
 
 ### Notas — 6.5.E.1 e INC-09 CERRADAS OFICIALMENTE (2026-12-23)
 
