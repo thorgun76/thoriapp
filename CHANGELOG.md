@@ -5,6 +5,12 @@ y el proyecto usa [versionado semántico](https://semver.org/lang/es/).
 
 ## [Unreleased]
 
+### Notas — 6.5.E.C (2026-12-24)
+
+- Evaluación documental 6.5.E.2.A conforme (8/8, con límites de trazabilidad); el propietario autoriza descartar 6.5.E.2 por innecesariedad técnica, sin implementación, y reorganizar el roadmap sin renumerar 6.5.F ni 6.5.G. El objetivo global de 6.5.E está satisfecho en el alcance exclusivo de Steam; cierre técnico aprobado, formalización oficial pendiente de publicación y CI verde. Véase `STATUS.md` §6.5.E.C.
+- MF-003 (Diagnóstico y optimización inteligente del sistema) incorporada al registro de propuestas futuras, sin fase asignada ni autorización de implementación.
+- INC-03 continúa abierta con alcance residual aplazado; F19.1/F19.6 no corregidas, DEP-01 a DEP-04 pendientes y restantes obligaciones conservadas. No se inicia 6.5.F ni se certifica preparación pública. Sin cambios de código ni nuevas validaciones funcionales.
+
 ### Notas — 6.5.E.1 e INC-09 CERRADAS OFICIALMENTE (2026-12-23)
 
 - **6.5.E.1 (biblioteca histórica): CERRADA OFICIALMENTE el 2026-12-23.** Commit de
@@ -36,8 +42,8 @@ y el proyecto usa [versionado semántico](https://semver.org/lang/es/).
   artificiales.
 - **INC-03 permanece abierta con todo su alcance residual aplazado** hasta la futura
   reincorporación de lanzadores externos; no bloquea el avance dentro del alcance público
-  exclusivo de Steam y no se declara resuelta. **Siguiente actuación: evaluación y definición
-  del alcance de 6.5.E.2** (no iniciada ni autorizada para implementación). **6.5.F y 6.5.G no
+  exclusivo de Steam y no se declara resuelta. **Siguiente actuación en aquel momento: evaluación y definición
+  del alcance de 6.5.E.2** (posteriormente descartada el 2026-12-24; véase 6.5.E.C). **6.5.F y 6.5.G no
   iniciadas; DEP-01 a DEP-04 pendientes; F19.1 y F19.6 aplazadas; MF-001 y MF-002 sin
   autorización de implementación. No se certifica la preparación pública.**
 
