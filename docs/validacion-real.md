@@ -126,3 +126,13 @@ La compatibilidad **individual** está validada en el equipo en Steam, Heroic, H
 Lutris (tanto nativo como Wine). La simultaneidad está validada en Steam + Steam y en
 Lutris + Steam. El estado concreto de cada juego y cada comprobación vive en `STATUS.md`; no
 se replica aquí para que no quede desactualizado en dos sitios.
+
+## Validación real de 6.5.F.1 (2026-12-24)
+
+**6.5.F.1 — UX-01 y UX-04: acreditación técnica (2026-12-24).** Producción `af938c62e290d05f38740fde33b99ae4e1768d03`, publicada en main con CI verde confirmada por el propietario. Auditoría independiente favorable; 56/56 pruebas focalizadas (incluidas en las 2421/2421 de frontend), TypeScript y build correctos. VR-F1.1 8/8 y VR-F1.2 5/5 en CachyOS, comunicadas por el propietario y capturas revisadas. Cierre oficial condicionado a publicación y CI verde de esta consolidación documental. No se certifica preparación pública.
+
+VR-F1.1: dimensiones, separación, etiquetas/iconos, seguir editando, Escape, foco inicial, ciclo Tab y adaptación estrecha (8/8 declaradas). Captura acredita geometría horizontal.
+
+VR-F1.2: etiqueta, legibilidad, icono/color, confirmación y cancelación (5/5 declaradas). Captura acredita confirmación de cuatro perfiles de 7 Days to Die y foco en Cancelar; etiqueta del menú acreditada por el propietario, no visible en captura. No se exige borrado real.
+
+B3 permanece pendiente para F.2.

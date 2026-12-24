@@ -5,6 +5,12 @@ y el proyecto usa [versionado semántico](https://semver.org/lang/es/).
 
 ## [Unreleased]
 
+### Corregido — 6.5.F.1
+
+- Diálogos de tres acciones: cuadrícula adaptable, dimensiones uniformes y comportamiento conservado (UX-01).
+- Etiqueta «Eliminar todos los perfiles», sin alterar confirmación ni borrado (UX-04).
+- **6.5.F.1 — UX-01 y UX-04: acreditación técnica (2026-12-24).** Producción `af938c62e290d05f38740fde33b99ae4e1768d03`, publicada en main con CI verde confirmada por el propietario. Auditoría independiente favorable; 56/56 pruebas focalizadas (incluidas en las 2421/2421 de frontend), TypeScript y build correctos. VR-F1.1 8/8 y VR-F1.2 5/5 en CachyOS, comunicadas por el propietario y capturas revisadas. Cierre oficial condicionado a publicación y CI verde de esta consolidación documental. No se certifica preparación pública.
+
 ### Notas — 6.5.E CERRADA OFICIALMENTE (2026-12-24)
 
 - **6.5.E CERRADA OFICIALMENTE el 2026-12-24.** Commit de consolidación documental y acreditación del cierre **`8df3123`**, publicado en `main`, sincronizado con `origin/main` y con **CI verde confirmada por el propietario**. ChatGPT aprueba oficialmente el cierre global tras la auditoría independiente favorable de 6.5.E.C. Evaluación documental 6.5.E.2.A conforme (matriz E2-A01–E2-A08: 8/8, con límites de trazabilidad); el propietario autoriza descartar 6.5.E.2 por innecesariedad técnica, sin implementación, y reorganizar el roadmap sin renumerar 6.5.F ni 6.5.G. El objetivo global de 6.5.E está satisfecho en el alcance exclusivo de Steam. Véase `STATUS.md` §6.5.E.C.
