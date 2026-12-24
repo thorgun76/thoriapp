@@ -31,6 +31,39 @@ deudas vigentes se consultan allí, no aquí.
   actualiza añadiéndola y se compromete su entrada en la siguiente consolidación documental.
 - Las propuestas **no se priorizan aquí** controlando el roadmap: su horizonte es informativo.
 
+## Principio global de arquitectura y seguridad — mínimo privilegio
+
+**Requisito obligatorio aprobado por el propietario el 2026-12-24.** No constituye una
+propuesta aplazada: se aplica a todas las funcionalidades actuales y futuras de Thoriapp,
+con prioridad sobre cualquier decisión técnica, mejora de rendimiento o funcionalidad.
+Su registro no certifica que el código actual haya sido auditado ni autoriza cambios de código.
+
+### Restricciones innegociables
+
+- Ejecutar Thoriapp y sus procesos auxiliares exclusivamente como usuario sin privilegios.
+- Nunca solicitar permisos root ni contraseñas para elevar privilegios.
+- Nunca ejecutar comandos mediante `sudo`, `su`, `pkexec` o mecanismos equivalentes.
+- Nunca instalar automáticamente dependencias mediante gestores que requieran elevación.
+- Nunca modificar archivos protegidos del sistema ni permisos de dispositivos para obtener acceso.
+- Nunca crear servicios privilegiados ni procesos auxiliares ejecutados como root.
+- Nunca modificar automáticamente parámetros del kernel, BIOS, GRUB, sysctl ni configuraciones globales.
+
+### Degradación controlada
+
+Detectar la falta de permisos o dependencias, informar claramente al usuario, deshabilitar
+solo la capacidad afectada y mantener operativo el resto de Thoriapp. Cuando corresponda,
+ofrecer instrucciones informativas para cambios o instalaciones manuales fuera de la aplicación,
+sin ejecutar dichos cambios ni intentar eludir restricciones. Distinguir datos ausentes,
+inaccesibles y no verificables; no sustituir métricas inaccesibles por ceros ficticios.
+
+### Criterios de aceptación transversales
+
+- Funcionamiento como usuario sin privilegios y ausencia de autenticación administrativa.
+- Ausencia de bloqueos o cierres inesperados por permisos o dependencias ausentes.
+- Degradación controlada y mensajes claros para las capacidades afectadas.
+- Cumplimiento de esta política por las contribuciones y desarrollos futuros.
+- Verificación de estos criterios en las intervenciones pertinentes, sin presuponer cumplimiento actual.
+
 ## Registro de propuestas
 
 | Ref. | Título | Área | Estado | Horizonte |
@@ -38,6 +71,7 @@ deudas vigentes se consultan allí, no aquí.
 | **MF-001** | Diagnóstico avanzado de las causas de stuttering | Benchmarks | Propuesta pendiente de estudio | Posterior a la primera versión pública estable |
 | **MF-002** | Simplificación del observador y comunicación de privacidad | UX/UI | Propuesta pendiente de estudio | No bloqueante para PUB-STEAM.3 |
 | **MF-003** | Diagnóstico y optimización inteligente del sistema | Sistema / hardware | Propuesta pendiente de estudio | Posterior a la primera versión pública estable (orientativo) |
+| **MF-004** | Diagnóstico avanzado de rendimiento | Diagnóstico / Benchmarks | Propuesta pendiente de estudio | Posterior a la primera versión pública estable (orientativo) |
 
 ### MF-001 — Diagnóstico avanzado de las causas de stuttering
 
@@ -57,7 +91,11 @@ deudas vigentes se consultan allí, no aquí.
 - **Valor potencial:** alto.
 - **Complejidad preliminar:** alta.
 - **Restricciones:** evitar sobrecarga significativa durante las mediciones, privilegios
-  innecesarios y diagnósticos causales sin evidencia suficiente.
+  elevados y diagnósticos causales sin evidencia suficiente. Aplicar el principio global de
+  mínimo privilegio: descartar técnicas que requieran elevación; eBPF, perf y tracepoints
+  solo serán candidatos si resultan accesibles sin privilegios adicionales.
+- **Relación:** MF-004 podrá complementar esta propuesta con métricas temporales; evaluar
+  reutilización de recopiladores y reglas sin duplicar funcionalidades.
 - **No compromete** implementación, fecha ni versión.
 
 **Qué no se ha hecho:** no se ha investigado la viabilidad técnica de eBPF, perf ni
@@ -153,10 +191,11 @@ y pruebas de compatibilidad. No se presupone que todas las métricas sean causas
 #### Seguridad, permisos y privacidad
 
 Principio: **detectar, explicar, recomendar y verificar antes que modificar**.
-Comprobaciones preferentemente de solo lectura y con permisos del usuario; distinguir ausencia
-real, inaccesibilidad y falta de evidencia. Si fueran necesarios permisos adicionales, estudiar
-mínimos privilegios, consentimiento explícito y explicación de la necesidad. No ejecutar
-Thoriapp permanentemente como root; no modificar automáticamente BIOS, frecuencias, voltajes,
+Comprobaciones preferentemente de solo lectura y exclusivamente con permisos del usuario;
+distinguir ausencia real, inaccesibilidad y falta de evidencia. Aplicar el principio global de
+mínimo privilegio: nunca solicitar elevación, ni siquiera temporal o consentida; degradar
+la capacidad afectada y ofrecer únicamente orientación manual fuera de Thoriapp. No modificar
+automáticamente BIOS, frecuencias, voltajes,
 archivos críticos, controladores ni aplicar optimizaciones experimentales indiscriminadas.
 No prometer mejoras no demostradas. Minimizar datos identificativos de hardware y registros;
 no introducir telemetría ni servicios remotos como requisito de esta propuesta.
@@ -217,3 +256,322 @@ ni prioridad definitiva. No se ha auditado código, probado interfaces, elegido 
 validado hardware ni desarrollado código; esta entrada recoge la propuesta y una evaluación
 conceptual de riesgos, no una certificación de viabilidad. No iniciar investigación detallada,
 diseño ni implementación sin autorización posterior del propietario.
+
+### MF-004 — Diagnóstico avanzado de rendimiento
+
+- **Denominación funcional:** Diagnóstico avanzado.
+- **Área:** Diagnóstico / Benchmarks.
+- **Registro autorizado:** 2026-12-24 por el propietario.
+- **Estado:** propuesta pendiente de estudio y autorización de implementación.
+- **Horizonte:** posterior a la primera versión pública estable (orientativo).
+- **Valor potencial:** alto. **Complejidad preliminar:** alta.
+- **Fase, versión y fecha:** sin asignar. Las fases candidatas descritas abajo no son fases aprobadas del roadmap.
+- **Relación:** MF-001 (instrumentación de stuttering) y MF-003 (configuración del sistema).
+  Evaluar reutilización de recopiladores, identidad de procesos, reglas y comparaciones;
+  no absorber ni duplicar propuestas. MF-002 permanece independiente.
+- **Restricción obligatoria:** principio global de arquitectura y seguridad — mínimo privilegio.
+- **Alcance:** registro documental; no se ha auditado código ni evaluado la viabilidad
+  de herramientas, métricas o dependencias. ECharts es candidato, no dependencia aprobada.
+
+#### 1. Objetivo
+
+Incorporar un módulo independiente denominado **Diagnóstico avanzado**, capaz de identificar posibles causas de problemas de rendimiento en videojuegos bajo Linux mediante la recopilación y correlación temporal de métricas del hardware, procesos, hilos y sistema operativo.
+
+Actualmente, Thoriapp permite comprobar si una optimización mejora o empeora el rendimiento. Este nuevo módulo debe ayudar a entender por qué sucede.
+
+Los tres pilares de Thoriapp serían:
+
+- **Optimización:** cómo mejorar el rendimiento.
+- **Benchmark:** comprobar si realmente ha mejorado.
+- **Diagnóstico:** investigar por qué el juego funciona mal.
+
+#### 2. Herramientas y fuentes de información
+
+Aprovechar MangoHud, ya integrado en Thoriapp, junto con herramientas del paquete `sysstat` y otras fuentes nativas de Linux.
+
+| Herramienta | Información recopilada |
+|---|---|
+| MangoHud | FPS, frametime, GPU, VRAM, RAM, temperaturas y frecuencias |
+| pidstat | Consumo individual de hilos, espera de CPU y cambios de contexto |
+| mpstat | Utilización individual de los procesadores lógicos |
+| iostat | Actividad y latencia del almacenamiento |
+| sar | Estadísticas adicionales del sistema y red |
+| vmstat | Actividad de RAM, SWAP y tareas bloqueadas; ZRAM mediante fuentes específicas accesibles |
+| journalctl | Errores accesibles del kernel, GPU y controladores |
+| /proc y /sys | Información de procesos, hardware y configuración del sistema |
+| Logs del videojuego | Errores internos y eventos del cliente, cuando estén disponibles |
+
+Detectar automáticamente las dependencias disponibles. Si falta alguna, informar al usuario y permitir un funcionamiento parcial del módulo.
+
+No requerir servicios permanentes de sysstat. Aplicar el principio global de arquitectura y
+seguridad — mínimo privilegio. `sysstat`, `pidstat`, `mpstat`, `iostat`, `sar`, `vmstat`,
+MangoHud, `/proc`, `/sys` y `journalctl` se utilizarán exclusivamente con los permisos
+del usuario actual. Marcar métricas o registros inaccesibles como no disponibles, sin
+eludir restricciones. Las dependencias ausentes solo podrán motivar instrucciones de
+instalación manual fuera de Thoriapp; nunca instalación automática con elevación.
+
+#### 3. Detección automática del videojuego
+
+El backend en Rust deberá identificar correctamente:
+
+- PID real del videojuego.
+- Hilos internos y sus identificadores.
+- Steam AppID, cuando corresponda.
+- Versión de Proton o Wine.
+- API gráfica utilizada, cuando sea detectable.
+- Kernel y planificador activo.
+- Configuración del hardware.
+- Argumentos de lanzamiento y variables de entorno relevantes, excluyendo información sensible.
+
+Evitar confundir el proceso real del videojuego con procesos auxiliares de Steam, Steam Runtime, Wine o Proton.
+
+Contemplar cambios de PID al reiniciar el juego y evitar asociar registros a procesos incorrectos.
+
+Mantener la filosofía actual de Thoriapp: la aplicación no debe lanzar directamente los videojuegos.
+
+#### 4. Interfaz gráfica interactiva
+
+La gráfica temporal debe ser el elemento central de este módulo.
+
+Evaluar Apache ECharts para su implementación en React, comprobando previamente su compatibilidad, rendimiento y adecuación a la arquitectura existente.
+
+##### Línea temporal sincronizada
+
+Mostrar diferentes métricas sobre un mismo eje temporal:
+
+- FPS.
+- Frametime.
+- Utilización total de CPU.
+- Utilización de GPU.
+- Hilo del juego con mayor utilización.
+- Frecuencias de CPU y GPU.
+- Temperaturas.
+- RAM y VRAM.
+- Actividad de SWAP y ZRAM.
+- Cambios de contexto.
+- Actividad y latencia del almacenamiento.
+
+Utilizar ejes independientes o gráficas sincronizadas cuando las unidades de medida sean diferentes, evitando representaciones engañosas.
+
+##### Colores orientativos
+
+- Rojo: frametime.
+- Azul: utilización de GPU.
+- Amarillo: utilización de CPU.
+- Morado: utilización del hilo más ocupado.
+- Verde: FPS.
+
+Adaptar los colores al tema actual de Thoriapp y garantizar una correcta legibilidad.
+
+##### Interacciones
+
+- Zoom sobre intervalos temporales.
+- Desplazamiento por la grabación.
+- Activación y desactivación individual de métricas.
+- Cursor temporal sincronizado entre gráficas.
+- Tooltips con valores exactos.
+- Selección de intervalos problemáticos.
+- Marcadores automáticos de anomalías.
+- Marcadores manuales introducidos por el usuario.
+- Restablecimiento de zoom.
+- Comparación entre diferentes sesiones de diagnóstico.
+
+##### Panel de información contextual
+
+Al seleccionar un instante de la gráfica, mostrar:
+
+- FPS y frametime de ese momento.
+- Utilización de CPU y GPU.
+- Estado individual de los hilos del videojuego mediante barras horizontales.
+- Frecuencias y temperaturas.
+- Actividad de memoria.
+- Eventos y errores registrados alrededor de ese instante.
+- Posibles anomalías detectadas.
+
+El usuario debe poder desplazarse por toda la grabación y observar cómo evolucionan simultáneamente estas métricas.
+
+#### 5. Motor de detección automática de anomalías
+
+Implementar en Rust un motor de reglas extensible que correlacione las diferentes fuentes de información.
+
+Ejemplos de patrones:
+
+| Patrón detectado | Posible diagnóstico |
+|---|---|
+| GPU cercana al 100% y FPS bajos | Limitación gráfica |
+| GPU infrautilizada y frametime elevado | Espera de CPU, sincronización u otra limitación |
+| CPU total baja y un hilo saturado | Posible cuello de botella monohilo |
+| Varios hilos saturados | Posible limitación de procesamiento paralelo |
+| Cambios de contexto elevados | Posible problema de planificación o sincronización |
+| Temperaturas elevadas y reducción de frecuencias | Posible thermal throttling |
+| VRAM próxima al límite | Posible presión de memoria gráfica |
+| Actividad intensa de SWAP o ZRAM | Posible impacto de gestión de memoria |
+| Latencia elevada de almacenamiento | Posible problema de carga de recursos |
+| Errores AMDGPU o del controlador | Posible problema gráfico |
+| Errores recurrentes del cliente | Posible problema del motor o archivos del juego |
+
+Las reglas deberán considerar la duración, frecuencia, contexto y coincidencia temporal de las anomalías, evitando generar alertas por picos aislados normales.
+
+Cada diagnóstico debe incluir:
+
+- Anomalía detectada.
+- Intervalo temporal afectado.
+- Evidencias que respaldan el diagnóstico.
+- Nivel de confianza.
+- Posibles causas alternativas.
+- Recomendaciones de investigación.
+- Posibles pruebas para confirmar o descartar la hipótesis.
+
+**Nunca presentar una correlación como una causalidad demostrada.**
+
+Tampoco asumir que una GPU infrautilizada implica necesariamente un cuello de botella de CPU, ya que pueden existir esperas de sincronización, límites de FPS, problemas de red u otras causas.
+
+#### 6. Gestión de sesiones
+
+Incorporar sesiones de diagnóstico independientes, asociadas a cada videojuego.
+
+Cada sesión deberá almacenar:
+
+- Fecha y duración.
+- Configuración del videojuego.
+- Hardware detectado.
+- Versión del kernel.
+- Versión de Proton o Wine.
+- Argumentos de lanzamiento.
+- Registros originales.
+- Métricas normalizadas.
+- Anomalías detectadas.
+- Marcadores del usuario.
+- Resumen del diagnóstico.
+
+Permitir iniciar y detener manualmente la recopilación.
+
+Contemplar la integración con las pruebas y comparaciones existentes de Thoriapp, sin alterar su funcionamiento actual ni romper la compatibilidad con los datos ya guardados.
+
+#### 7. Comparación de diagnósticos
+
+Permitir comparar sesiones realizadas con diferentes configuraciones:
+
+- Versiones de Proton.
+- Vulkan frente a DirectX 12.
+- Diferentes kernels.
+- Planificadores de CPU.
+- Variables de entorno.
+- Configuraciones gráficas.
+- Smart Access Memory activado o desactivado.
+- Diferentes configuraciones de ZRAM.
+- Otras optimizaciones.
+
+La comparación debe mostrar no solamente las diferencias de FPS, sino también si una configuración reduce la frecuencia, duración o gravedad de las anomalías detectadas.
+
+Reutilizar, cuando sea posible, el motor estadístico y los criterios de comparación existentes en Thoriapp.
+
+#### 8. Exportación de diagnósticos para análisis externo e IA
+
+Incorporar una opción denominada **Exportar diagnóstico**.
+
+Generar un archivo ZIP que pueda contener:
+
+- CSV original de MangoHud.
+- Registros de pidstat.
+- Registros de mpstat.
+- Registros de vmstat.
+- Registros de iostat.
+- Eventos relevantes del sistema.
+- Logs del videojuego, si el usuario autoriza su inclusión.
+- Información del hardware.
+- Configuración de la sesión.
+- Métricas normalizadas.
+- Resumen de anomalías en JSON.
+- Informe legible en Markdown.
+
+El objetivo es que el usuario pueda compartir el diagnóstico con una IA o un especialista sin tener que recopilar manualmente información mediante múltiples terminales.
+
+Incluir mecanismos de anonimización y exclusión de datos privados, rutas personales, conversaciones, credenciales y otros datos sensibles.
+
+#### 9. Arquitectura propuesta
+
+Mantener el stack actual de Thoriapp:
+
+- Rust para recopilación, gestión de procesos, normalización, correlación y análisis.
+- React para la interfaz.
+- Tauri para la comunicación entre frontend y backend.
+- Apache ECharts como candidato para las visualizaciones avanzadas.
+
+Diseñar el sistema de forma modular:
+
+1. Detector de procesos.
+2. Gestor de sesiones.
+3. Recopiladores de métricas.
+4. Normalizador de datos.
+5. Motor de sincronización temporal.
+6. Motor de detección de anomalías.
+7. Visualizador interactivo.
+8. Comparador de diagnósticos.
+9. Exportador de informes.
+
+Utilizar formatos de salida estructurados de las herramientas cuando estén disponibles, evitando depender innecesariamente del formato visual de sus terminales.
+
+#### 10. Rendimiento y seguridad
+
+Las comparaciones de kernels, BIOS/SAM, ZRAM y otras configuraciones se limitarán a
+observar cambios realizados externamente por el usuario; no aplicarlos desde Thoriapp.
+Los diagnósticos deberán respetar los criterios de aceptación transversales de mínimo
+privilegio, incluso si ello impide obtener alguna métrica.
+
+La monitorización no debe convertirse en una causa adicional de pérdida de rendimiento.
+
+Contemplar:
+
+- Intervalos de muestreo configurables.
+- MangoHud con muestreo de alta frecuencia cuando sea necesario.
+- Sysstat con intervalos razonables, inicialmente de un segundo.
+- Procesamiento asíncrono.
+- Escritura eficiente de registros.
+- Límites de almacenamiento.
+- Limpieza de procesos auxiliares al finalizar.
+- Gestión de cierres inesperados.
+- Sincronización temporal fiable.
+- Tratamiento de muestras ausentes.
+- Reducción de puntos visualizados en sesiones extensas, preservando los picos importantes.
+- Medición experimental de la sobrecarga introducida por el propio módulo.
+
+El diagnóstico avanzado debe ser opcional y permanecer desactivado durante los benchmarks normales, salvo elección expresa del usuario.
+
+#### 11. Caso de uso real que motiva esta mejora
+
+Durante una investigación de rendimiento de Path of Exile 2 en CachyOS, se observaron los siguientes síntomas:
+
+- Caídas graves de FPS durante encuentros Abyss.
+- Frametime superior a 70 ms.
+- GPU con utilización extremadamente baja durante los tirones.
+- CPU total lejos del 100%.
+- Temperaturas normales.
+- Hilos individuales alcanzando niveles elevados de utilización.
+- Actividad de ZRAM.
+- Numerosos errores recurrentes en el log del cliente.
+
+El mismo videojuego funcionaba correctamente en Windows con el mismo hardware, según la experiencia del usuario.
+
+Para investigar el problema fue necesario utilizar manualmente MangoHud, btop, top, pidstat, vmstat y los registros del cliente.
+
+Este caso demuestra la utilidad de centralizar todas estas herramientas dentro de Thoriapp, aunque la causa definitiva del problema todavía no se ha confirmado.
+
+#### 12. Fases futuras de implementación
+
+- **Fase A:** detección de dependencias, procesos y recopilación de métricas.
+- **Fase B:** sincronización temporal y almacenamiento de sesiones.
+- **Fase C:** gráfica interactiva y panel de hilos.
+- **Fase D:** detección automática de anomalías.
+- **Fase E:** comparación de diagnósticos.
+- **Fase F:** exportación de informes para análisis externo e IA.
+- **Fase G:** validación, pruebas de sobrecarga y optimización.
+
+#### Prioridad orientativa
+
+**Alta — Valor estratégico futuro, sin prioridad vinculante para el roadmap.**
+
+Esta funcionalidad podría convertirse en una de las principales características diferenciadoras de Thoriapp dentro del ecosistema de gaming en Linux.
+
+No se autoriza investigación detallada, instalación de dependencias, diseño definitivo ni
+implementación. No se modifican benchmarks, perfiles, comparaciones ni MangoHud existentes.
