@@ -129,10 +129,20 @@ se replica aquí para que no quede desactualizado en dos sitios.
 
 ## Validación real de 6.5.F.1 (2026-12-24)
 
-**6.5.F.1 — UX-01 y UX-04: acreditación técnica (2026-12-24).** Producción `af938c62e290d05f38740fde33b99ae4e1768d03`, publicada en main con CI verde confirmada por el propietario. Auditoría independiente favorable; 56/56 pruebas focalizadas (incluidas en las 2421/2421 de frontend), TypeScript y build correctos. VR-F1.1 8/8 y VR-F1.2 5/5 en CachyOS, comunicadas por el propietario y capturas revisadas. Cierre oficial condicionado a publicación y CI verde de esta consolidación documental. No se certifica preparación pública.
+**6.5.F.1 — UX-01 y UX-04: acreditación técnica (2026-12-24).** Producción `af938c62e290d05f38740fde33b99ae4e1768d03`, publicada en main con CI verde confirmada por el propietario. Auditoría independiente favorable; 56/56 pruebas focalizadas (incluidas en las 2421/2421 de frontend), TypeScript y build correctos. VR-F1.1 8/8 y VR-F1.2 5/5 en CachyOS, comunicadas por el propietario y capturas revisadas. Cierre oficial acreditado mediante `cb5855a`, publicado y con CI verde confirmada por el propietario. No se certifica preparación pública.
 
 VR-F1.1: dimensiones, separación, etiquetas/iconos, seguir editando, Escape, foco inicial, ciclo Tab y adaptación estrecha (8/8 declaradas). Captura acredita geometría horizontal.
 
 VR-F1.2: etiqueta, legibilidad, icono/color, confirmación y cancelación (5/5 declaradas). Captura acredita confirmación de cuatro perfiles de 7 Days to Die y foco en Cancelar; etiqueta del menú acreditada por el propietario, no visible en captura. No se exige borrado real.
 
-B3 permanece pendiente para F.2.
+B3 validada en F.2 (VR-F2.4 8/8); véase el registro siguiente.
+
+
+### 6.5.F.2 — Navegación y desplazamiento
+
+- UX-02: retornos contextuales inequívocos, cabecera persistente de ficha y navegación agrupada en Pruebas del juego; controles locales diferenciados. UX-03: retorno persistente en comparaciones largas, sin contenedor de scroll adicional. Se conservan destinos, guardas de guardado y restauración de foco y desplazamiento.
+- B3: validación real VR-F2.4 8/8 comunicada por el propietario; restauración de ficha, pestaña, posición y foco, historial y comparación. No se acreditó un defecto del mecanismo original ni se requirió reescribirlo. La reserva histórica de B3 queda superada.
+- Integración final C.6.1: 15 archivos frontend y pruebas, +540/−252; 697/697 pruebas focalizadas (incluidas en 2430/2430 frontend, 100 archivos), TypeScript y build correctos según evidencia de integración auditada previamente. Paquete `6.5.F.2.C.6.1-integracion.zip`, SHA-256 `54e2ce28f55e6d75cdf90022ce85f77747eee6f82327ddc8b1e6fef231352e7b`. CI de producción confirmada por el propietario. No se repiten pruebas en el cierre documental.
+- Validación real: VR-F2.1 inicial 7/7 y aprobación visual general R1; VR-F2.2 inicial 8/8, aprobación visual general R1 y R2 7/7; VR-F2.3 6/6, VR-F2.4 8/8, VR-F2.5 8/8. Los refinamientos R1 tienen aprobación visual general, no confirmación individual de los 5 y 6 casos respectivamente. No se presenta el agregado nominal 55/55 como recuento de comprobaciones individuales.
+- Antecedente C.3: fallo intermitente en `GameCardHistorica.test.tsx`, prueba de CDN tras fallo de decodificación local; aislado 17/17 y repetición completa 2426/2426. C.6.1 sin reproducción comunicada. No se reabre INC-05. Avisos pi-lens registrados, sin corrección fuera de alcance.
+- F.3 (UX-07) no iniciada: retirar bloque visual del entorno Linux conservando detección interna y observador. F.4 (UX-05) conserva su alcance; estudiar integración de perfiles en cabecera y retirada del panel lateral durante su diagnóstico, sin autorización de implementación anticipada. F.5, F.C y 6.5.G pendientes. MF-001–003, DEP-01–04, F19.1/F19.6 y residual de INC-03 sin cambios.
