@@ -10,7 +10,6 @@ interface SidebarProps {
   hasCurrentGame: boolean;
   savedTestsCount: number;
   profilesCount: number;
-  distro: string | undefined;
   onNavigate: (view: SidebarView) => void;
   /** Estado del observador de procesos, si la app ya lo ha consultado. */
   observador?: EstadoObservador | null;
@@ -25,13 +24,12 @@ interface NavItem {
   badge?: number;
 }
 
-/** Menú lateral: navegación y pie con el entorno detectado. */
+/** Menú lateral: navegación y detección de juegos. */
 export function Sidebar({
   sidebarView,
   hasCurrentGame,
   savedTestsCount,
   profilesCount,
-  distro,
   onNavigate,
   observador,
   onCambiarObservador,
@@ -105,15 +103,6 @@ export function Sidebar({
         {/* Observador de procesos: un interruptor y su estado medido, nada más. Es la
             única forma de apagarlo, y apagado no se lee ni una vez `/proc`. */}
         <ObservadorDeProcesos observador={observador} onCambiar={onCambiarObservador} />
-        <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[var(--action)] to-purple-600 flex items-center justify-center text-white text-sm font-bold">
-            L
-          </div>
-          <div>
-            <p className="text-sm font-semibold text-white">Tu entorno Linux</p>
-            <p className="text-xs text-[var(--text-muted)]">{distro || 'Cargando...'}</p>
-          </div>
-        </div>
       </div>
     </aside>
   );
@@ -128,17 +117,17 @@ export function Sidebar({
  */
 function textoEstado(o: EstadoObservador): string {
   if (!o.activo) {
-    return 'Observador desactivado';
+    return 'Detección desactivada';
   }
   if (o.estado === 'sin_visibilidad') {
     return 'Sin visibilidad de procesos';
   }
   if (o.estado !== 'observando') {
-    return 'Buscando un juego…';
+    return 'Esperando a que inicies un juego';
   }
   const juegos = o.juegos ?? [];
   if (juegos.length === 0) {
-    return 'Buscando un juego…';
+    return 'Esperando a que inicies un juego';
   }
   // Varios juegos a la vez: se dicen todos, sin elegir uno y callar el resto.
   if (juegos.length > 1) {
@@ -147,7 +136,7 @@ function textoEstado(o: EstadoObservador): string {
   }
   const unico = juegos[0];
   if (unico.nombre) {
-    return `${unico.nombre} en ejecución`;
+    return `En ejecución: ${unico.nombre}`;
   }
   // Se vio un juego pero no se pudo poner nombre: se dice tal cual. Solo aquí, cuando de
   // verdad no se puede identificar.
@@ -186,14 +175,12 @@ function ObservadorDeProcesos({
   };
 
   return (
-    <div className="mb-3">
+    <div>
       <div className="flex items-center justify-between gap-2">
         <span className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-muted)]">
           <MonitorDot className="w-3.5 h-3.5" />
-          Observar procesos
+          Detección de juegos
         </span>
-        {/* Qué hace el interruptor, en una línea: el estado de abajo es dinámico y
-            dice si hay juego; esta dice para qué sirve. Sin tooltip: no es descubrible. */}
         {/* Antes era una copia a mano, con los colores en hexadecimal y sin `disabled`
             ni anillo de foco. Ahora usa el interruptor compartido y conserva su verde
             mediante `carrilActivo`: el observador tiene identidad propia y no debe
@@ -201,11 +188,10 @@ function ObservadorDeProcesos({
         <Toggle
           checked={valor}
           onChange={() => alternar()}
-          label="Observar procesos de juegos"
+          label="Detección de juegos"
           carrilActivo="bg-[var(--toggle-on-observer)]"
         />
       </div>
-      <p className="mt-0.5 text-xs text-[var(--text-dim)]">Detecta juegos en ejecución.</p>
       <p className="mt-1 text-xs text-[var(--text-dim)] leading-snug">
         {observador ? textoEstado(observador) : 'Sin datos'}
       </p>

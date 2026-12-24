@@ -3037,7 +3037,6 @@ function App() {
         hasCurrentGame={!!current}
         savedTestsCount={savedTestsCount}
         profilesCount={profiles.length}
-        distro={hw?.distro}
         /*
           [D3-F1] Mientras el guardado de una comparación está en vuelo, cambiar de sección
           desmontaría Pruebas del juego y perdería la operación a medias. Se comprueba el

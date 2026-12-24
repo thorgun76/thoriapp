@@ -22,7 +22,6 @@ describe('Sidebar · interruptor del observador (5.3)', () => {
     hasCurrentGame: false,
     savedTestsCount: 0,
     profilesCount: 0,
-    distro: 'CachyOS',
     onNavigate: vi.fn(),
   };
 
@@ -34,6 +33,36 @@ describe('Sidebar · interruptor del observador (5.3)', () => {
     coste_ms: 1.6,
     error: null,
     juegos: [],
+  });
+
+  it('simplifica el pie sin sustituir el bloque del entorno Linux', () => {
+    render(<Sidebar {...base} observador={estado(true)} />);
+    expect(screen.queryByText('Tu entorno Linux')).toBeNull();
+    expect(screen.queryByText('Cargando...')).toBeNull();
+    expect(screen.queryByText('L', { exact: true })).toBeNull();
+    expect(screen.queryByText('Detecta juegos en ejecución.')).toBeNull();
+    expect(screen.queryByText('Observar procesos')).toBeNull();
+    expect(screen.getByText('Detección de juegos')).toBeTruthy();
+    const interruptor = screen.getByRole('switch', { name: 'Detección de juegos' });
+    const bloque = interruptor.parentElement!.parentElement!;
+    expect(bloque.classList.contains('mb-3')).toBe(false);
+    expect(bloque.parentElement!.children.length).toBe(1);
+  });
+
+  it('conserva las cuatro entradas y sus destinos de navegación', () => {
+    const onNavigate = vi.fn();
+    render(<Sidebar {...base} onNavigate={onNavigate} />);
+    const destinos = [
+      ['Mi biblioteca', 'library'],
+      ['Comparaciones', 'tests'],
+      ['Perfiles', 'profiles'],
+      ['Benchmarks', 'benchmarks'],
+    ];
+    for (const [nombre, destino] of destinos) {
+      fireEvent.click(screen.getByRole('button', { name: nombre }));
+      expect(onNavigate).toHaveBeenLastCalledWith(destino);
+    }
+    expect(onNavigate).toHaveBeenCalledTimes(4);
   });
 
   it('el carril y el círculo tienen medidas compatibles en ambos estados', () => {
@@ -96,24 +125,29 @@ describe('Sidebar · interruptor del observador (5.3)', () => {
 
     it('observador desactivado', () => {
       pinta(estado(false));
-      expect(screen.getByText('Observador desactivado')).toBeTruthy();
+      expect(screen.getByText('Detección desactivada')).toBeTruthy();
     });
 
     it('buscando un juego', () => {
       pinta(conEstado({ estado: 'buscando' }));
-      expect(screen.getByText('Buscando un juego…')).toBeTruthy();
+      expect(screen.getByText('Esperando a que inicies un juego')).toBeTruthy();
+    });
+
+    it('observando sin juegos conserva el estado de espera', () => {
+      pinta(conEstado({ estado: 'observando', juegos: [] }));
+      expect(screen.getByText('Esperando a que inicies un juego')).toBeTruthy();
     });
 
     it('Palworld en ejecución, con su nombre comercial', () => {
       pinta(conEstado({ estado: 'observando', juegos: [juego('Palworld', 1623730)] }));
-      expect(screen.getByText('Palworld en ejecución')).toBeTruthy();
+      expect(screen.getByText('En ejecución: Palworld')).toBeTruthy();
     });
 
-    it('7 Days to Die en ejecución', () => {
+    it('En ejecución: 7 Days to Die', () => {
       pinta(
         conEstado({ estado: 'observando', juegos: [juego('7 Days to Die', 251570)] })
       );
-      expect(screen.getByText('7 Days to Die en ejecución')).toBeTruthy();
+      expect(screen.getByText('En ejecución: 7 Days to Die')).toBeTruthy();
     });
 
     it('juego detectado pero sin identidad conocida', () => {
@@ -151,7 +185,7 @@ describe('Sidebar · interruptor del observador (5.3)', () => {
           onCambiarObservador={vi.fn()}
         />
       );
-      expect(screen.queryByText('Observador desactivado')).toBeNull();
+      expect(screen.queryByText('Detección desactivada')).toBeNull();
     });
   });
 
@@ -178,7 +212,7 @@ describe('Sidebar · interruptor del observador (5.3)', () => {
 
   it('dice el estado en palabras y no enseña los milisegundos de forma permanente', () => {
     render(<Sidebar {...base} observador={estado(true)} onCambiarObservador={vi.fn()} />);
-    expect(screen.getByText('Buscando un juego…')).toBeTruthy();
+    expect(screen.getByText('Esperando a que inicies un juego')).toBeTruthy();
     // El coste sigue en el IPC como dato técnico, pero no ocupa la barra lateral.
     expect(screen.queryByText(/ms por pasada/)).toBeNull();
   });
@@ -186,7 +220,7 @@ describe('Sidebar · interruptor del observador (5.3)', () => {
   it('apagado no enseña coste, porque no hay pasadas', () => {
     render(<Sidebar {...base} observador={estado(false)} onCambiarObservador={vi.fn()} />);
     const pie = document.body.textContent ?? '';
-    expect(pie).toContain('Observador desactivado');
+    expect(pie).toContain('Detección desactivada');
     expect(pie).not.toContain('ms por pasada');
   });
 
@@ -223,9 +257,10 @@ describe('Sidebar · interruptor del observador (5.3)', () => {
     it('conserva el nombre accesible y el callback tras reutilizar Toggle', () => {
       const onCambiar = vi.fn();
       render(<Sidebar {...base} observador={estado(false)} onCambiarObservador={onCambiar} />);
-      const carril = screen.getByRole('switch', { name: 'Observar procesos de juegos' });
+      const carril = screen.getByRole('switch', { name: 'Detección de juegos' });
       fireEvent.click(carril);
-      expect(onCambiar).toHaveBeenCalled();
+      expect(onCambiar).toHaveBeenCalledTimes(1);
+      expect(onCambiar).toHaveBeenCalledWith(true);
     });
 
 });
