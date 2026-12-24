@@ -68,40 +68,17 @@ inaccesibles y no verificables; no sustituir métricas inaccesibles por ceros fi
 
 | Ref. | Título | Área | Estado | Horizonte |
 |---|---|---|---|---|
-| **MF-001** | Diagnóstico avanzado de las causas de stuttering | Benchmarks | Propuesta pendiente de estudio | Posterior a la primera versión pública estable |
+| **MF-001** | Diagnóstico avanzado de las causas de stuttering | Benchmarks | Integrada en MF-004 (referencia histórica) | Horizonte de MF-004 |
 | **MF-002** | Simplificación del observador y comunicación de privacidad | UX/UI | Propuesta pendiente de estudio | No bloqueante para PUB-STEAM.3 |
 | **MF-003** | Diagnóstico y optimización inteligente del sistema | Sistema / hardware | Propuesta pendiente de estudio | Posterior a la primera versión pública estable (orientativo) |
 | **MF-004** | Diagnóstico avanzado de rendimiento | Diagnóstico / Benchmarks | Propuesta pendiente de estudio | Posterior a la primera versión pública estable (orientativo) |
 
 ### MF-001 — Diagnóstico avanzado de las causas de stuttering
 
-- **Área:** Benchmarks.
-- **Estado:** propuesta pendiente de estudio.
-- **Horizonte:** posterior a la primera versión pública estable.
-- **Objetivo:** identificar posibles causas de los picos de frametime, complementando las
-  métricas y comparaciones existentes.
-- **Posibles causas a investigar:** compilación de shaders, contención de CPU, presión de
-  memoria, actividad de almacenamiento y controladores.
-- **Tecnologías candidatas en Linux:** eBPF, perf y tracepoints. **Viabilidad todavía no
-  evaluada.**
-- **Referencia tecnológica:** Stuttometer.
-- **Repositorio de referencia:** <https://github.com/xdr0p/stuttometer>
-- **Artículo de referencia:**
-  <https://elchapuzasinformatico.com/2026/12/stuttometer-software-stuttering-juegos/>
-- **Valor potencial:** alto.
-- **Complejidad preliminar:** alta.
-- **Restricciones:** evitar sobrecarga significativa durante las mediciones, privilegios
-  elevados y diagnósticos causales sin evidencia suficiente. Aplicar el principio global de
-  mínimo privilegio: descartar técnicas que requieran elevación; eBPF, perf y tracepoints
-  solo serán candidatos si resultan accesibles sin privilegios adicionales.
-- **Relación:** MF-004 podrá complementar esta propuesta con métricas temporales; evaluar
-  reutilización de recopiladores y reglas sin duplicar funcionalidades.
-- **No compromete** implementación, fecha ni versión.
-
-**Qué no se ha hecho:** no se ha investigado la viabilidad técnica de eBPF, perf ni
-tracepoints, no se ha evaluado su coste, no se ha diseñado nada y no se ha modificado código.
-El registro de esta propuesta **no** altera prioridades, fases cerradas ni el estado de
-PUB-STEAM.3.
+- **Estado:** integrada documentalmente en MF-004 por autorización del propietario el 2026-12-24.
+- **Trazabilidad:** se conserva el identificador histórico; no constituye una línea de desarrollo independiente.
+- **Destino:** todos sus requisitos técnicos y referencias se conservan en MF-004, apartado 5.1.
+- **Alcance:** no se autoriza investigación, diseño ni implementación; no se alteran prioridades ni fases cerradas.
 
 ### MF-002 — Simplificación del observador y comunicación de privacidad
 
@@ -249,7 +226,7 @@ con benchmarks según necesidad acreditada. No asumir soporte universal en el MV
 
 Tres pilares: **Sistema** (diagnóstico y optimización global), **Juego** (perfiles, argumentos,
 Proton, Mesa y wrappers) y **Validación** (benchmarks y comparativas objetivas).
-MF-003 puede complementar MF-001, pero no la absorbe ni autoriza su implementación; MF-002
+MF-003 puede complementar MF-004 (que integra MF-001), pero no la absorbe ni autoriza su implementación; MF-002
 permanece independiente. No altera fases cerradas, aplazamientos, soporte público exclusivo
 de Steam, dependencias pendientes ni la evaluación de 6.5.E.2. No asigna numeración de fase
 ni prioridad definitiva. No se ha auditado código, probado interfaces, elegido dependencias,
@@ -266,9 +243,11 @@ diseño ni implementación sin autorización posterior del propietario.
 - **Horizonte:** posterior a la primera versión pública estable (orientativo).
 - **Valor potencial:** alto. **Complejidad preliminar:** alta.
 - **Fase, versión y fecha:** sin asignar. Las fases candidatas descritas abajo no son fases aprobadas del roadmap.
-- **Relación:** MF-001 (instrumentación de stuttering) y MF-003 (configuración del sistema).
-  Evaluar reutilización de recopiladores, identidad de procesos, reglas y comparaciones;
-  no absorber ni duplicar propuestas. MF-002 permanece independiente.
+- **Integración de MF-001:** autorizada documentalmente el 2026-12-24; el diagnóstico
+  especializado de stuttering forma parte de este único módulo, sin desarrollo independiente.
+- **Relación:** MF-003 (configuración del sistema) permanece independiente. Evaluar
+  reutilización de recopiladores, identidad de procesos, reglas y comparaciones sin
+  duplicar funcionalidades. MF-002 permanece independiente.
 - **Restricción obligatoria:** principio global de arquitectura y seguridad — mínimo privilegio.
 - **Alcance:** registro documental; no se ha auditado código ni evaluado la viabilidad
   de herramientas, métricas o dependencias. ECharts es candidato, no dependencia aprobada.
@@ -425,6 +404,30 @@ Cada diagnóstico debe incluir:
 **Nunca presentar una correlación como una causalidad demostrada.**
 
 Tampoco asumir que una GPU infrautilizada implica necesariamente un cuello de botella de CPU, ya que pueden existir esperas de sincronización, límites de FPS, problemas de red u otras causas.
+
+#### 5.1. Diagnóstico especializado de stuttering (integración de MF-001)
+
+- **Objetivo:** identificar posibles causas de los picos de frametime, complementando las
+  métricas y comparaciones existentes.
+- **Posibles causas a investigar:** compilación de shaders, contención de CPU, presión de
+  memoria, actividad de almacenamiento y controladores.
+- **Tecnologías candidatas en Linux:** eBPF, perf y tracepoints. **Viabilidad todavía no
+  evaluada.**
+- **Referencia tecnológica:** Stuttometer.
+- **Repositorio de referencia:** <https://github.com/xdr0p/stuttometer>
+- **Artículo de referencia:**
+  <https://elchapuzasinformatico.com/2026/12/stuttometer-software-stuttering-juegos/>
+- **Restricciones:** evitar sobrecarga significativa durante las mediciones, privilegios
+  elevados y diagnósticos causales sin evidencia suficiente. Aplicar el principio global de
+  mínimo privilegio: descartar técnicas que requieran elevación; eBPF, perf y tracepoints
+  solo serán candidatos si resultan accesibles sin privilegios adicionales.
+- Reutilizar la recopilación temporal y el motor de reglas de MF-004; no crear un segundo
+  motor de diagnóstico ni una sesión independiente exclusivamente para stuttering.
+- No compromete implementación, fecha ni versión.
+
+No se ha investigado la viabilidad técnica de eBPF, perf ni tracepoints, ni evaluado su
+coste; no se ha diseñado ni modificado código. La integración documental no altera
+prioridades, fases cerradas ni el estado de PUB-STEAM.3.
 
 #### 6. Gestión de sesiones
 
