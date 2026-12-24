@@ -5,9 +5,14 @@ y el proyecto usa [versionado semántico](https://semver.org/lang/es/).
 
 ## [Unreleased]
 
+### Mejorado — 6.5.F.3
+
+- **6.5.F.3 — UX-07: acreditación técnica y funcional (2026-12-24).** Producción `eab33c5e24e6d9f03b9bade2058008d5a7c979f4`, publicada en main con CI verde confirmada por el propietario. Cierre oficial condicionado a publicación y CI verde de esta consolidación documental. Siguiente actuación: Preparar 6.5.F.3 bis — Comparaciones contextuales por juego (UX-08 de 6.5.F), tras cierre documental de 6.5.F.3. No se certifica preparación pública.
+- Barra lateral simplificada y textos de detección de juegos actualizados, sin cambios de lógica. UX-08 de 6.5.F aprobada para la siguiente intervención, no implementada.
+
 ### Mejorado — 6.5.F.2
 
-- **6.5.F.2 — UX-02, UX-03 y B3: acreditación técnica (2026-12-24).** Producción `ce0e2225bd25e3909b6be72f597116fefffc4d47`, publicada en main con CI verde confirmada por el propietario. Criterios F2-A01–F2-A12 conformes; cierre oficial condicionado a publicación y CI verde de esta consolidación documental. Siguiente actuación: Preparar 6.5.F.3 — Simplificación de la barra lateral (UX-07), tras cierre documental de 6.5.F.2. No se certifica preparación pública.
+- **6.5.F.2 — UX-02, UX-03 y B3: cierre oficial.** Producción `ce0e222`, cierre documental `5bc2bf2`, ambos publicados con CI verde confirmada por el propietario. F2-A01–F2-A12 conformes; B3 validada 8/8.
 - Cabeceras persistentes, retornos contextuales y controles coherentes en ficha, pruebas y comparaciones. B3 validada (8/8); 2430/2430 pruebas frontend. Detalle en `STATUS.md` §6.5.F.2.
 
 ### Corregido — 6.5.F.1
