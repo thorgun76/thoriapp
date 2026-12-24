@@ -83,14 +83,19 @@ describe('ConfirmDialog', () => {
       expect(c).toContain('text-[var(--action-fg)]');
       expect(c).toContain('hover:bg-[var(--action-hover)]');
       expect(c).toContain('w-full');
-      expect(c).toContain('md:w-auto');
+      expect(c.split(/\s+/)).toEqual(expect.arrayContaining([
+        'min-w-0', 'min-h-[44px]', 'items-center', 'justify-center', 'text-center',
+      ]));
+      expect(c).not.toContain('md:w-auto');
     }
     // Ninguno lleva el rojo de peligro.
     expect(clases.some((c) => c.includes('--error'))).toBe(false);
-    // Columna cuando no cabe (base) y fila a partir del punto de ruptura.
+    // Contrato de clases; la geometría real se valida en WebKitGTK.
     const fila = botones[0]!.parentElement!;
-    expect(fila.className).toContain('flex-col');
-    expect(fila.className).toContain('md:flex-row');
+    expect(fila.className.split(/\s+/)).toEqual(expect.arrayContaining([
+      'grid', 'grid-cols-1', 'md:grid-cols-3', 'items-stretch', 'gap-2',
+    ]));
+    expect(new Set(clases).size).toBe(1);
   });
 
   it('Escape y clic fuera ejecutan la salida segura sin elegir ninguna acción', () => {
@@ -169,6 +174,7 @@ describe('ConfirmDialog', () => {
     const fila = botones[0]!.parentElement!;
     expect(fila.className).toContain('flex-wrap');
     expect(fila.className).not.toContain('flex-col');
+    expect(fila.className).not.toContain('grid-cols');
   });
 });
 

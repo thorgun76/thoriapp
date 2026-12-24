@@ -189,7 +189,7 @@ describe('PerfilesTab', () => {
 
     // Abrir el menú del grupo y pedir el borrado colectivo.
     fireEvent.click(screen.getByLabelText('Acciones de Palworld'));
-    fireEvent.click(screen.getByText('Eliminar todos los perfiles del juego'));
+    fireEvent.click(screen.getByText('Eliminar todos los perfiles'));
 
     // Confirmar.
     await act(async () => {
@@ -224,7 +224,7 @@ describe('PerfilesTab', () => {
     const { rerender } = render(<PerfilesTab {...props2()} />);
 
     fireEvent.click(screen.getByLabelText('Acciones de Palworld'));
-    fireEvent.click(screen.getByText('Eliminar todos los perfiles del juego'));
+    fireEvent.click(screen.getByText('Eliminar todos los perfiles'));
 
     // Se confirmó un conjunto de 2.
     expect(screen.getByText(/¿Eliminar los 2 perfiles/)).toBeTruthy();
@@ -274,7 +274,7 @@ describe('PerfilesTab', () => {
     );
 
     fireEvent.click(screen.getByLabelText('Acciones de Palworld'));
-    fireEvent.click(screen.getByText('Eliminar todos los perfiles del juego'));
+    fireEvent.click(screen.getByText('Eliminar todos los perfiles'));
     fireEvent.click(screen.getByText('Cancelar'));
 
     expect(onBorrarGrupo).not.toHaveBeenCalled();
@@ -329,7 +329,7 @@ describe('PerfilesTab · menú contextual del grupo (F31)', () => {
       ...extra,
     });
 
-  const opcionDeBorrado = () => screen.queryAllByText('Eliminar todos los perfiles del juego');
+  const opcionDeBorrado = () => screen.queryAllByText('Eliminar todos los perfiles');
 
   it('los tres puntos abren el menú y lo vuelven a cerrar', () => {
     render(<PerfilesTab {...dosGrupos()} />);
@@ -370,7 +370,7 @@ describe('PerfilesTab · menú contextual del grupo (F31)', () => {
     render(<PerfilesTab {...dosGrupos()} />);
 
     fireEvent.click(screen.getByLabelText('Acciones de Palworld'));
-    fireEvent.click(screen.getByText('Eliminar todos los perfiles del juego'));
+    fireEvent.click(screen.getByText('Eliminar todos los perfiles'));
 
     expect(opcionDeBorrado()).toHaveLength(0);
     expect(screen.getByRole('alertdialog')).toBeTruthy();
@@ -380,7 +380,7 @@ describe('PerfilesTab · menú contextual del grupo (F31)', () => {
     render(<PerfilesTab {...dosGrupos()} />);
 
     fireEvent.click(screen.getByLabelText('Acciones de Palworld'));
-    fireEvent.click(screen.getByText('Eliminar todos los perfiles del juego'));
+    fireEvent.click(screen.getByText('Eliminar todos los perfiles'));
     fireEvent.click(screen.getByText('Cancelar'));
 
     expect(screen.queryByRole('alertdialog')).toBeNull();
@@ -424,7 +424,7 @@ describe('PerfilesTab · menú contextual del grupo (F31)', () => {
     render(<PerfilesTab {...dosGrupos({ onBorrarGrupo })} />);
 
     fireEvent.click(screen.getByLabelText('Acciones de Palworld'));
-    fireEvent.click(screen.getByText('Eliminar todos los perfiles del juego'));
+    fireEvent.click(screen.getByText('Eliminar todos los perfiles'));
     await act(async () => {
       fireEvent.click(screen.getByText('Eliminar 1 perfil'));
     });
@@ -465,7 +465,7 @@ describe('PerfilesTab · concordancia de la confirmación (F32)', () => {
     );
 
     fireEvent.click(screen.getByLabelText('Acciones de Dune Awakening'));
-    fireEvent.click(screen.getByText('Eliminar todos los perfiles del juego'));
+    fireEvent.click(screen.getByText('Eliminar todos los perfiles'));
 
     expect(screen.getByText('¿Eliminar el perfil de «Dune Awakening»?')).toBeTruthy();
     expect(
@@ -498,7 +498,7 @@ describe('PerfilesTab · concordancia de la confirmación (F32)', () => {
     );
 
     fireEvent.click(screen.getByLabelText('Acciones de 7 Days to Die'));
-    fireEvent.click(screen.getByText('Eliminar todos los perfiles del juego'));
+    fireEvent.click(screen.getByText('Eliminar todos los perfiles'));
 
     expect(screen.getByText('¿Eliminar los 2 perfiles de «7 Days to Die»?')).toBeTruthy();
     expect(
@@ -519,7 +519,7 @@ describe('PerfilesTab · concordancia de la confirmación (F32)', () => {
     );
 
     fireEvent.click(screen.getByLabelText('Acciones de Palworld'));
-    fireEvent.click(screen.getByText('Eliminar todos los perfiles del juego'));
+    fireEvent.click(screen.getByText('Eliminar todos los perfiles'));
 
     expect(screen.getByText(/No se puede deshacer/)).toBeTruthy();
     expect(screen.getByText(/No se modifica Steam ni se borra el juego/)).toBeTruthy();
@@ -628,7 +628,7 @@ describe('PerfilesTab · clic fuera del contenedor (F31-A)', () => {
       ...extra,
     });
 
-  const opcionDeBorrado = () => screen.queryAllByText('Eliminar todos los perfiles del juego');
+  const opcionDeBorrado = () => screen.queryAllByText('Eliminar todos los perfiles');
 
   /** Monta la pestaña junto a otros elementos de la aplicación, fuera de su subárbol. */
   function montarConRestoDeLaApp(propsTab: Parameters<typeof PerfilesTab>[0]) {
@@ -748,7 +748,7 @@ describe('PerfilesTab · clic fuera del contenedor (F31-A)', () => {
     montarConRestoDeLaApp(dosGrupos());
 
     fireEvent.click(screen.getByLabelText('Acciones de Palworld'));
-    fireEvent.click(screen.getByText('Eliminar todos los perfiles del juego'));
+    fireEvent.click(screen.getByText('Eliminar todos los perfiles'));
     expect(screen.getByRole('alertdialog')).toBeTruthy();
     expect(opcionDeBorrado()).toHaveLength(0);
 

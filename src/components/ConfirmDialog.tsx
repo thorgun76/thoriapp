@@ -114,9 +114,9 @@ export function ConfirmDialog({
         <div
           className={
             state.variant === 'cambios'
-              ? // Los tres botones de cambios van en una sola fila cuando cabe y, si no, en
-                // columna con el ancho completo: nunca dos arriba y uno abajo por azar.
-                'flex flex-col gap-2 pt-4 border-t border-[var(--border)] md:flex-row md:justify-end'
+              ? // Tres columnas iguales en escritorio y una columna en ventanas estrechas.
+                // La cuadrícula estira las acciones a la altura de la más alta de cada fila.
+                'grid grid-cols-1 items-stretch gap-2 pt-4 border-t border-[var(--border)] md:grid-cols-3'
               : 'flex flex-wrap justify-end gap-2'
           }
         >
@@ -153,7 +153,7 @@ export function ConfirmDialog({
                   // puede ser la que diga cuál es seguro. En el resto se mantiene el estilo
                   // de siempre.
                   state.variant === 'cambios'
-                    ? 'flex w-full items-center justify-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold bg-[var(--action)] text-[var(--action-fg)] hover:bg-[var(--action-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--action)] md:w-auto'
+                    ? 'flex w-full min-w-0 min-h-[44px] items-center justify-center gap-2 px-3 py-2 rounded-lg text-center text-sm font-semibold bg-[var(--action)] text-[var(--action-fg)] hover:bg-[var(--action-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--action)]'
                     : accion.tone === 'primary'
                       ? 'px-4 py-2 rounded-lg text-sm font-semibold text-[var(--action-fg)] bg-[var(--action)] hover:bg-[var(--action-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--action)]'
                       : accion.tone === 'danger'

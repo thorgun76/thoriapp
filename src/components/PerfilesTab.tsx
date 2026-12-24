@@ -369,7 +369,7 @@ export function PerfilesTab({
                             className="w-full text-left px-3 py-2 rounded-lg text-xs font-semibold text-[var(--error)] hover:bg-error/10 transition-colors flex items-center gap-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--error)]"
                           >
                             <Trash2 className="w-3 h-3" />
-                            Eliminar todos los perfiles del juego
+                            Eliminar todos los perfiles
                           </button>
                         </div>
                       )}
