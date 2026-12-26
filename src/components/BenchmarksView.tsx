@@ -1497,19 +1497,17 @@ export function BenchmarksView({
           </div>
         </div>
 
-        {/* [6.4.C · C02/C03] Dos grupos en rejilla en vez de seis bloques apilados:
-            duración y calentamiento comparten fila cuando hay ancho, y el análisis manual
-            queda agrupado con su acción. Por debajo de `lg` cae a una sola columna: no se
-            presupone que los campos de texto quepan de lado. */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        {/* F4.B2.R1.1: el ancho de la tarjeta, no el de la ventana, decide
+            si ambos grupos y sus opciones caben en la misma fila. */}
+        <div className="benchmark-recording-layout">
           {/* Duración de la grabación */}
-          <div>
+          <div className="benchmark-recording-group">
             <div className="flex items-center gap-2 mb-3">
               <Timer className="w-4 h-4 text-[var(--action)]" aria-hidden="true" />
               <p className="text-sm font-bold text-[var(--text)]">¿Cuánto debe durar cada grabación?</p>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2" role="radiogroup" aria-label="Duración de la grabación">
+            <div className="benchmark-recording-options" role="radiogroup" aria-label="Duración de la grabación">
               {DURATION_OPTIONS.map((opt) => {
                 const active = logDuration === opt.seconds;
                 return (
@@ -1556,13 +1554,13 @@ export function BenchmarksView({
           </div>
 
           {/* Calentamiento: se descarta el arranque de la grabación */}
-          <div>
+          <div className="benchmark-recording-group">
             <div className="flex items-center gap-2 mb-3">
               <Clock className="w-4 h-4 text-[var(--action)]" aria-hidden="true" />
               <p className="text-sm font-bold text-[var(--text)]">¿Cuánto arranque descartar?</p>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2" role="radiogroup" aria-label="Segundos iniciales que se descartan">
+            <div className="benchmark-recording-options" role="radiogroup" aria-label="Segundos iniciales que se descartan">
               {WARMUP_OPTIONS.map((opt) => {
                 const active = warmup === opt.seconds;
                 return (

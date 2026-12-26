@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowDownAZ, ArrowLeft, ArrowUpAZ, Archive, Filter, Gamepad2, Home, RefreshCw, Stethoscope } from 'lucide-react';
 import { api } from '../lib/api';
 import type { CoberturaDeBibliotecaIpc, JuegoConDatos } from '../lib/api';
@@ -356,6 +356,37 @@ export function LibraryView({
   const [diagnostic, setDiagnostic] = useState<string | null>(null);
   const [sortOrder, setSortOrder] = useState<SortOrder>('az');
   const [gestionAbierta, setGestionAbierta] = useState(false);
+  const gestionRaizRef = useRef<HTMLDivElement>(null);
+  const gestionBotonRef = useRef<HTMLButtonElement>(null);
+
+  // Mismo patrón de cierre que los menús de Perfiles: el clic consumado se
+  // escucha en captura para incluir la cabecera y el sidebar, sin cancelar
+  // la acción del control exterior. Escape devuelve el foco al disparador.
+  useEffect(() => {
+    if (!gestionAbierta) return;
+    const alPulsarFuera = (e: MouseEvent) => {
+      const raiz = gestionRaizRef.current;
+      if (raiz && e.target instanceof Node && !raiz.contains(e.target)) {
+        setGestionAbierta(false);
+      }
+    };
+    const alPulsarTecla = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      const raiz = gestionRaizRef.current;
+      if (!raiz) return;
+      setGestionAbierta(false);
+      // Si otro control abrió un diálogo, su Escape y su foco tienen prioridad.
+      if (raiz.closest('[inert]')) return;
+      e.stopPropagation();
+      gestionBotonRef.current?.focus();
+    };
+    document.addEventListener('click', alPulsarFuera, true);
+    document.addEventListener('keydown', alPulsarTecla);
+    return () => {
+      document.removeEventListener('click', alPulsarFuera, true);
+      document.removeEventListener('keydown', alPulsarTecla);
+    };
+  }, [gestionAbierta]);
   const shown = sortGames(games, sortOrder);
 
   // [PUB-STEAM.2.C] Filtros de plataforma derivados de las fuentes **soportadas** según la
@@ -500,13 +531,8 @@ export function LibraryView({
             </button>
           )}
           {onEliminarTodasLasComparaciones && (
-            <div className="relative" onKeyDown={(e) => {
-              if (e.key === 'Escape') {
-                setGestionAbierta(false);
-                e.currentTarget.querySelector('button')?.focus();
-              }
-            }}>
-              <button type="button" aria-expanded={gestionAbierta}
+            <div ref={gestionRaizRef} className="relative">
+              <button ref={gestionBotonRef} type="button" aria-expanded={gestionAbierta}
                 onClick={() => setGestionAbierta((v) => !v)}
                 className="px-3 py-2 rounded-lg text-sm text-[var(--text-muted)] border border-[var(--border)] hover:bg-[var(--card-hover)]">
                 Gestión de datos

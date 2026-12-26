@@ -234,3 +234,40 @@ html, body, #root {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Benchmarks: el espacio real de la tarjeta incluye sidebar y márgenes.
+   Cuatro opciones necesitan 30rem; dos grupos necesitan 61rem con su hueco.
+   La rejilla de opciones conserva dos columnas como reserva sin @container. */
+.benchmark-recording-layout {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 30rem), 1fr));
+  gap: 1rem;
+}
+
+.benchmark-recording-group {
+  min-width: 0;
+  container: benchmark-recording / inline-size;
+}
+
+.benchmark-recording-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.benchmark-recording-options > button {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@container benchmark-recording (min-width: 30rem) {
+  .benchmark-recording-options {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@container benchmark-recording (max-width: 14rem) {
+  .benchmark-recording-options {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

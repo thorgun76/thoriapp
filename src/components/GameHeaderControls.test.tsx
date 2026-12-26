@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
-import { GameSidebar } from './GameSidebar';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { GameHeaderControls } from './GameHeaderControls';
 import type { Hardware } from '../lib/types';
 
 afterEach(cleanup);
@@ -23,7 +23,7 @@ const hardware: Hardware = {
   tags: [],
 };
 
-/** Props de perfiles por defecto: el sidebar siempre los recibe, aunque no haya ninguno. */
+/** Props de perfiles por defecto: la cabecera siempre los recibe, aunque no haya ninguno. */
 const perfilesVacios = {
   perfiles: [],
   cargadoId: null,
@@ -35,13 +35,12 @@ const perfilesVacios = {
   onGestionar: vi.fn(),
 };
 
-describe('GameSidebar', () => {
+describe('GameHeaderControls', () => {
   it('titula el bloque como «Tu hardware», sin el «perfil de»', () => {
     render(
-      <GameSidebar
+      <GameHeaderControls
         perfiles={perfilesVacios}
         hardware={hardware}
-        onMeasurePerformance={vi.fn()}
       />
     );
 
@@ -51,10 +50,9 @@ describe('GameSidebar', () => {
 
   it('no ofrece «Ajustar optimización»: ya se está en la vista del juego', () => {
     render(
-      <GameSidebar
+      <GameHeaderControls
         perfiles={perfilesVacios}
         hardware={hardware}
-        onMeasurePerformance={vi.fn()}
       />
     );
 
@@ -63,10 +61,9 @@ describe('GameSidebar', () => {
 
   it('no muestra el bloque de fuentes verificables', () => {
     render(
-      <GameSidebar
+      <GameHeaderControls
         perfiles={perfilesVacios}
         hardware={hardware}
-        onMeasurePerformance={vi.fn()}
       />
     );
 
@@ -77,10 +74,9 @@ describe('GameSidebar', () => {
     // Tenías dos botones para lo mismo. Ahora «Pruebas del juego» es la única acción y
     // desde dentro está «Medir una prueba nueva».
     render(
-      <GameSidebar
+      <GameHeaderControls
         perfiles={perfilesVacios}
         hardware={hardware}
-        onMeasurePerformance={vi.fn()}
       />
     );
 
@@ -93,14 +89,64 @@ describe('GameSidebar', () => {
   // comprueba en `App.test.tsx`, que es donde se monta de verdad.
   it('ya no pinta «Pruebas del juego» ni el bloque de acciones rápidas', () => {
     render(
-      <GameSidebar
+      <GameHeaderControls
         perfiles={perfilesVacios}
         hardware={hardware}
-        onMeasurePerformance={vi.fn()}
       />
     );
 
     expect(screen.queryByText(/Pruebas del juego/)).toBeNull();
     expect(screen.queryByText('Acciones rápidas')).toBeNull();
+  });
+
+  it('[F4.B2.R01] el hardware se consulta bajo demanda sin perder los datos detectados', () => {
+    render(<GameHeaderControls perfiles={perfilesVacios} hardware={hardware} />);
+
+    const resumen = screen.getByText('Tu hardware');
+    const detalles = resumen.closest('details')!;
+    expect(resumen.tagName).toBe('SUMMARY');
+    expect(detalles).not.toBeNull();
+    expect(detalles.open).toBe(false);
+
+    fireEvent.click(resumen);
+    expect(detalles.open).toBe(true);
+    const datos = within(detalles);
+    const campos = [
+      ['Sistema', 'Fedora 40'],
+      ['Gráficos', 'AMD RX 6800'],
+      ['CPU', 'Ryzen 5 5600'],
+      ['RAM', '16.0 GB'],
+      ['Kernel', '6.9.1'],
+      ['NTSYNC', '✓ Disponible'],
+    ];
+    for (const [etiqueta, valor] of campos) {
+      const dt = datos.getByText(etiqueta);
+      expect(dt.tagName).toBe('DT');
+      expect(dt.nextElementSibling?.tagName).toBe('DD');
+      expect(dt.nextElementSibling?.textContent).toBe(valor);
+    }
+
+    fireEvent.click(resumen);
+    expect(detalles.open).toBe(false);
+    expect(screen.getByRole('region', { name: 'Perfiles del juego' })).toBeTruthy();
+  });
+
+  it('[F4.B2.R02] sin hardware no inventa información ni pierde el acceso a perfiles', () => {
+    const onGestionar = vi.fn();
+    render(<GameHeaderControls perfiles={{ ...perfilesVacios, onGestionar }} hardware={null} />);
+
+    expect(screen.queryByText('Tu hardware')).toBeNull();
+    expect(screen.queryByText('RAM')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Ver todos los perfiles' }));
+    expect(onGestionar).toHaveBeenCalledTimes(1);
+  });
+
+  it('[F4.B2.R03] no presenta NTSYNC como disponible cuando no lo detectó', () => {
+    render(<GameHeaderControls perfiles={perfilesVacios} hardware={{ ...hardware, ntsync: false }} />);
+
+    fireEvent.click(screen.getByText('Tu hardware'));
+    expect(screen.getByText('Fedora 40')).toBeTruthy();
+    expect(screen.queryByText('NTSYNC')).toBeNull();
+    expect(screen.queryByText('✓ Disponible')).toBeNull();
   });
 });

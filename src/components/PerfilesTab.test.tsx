@@ -1,9 +1,20 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { PerfilesTab } from './PerfilesTab';
 import type { Profile } from '../lib/types';
+import { api } from '../lib/api';
+import { clearCoverCache } from '../hooks/useLocalCover';
 
-afterEach(cleanup);
+beforeEach(() => {
+  clearCoverCache();
+  // Las pruebas de gestión no necesitan esperar una lectura de carátula. Las pruebas
+  // de imágenes resuelven explícitamente la petición y recorren el hook real.
+  vi.spyOn(api, 'getLocalCover').mockReturnValue(new Promise(() => {}));
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 const perfil = (over: Partial<Profile> = {}): Profile => ({
   id: 'p1',
@@ -82,7 +93,7 @@ describe('PerfilesTab', () => {
     expect(screen.getByText('Palworld')).toBeTruthy();
     expect(screen.getByText('7 Days to Die')).toBeTruthy();
     // F33: la línea del grupo lleva el lanzador acreditado, no solo el recuento.
-    expect(screen.getAllByText('Steam · 1 perfil')).toHaveLength(2);
+    expect(screen.getAllByText('Steam · 1 perfil guardado')).toHaveLength(2);
 
     // Un perfil concreto solo aparece al desplegar su grupo.
     expect(screen.queryByText('Rendimiento')).toBeNull();
@@ -540,12 +551,12 @@ describe('PerfilesTab · lanzador y carátula alternativa (F33/O01)', () => {
         })}
       />
     );
-    expect(screen.getByText('Heronite · 1 perfil')).toBeTruthy();
+    expect(screen.getByText('Heronite · 1 perfil guardado')).toBeTruthy();
   });
 
   it('Steam se muestra como Steam aunque el perfil no declare lanzador', () => {
     render(<PerfilesTab {...props()} />);
-    expect(screen.getByText('Steam · 1 perfil')).toBeTruthy();
+    expect(screen.getByText('Steam · 1 perfil guardado')).toBeTruthy();
   });
 
   it('los perfiles sin asociación conservan su presentación diferenciada', () => {
@@ -563,15 +574,16 @@ describe('PerfilesTab · lanzador y carátula alternativa (F33/O01)', () => {
     expect(screen.getByText(/Sin juego acreditado · 1 perfil/)).toBeTruthy();
   });
 
-  it('sin carátula pinta una alternativa, no un hueco vacío', () => {
+  it('sin carátula pinta una alternativa de las mismas proporciones, no un hueco vacío', async () => {
+    vi.mocked(api.getLocalCover).mockResolvedValue(null);
     const { container } = render(<PerfilesTab {...props()} />);
+    await waitFor(() => expect(container.querySelector('img')).toBeTruthy());
+    fireEvent.error(container.querySelector('img')!);
     const alternativa = container.querySelector('[data-caratula="alternativa"]');
     expect(alternativa).toBeTruthy();
-    // Conserva las dimensiones de la carátula.
-    expect(alternativa?.className).toContain('w-8');
-    expect(alternativa?.className).toContain('h-11');
-    // Lleva un icono, no está vacía.
+    expect(alternativa?.parentElement?.className).toContain('aspect-[3/4]');
     expect(alternativa?.querySelector('svg')).toBeTruthy();
+    expect(container.querySelector('img')).toBeNull();
   });
 
   it('sin asociación usa el icono de archivo', () => {
@@ -589,11 +601,11 @@ describe('PerfilesTab · lanzador y carátula alternativa (F33/O01)', () => {
     expect(alternativa?.querySelector('svg')).toBeTruthy();
   });
 
-  it('con carátula disponible se sigue usando la carátula', () => {
-    const { container } = render(
-      <PerfilesTab {...props({ caratulas: { 'steam:1623730': 'https://ejemplo/x.jpg' } })} />
-    );
-    expect(container.querySelector('img')).toBeTruthy();
+  it('con carátula local disponible se usa antes del CDN', async () => {
+    const local = 'data:image/jpeg;base64,AAAA';
+    vi.mocked(api.getLocalCover).mockResolvedValue(local);
+    const { container } = render(<PerfilesTab {...props()} />);
+    await waitFor(() => expect(container.querySelector('img')?.getAttribute('src')).toBe(local));
     expect(container.querySelector('[data-caratula="alternativa"]')).toBeNull();
   });
 });
@@ -789,5 +801,266 @@ describe('PerfilesTab · clic fuera del contenedor (F31-A)', () => {
     const retirados = quitar.mock.calls.filter(([evento]) => evento === 'click').length;
     expect(retirados).toBeGreaterThanOrEqual(1);
     quitar.mockRestore();
+  });
+});
+
+
+// 6.5.F.4.B.1 — cuadrícula y navegación contextual.
+describe('PerfilesTab · UX-05', () => {
+  const dosJuegos = () => props({
+    profiles: [perfil(), perfil({ id: 'p2', name: 'Calidad', appid: 251570, game_name: '7 Days to Die' })],
+    profileCommands: ['DXVK_HUD=1 %command%', 'otro'],
+    claves: ['steam:1623730', 'steam:251570'],
+    identidades: [{ tipo: 'steam', appid: 1623730 }, { tipo: 'steam', appid: 251570 }],
+    onBorrarGrupo: vi.fn().mockResolvedValue(null),
+  });
+
+  it('[F4.B1.R01] abre exclusivamente el grupo y vuelve a la cuadrícula con foco y scroll', () => {
+    const scroller = document.createElement('div');
+    const contenidoRef = { current: scroller };
+    const datos = dosJuegos();
+    const { container } = render(<PerfilesTab {...datos} contenidoRef={contenidoRef} />);
+    const grid = container.querySelector('.grid.grid-cols-2');
+    expect(grid?.classList.contains('xl:grid-cols-6')).toBe(true);
+    expect(grid?.querySelectorAll('[class*="aspect-[3/4]"]')).toHaveLength(2);
+    scroller.scrollTop = 137;
+    const tarjeta = screen.getByRole('button', { name: /Palworld.*1 perfil guardado/ });
+    fireEvent.click(tarjeta);
+    const retorno = screen.getByRole('button', { name: 'Volver a perfiles' });
+    expect(document.activeElement).toBe(retorno);
+    expect(scroller.scrollTop).toBe(0);
+    expect(screen.queryByText('7 Days to Die')).toBeNull();
+    expect(container.querySelector('.grid.grid-cols-2')).toBeNull();
+    expect(screen.getByText('Rendimiento')).toBeTruthy();
+    expect(screen.queryByText('Calidad')).toBeNull();
+    expect(datos.onCopy).not.toHaveBeenCalled();
+    expect(datos.onExport).not.toHaveBeenCalled();
+    expect(datos.onDelete).not.toHaveBeenCalled();
+    fireEvent.click(retorno);
+    expect(screen.getByText('7 Days to Die')).toBeTruthy();
+    expect(screen.queryByText('Rendimiento')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /Palworld.*1 perfil guardado/ }));
+    expect(scroller.scrollTop).toBe(137);
+  });
+
+  it('[F4.B1.R02] conserva el grupo durante una recarga y no conserva una fila por posición', () => {
+    const datos = dosJuegos();
+    const { rerender } = render(<PerfilesTab {...datos} />);
+    fireEvent.click(screen.getByText('Palworld'));
+    fireEvent.click(screen.getByText('Rendimiento'));
+    expect(screen.getByText('DXVK_HUD=1 %command%')).toBeTruthy();
+    rerender(<PerfilesTab {...datos} estadoDeLectura="cargando" />);
+    expect(screen.getByText('Cargando perfiles…')).toBeTruthy();
+    rerender(<PerfilesTab {...datos} estadoDeLectura="disponible" />);
+    expect(screen.getByRole('button', { name: 'Volver a perfiles' })).toBeTruthy();
+    expect(screen.getByText('Rendimiento')).toBeTruthy();
+    expect(screen.queryByText('7 Days to Die')).toBeNull();
+    expect(screen.queryByText('DXVK_HUD=1 %command%')).toBeNull();
+  });
+
+  it('[F4.B1.R03] si el grupo desaparece al recargar, vuelve a la cuadrícula y no reabre al reaparecer', () => {
+    const datos = dosJuegos();
+    const { rerender } = render(<PerfilesTab {...datos} />);
+    fireEvent.click(screen.getByText('Palworld'));
+    rerender(<PerfilesTab {...datos} estadoDeLectura="cargando" />);
+    rerender(<PerfilesTab {...datos} profiles={datos.profiles.slice(1)} claves={datos.claves.slice(1)}
+      identidades={datos.identidades.slice(1)} profileCommands={datos.profileCommands.slice(1)} />);
+    expect(screen.queryByRole('button', { name: 'Volver a perfiles' })).toBeNull();
+    expect(screen.getByText('7 Days to Die')).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Tus configuraciones guardadas' }));
+    rerender(<PerfilesTab {...datos} />);
+    expect(screen.getByText('Palworld')).toBeTruthy();
+    expect(screen.queryByText('Rendimiento')).toBeNull();
+  });
+
+  it('[F4.B1.R04] los perfiles sin asociación se gestionan sin fabricar carátula ni acciones colectivas', () => {
+    const datos = props({ claves: [null], identidades: [null], onBorrarGrupo: vi.fn() });
+    render(<PerfilesTab {...datos} />);
+    expect(api.getLocalCover).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('Perfiles sin asociación'));
+    expect(screen.getByText('Rendimiento')).toBeTruthy();
+    expect(screen.queryByLabelText(/Acciones de/)).toBeNull();
+    fireEvent.click(screen.getByText('Copiar'));
+    fireEvent.click(screen.getByText('Exportar'));
+    fireEvent.click(screen.getByText('Eliminar'));
+    expect(datos.onCopy).toHaveBeenCalledWith(datos.profiles[0]);
+    expect(datos.onExport).toHaveBeenCalledWith(datos.profiles[0]);
+    expect(datos.onDelete).toHaveBeenCalledWith(datos.profiles[0]);
+    expect(datos.onBorrarGrupo).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('Volver a perfiles'));
+    expect(screen.getByText('Perfiles sin asociación')).toBeTruthy();
+  });
+
+  it('[F4.B1.R05] conserva las acciones globales de importación y exportación dentro del grupo', () => {
+    const datos = props();
+    render(<PerfilesTab {...datos} />);
+    fireEvent.click(screen.getByText('Palworld'));
+    fireEvent.click(screen.getByText('Importar perfil'));
+    fireEvent.click(screen.getByText('Exportar todos'));
+    expect(datos.onImportar).toHaveBeenCalledTimes(1);
+    expect(datos.onExportarTodos).toHaveBeenCalledTimes(1);
+  });
+
+  it('[F4.B1.R06] pluraliza el recuento y conserva el conjunto exacto en la vista contextual', async () => {
+    const datos = props({
+      profiles: [perfil(), perfil({ id: 'p2', name: 'Otro' })],
+      profileCommands: ['uno', 'dos'],
+      claves: ['steam:1623730', 'steam:1623730'],
+      identidades: [{ tipo: 'steam', appid: 1623730 }, { tipo: 'steam', appid: 1623730 }],
+      onBorrarGrupo: vi.fn().mockResolvedValue(null),
+    });
+    render(<PerfilesTab {...datos} />);
+    expect(screen.getByText('Steam · 2 perfiles guardados')).toBeTruthy();
+    fireEvent.click(screen.getByText('Palworld'));
+    expect(screen.getByText('Steam · 2 perfiles guardados')).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('Acciones de Palworld'));
+    fireEvent.click(screen.getByText('Eliminar todos los perfiles'));
+    expect(document.activeElement).toBe(screen.getByText('Cancelar'));
+    fireEvent.click(screen.getByText('Cancelar'));
+    expect(document.activeElement).toBe(screen.getByLabelText('Acciones de Palworld'));
+    expect(datos.onBorrarGrupo).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByLabelText('Acciones de Palworld'));
+    fireEvent.click(screen.getByText('Eliminar todos los perfiles'));
+    await act(async () => { fireEvent.click(screen.getByText('Eliminar 2 perfiles')); });
+    expect(datos.onBorrarGrupo).toHaveBeenCalledWith({ tipo: 'steam', appid: 1623730 }, ['p1', 'p2']);
+  });
+
+  it('[F4.B1.R07] consulta solo el AppID acreditado, espera la carátula local y luego usa CDN', async () => {
+    let resolver!: (value: string | null) => void;
+    vi.mocked(api.getLocalCover).mockReturnValue(new Promise(resolve => { resolver = resolve; }));
+    const { container } = render(<PerfilesTab {...props({ profiles: [perfil({ appid: 999 })] })} />);
+    expect(api.getLocalCover).toHaveBeenCalledWith('steam', 1623730, undefined, undefined);
+    expect(container.querySelector('img')).toBeNull();
+    await act(async () => { resolver(null); });
+    expect(container.querySelector('img')?.getAttribute('src')).toContain('/steam/apps/1623730/');
+  });
+
+  it('[F4.B1.R08] si falla la decodificación local, intenta CDN; si falla CDN, muestra marcador', async () => {
+    vi.mocked(api.getLocalCover).mockResolvedValue('data:image/jpeg;base64,ROTA');
+    const { container } = render(<PerfilesTab {...props()} />);
+    await waitFor(() => expect(container.querySelector('img')?.getAttribute('src')).toContain('ROTA'));
+    fireEvent.error(container.querySelector('img')!);
+    expect(container.querySelector('img')?.getAttribute('src')).toContain('/steam/apps/1623730/');
+    fireEvent.error(container.querySelector('img')!);
+    expect(container.querySelector('img')).toBeNull();
+    expect(container.querySelector('[data-caratula="alternativa"]')).toBeTruthy();
+  });
+
+  it('[F4.B1.R09] un perfil externo con AppID bruto no obtiene arte de Steam', () => {
+    const { container } = render(<PerfilesTab {...props({
+      claves: ['heronite:abc'], identidades: [{ tipo: 'externo', lanzador: 'heronite', id: 'abc' }],
+    })} />);
+    expect(api.getLocalCover).not.toHaveBeenCalled();
+    expect(container.querySelector('img')).toBeNull();
+    expect(container.querySelector('[data-caratula="alternativa"]')).toBeTruthy();
+  });
+
+  it('[F4.B1.R10] si falla la lectura local, el CDN sigue disponible', async () => {
+    vi.mocked(api.getLocalCover).mockRejectedValue(new Error('EACCES'));
+    const { container } = render(<PerfilesTab {...props()} />);
+    await waitFor(() => expect(container.querySelector('img')?.getAttribute('src')).toContain('/steam/apps/1623730/'));
+  });
+
+  it('[F4.B1.R11] si la lectura de perfiles falla, no se reabre el grupo después de reintentar', () => {
+    const datos = dosJuegos();
+    const { rerender } = render(<PerfilesTab {...datos} />);
+    fireEvent.click(screen.getByText('Palworld'));
+    rerender(<PerfilesTab {...datos} estadoDeLectura="error" errorDeLectura="EACCES" />);
+    expect(screen.getByText('No se pudieron leer tus perfiles')).toBeTruthy();
+    expect(screen.queryByText('Rendimiento')).toBeNull();
+    rerender(<PerfilesTab {...datos} />);
+    expect(screen.queryByText('Rendimiento')).toBeNull();
+    expect(screen.getByText('Palworld')).toBeTruthy();
+  });
+
+  it('[F4.B1.R12] confirma el conjunto anunciado incluso tras una recarga, no el nuevo', async () => {
+    const datos = props({ onBorrarGrupo: vi.fn().mockResolvedValue(null) });
+    const { rerender } = render(<PerfilesTab {...datos} />);
+    fireEvent.click(screen.getByLabelText('Acciones de Palworld'));
+    fireEvent.click(screen.getByText('Eliminar todos los perfiles'));
+    expect(screen.getByText('Eliminar 1 perfil')).toBeTruthy();
+    rerender(<PerfilesTab {...datos} estadoDeLectura="cargando" />);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    rerender(<PerfilesTab {...datos} profiles={[...datos.profiles, perfil({ id: 'nuevo' })]}
+      profileCommands={['uno', 'dos']} claves={['steam:1623730', 'steam:1623730']}
+      identidades={[{ tipo: 'steam', appid: 1623730 }, { tipo: 'steam', appid: 1623730 }]} />);
+    expect(screen.getByText('Steam · 2 perfiles guardados')).toBeTruthy();
+    expect(screen.getByText('Eliminar 1 perfil')).toBeTruthy();
+    await act(async () => { fireEvent.click(screen.getByText('Eliminar 1 perfil')); });
+    expect(datos.onBorrarGrupo).toHaveBeenCalledWith({ tipo: 'steam', appid: 1623730 }, ['p1']);
+    expect(document.activeElement).toBe(screen.getByLabelText('Acciones de Palworld'));
+  });
+
+  it('[F4.B1.R13] la portada de otro grupo no se publica al resolver una petición obsoleta', async () => {
+    let resolverAnterior!: (value: string | null) => void;
+    let resolverNueva!: (value: string | null) => void;
+    vi.mocked(api.getLocalCover)
+      .mockReturnValueOnce(new Promise(resolve => { resolverAnterior = resolve; }))
+      .mockReturnValueOnce(new Promise(resolve => { resolverNueva = resolve; }));
+    const { container, rerender } = render(<PerfilesTab {...props()} />);
+    rerender(<PerfilesTab {...props({
+      profiles: [perfil({ appid: 251570, game_name: '7 Days to Die' })],
+      claves: ['steam:251570'], identidades: [{ tipo: 'steam', appid: 251570 }],
+    })} />);
+    await act(async () => { resolverAnterior('data:image/jpeg;base64,ANTERIOR'); });
+    expect(container.querySelector('img')).toBeNull();
+    await act(async () => { resolverNueva('data:image/jpeg;base64,NUEVA'); });
+    expect(container.querySelector('img')?.getAttribute('src')).toContain('NUEVA');
+  });
+
+});
+
+// 6.5.F.4.B.1.R1 — coherencia con Mi biblioteca y retorno lateral.
+describe('PerfilesTab · refinamiento R1', () => {
+  it('[F4.B1.R1.01] delimita la cuadrícula como Mi biblioteca y hace visible el retorno', () => {
+    const { container } = render(<PerfilesTab {...props()} />);
+    expect(container.firstElementChild?.classList.contains('max-w-6xl')).toBe(true);
+    expect(container.firstElementChild?.classList.contains('mx-auto')).toBe(true);
+    expect(container.querySelector('.grid.grid-cols-2')?.className).toBe(
+      'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4'
+    );
+    fireEvent.click(screen.getByText('Palworld'));
+    const retorno = screen.getByRole('button', { name: 'Volver a perfiles' });
+    for (const clase of ['px-4', 'py-2', 'border', 'font-semibold', 'text-[var(--text)]']) {
+      expect(retorno.classList.contains(clase)).toBe(true);
+    }
+  });
+
+  it('[F4.B1.R1.02] el acceso lateral comparte el retorno, cancela la confirmación y restaura foco y scroll', () => {
+    const datos = props({ onBorrarGrupo: vi.fn().mockResolvedValue(null) });
+    const scroller = document.createElement('div');
+    const contenidoRef = { current: scroller };
+    const { rerender } = render(<PerfilesTab {...datos} contenidoRef={contenidoRef} solicitudRaiz={3} />);
+    scroller.scrollTop = 137;
+    fireEvent.click(screen.getByText('Palworld'));
+    fireEvent.click(screen.getByLabelText('Acciones de Palworld'));
+    fireEvent.click(screen.getByText('Eliminar todos los perfiles'));
+    expect(screen.getByRole('alertdialog')).toBeTruthy();
+    rerender(<PerfilesTab {...datos} contenidoRef={contenidoRef} solicitudRaiz={4} />);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Volver a perfiles' })).toBeNull();
+    expect(screen.queryByText('Rendimiento')).toBeNull();
+    expect(datos.onBorrarGrupo).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /Palworld.*1 perfil guardado/ }));
+    expect(scroller.scrollTop).toBe(137);
+    // La intención ya consumida no impide volver a abrir el grupo.
+    fireEvent.click(screen.getByText('Palworld'));
+    rerender(<PerfilesTab {...datos} contenidoRef={contenidoRef} solicitudRaiz={4} />);
+    expect(screen.getByRole('button', { name: 'Volver a perfiles' })).toBeTruthy();
+    rerender(<PerfilesTab {...datos} contenidoRef={contenidoRef} solicitudRaiz={5} />);
+    expect(screen.queryByText('Rendimiento')).toBeNull();
+  });
+
+  it('[F4.B1.R1.03] si se solicita volver durante la lectura, el grupo no reaparece al terminar', () => {
+    const datos = props();
+    const { rerender } = render(<PerfilesTab {...datos} solicitudRaiz={0} />);
+    fireEvent.click(screen.getByText('Palworld'));
+    rerender(<PerfilesTab {...datos} solicitudRaiz={0} estadoDeLectura="cargando" />);
+    expect(screen.getByRole('status')).toBeTruthy();
+    rerender(<PerfilesTab {...datos} solicitudRaiz={1} estadoDeLectura="cargando" />);
+    rerender(<PerfilesTab {...datos} solicitudRaiz={1} />);
+    expect(screen.getByRole('button', { name: /Palworld.*1 perfil guardado/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Volver a perfiles' })).toBeNull();
+    expect(screen.queryByText('Rendimiento')).toBeNull();
   });
 });

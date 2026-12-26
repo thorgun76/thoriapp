@@ -123,4 +123,23 @@ describe('PerfilesDelJuego', () => {
       (screen.getByText('Cargar perfil').closest('button') as HTMLButtonElement).disabled
     ).toBe(true);
   });
+
+  it('[F4.B2.R06] la fila de restauración conserva el perfil y bloquea la acción mientras el motor trabaja', () => {
+    const p = props({ cargadoId: 'p1', cargadoNombre: 'Rendimiento', sinGuardar: true });
+    const { rerender } = render(<PerfilesDelJuego {...p} ocupado />);
+
+    const restaurar = screen.getByRole('button', { name: 'Restaurar perfil cargado' }) as HTMLButtonElement;
+    expect(restaurar.disabled).toBe(true);
+    expect(screen.getByTitle('Rendimiento')).toBeTruthy();
+    expect(screen.getByText('Cambios sin guardar en este perfil.')).toBeTruthy();
+    fireEvent.click(restaurar);
+    expect(p.onRestaurarCargado).not.toHaveBeenCalled();
+
+    rerender(<PerfilesDelJuego {...p} ocupado={false} />);
+    expect(restaurar.disabled).toBe(false);
+    fireEvent.click(restaurar);
+    expect(p.onRestaurarCargado).toHaveBeenCalledTimes(1);
+    expect(p.onCargar).not.toHaveBeenCalled();
+    expect(p.onGestionar).not.toHaveBeenCalled();
+  });
 });

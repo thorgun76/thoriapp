@@ -138,6 +138,23 @@ beforeEach(() => {
 
 afterEach(cleanup);
 
+describe('BenchmarksView: distribución de opciones de grabación', () => {
+  it('[F4.B2.R1.1.01] ambos grupos usan el ancho disponible y conservan sus cuatro opciones', async () => {
+    render(<BenchmarksView />);
+    const duracion = await screen.findByRole('radiogroup', { name: 'Duración de la grabación' });
+    const arranque = screen.getByRole('radiogroup', { name: 'Segundos iniciales que se descartan' });
+    const layout = duracion.closest('.benchmark-recording-layout');
+    expect(layout).not.toBeNull();
+    expect(arranque.closest('.benchmark-recording-layout')).toBe(layout);
+    for (const grupo of [duracion, arranque]) {
+      expect(grupo.className).toBe('benchmark-recording-options');
+      expect(grupo.parentElement?.classList.contains('benchmark-recording-group')).toBe(true);
+      expect(within(grupo).getAllByRole('radio')).toHaveLength(4);
+      expect(within(grupo).getByRole('radio', { name: /Recomendado/ })).toBeTruthy();
+    }
+  });
+});
+
 describe('BenchmarksView: requisito de MangoHud', () => {
   it('dice que la grabación la hace MangoHud y enlaza a su instalación', async () => {
     // Sin este aviso, la pantalla pedía "pulsa Shift + F2" a gente que no tiene

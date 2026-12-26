@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactElement } from 'react';
 
 /**
@@ -1116,6 +1116,22 @@ function enLaFicha(): boolean {
 }
 
 describe('UX-08: gestión de datos sin listado global', () => {
+  it('[F4.B2.R1.04] la acción cierra el menú y Escape cancela únicamente la confirmación', TIMEOUT, async () => {
+    render(montar());
+    const gestion = await screen.findByRole('button', { name: 'Gestión de datos' });
+    fireEvent.click(gestion);
+    fireEvent.click(screen.getByRole('button', { name: 'Eliminar todas las comparaciones' }));
+    const dialogo = await screen.findByRole('dialog');
+    expect(gestion.getAttribute('aria-expanded')).toBe('false');
+    expect(eliminarTodasMock).not.toHaveBeenCalled();
+    fireEvent.keyDown(dialogo, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.queryByRole('button', { name: 'Eliminar todas las comparaciones' })).toBeNull();
+    expect(eliminarTodasMock).not.toHaveBeenCalled();
+    fireEvent.click(gestion);
+    expect(screen.getByRole('button', { name: 'Eliminar todas las comparaciones' })).toBeTruthy();
+  });
+
   it('solo permite el borrado global tras confirmación explícita', TIMEOUT, async () => {
     render(montar());
     await screen.findByRole('button', { name: 'Gestión de datos' });
@@ -1479,6 +1495,76 @@ describe('6.5.D.3 · Pruebas del juego integradas en el área principal', () => 
       expect(await screen.findByLabelText('Buscar ajuste')).toBeTruthy();
       expect(salto).toHaveBeenCalledTimes(2);
       expect(salto).toHaveBeenCalledWith({ block: 'start', behavior: 'auto' });
+    },
+    D3
+  );
+
+  it(
+    '[F4.B2.R04] la franja de perfiles está en la cabecera sin añadir altura sticky ni columnas a los ajustes',
+    async () => {
+      render(montar());
+      await abrirJuegoDesdeBiblioteca();
+      const cabecera = screen.getByRole('navigation', { name: 'Navegación de la ficha del juego' });
+      const controles = screen.getByRole('region', { name: 'Controles de la ficha del juego' });
+      const secciones = document.getElementById('secciones-del-juego')!;
+      expect(cabecera.classList.contains('sticky')).toBe(true);
+      expect(cabecera.nextElementSibling).toBe(controles);
+      expect(controles.closest('main')).toBe(cabecera.closest('main'));
+      expect(controles.classList.contains('sticky')).toBe(false);
+      expect(controles.closest('.overflow-y-auto')).toBe(cabecera.closest('.overflow-y-auto'));
+      expect(secciones).not.toBeNull();
+      expect(secciones.classList.contains('lg:grid-cols-3')).toBe(false);
+      expect(Array.from(secciones.children).some((n) => n.classList.contains('lg:col-span-2'))).toBe(false);
+      expect(secciones.contains(controles)).toBe(false);
+      expect(controles.compareDocumentPosition(secciones) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(screen.getAllByRole('region', { name: 'Perfiles del juego' })).toHaveLength(1);
+      expect(within(controles).getByRole('region', { name: 'Perfiles del juego' })).toBeTruthy();
+      expect(await within(controles).findByText('Tu hardware')).toBeTruthy();
+      expect(screen.getAllByRole('button', { name: 'Pruebas del juego' })).toHaveLength(1);
+    },
+    D3
+  );
+
+  it(
+    '[F4.B2.R05] conserva selección y hardware desplegado al entrar y volver de Pruebas del juego',
+    async () => {
+      render(montar());
+      await abrirJuegoDesdeBiblioteca();
+      const controles = screen.getByRole('region', { name: 'Controles de la ficha del juego' });
+      const selector = await waitFor(() => {
+        const s = within(controles).getByRole('combobox', { name: 'Elegir perfil' }) as HTMLSelectElement;
+        expect(Array.from(s.options).some((o) => o.value === 'p2')).toBe(true);
+        expect(s.disabled).toBe(false);
+        return s;
+      }, { timeout: 5000 });
+      fireEvent.change(selector, { target: { value: 'p2' } });
+      expect(selector.value).toBe('p2');
+      const cargar = within(controles).getByRole('button', { name: 'Cargar perfil' }) as HTMLButtonElement;
+      expect(cargar.disabled).toBe(false);
+      expect(within(controles).queryByText('Cargado')).toBeNull();
+
+      const resumen = await within(controles).findByText('Tu hardware');
+      const hardware = resumen.closest('details')!;
+      expect(hardware.open).toBe(false);
+      fireEvent.click(resumen);
+      expect(hardware.open).toBe(true);
+
+      await entrarEnPruebas();
+      expect(controles.closest('[hidden]')).not.toBeNull();
+      expect(screen.queryByRole('region', { name: 'Controles de la ficha del juego' })).toBeNull();
+      expect(screen.queryByRole('combobox', { name: 'Elegir perfil' })).toBeNull();
+
+      fireEvent.click(document.querySelector('[aria-label="Volver a la ficha del juego"]')!);
+      await waitFor(() => {
+        expect(screen.getByRole('region', { name: 'Controles de la ficha del juego' })).toBe(controles);
+      }, { timeout: 10000 });
+      expect(within(controles).getByRole('combobox', { name: 'Elegir perfil' })).toBe(selector);
+      expect(selector.value).toBe('p2');
+      expect(within(controles).getByRole('button', { name: 'Cargar perfil' })).toBe(cargar);
+      expect(cargar.disabled).toBe(false);
+      expect(within(controles).queryByText('Cargado')).toBeNull();
+      expect(within(controles).getByText('Tu hardware').closest('details')).toBe(hardware);
+      expect(hardware.open).toBe(true);
     },
     D3
   );
@@ -6185,4 +6271,40 @@ describe('INC-01.G.8 · aislamiento compartido del foco en ConfirmDialog', () =>
     if (!modal) throw new Error('No hay diálogo del modal de guardar perfil');
     return modal;
   }
+});
+
+// UX-05 R1: recorrer el sidebar real y la vista de perfiles real, no un sustituto.
+describe('6.5.F.4.B.1.R1 · raíz de Perfiles', () => {
+  it('[F4.B1.R1.04] pulsar Perfiles estando en un grupo retorna a la cuadrícula repetidamente', async () => {
+    render(montar());
+    const accesoAPerfiles = () => within(screen.getByRole('complementary')).getByRole('button', { name: /^Perfiles(?:\s*\d+)?$/ });
+    fireEvent.click(accesoAPerfiles());
+    const tarjeta = () => screen.findByRole('button', { name: /Juego A.*2 perfiles guardados/ }, { timeout: 10000 });
+    for (let i = 0; i < 2; i += 1) {
+      fireEvent.click(await tarjeta());
+      expect(await screen.findByRole('button', { name: 'Volver a perfiles' })).toBeTruthy();
+      expect(screen.getByText('Perfil uno')).toBeTruthy();
+      fireEvent.click(accesoAPerfiles());
+      expect(await tarjeta()).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'Volver a perfiles' })).toBeNull();
+      expect(screen.queryByText('Perfil uno')).toBeNull();
+    }
+  }, 20000);
+});
+
+// UX-05: el ancho de la vista global no cambia el de Pruebas del juego.
+describe('6.5.F.4.B.2.R1 · ancho de Benchmarks', () => {
+  it('[F4.B2.R1.05] Benchmarks global comparte ancho máximo y centrado con Biblioteca', TIMEOUT, async () => {
+    render(montar());
+    const tituloBiblioteca = await screen.findByRole('heading', { name: 'Juegos instalados' });
+    const biblioteca = tituloBiblioteca.closest('.max-w-6xl.mx-auto');
+    expect(biblioteca).not.toBeNull();
+    fireEvent.click(within(screen.getByRole('complementary')).getByRole('button', { name: 'Benchmarks' }));
+    const titulo = await screen.findByRole('heading', { name: 'Grabar y analizar' }, { timeout: 10000 });
+    const contenedor = titulo.closest('.max-w-6xl.mx-auto');
+    expect(contenedor).not.toBeNull();
+    expect(contenedor?.parentElement?.classList.contains('p-4')).toBe(true);
+    expect(contenedor?.parentElement?.classList.contains('lg:p-6')).toBe(true);
+    expect(contenedor?.parentElement?.classList.contains('xl:p-8')).toBe(true);
+  });
 });

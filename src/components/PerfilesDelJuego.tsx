@@ -3,7 +3,7 @@ import { ChevronDown, FolderOpen, Save } from 'lucide-react';
 import type { Profile } from '../lib/types';
 
 export interface PerfilesDelJuegoProps {
-  /** Perfiles de **este** appid, ya filtrados. Es una derivación de la colección única. */
+  /** Perfiles de **este** juego, ya filtrados por su clave acreditada. Es una derivación de la colección única. */
   perfiles: Profile[];
   /** Id del perfil cargado en el editor, o `null` si no se ha cargado ninguno. */
   cargadoId: string | null;
@@ -25,7 +25,7 @@ export interface PerfilesDelJuegoProps {
 }
 
 /**
- * Perfiles guardados de este juego, en la columna derecha de su vista.
+ * Perfiles guardados de este juego, en la franja de controles de su cabecera.
  *
  * Es un atajo para lo que más se hace con un perfil: cargarlo. La gestión (importar,
  * exportar, renombrar, borrar, ordenar) se queda en la pestaña global; aquí solo se elige
@@ -38,9 +38,8 @@ export interface PerfilesDelJuegoProps {
  *   descartar trabajo, así que no puede pasar por mover un `<select>`.
  * - **El alto no crece con el número de perfiles**: el selector es un `<select>` nativo,
  *   que además resuelve teclado y accesibilidad sin inventar nada.
- * - **No hay aquí un botón de guardar principal.** El de verdad está en `CommandBox`; este
- *   solo aparece cuando hay un perfil cargado y lo que hace es *actualizarlo*. Duplicar el
- *   botón de guardar crearía dos caminos para la misma acción.
+ * - **No hay aquí un botón de guardar.** El guardado permanece en `CommandBox`.
+ *   Restaurar el perfil cargado reutiliza la operación de carga del padre.
  */
 export function PerfilesDelJuego({
   perfiles,
@@ -62,10 +61,10 @@ export function PerfilesDelJuego({
   const nombreCargado = cargado?.name ?? cargadoNombre;
 
   return (
-    <aside className="p-5 rounded-xl bg-[var(--surface)] border border-[var(--border)]">
-      <div className="flex items-baseline justify-between mb-3">
-        <h3 className="text-sm font-bold text-[var(--text)]">Perfiles del juego</h3>
-        <span className="text-[11px] text-[var(--text-dim)]">
+    <section aria-labelledby="titulo-perfiles-del-juego" className="min-w-0 p-3 rounded-xl bg-[var(--surface)] border border-[var(--border)]">
+      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 mb-2">
+        <h3 id="titulo-perfiles-del-juego" className="text-sm font-bold text-[var(--text)]">Perfiles del juego</h3>
+        <span className="text-xs text-[var(--text-dim)]">
           {perfiles.length === 0
             ? 'ninguno'
             : `${perfiles.length} ${perfiles.length === 1 ? 'perfil' : 'perfiles'}`}
@@ -73,65 +72,78 @@ export function PerfilesDelJuego({
       </div>
 
       {perfiles.length === 0 ? (
-        <>
-          <p className="text-xs text-[var(--text-muted)] leading-snug">
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="min-w-0 flex-[1_1_16rem] text-xs text-[var(--text-muted)] leading-snug">
             Este juego no tiene perfiles guardados. Configúralo y usa «Guardar perfil» para
             crear el primero.
           </p>
           <button
+            type="button"
             onClick={onGestionar}
-            className="mt-3 w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold text-[var(--text-muted)] border border-[var(--border)] hover:bg-[var(--card-hover)] hover:text-[var(--text)] transition-colors"
+            className="flex max-w-full items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold text-[var(--text-muted)] border border-[var(--border)] hover:bg-[var(--card-hover)] hover:text-[var(--text)] transition-colors"
           >
-            <FolderOpen className="w-3.5 h-3.5" /> Ver todos los perfiles
+            <FolderOpen className="w-3.5 h-3.5 shrink-0" aria-hidden="true" /> Ver todos los perfiles
           </button>
-        </>
+        </div>
       ) : (
         <>
-          {/* `<select>` nativo: con cien perfiles el alto no cambia. */}
-          <label className="block text-[11px] text-[var(--text-muted)] mb-1" htmlFor="perfil-juego">
-            Elegir perfil
-          </label>
-          <div className="relative">
-            <select
-              id="perfil-juego"
-              value={seleccionado}
-              onChange={(e) => setSeleccionado(e.target.value)}
-              // Deshabilitado mientras el motor trabaja: cargar dos veces seguidas dejaría
-              // dos peticiones compitiendo por la misma revisión.
-              disabled={ocupado}
-              className="w-full appearance-none px-3 py-2 pr-8 rounded-lg text-sm bg-[var(--bg)] text-[var(--text)] border border-[var(--border)] hover:border-[var(--border-hover)] focus:outline-none focus:border-[var(--border-hover)] disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-            >
-              <option value="">Selecciona un perfil…</option>
-              {perfiles.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                  {p.command ? '' : ' (antiguo)'}
-                </option>
-              ))}
-            </select>
-            <ChevronDown
-              className="w-3.5 h-3.5 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none text-[var(--text-dim)]"
-              aria-hidden="true"
-            />
-          </div>
+          <div className="flex min-w-0 flex-wrap items-end gap-2">
+            <div className="min-w-0 flex-[1_1_14rem]">
+              {/* `<select>` nativo: con cien perfiles el alto no cambia. */}
+              <label className="block text-xs text-[var(--text-muted)] mb-1" htmlFor="perfil-juego">
+                Elegir perfil
+              </label>
+              <div className="relative">
+                <select
+                  id="perfil-juego"
+                  value={seleccionado}
+                  onChange={(e) => setSeleccionado(e.target.value)}
+                  // Deshabilitado mientras el motor trabaja: cargar dos veces seguidas dejaría
+                  // dos peticiones compitiendo por la misma revisión.
+                  disabled={ocupado}
+                  className="w-full appearance-none px-3 py-2 pr-8 rounded-lg text-sm bg-[var(--bg)] text-[var(--text)] border border-[var(--border)] hover:border-[var(--border-hover)] focus:outline-none focus:border-[var(--border-hover)] focus-visible:ring-2 focus-visible:ring-[var(--action)] disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                >
+                  <option value="">Selecciona un perfil…</option>
+                  {perfiles.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                      {p.command ? '' : ' (antiguo)'}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown
+                  className="w-3.5 h-3.5 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none text-[var(--text-dim)]"
+                  aria-hidden="true"
+                />
+              </div>
+            </div>
 
-          <button
-            onClick={() => elegido && onCargar(elegido)}
-            disabled={!elegido || ocupado}
-            className="mt-2 w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-sm font-semibold bg-[var(--action)] text-[var(--action-fg)] hover:bg-[var(--action-hover)] transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-          >
-            <Save className="w-3.5 h-3.5" /> Cargar perfil
-          </button>
+            <button
+              type="button"
+              onClick={() => elegido && onCargar(elegido)}
+              disabled={!elegido || ocupado}
+              className="flex max-w-full items-center justify-center gap-2 px-3 py-2 rounded-lg text-sm font-semibold bg-[var(--action)] text-[var(--action-fg)] hover:bg-[var(--action-hover)] transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              <Save className="w-3.5 h-3.5 shrink-0" aria-hidden="true" /> Cargar perfil
+            </button>
+            <button
+              type="button"
+              onClick={onGestionar}
+              className="flex max-w-full items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold text-[var(--text-muted)] border border-[var(--border)] hover:bg-[var(--card-hover)] hover:text-[var(--text)] transition-colors"
+            >
+              <FolderOpen className="w-3.5 h-3.5 shrink-0" aria-hidden="true" /> Gestionar todos los perfiles
+            </button>
+          </div>
 
           {/* Qué está cargado. Se dice «cargado», nunca «activo»: Steam no está usando
               nada de esto todavía, y confundirlo llevaría a pegar el comando creyendo que
               ya está aplicado. */}
           {nombreCargado && (
-            <div className="mt-3 pt-3 border-t border-[var(--border)] space-y-1.5">
-              <div className="flex items-start justify-between gap-2">
-                <span className="text-[11px] text-[var(--text-muted)]">Cargado</span>
+            <div className="mt-2 pt-2 border-t border-[var(--border)] flex min-w-0 flex-wrap items-center gap-2">
+              <div className="flex min-w-0 flex-[1_1_12rem] flex-wrap items-baseline gap-x-2 gap-y-1">
+                <span className="text-xs text-[var(--text-muted)]">Cargado</span>
                 <strong
-                  className="text-[11px] text-[var(--text)] text-right break-words"
+                  className="min-w-0 break-words text-xs text-[var(--text)]"
                   title={nombreCargado}
                 >
                   {nombreCargado}
@@ -139,29 +151,23 @@ export function PerfilesDelJuego({
               </div>
 
               {sinGuardar && (
-                <p className="text-[11px] text-[var(--caution)] leading-snug">
+                <p className="text-xs text-[var(--caution)] leading-snug">
                   Cambios sin guardar en este perfil.
                 </p>
               )}
 
               <button
+                type="button"
                 onClick={onRestaurarCargado}
                 disabled={ocupado}
-                className="w-full px-2 py-1.5 rounded-lg text-[11px] font-semibold text-[var(--text-muted)] border border-[var(--border)] hover:bg-[var(--card-hover)] hover:text-[var(--text)] transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                className="max-w-full px-3 py-1.5 rounded-lg text-xs font-semibold text-[var(--text-muted)] border border-[var(--border)] hover:bg-[var(--card-hover)] hover:text-[var(--text)] transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 Restaurar perfil cargado
               </button>
             </div>
           )}
-
-          <button
-            onClick={onGestionar}
-            className="mt-2 w-full flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg text-[11px] font-semibold text-[var(--text-dim)] hover:text-[var(--text)] transition-colors"
-          >
-            <FolderOpen className="w-3 h-3" /> Gestionar todos los perfiles
-          </button>
         </>
       )}
-    </aside>
+    </section>
   );
 }

@@ -28,14 +28,12 @@ import { BibliotecaHistoricaView, LibraryView } from './components/LibraryView';
 import type { EstadoBibliotecaHistorica } from './components/LibraryView';
 import { PruebasHistoricas, proyectarPruebas } from './components/PruebasHistoricas';
 import { DetalleGrabacion } from './components/DetalleGrabacion';
-// Mismo resolutor de carátula que usa la Biblioteca: no se construye una URL nueva aquí.
-import { coverUrl } from './components/GameCard';
 import { SaveProfileModal } from './components/SaveProfileModal';
 import { ImportPreviewDialog } from './components/ImportPreviewDialog';
 import { CommandBox } from './components/CommandBox';
 import { GameTabs } from './components/GameTabs';
 import { OptimizationSummary } from './components/OptimizationSummary';
-import { GameSidebar } from './components/GameSidebar';
+import { GameHeaderControls } from './components/GameHeaderControls';
 import { PerfilesTab } from './components/PerfilesTab';
 import { Topbar } from './components/Topbar';
 import { CompatTab } from './components/CompatTab';
@@ -176,6 +174,7 @@ const BLOQUEO_POR_GUARDADO = 'Espera a que termine el guardado.';
 function App() {
   // Estados principales
   const [sidebarView, setSidebarView] = useState<SidebarView>('library');
+  const [solicitudRaizDePerfiles, setSolicitudRaizDePerfiles] = useState(0);
   /**
    * Estado del observador de procesos (subfase 5.3). Se consulta cada pocos segundos: es
    * barato (un comando síncrono sobre un estado en memoria) y no depende de la pantalla.
@@ -2579,25 +2578,6 @@ function App() {
    * comando del gemelo. Se compara por referencia al objeto recibido y, si no está (Rust
    * devolvió una copia), por coincidencia exacta de los campos que identifican el registro.
    */
-  /**
-   * Carátula por clave de juego, tomada **solo** de la biblioteca ya cargada.
-   *
-   * No hay consulta nueva ni se inventa una URL: si la biblioteca no tiene ese juego, la
-   * clave no aparece y la ficha del perfil pinta un hueco neutro. Se empareja por la clave
-   * que calcula Rust (`juego_id`), que es la misma que llevan los perfiles; en Steam, por el
-   * AppID, que es su identidad.
-   */
-  const caratulasDePerfiles = useMemo(() => {
-    const mapa: Record<string, string | null> = {};
-    for (const g of [...library, ...externalGames]) {
-      const clave = g.juego_id ?? (g.appid ? `steam:${g.appid}` : null);
-      if (!clave) continue;
-      const url = coverUrl(g.appid);
-      if (url) mapa[clave] = url;
-    }
-    return mapa;
-  }, [library, externalGames]);
-
   const posicionDePerfil = (perfil: Profile): number => {
     const directa = profiles.indexOf(perfil);
     if (directa >= 0) return directa;
@@ -3122,6 +3102,9 @@ function App() {
         volverAInstalados();
       }
 
+      // [UX-05] La sección ya puede estar activa: cada acceso lateral aceptado
+      // solicita volver a su raíz sin desmontar la colección ni saltarse las guardas.
+      if (v === 'profiles') setSolicitudRaizDePerfiles(n => n + 1);
       setSidebarView(v);
       setSubvistaDeJuego('ficha');
       cerrarFicha();
@@ -3427,6 +3410,35 @@ function App() {
                     </button>
                   </nav>
 
+                  {/* [6.5.F.4.B.2] Controles de cabecera fuera del nav sticky: desplegar
+                      hardware o mostrar el perfil cargado no altera su altura ni el
+                      scroll-padding de F.2. La ficha y estos controles siguen montados
+                      al entrar en Pruebas del juego. */}
+                  <GameHeaderControls
+                    hardware={hw}
+                    perfiles={{
+                      // Derivados de la colección única por clave acreditada: no hay una
+                      // segunda lista que pueda desincronizarse de la biblioteca global.
+                      perfiles: perfilesDelJuego,
+                      cargadoId: perfilCargado?.id ?? null,
+                      cargadoNombre: perfilCargado?.nombre ?? null,
+                      sinGuardar: hasUnsavedChanges,
+                      ocupado: motor.cargando,
+                      onCargar: pedirCargarPerfil,
+                      onRestaurarCargado: () => {
+                        // La misma operación que cargarlo: no hay una segunda ruta.
+                        const actual = perfilesDelJuego.find((p) => p.id === perfilCargado?.id);
+                        if (actual) void cargarPerfilEnJuego(actual);
+                      },
+                      onGestionar: () => {
+                        abandonarFicha(() => {
+                          setSidebarView('profiles');
+                          cerrarFicha();
+                        });
+                      },
+                    }}
+                  />
+
                   <CommandBox
                     gameName={current.name}
                     launchCommand={launchLine()}
@@ -3524,8 +3536,7 @@ function App() {
                   />
 
                   {/* Resumen del perfil: qué se está tocando y con qué respaldo.
-                      Va a todo el ancho y después de las pestañas, para que la
-                      columna estrecha de la derecha no lo aplaste. */}
+                      Va a todo el ancho, igual que las secciones de la ficha. */}
                   <OptimizationSummary
                     summary={rules.summary}
                     impacts={impacts}
@@ -3535,96 +3546,62 @@ function App() {
                   />
 
                   {/* Content según tab seleccionado. El nodo permanece al cambiar de pestaña. */}
-                  <div ref={seccionesDeJuegoRef} id="secciones-del-juego" className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                    {/* Main Column */}
-                    <div className="lg:col-span-2">
-                      {/* TAB: COMPATIBILIDAD */}
-                      {view === 'compatibility' && (
-                        <CompatTab
-                          current={current}
-                          rules={rules}
-                          info={info}
-                          antiCheat={antiCheat}
-                          protonPulse={protonPulse}
-                          protonPulseLoading={protonPulseLoading}
-                          onCopyLaunchOptions={copyLaunchOptions}
-                          engine={engine}
-                          requirements={requirements}
-                          requirementsLoading={requirementsLoading}
-                          requirementsError={requirementsError}
-                        />
-                      )}
+                  <div ref={seccionesDeJuegoRef} id="secciones-del-juego" className="min-w-0">
+                    {/* TAB: COMPATIBILIDAD */}
+                    {view === 'compatibility' && (
+                      <CompatTab
+                        current={current}
+                        rules={rules}
+                        info={info}
+                        antiCheat={antiCheat}
+                        protonPulse={protonPulse}
+                        protonPulseLoading={protonPulseLoading}
+                        onCopyLaunchOptions={copyLaunchOptions}
+                        engine={engine}
+                        requirements={requirements}
+                        requirementsLoading={requirementsLoading}
+                        requirementsError={requirementsError}
+                      />
+                    )}
 
-                      {/* TAB: OPTIMIZACIÓN */}
-                      {view === 'recommendations' && (
-                        <OptimizeTab
-                          rules={rules}
-                          info={info}
-                          engine={engine}
-                          engineRecommendations={engineRecommendations}
-                          communityRecommendations={communityRecommendations}
-                          enabled={enabled}
-                          // Lo pedido se adelanta mientras el motor responde: sin esto el
-                          // toggle no se movía hasta volver el IPC (se veía como pestañeo).
-                          estadosMotor={conPedidos(motor.revision.estados, motor.ajustesPendientes)}
-                          // Solo los ajustes en vuelo pintan su punto de progreso: antes se
-                          // marcaban todos y parpadeaba la lista entera en cada pulsación.
-                          enVuelo={motor.ajustesPendientes}
-                          // El estado de las recomendaciones lo dice el motor: el `Set`
-                          // local solo servía para guardar el perfil, no para el comando.
-                          recomendacionesPuestas={(texto) => recomendacionPuesta(texto)}
-                          selectedCommunityRecs={selectedCommunityRecs}
-                          selectedEngineRecs={selectedEngineRecs}
-                          forceProton={forceProton}
-                          showUnavailable={showUnavailable}
-                          onToggleRule={toggleRule}
-                          onToggleCommunityRec={toggleCommunityRec}
-                          onToggleEngineRec={toggleEngineRec}
-                          onToggleProton={() => {
-                            // [INC-01.E.2] Mismo motivo que en el editor de comando: el
-                            // interruptor de Proton modifica la configuración y puede
-                            // pulsarse antes de que el motor confirme.
-                            primeraEdicion(instantaneaActual);
-                            setForceProton(!forceProton);
-                          }}
-                          missing={missing}
-                          getRecommendationStatus={getRecommendationStatus}
-                          impactColor={impactColor}
-                          evidenceLabel={evidenceLabel}
-                        />
-                      )}
-
-                    </div>
-
-                    {/* Sidebar Column */}
-                    <GameSidebar
-                      hardware={hw}
-                      perfiles={{
-                        // Derivados de la colección única por appid exacto: no hay una
-                        // segunda lista que pueda desincronizarse de la biblioteca global.
-                        perfiles: perfilesDelJuego,
-                        cargadoId: perfilCargado?.id ?? null,
-                        cargadoNombre: perfilCargado?.nombre ?? null,
-                        sinGuardar: hasUnsavedChanges,
-                        ocupado: motor.cargando,
-                        onCargar: pedirCargarPerfil,
-                        onRestaurarCargado: () => {
-                          // La misma operación que cargarlo: no hay una segunda ruta.
-                          const actual = perfilesDelJuego.find((p) => p.id === perfilCargado?.id);
-                          if (actual) void cargarPerfilEnJuego(actual);
-                        },
-                        onGestionar: () => {
-                          abandonarFicha(() => {
-                            setSidebarView('profiles');
-                            cerrarFicha();
-                          });
-                        },
-                      }}
-                      onMeasurePerformance={() => {
-                        setSidebarView('benchmarks');
-                        setToast('Graba con MangoHud y analiza aquí el resultado');
-                      }}
-                    />
+                    {/* TAB: OPTIMIZACIÓN */}
+                    {view === 'recommendations' && (
+                      <OptimizeTab
+                        rules={rules}
+                        info={info}
+                        engine={engine}
+                        engineRecommendations={engineRecommendations}
+                        communityRecommendations={communityRecommendations}
+                        enabled={enabled}
+                        // Lo pedido se adelanta mientras el motor responde: sin esto el
+                        // toggle no se movía hasta volver el IPC (se veía como pestañeo).
+                        estadosMotor={conPedidos(motor.revision.estados, motor.ajustesPendientes)}
+                        // Solo los ajustes en vuelo pintan su punto de progreso: antes se
+                        // marcaban todos y parpadeaba la lista entera en cada pulsación.
+                        enVuelo={motor.ajustesPendientes}
+                        // El estado de las recomendaciones lo dice el motor: el `Set`
+                        // local solo servía para guardar el perfil, no para el comando.
+                        recomendacionesPuestas={(texto) => recomendacionPuesta(texto)}
+                        selectedCommunityRecs={selectedCommunityRecs}
+                        selectedEngineRecs={selectedEngineRecs}
+                        forceProton={forceProton}
+                        showUnavailable={showUnavailable}
+                        onToggleRule={toggleRule}
+                        onToggleCommunityRec={toggleCommunityRec}
+                        onToggleEngineRec={toggleEngineRec}
+                        onToggleProton={() => {
+                          // [INC-01.E.2] Mismo motivo que en el editor de comando: el
+                          // interruptor de Proton modifica la configuración y puede
+                          // pulsarse antes de que el motor confirme.
+                          primeraEdicion(instantaneaActual);
+                          setForceProton(!forceProton);
+                        }}
+                        missing={missing}
+                        getRecommendationStatus={getRecommendationStatus}
+                        impactColor={impactColor}
+                        evidenceLabel={evidenceLabel}
+                      />
+                    )}
                   </div>
                 </div>
               </motion.div>
@@ -3701,7 +3678,8 @@ function App() {
                   claves={derivadoDePerfiles.map((d) => d.juego_id)}
                   identidades={identidadesDePerfiles}
                   idsAmbiguos={derivadoDePerfiles.map((d) => d.id_ambiguo)}
-                  caratulas={caratulasDePerfiles}
+                  contenidoRef={contenidoRef}
+                  solicitudRaiz={solicitudRaizDePerfiles}
                   onBorrarGrupo={(juego, idsConfirmados) => borrarGrupoDePerfiles(juego, idsConfirmados)}
                   estadoDeLectura={estadoDeLectura.tipo}
                   errorDeLectura={estadoDeLectura.tipo === 'error' ? estadoDeLectura.mensaje : null}
@@ -3756,7 +3734,7 @@ function App() {
             {/* BENCHMARKS VIEW */}
             {sidebarView === 'benchmarks' && (
               <motion.div key="benchmarks" initial={false} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="p-4 lg:p-6 xl:p-8">
-                <div>
+                <div className="min-w-0 max-w-6xl mx-auto">
                   <Suspense fallback={<ViewLoading label="Cargando benchmarks…" />}>
                     <BenchmarksView
                       currentAppid={current?.appid}

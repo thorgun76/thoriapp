@@ -1,14 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import {
+  ArrowLeft,
   ChevronDown,
   Copy,
   FileText,
-  ImageOff,
+  Gamepad2,
   MoreVertical,
   Star,
   Trash2,
 } from 'lucide-react';
 import type { Profile } from '../lib/types';
+import { useLocalCover } from '../hooks/useLocalCover';
+import { coverUrl } from './GameCard';
 import {
   agruparPerfilesPorJuego,
   recuentoDePerfiles,
@@ -19,7 +22,6 @@ import {
 export interface PerfilesTabProps {
   /** Todos los perfiles guardados, de todos los juegos. Es la colección única. */
   profiles: Profile[];
-  /** Comando ya resuelto de cada perfil, por id. */
   /**
    * Comando guardado de cada perfil, **por posición** en `profiles` (`null` = no
    * reconstruible). No es un índice por id: dos perfiles históricos pueden compartirlo y
@@ -67,18 +69,46 @@ export interface PerfilesTabProps {
    * Rust va a rechazar.
    */
   idsAmbiguos?: boolean[];
-  /**
-   * Carátula de cada grupo, **por clave de juego**, ya resuelta por quien llama.
-   *
-   * Se recibe hecha a propósito: aquí no se construye ninguna URL ni se consulta nada. Solo
-   * se pasa la que la biblioteca ya conoce para ese `juego_id`; si no hay (`null`), se pinta
-   * una alternativa neutra en vez de inventar una imagen.
-   */
-  caratulas?: Record<string, string | null>;
+  /** Scroller único de App; permite retornar a la posición de la cuadrícula. */
+  contenidoRef?: RefObject<HTMLDivElement | null>;
+  /** Nueva intención de volver a la raíz, aceptada por la navegación de App. */
+  solicitudRaiz?: number;
   /** Mensaje del error de lectura, si lo hay. */
   errorDeLectura?: string | null;
   /** Vuelve a leer la colección sin modificar el fichero. */
   onReintentarLectura?: () => void;
+}
+
+/** Arte de Steam solo con AppID acreditado por Rust; nunca a partir del perfil bruto. */
+function CaratulaDePerfiles({ appid, nombre }: { appid: number | undefined; nombre: string }) {
+  const local = useLocalCover(appid && appid > 0 ? { launcher: 'steam', appid, name: nombre } : null);
+  const cdn = coverUrl(appid);
+  const [fallidas, setFallidas] = useState<string[]>([]);
+  useEffect(() => setFallidas([]), [local, cdn]);
+  const src = local === undefined ? null : [local, cdn].find(
+    (url): url is string => !!url && !fallidas.includes(url)
+  ) ?? null;
+  return (
+    <span className="relative block aspect-[3/4] rounded-xl overflow-hidden bg-[var(--card)] border border-[var(--border)] group-hover:border-action/50">
+      {src ? (
+        <img
+          src={src}
+          alt=""
+          loading="lazy"
+          onError={() => setFallidas(old => [...old, src])}
+          className="absolute inset-0 w-full h-full object-cover"
+        />
+      ) : (
+        <span
+          aria-hidden="true"
+          data-caratula="alternativa"
+          className="absolute inset-0 flex items-center justify-center bg-gradient-to-br from-[var(--card)] to-[var(--bg)]"
+        >
+          <Gamepad2 className="w-10 h-10 text-[var(--text-dim)]" />
+        </span>
+      )}
+    </span>
+  );
 }
 
 /**
@@ -89,13 +119,14 @@ export interface PerfilesTabProps {
  * biblioteca no se sabe si hay cambios sin guardar en la configuración actual.
  *
  * La lista sale siempre de la colección única que llega por props: no hay estado local de
- * perfiles, solo el de la interfaz (cuál está desplegado, cuál se arrastra).
+ * perfiles, solo el de la interfaz (grupo abierto y detalle desplegado).
  */
 export function PerfilesTab({
   profiles,
   profileCommands,
   idsAmbiguos = [],
-  caratulas = {},
+  contenidoRef,
+  solicitudRaiz = 0,
   onCopy,
   onExport,
   onDelete,
@@ -108,11 +139,10 @@ export function PerfilesTab({
   identidades,
   onBorrarGrupo,
 }: PerfilesTabProps) {
-  // Qué grupo está desplegado, por su clave de juego (o 'sin-asociacion').
+  // Vista contextual abierta, por clave acreditada (o 'sin-asociacion').
   const [grupoAbierto, setGrupoAbierto] = useState<string | null>(null);
   // Qué perfil tiene su configuración desplegada, por **posición** (los ids pueden repetirse).
   const [perfilDesplegado, setPerfilDesplegado] = useState<number | null>(null);
-  /** Confirmación de borrado colectivo pendiente, por clave de juego. */
   /**
    * Confirmación de borrado colectivo en curso.
    *
@@ -133,6 +163,50 @@ export function PerfilesTab({
     [profiles, claves, identidades]
   );
 
+  const grupoVigente = estadoDeLectura === 'disponible'
+    ? grupos.find(g => (g.juego_id ?? 'sin-asociacion') === grupoAbierto) : undefined;
+  const claveVigente = grupoVigente ? grupoVigente.juego_id ?? 'sin-asociacion' : null;
+  const tarjetas = useRef(new Map<string, HTMLButtonElement>());
+  const retornoRef = useRef<HTMLButtonElement>(null);
+  const cancelarBorradoRef = useRef<HTMLButtonElement | null>(null);
+  const accionesDeGrupo = useRef(new Map<string, HTMLButtonElement>());
+  const tituloRef = useRef<HTMLHeadingElement>(null);
+  const origen = useRef<{ clave: string; scroll: number } | null>(null);
+
+  // Al navegar o recuperar la vista tras una recarga, no en cada render.
+  useLayoutEffect(() => {
+    if (estadoDeLectura === 'cargando') return;
+    if (claveVigente !== null) {
+      // Si una confirmación sobrevivió a la recarga, su botón seguro conserva el foco.
+      if (cancelarBorradoRef.current) return;
+      retornoRef.current?.focus({ preventScroll: true });
+      if (contenidoRef?.current) contenidoRef.current.scrollTop = 0;
+    } else if (origen.current) {
+      const anterior = origen.current;
+      origen.current = null;
+      const tarjeta = tarjetas.current.get(anterior.clave);
+      (tarjeta ?? tituloRef.current)?.focus({ preventScroll: true });
+      if (contenidoRef?.current) contenidoRef.current.scrollTop = tarjeta ? anterior.scroll : 0;
+    }
+  }, [claveVigente, contenidoRef, estadoDeLectura]);
+
+  // loadAll también se usa tras borrar/importar: una carga transitoria no implica que
+  // el juego haya desaparecido. Solo se descarta la fila abierta por posición.
+  useEffect(() => {
+    if (estadoDeLectura === 'cargando') {
+      setPerfilDesplegado(null);
+      return;
+    }
+    if (grupoAbierto !== null && !grupoVigente) {
+      setGrupoAbierto(null);
+      setPerfilDesplegado(null);
+    }
+    if (confirmandoBorrado && (estadoDeLectura !== 'disponible' ||
+      !grupos.some(g => g.juego_id === confirmandoBorrado.clave))) {
+      setConfirmandoBorrado(null);
+    }
+  }, [grupoAbierto, grupoVigente, confirmandoBorrado, estadoDeLectura, grupos]);
+
   /**
    * Menú contextual abierto, por clave de juego, o `null` si no hay ninguno.
    *
@@ -142,9 +216,38 @@ export function PerfilesTab({
    * a la vez. Con la clave aquí, abrir uno cierra el otro por construcción.
    */
   const [menuAbierto, setMenuAbierto] = useState<string | null>(null);
-  // A qué elemento devolver el foco al cerrar (accesibilidad: «Escape» y clic fuera
-  // cerraban el menú y dejaban el foco en `body`, perdido).
-  const disparadorDelMenu = useRef<HTMLButtonElement | null>(null);
+  // El botón visible y el sidebar recorren exactamente la misma transición local.
+  const volverAPerfiles = useCallback(() => {
+    setGrupoAbierto(null);
+    setPerfilDesplegado(null);
+    setMenuAbierto(null);
+    setConfirmandoBorrado(null);
+  }, []);
+  const ultimaSolicitudRaiz = useRef(solicitudRaiz);
+  useLayoutEffect(() => {
+    if (ultimaSolicitudRaiz.current === solicitudRaiz) return;
+    ultimaSolicitudRaiz.current = solicitudRaiz;
+    volverAPerfiles();
+  }, [solicitudRaiz, volverAPerfiles]);
+  // Un menú abierto de un grupo que deja de existir (porque sus perfiles se borraron) no
+  // debe sobrevivir: quedaría un flotante sin dueño.
+  const claveDelMenuVigente =
+    estadoDeLectura === 'disponible' && menuAbierto !== null &&
+    (claveVigente === null || claveVigente === menuAbierto) &&
+    grupos.some((g) => (g.juego_id ?? 'sin-asociacion') === menuAbierto)
+      ? menuAbierto
+      : null;
+
+  useEffect(() => {
+    if (menuAbierto !== null && claveDelMenuVigente === null) setMenuAbierto(null);
+  }, [menuAbierto, claveDelMenuVigente]);
+
+  const grupoConfirmado = confirmandoBorrado
+    ? grupos.find(g => g.juego_id === confirmandoBorrado.clave)
+    : undefined;
+  const textosBorrado = confirmandoBorrado && grupoConfirmado
+    ? textosDeBorradoDeGrupo(confirmandoBorrado.ids.length, grupoConfirmado.nombre)
+    : null;
 
   /**
    * Escape cierra el menú (y devuelve el foco a su disparador).
@@ -154,7 +257,7 @@ export function PerfilesTab({
    * zona fuera de `PerfilesTab` no pasaba por aquí y el menú se quedaba abierto (F31-A).
    *
    * Se registra en fase de captura para enterarse del clic aunque otro control lo corte, y
-   * se retira en la limpieza del efecto: como el efecto depende de `menuAbierto`, solo
+   * se retira en la limpieza del efecto: como el efecto depende de `claveDelMenuVigente`, solo
    * existe mientras hay un menú abierto, así que no se acumulan listeners.
    *
    * Se escucha `click` y no `mousedown`: cerrar al bajar el botón se adelantaría al gesto
@@ -162,12 +265,12 @@ export function PerfilesTab({
    * texto), y un menú debe cerrarse cuando el clic **ocurre**, no cuando se insinúa.
    */
   useEffect(() => {
-    if (menuAbierto === null) return;
+    if (claveDelMenuVigente === null) return;
     const alPulsar = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       e.stopPropagation();
       setMenuAbierto(null);
-      disparadorDelMenu.current?.focus();
+      accionesDeGrupo.current.get(claveDelMenuVigente)?.focus();
     };
     const alPulsarFuera = (e: MouseEvent) => {
       const objetivo = e.target;
@@ -184,23 +287,16 @@ export function PerfilesTab({
       document.removeEventListener('keydown', alPulsar);
       document.removeEventListener('click', alPulsarFuera, true);
     };
-  }, [menuAbierto]);
-
-  // Un menú abierto de un grupo que deja de existir (porque sus perfiles se borraron) no
-  // debe sobrevivir: quedaría un flotante sin dueño.
-  const claveDelMenuVigente =
-    menuAbierto !== null && grupos.some((g) => (g.juego_id ?? 'sin-asociacion') === menuAbierto)
-      ? menuAbierto
-      : null;
+  }, [claveDelMenuVigente]);
 
   return (
-    <div className="max-w-4xl mx-auto">
-      <div className="flex items-center justify-between mb-6">
+    <div className="min-w-0 max-w-6xl mx-auto">
+      <div className="flex flex-wrap items-start justify-between gap-3 mb-6">
         <div>
           <p className="text-xs text-[var(--text-muted)] mb-2">Perfiles</p>
-          <h2 className="text-2xl font-bold">Tus configuraciones guardadas</h2>
+          <h2 ref={tituloRef} tabIndex={-1} className="text-2xl font-bold">Tus configuraciones guardadas</h2>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <button
             onClick={onImportar}
             className="px-4 py-2 rounded-lg text-sm font-semibold bg-[var(--action)] text-[var(--action-fg)] hover:bg-[var(--action-hover)] transition-colors flex items-center gap-2"
@@ -217,6 +313,75 @@ export function PerfilesTab({
           </button>
         </div>
       </div>
+
+      {estadoDeLectura === 'disponible' && grupoVigente && (
+        <button
+          type="button"
+          ref={retornoRef}
+          onClick={volverAPerfiles}
+          className="mb-4 px-4 py-2 rounded-lg text-sm font-semibold bg-[var(--surface)] text-[var(--text)] border border-[var(--border)] hover:bg-[var(--card-hover)] transition-colors flex items-center gap-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--action)]"
+        >
+          <ArrowLeft className="w-4 h-4" aria-hidden="true" /> Volver a perfiles
+        </button>
+      )}
+      {/* La confirmación ocupa el ancho disponible, no una celda de la cuadrícula. */}
+      {estadoDeLectura === 'disponible' && grupoConfirmado && textosBorrado && (
+        <div
+          className="mb-4 rounded-lg border border-error/40 bg-error/5 p-3"
+          role="alertdialog"
+          aria-label={`Eliminar los perfiles de ${grupoConfirmado.nombre}`}
+        >
+          {/* Todos los textos usan el número de la **instantánea** confirmada
+              (`textosBorrado`), no `n` del grupo actual: si la colección cambia
+              con el diálogo abierto, lo que se anuncia sigue siendo lo que se
+              confirmó. F32: concordancia en singular y plural. */}
+          <p className="text-sm font-semibold text-[var(--text)] mb-1">
+            {textosBorrado.pregunta}
+          </p>
+          <p className="text-xs text-[var(--text-dim)] mb-1">
+            {textosBorrado.detalle}
+          </p>
+          <p className="text-xs text-[var(--text-dim)] mb-3">
+            No se modifica Steam ni se borra el juego: solo se eliminan sus perfiles
+            guardados en Thoriapp.
+          </p>
+          <div className="flex flex-wrap gap-2 justify-end">
+            <button
+              type="button"
+              ref={(el) => {
+                cancelarBorradoRef.current = el;
+                el?.focus();
+              }}
+              onClick={() => {
+                // Cancelar no deja nada abierto: ni confirmación ni menú, y el
+                // foco vuelve al disparador del grupo.
+                setConfirmandoBorrado(null);
+                setMenuAbierto(null);
+                if (confirmandoBorrado) accionesDeGrupo.current.get(confirmandoBorrado.clave)?.focus();
+              }}
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--surface)] text-[var(--text)] border border-[var(--border)] hover:bg-[var(--card-hover)] transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--action)]"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                // Se envía la **instantánea** capturada al abrir, no `n` ni el
+                // estado actual: si la colección cambió, Rust debe verlo.
+                const confirmado = confirmandoBorrado;
+                if (!confirmado) return;
+                setConfirmandoBorrado(null);
+                setMenuAbierto(null);
+                accionesDeGrupo.current.get(confirmado.clave)?.focus();
+                await onBorrarGrupo?.(confirmado.identidad, confirmado.ids);
+              }}
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-error/10 text-[var(--error)] border border-error/30 hover:bg-error/20 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--error)]"
+            >
+              {textosBorrado.boton}
+            </button>
+          </div>
+        </div>
+      )}
 
       {estadoDeLectura === 'cargando' ? (
         <div className="text-center py-16" role="status" aria-live="polite">
@@ -252,76 +417,72 @@ export function PerfilesTab({
           </p>
         </div>
       ) : (
-        // Grupos desplegables por **identidad acreditada** (la clave de Rust). Se ha
-        // retirado el arrastre: el orden histórico dentro del grupo es el de la colección
-        // y no se escribe nada en `order` al leer.
-        <div className="space-y-3">
-          {grupos.map((grupo) => {
+        <div className={grupoVigente ? 'max-w-4xl mx-auto space-y-3' : 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4'}>
+          {(grupoVigente ? [grupoVigente] : grupos).map((grupo) => {
             const claveDeGrupo = grupo.juego_id ?? 'sin-asociacion';
-            const abierto = grupoAbierto === claveDeGrupo;
+            const abierto = claveVigente === claveDeGrupo;
+            const identidad = identidades[grupo.indices[0]];
+            const appid = !grupo.sinAsociacion && identidad?.tipo === 'steam' ? identidad.appid : undefined;
             const n = grupo.indices.length;
-            // Número de la instantánea confirmada: es el que se anunció y el que se envía.
-            const nConfirmados =
-              confirmandoBorrado?.clave === claveDeGrupo ? confirmandoBorrado.ids.length : n;
-            const textosBorrado = textosDeBorradoDeGrupo(nConfirmados, grupo.nombre);
+            const resumen = grupo.sinAsociacion
+              ? `Sin juego acreditado · ${recuentoDePerfiles(n)} que se conservan tal cual`
+              : `${resumenDeGrupo(grupo.lanzador, n)} ${n === 1 ? 'guardado' : 'guardados'}`;
             // Un solo menú abierto: se pinta el de la clave vigente, no el que quedó en el
             // estado de un grupo que ya no existe.
             const menuDeEsteGrupo = claveDelMenuVigente === claveDeGrupo;
             return (
               <div
                 key={claveDeGrupo}
-                className="rounded-xl bg-[var(--surface)] border border-[var(--border)]"
+                className={`min-w-0 ${abierto || grupo.sinAsociacion ? 'col-span-full rounded-xl bg-[var(--surface)] border border-[var(--border)]' : ''}`}
               >
-                <div className="flex items-center gap-2 p-3">
-                  <button
-                    type="button"
-                    onClick={() => setGrupoAbierto(abierto ? null : claveDeGrupo)}
-                    aria-expanded={abierto}
-                    className="flex-1 min-w-0 flex items-center gap-3 text-left rounded-lg px-1 py-1 hover:bg-[var(--card-hover)] transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--action)]"
-                  >
-                    <ChevronDown
-                      className={`w-4 h-4 shrink-0 text-[var(--text-dim)] transition-transform ${abierto ? '' : '-rotate-90'}`}
-                    />
-                    {/* Carátula solo si la asociación con un juego de la biblioteca es
-                        inequívoca. Sin carátula (O01) se pinta una alternativa neutra del
-                        mismo tamaño, con un icono discreto: un rectángulo vacío parecía una
-                        imagen rota. No se consulta ninguna imagen nueva. */}
-                    {caratulas[claveDeGrupo] ? (
-                      <img
-                        src={caratulas[claveDeGrupo] ?? undefined}
-                        alt=""
-                        aria-hidden="true"
-                        loading="lazy"
-                        className="w-8 h-11 shrink-0 rounded object-cover border border-[var(--border)]"
-                      />
-                    ) : (
-                      <span
-                        aria-hidden="true"
-                        data-caratula="alternativa"
-                        className="w-8 h-11 shrink-0 rounded bg-[var(--surface)] border border-[var(--border)] flex items-center justify-center"
-                      >
-                        {grupo.sinAsociacion ? (
-                          <FileText className="w-4 h-4 text-[var(--text-dim)]" />
-                        ) : (
-                          <ImageOff className="w-4 h-4 text-[var(--text-dim)]" />
-                        )}
+                <div className={abierto || grupo.sinAsociacion ? 'flex items-center gap-2 p-3' : 'relative'}>
+                  {abierto ? (
+                    <div className="flex-1 min-w-0 flex items-center gap-3">
+                      {!grupo.sinAsociacion && (
+                        <span className="w-16 shrink-0">
+                          <CaratulaDePerfiles key={claveDeGrupo} appid={appid} nombre={grupo.nombre} />
+                        </span>
+                      )}
+                      <div className="min-w-0">
+                        <h3 className="font-bold break-words">{grupo.nombre}</h3>
+                        <p className="text-xs text-[var(--text-dim)]">{resumen}</p>
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      ref={el => {
+                        if (el) tarjetas.current.set(claveDeGrupo, el);
+                        else tarjetas.current.delete(claveDeGrupo);
+                      }}
+                      onClick={() => {
+                        origen.current = { clave: claveDeGrupo, scroll: contenidoRef?.current?.scrollTop ?? 0 };
+                        setMenuAbierto(null);
+                        setConfirmandoBorrado(null);
+                        setPerfilDesplegado(null);
+                        setGrupoAbierto(claveDeGrupo);
+                      }}
+                      className={`group rounded-xl text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--action)] ${grupo.sinAsociacion ? 'flex flex-1 items-center gap-3 min-w-0' : 'block w-full'}`}
+                    >
+                      {grupo.sinAsociacion ? (
+                        <span
+                          aria-hidden="true"
+                          data-caratula="alternativa"
+                          className="w-10 h-12 shrink-0 rounded bg-[var(--card)] flex items-center justify-center"
+                        >
+                          <FileText className="w-5 h-5 text-[var(--text-dim)]" />
+                        </span>
+                      ) : (
+                        <CaratulaDePerfiles key={claveDeGrupo} appid={appid} nombre={grupo.nombre} />
+                      )}
+                      <span className={`block min-w-0 ${grupo.sinAsociacion ? '' : 'mt-2 pr-8 min-h-12'}`}>
+                        <span title={grupo.nombre} className="block text-sm font-bold text-[var(--text)] break-words line-clamp-2">{grupo.nombre}</span>
+                        <span data-resumen-de-grupo className="block text-xs text-[var(--text-dim)]">
+                          {resumen}
+                        </span>
                       </span>
-                    )}
-                    <span className="min-w-0">
-                      <span className="block text-sm font-bold text-[var(--text)] truncate">
-                        {grupo.nombre}
-                      </span>
-                      <span
-                        data-resumen-de-grupo
-                        className="block text-xs text-[var(--text-dim)] truncate"
-                      >
-                        {grupo.sinAsociacion
-                          ? `Sin juego acreditado · ${recuentoDePerfiles(n)} que se conservan tal cual`
-                          : // F33: lanzador acreditado y recuento, «Steam · 2 perfiles».
-                            resumenDeGrupo(grupo.lanzador, n)}
-                      </span>
-                    </span>
-                  </button>
+                    </button>
+                  )}
 
                   {/* Menú del grupo: solo para grupos acreditados. «Perfiles sin
                       asociación» no ofrece borrado colectivo.
@@ -331,24 +492,25 @@ export function PerfilesTab({
                       propio fuera de React y por eso quedaba abierto encima de la
                       confirmación. */}
                   {!grupo.sinAsociacion && onBorrarGrupo && (
-                    <div className="relative" data-menu-de-grupo>
+                    <div className={abierto ? 'relative' : 'absolute inset-x-0 bottom-0 flex justify-end pointer-events-none'} data-menu-de-grupo>
                       <button
                         type="button"
-                        ref={menuDeEsteGrupo ? disparadorDelMenu : undefined}
                         aria-label={`Acciones de ${grupo.nombre}`}
                         aria-haspopup="menu"
                         aria-expanded={menuDeEsteGrupo}
-                        onClick={() =>
-                          setMenuAbierto(menuDeEsteGrupo ? null : claveDeGrupo)
-                        }
-                        className="p-2 rounded-lg text-[var(--text-dim)] hover:bg-[var(--card-hover)] hover:text-[var(--text)] transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--action)]"
+                        ref={el => {
+                          if (el) accionesDeGrupo.current.set(claveDeGrupo, el);
+                          else accionesDeGrupo.current.delete(claveDeGrupo);
+                        }}
+                        onClick={() => setMenuAbierto(menuDeEsteGrupo ? null : claveDeGrupo)}
+                        className="pointer-events-auto p-2 rounded-lg text-[var(--text-dim)] hover:bg-[var(--card-hover)] hover:text-[var(--text)] transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--action)]"
                       >
                         <MoreVertical className="w-4 h-4" />
                       </button>
                       {menuDeEsteGrupo && (
                         <div
                           role="menu"
-                          className="absolute right-0 mt-1 z-20 w-64 rounded-lg bg-[var(--surface)] border border-[var(--border)] shadow-xl p-2"
+                          className={`absolute right-0 top-full mt-1 z-20 pointer-events-auto rounded-lg bg-[var(--surface)] border border-[var(--border)] shadow-xl p-2 ${abierto ? 'w-64' : 'w-full max-w-[16rem]'}`}
                         >
                           <button
                             type="button"
@@ -368,7 +530,7 @@ export function PerfilesTab({
                             }}
                             className="w-full text-left px-3 py-2 rounded-lg text-xs font-semibold text-[var(--error)] hover:bg-error/10 transition-colors flex items-center gap-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--error)]"
                           >
-                            <Trash2 className="w-3 h-3" />
+                            <Trash2 className="w-3 h-3 shrink-0" />
                             Eliminar todos los perfiles
                           </button>
                         </div>
@@ -376,60 +538,6 @@ export function PerfilesTab({
                     </div>
                   )}
                 </div>
-
-                {/* Confirmación de borrado colectivo: dice el nombre del juego, el número
-                    exacto, que es irreversible y que no toca Steam ni borra el juego. */}
-                {confirmandoBorrado?.clave === claveDeGrupo && (
-                  <div
-                    className="mx-3 mb-3 rounded-lg border border-error/40 bg-error/5 p-3"
-                    role="alertdialog"
-                    aria-label={`Eliminar los perfiles de ${grupo.nombre}`}
-                  >
-                    {/* Todos los textos usan el número de la **instantánea** confirmada
-                        (`textosBorrado`), no `n` del grupo actual: si la colección cambia
-                        con el diálogo abierto, lo que se anuncia sigue siendo lo que se
-                        confirmó. F32: concordancia en singular y plural. */}
-                    <p className="text-sm font-semibold text-[var(--text)] mb-1">
-                      {textosBorrado.pregunta}
-                    </p>
-                    <p className="text-xs text-[var(--text-dim)] mb-1">
-                      {textosBorrado.detalle}
-                    </p>
-                    <p className="text-xs text-[var(--text-dim)] mb-3">
-                      No se modifica Steam ni se borra el juego: solo se eliminan sus perfiles
-                      guardados en Thoriapp.
-                    </p>
-                    <div className="flex gap-2 justify-end">
-                      <button
-                        type="button"
-                        ref={(el) => el?.focus()}
-                        onClick={() => {
-                          // Cancelar no deja nada abierto: ni confirmación ni menú, y el
-                          // foco vuelve al disparador del grupo.
-                          setConfirmandoBorrado(null);
-                          disparadorDelMenu.current?.focus();
-                        }}
-                        className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--surface)] text-[var(--text)] border border-[var(--border)] hover:bg-[var(--card-hover)] transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--action)]"
-                      >
-                        Cancelar
-                      </button>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          // Se envía la **instantánea** capturada al abrir, no `n` ni el
-                          // estado actual: si la colección cambió, Rust debe verlo.
-                          const confirmado = confirmandoBorrado;
-                          if (!confirmado) return;
-                          setConfirmandoBorrado(null);
-                          await onBorrarGrupo?.(confirmado.identidad, confirmado.ids);
-                        }}
-                        className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-error/10 text-[var(--error)] border border-error/30 hover:bg-error/20 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--error)]"
-                      >
-                        {textosBorrado.boton}
-                      </button>
-                    </div>
-                  </div>
-                )}
 
                 {abierto && (
                   <div className="border-t border-[var(--border)] p-2 space-y-1">
@@ -442,7 +550,7 @@ export function PerfilesTab({
                       const ambiguo = idsAmbiguos[idx] === true;
                       return (
                         <div key={idx} className="rounded-lg border border-[var(--border)]">
-                          <div className="flex items-center gap-2 p-2">
+                          <div className="flex flex-wrap items-center gap-2 p-2">
                             <button
                               type="button"
                               onClick={() => setPerfilDesplegado(abiertoEste ? null : idx)}

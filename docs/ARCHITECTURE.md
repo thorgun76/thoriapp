@@ -75,9 +75,9 @@ reescaneo_de_biblioteca                      (launchers.rs; comando en main.rs)
   → App (coordinación: admisión, una operación en vuelo, generaciones)
   → useLibrary: toGame() por fuente → aplicarReescaneo / aplicarFallo*
        → PublicacionDeBiblioteca { estado, derivado, resumen } (una derivación)
-  → LibraryView (GameCard, GameCardHistorica) / GameSidebar
+  → LibraryView (GameCard, GameCardHistorica)
   → al elegir: game_info, get_rules, get_requirements, steam_launch_options
-  → useGameDetails → GameTabs → OptimizeTab / CompatTab
+  → useGameDetails → ficha: GameTabs + GameHeaderControls → OptimizeTab / CompatTab
 ```
 
 Sin persistencia: se recalcula en cada arranque y en cada reescaneo manual. Los comandos

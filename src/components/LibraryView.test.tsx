@@ -40,6 +40,57 @@ describe('UX-08: gestión de datos desde Biblioteca', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Eliminar todas las comparaciones' }));
     expect(onEliminarTodasLasComparaciones).toHaveBeenCalledTimes(1);
   });
+  it('[F4.B2.R1.01] Escape cierra desde la acción y devuelve el foco al disparador', () => {
+    const borrar = vi.fn();
+    renderLibrary({ onEliminarTodasLasComparaciones: borrar });
+    const gestion = screen.getByRole('button', { name: 'Gestión de datos' });
+    fireEvent.click(gestion);
+    const accion = screen.getByRole('button', { name: 'Eliminar todas las comparaciones' });
+    accion.focus();
+    fireEvent.keyDown(accion, { key: 'Escape' });
+    expect(gestion.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByRole('button', { name: 'Eliminar todas las comparaciones' })).toBeNull();
+    expect(document.activeElement).toBe(gestion);
+    expect(borrar).not.toHaveBeenCalled();
+  });
+
+  it('[F4.B2.R1.02] Escape también cierra cuando el foco está fuera del menú', () => {
+    const borrar = vi.fn();
+    renderLibrary({ onEliminarTodasLasComparaciones: borrar });
+    const gestion = screen.getByRole('button', { name: 'Gestión de datos' });
+    fireEvent.click(gestion);
+    const fuera = screen.getByRole('button', { name: /Re-escanear/i });
+    fuera.focus();
+    expect(document.activeElement).toBe(fuera);
+    fireEvent.keyDown(fuera, { key: 'Escape' });
+    expect(gestion.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByRole('button', { name: 'Eliminar todas las comparaciones' })).toBeNull();
+    expect(document.activeElement).toBe(gestion);
+    expect(borrar).not.toHaveBeenCalled();
+  });
+
+  it('[F4.B2.R1.03] clic exterior cierra incluso fuera de la vista, sin cancelar la acción ni robar el foco', () => {
+    const borrar = vi.fn();
+    const exterior = vi.fn();
+    renderLibrary({ onEliminarTodasLasComparaciones: borrar });
+    render(<button onClick={(e) => { e.stopPropagation(); exterior(); }}>Control exterior</button>);
+    const gestion = screen.getByRole('button', { name: 'Gestión de datos' });
+    const fuera = screen.getByRole('button', { name: 'Control exterior' });
+    fireEvent.click(gestion);
+    expect(gestion.getAttribute('aria-expanded')).toBe('true');
+    fuera.focus();
+    fireEvent.click(fuera);
+    expect(gestion.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByRole('button', { name: 'Eliminar todas las comparaciones' })).toBeNull();
+    expect(exterior).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(fuera);
+    expect(borrar).not.toHaveBeenCalled();
+    // Reabrir y cerrar desde el mismo disparador sigue siendo posible.
+    fireEvent.click(gestion);
+    expect(gestion.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(gestion);
+    expect(gestion.getAttribute('aria-expanded')).toBe('false');
+  });
 });
 
 describe('LibraryView: avisos de juegos ocultos', () => {

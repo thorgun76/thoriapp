@@ -150,7 +150,7 @@ Unifica Steam, Lutris, Heroic y Heronite en un solo formato de juego.
 - **Hook/UI**: `src/hooks/useLibrary.ts` (`toGame`, `summarizeLaunchers`),
   `useLocalCover.ts` (`CoverRef`, descriptor mínimo: la histórica lo reutiliza sin
   fabricar un `Game`), `useSteamLaunch.ts` (`usarOpcionesSteam`), `useGameDetails.ts` →
-  `src/components/LibraryView.tsx`, `GameSidebar.tsx`, `GameCard.tsx`, `GameBadges.tsx`,
+  `src/components/LibraryView.tsx`, `GameHeaderControls.tsx`, `GameCard.tsx`, `GameBadges.tsx`,
   `GameTabs.tsx`, `AppidPicker.tsx`, `AvisoSteamDesincronizado.tsx`.
 - **Biblioteca histórica (6.5.E.1 / UX-08 de 6.5.F)**: juegos de identidad segura que
   **conservan grabaciones o comparaciones** y la biblioteca no detecta. Un perfil solo no basta. Rust decide la selección (`benchmarks.rs::juegos_historicos_de`, pura) e
@@ -168,7 +168,9 @@ Unifica Steam, Lutris, Heroic y Heronite en un solo formato de juego.
   `PruebasHistoricas.tsx` reutiliza `DashboardView.tsx` con IDs del juego; la misma vista
   sirve para «Comparaciones sin ficha» (IDs excepcionales, recuperación explícita tras
   error de inventario). No es un destino global del sidebar. `PruebasJuego.tsx` conserva
-  la consulta contextual instalada. `LibraryView.tsx` ofrece Gestión de datos; `App.tsx`
+  la consulta contextual instalada. `LibraryView.tsx` ofrece Gestión de datos (Escape con
+  retorno de foco y clic exterior en captura, sin ejecutar el borrado; regresiones
+  `F4.B2.R1.01`–`R1.04` en `LibraryView.test.tsx` y `App.test.tsx`); `App.tsx`
   y `useSavedComparisons.ts` reutilizan confirmación y borrado global sin borrar grabaciones
   ni perfiles. El evento `thoriapp:comparisons-changed` coordina actualización de vistas.
   **Lectura por ids (6.5.E.1.r1 / A04)**: el inventario cuenta lo que hay **en disco**, pero
@@ -310,7 +312,7 @@ Unifica Steam, Lutris, Heroic y Heronite en un solo formato de juego.
   `pruebas_reescaneo_biblioteca_inc06b1` (INC-06.B.1), `steam_launch.rs::tests`,
   `covers.rs::tests` · `components/LibraryView.test.tsx`, `GameCard.test.tsx`,
   `GameCardHistorica.test.tsx`, `PruebasHistoricas.test.tsx`,
-  `GameSidebar.test.tsx`, `GameBadges.test.tsx`, `GameTabs.test.tsx`,
+  `GameHeaderControls.test.tsx`, `GameBadges.test.tsx`, `GameTabs.test.tsx`,
   `AppidPicker.test.tsx`, `AvisoSteamDesincronizado.test.tsx` · `hooks/useLibrary.test.ts`,
   `useLocalCover.test.ts`, `useSteamLaunch.test.tsx`, `useGameDetails.test.ts` ·
   `lib/gameView.test.ts`, `appid.test.ts`, `appidOverride.test.ts`, `dedupe.test.ts`,
@@ -368,15 +370,28 @@ Unifica Steam, Lutris, Heroic y Heronite en un solo formato de juego.
   `App` pinta el error dentro del diálogo (`SaveProfileModal.errorDelGuardado`), no solo en la
   notificación, que sale por debajo del fondo desenfocado.
 - **Hook/UI**: `src/hooks/useProfiles.ts` → `src/components/PerfilesTab.tsx` (grupos
-  desplegables; sin arrastre; menú contextual con estado controlado, un solo abierto y
+  en cuadrícula adaptable con el mismo `max-w-6xl` que `LibraryView` y vista contextual
+  de gestión; el botón de retorno y el acceso lateral a Perfiles (`solicitudRaiz`)
+  comparten transición, con foco y scroll de `App.contenidoRef`; `CaratulaDePerfiles` usa
+  `useLocalCover` y `coverUrl` solo con identidad Steam acreditada, con marcador neutro si no hay imagen; sin arrastre; menú contextual con
+  estado controlado, un solo abierto y
   **clic exterior escuchado en `document`** — fase de captura, registrado solo mientras hay un
   menú abierto y retirado en la limpieza del efecto; el disparador y su menú van marcados con
   `data-menu-de-grupo` para que su propio gesto no se procese dos veces. Escuchar el clic en el
   contenedor de la pestaña dejaba el menú abierto al pulsar fuera de él, F31-A),
-  `PerfilesDelJuego.tsx`, `SaveProfileModal.tsx`, `ImportPreviewDialog.tsx`,
-  `MenuRestablecer.tsx`.
-- **Tests**: `profiles.rs::tests` · `components/PerfilesTab.test.tsx`,
-  `PerfilesDelJuego.test.tsx`, `SaveProfileModal.test.tsx`, `ImportPreviewDialog.test.tsx`,
+  `PerfilesDelJuego.tsx` (6.5.F.4.B.2: selector y acciones explícitas en la franja de
+  cabecera `GameHeaderControls.tsx`, inmediatamente después de la navegación sticky de
+  `App`; hardware en `details/summary` nativo, sin columna lateral de ajustes; conserva
+  callbacks, estados locales al ocultar la ficha y guardas de INC-01),
+  `SaveProfileModal.tsx`, `ImportPreviewDialog.tsx`, `MenuRestablecer.tsx`.
+- **Tests**: `profiles.rs::tests` · `components/PerfilesTab.test.tsx`
+  (UX-05 `F4.B1.R01`–`R13`, refinamiento `F4.B1.R1.01`–`03`, además de las
+  regresiones existentes),
+  `App.test.tsx` (`F4.B1.R1.04`, recorrido desde el sidebar; `F4.B2.R04`–`R05`,
+  ubicación y conservación de controles al entrar y volver de Pruebas del juego),
+  `GameHeaderControls.test.tsx` (`F4.B2.R01`–`R03`, hardware),
+  `PerfilesDelJuego.test.tsx` (`F4.B2.R06`, restauración y motor ocupado),
+  `SaveProfileModal.test.tsx`, `ImportPreviewDialog.test.tsx`,
   `MenuRestablecer.test.tsx` · `hooks/useProfiles.test.ts` ·
   `lib/regresionPerfiles.test.ts`, `lib/identidadDePerfiles.test.ts`.
 
@@ -427,6 +442,12 @@ Ingesta de CSV de MangoHud y cálculo de métricas propias. Historial por juego.
 - **Hook/UI**: `src/hooks/useBenchmarks.ts` (`MismoJuego`, `MAX_BENCHMARKS_PER_GAME`),
   `useMangoHud.ts`, `useLogWatcher.ts` → `src/components/BenchmarksView.tsx`,
   `PruebasJuego.tsx`, `PruebaN.tsx`, `GraficoTemporal.tsx`, `DashboardView.tsx`.
+  La vista global de Benchmarks se centra en `App.tsx` con `max-w-6xl mx-auto`,
+  como Biblioteca y Perfiles, sin cambiar el contenedor de Pruebas del juego
+  (`App.test.tsx`, `F4.B2.R1.05`).
+  Los grupos de duración y descarte de arranque se adaptan al ancho de su tarjeta
+  (`src/index.css`, clases `benchmark-recording-*`): cuatro opciones por grupo cuando
+  caben, dos o una en anchos menores; sin cambios de lógica (`F4.B2.R1.1.01`).
   **Recogida automática global (C.1.D.1.C)**: `useRecogidaAutomatica.ts` (dueño único,
   montado en `App.tsx`; expone `preferenciaHeredada`, `AUTO_RECOGER_KEY`),
   `useBenchmarksConContexto.ts` (`useDependenciasDeGuardado`, `useBenchmarksConContexto`,
