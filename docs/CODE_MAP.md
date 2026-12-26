@@ -152,14 +152,25 @@ Unifica Steam, Lutris, Heroic y Heronite en un solo formato de juego.
   fabricar un `Game`), `useSteamLaunch.ts` (`usarOpcionesSteam`), `useGameDetails.ts` →
   `src/components/LibraryView.tsx`, `GameSidebar.tsx`, `GameCard.tsx`, `GameBadges.tsx`,
   `GameTabs.tsx`, `AppidPicker.tsx`, `AvisoSteamDesincronizado.tsx`.
-- **Biblioteca histórica (6.5.E.1)**: juegos que **conservan pruebas** y la biblioteca
-  no detecta. Rust decide la selección (`benchmarks.rs::juegos_historicos_de`, pura) e
+- **Biblioteca histórica (6.5.E.1 / UX-08 de 6.5.F)**: juegos de identidad segura que
+  **conservan grabaciones o comparaciones** y la biblioteca no detecta. Un perfil solo no basta. Rust decide la selección (`benchmarks.rs::juegos_historicos_de`, pura) e
   `juegos_historicos` la envía con la cobertura de su escaneo (`CoberturaIpc`, derivada de
   `CoberturaDeBiblioteca` sin serializar el enum interno). El frontend **no** compara
   identidades: `LibraryView.tsx` → `GameCardHistorica.tsx`, y `App.tsx` cruza
   `idsDePruebas` por **id** con el historial (`PruebasHistoricas::proyectarPruebas`) para
   abrir `DetalleGrabacion` sin volver a pedir la grabación. `inventario_de_datos` no cambia
   de contrato: ambos comandos comparten `leer_inventario`.
+  **UX-08**: `benchmarks.rs::ids_de_comparaciones_sin_ficha` calcula la cobertura de
+  navegación usando las fichas visibles enviadas por `api.juegosHistoricos` y los IDs de las
+  fichas históricas, con el resolver productivo de identidad. `juegos_historicos` devuelve
+  `ids_sin_ficha` junto a juegos y cobertura; `App.tsx` conserva el contexto histórico al
+  abrir otra ficha y refresca tras cambios de comparaciones cuando corresponde.
+  `PruebasHistoricas.tsx` reutiliza `DashboardView.tsx` con IDs del juego; la misma vista
+  sirve para «Comparaciones sin ficha» (IDs excepcionales, recuperación explícita tras
+  error de inventario). No es un destino global del sidebar. `PruebasJuego.tsx` conserva
+  la consulta contextual instalada. `LibraryView.tsx` ofrece Gestión de datos; `App.tsx`
+  y `useSavedComparisons.ts` reutilizan confirmación y borrado global sin borrar grabaciones
+  ni perfiles. El evento `thoriapp:comparisons-changed` coordina actualización de vistas.
   **Lectura por ids (6.5.E.1.r1 / A04)**: el inventario cuenta lo que hay **en disco**, pero
   `load_benchmarks` aplica `trim_history` antes de devolver. En un archivo legado con más
   grabaciones que `MAX_BENCHMARKS_PER_GAME`, los ids publicados no aparecían nunca. Por eso

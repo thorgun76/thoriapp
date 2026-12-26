@@ -5,10 +5,16 @@ y el proyecto usa [versionado semántico](https://semver.org/lang/es/).
 
 ## [Unreleased]
 
+### Mejorado — 6.5.F.3 bis (UX-08 de 6.5.F)
+
+- **6.5.F.3 bis — UX-08 (6.5.F): acreditación técnica y funcional (2026-12-26).** Producción `2b7767e1d354becb28ffe0a518bb03544a8249e3`, publicada en main con CI verde confirmada por el propietario. Cierre oficial condicionado a publicación y CI verde de esta consolidación documental. Siguiente actuación: Preparar 6.5.F.4 — UX-05: Perfiles (diagnóstico y diseño), tras cierre documental de F.3 bis. No se certifica preparación pública.
+- Comparaciones centralizadas por juego; retirada del destino global y contador lateral. Fichas históricas con grabaciones o comparaciones; recuperación excepcional sin ficha y borrado global sujeto a confirmación desde Gestión de datos de Mi biblioteca. Sin cambios del motor ni persistencia.
+- B.1.R1 y B.2.R1: correcciones de mocks y navegación histórica (INC-08.R13). Frontend 2448/2448; Rust 2266 superadas, 36 ignoradas y 0 fallidas con 2, 4 y paralelismo predeterminado; validación real 7/7 + 10/10. Detalle en `STATUS.md` y `docs/validacion-real.md`.
+
 ### Mejorado — 6.5.F.3
 
-- **6.5.F.3 — UX-07: acreditación técnica y funcional (2026-12-24).** Producción `eab33c5e24e6d9f03b9bade2058008d5a7c979f4`, publicada en main con CI verde confirmada por el propietario. Cierre oficial condicionado a publicación y CI verde de esta consolidación documental. Siguiente actuación: Preparar 6.5.F.3 bis — Comparaciones contextuales por juego (UX-08 de 6.5.F), tras cierre documental de 6.5.F.3. No se certifica preparación pública.
-- Barra lateral simplificada y textos de detección de juegos actualizados, sin cambios de lógica. UX-08 de 6.5.F aprobada para la siguiente intervención, no implementada.
+- **6.5.F.3 — UX-07: cierre oficial (2026-12-24).** Producción `eab33c5e24e6d9f03b9bade2058008d5a7c979f4`, cierre documental `543a854`, ambos publicados con CI verde confirmada por el propietario.
+- Barra lateral simplificada y textos de detección de juegos actualizados, sin cambios de lógica.
 
 ### Mejorado — 6.5.F.2
 

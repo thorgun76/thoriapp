@@ -105,7 +105,7 @@ reevaluación. Contratos cubiertos por `benchmarks.rs::pruebas_contrato_selector
 | `benchmarks_del_mismo_juego` | `benchmarksDelMismoJuego` |
 | `juegos_del_historial` | `juegosDelHistorial` |
 | `inventario_de_datos` | `inventarioDeDatos` |
-| `juegos_historicos` | `juegosHistoricos` |
+| `juegos_historicos` | `juegosHistoricos` (UX-08: recibe fichas visibles, devuelve juegos, cobertura e IDs sin ficha) |
 | `load_benchmarks_historicos` | `loadBenchmarksHistoricos` |
 | `presentacion_de_juego` | `presentacionDeJuego` |
 | `is_log_already_saved` | `isLogAlreadySaved` |
