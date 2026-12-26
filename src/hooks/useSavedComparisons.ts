@@ -11,6 +11,17 @@ export const COMPARISONS_CHANGED_EVENT = 'thoriapp:comparisons-changed';
 export const notifyComparisonsChanged = () =>
   window.dispatchEvent(new Event(COMPARISONS_CHANGED_EVENT));
 
+/** Borrado global confirmado por su consumidor; solo afecta a comparaciones guardadas. */
+export async function eliminarTodasLasComparaciones(onNotify?: (message: string) => void) {
+  try {
+    await api.deleteAllComparisons();
+    onNotify?.('✓ Se eliminaron todas las comparaciones');
+    notifyComparisonsChanged();
+  } catch (e) {
+    onNotify?.(`❌ Error al eliminar: ${e}`);
+  }
+}
+
 /**
  * "Mis pruebas": la lista de comparaciones que el usuario decidió guardar.
  *
@@ -66,15 +77,7 @@ export function useSavedComparisons(onNotify?: (message: string) => void) {
     [onNotify]
   );
 
-  const removeAll = useCallback(async () => {
-    try {
-      await api.deleteAllComparisons();
-      onNotify?.('✓ Se eliminaron todas las comparaciones');
-      notifyComparisonsChanged();
-    } catch (e) {
-      onNotify?.(`❌ Error al eliminar: ${e}`);
-    }
-  }, [onNotify]);
+  const removeAll = useCallback(() => eliminarTodasLasComparaciones(onNotify), [onNotify]);
 
   return { items, loading, load, remove, removeAll, error };
 }

@@ -196,6 +196,8 @@ const llamadasAPresentacion: Array<Record<string, unknown>> = [];
  * resolución. Como constante de módulo, la identidad es la misma en toda la prueba.
  */
 const COMPARACIONES_GUARDADAS: unknown[] = [];
+const eliminarComparacionHistorica = vi.fn();
+const eliminarTodasMock = vi.fn();
 
 vi.mock('./lib/api', () => {
   // Ojo: son **valores**, no funciones, y se construyen dentro de `estaticas()`. El factory
@@ -233,11 +235,15 @@ vi.mock('./lib/api', () => {
     },
     inventarioDeDatos: () => [],
     // [6.5.E.1] La biblioteca histórica se controla desde cada prueba.
-    juegosHistoricos: () => juegosHistoricos(),
+    juegosHistoricos: (visibles: unknown[]) => Promise.resolve(juegosHistoricos(visibles)).then(r => ({ ids_sin_ficha: [], ...r })),
     // [A04] El historial histórico se lee por ids exactos, no con el lector recortado.
     loadBenchmarksHistoricos: (ids: string[]) => loadBenchmarksHistoricos(ids),
     loadBenchmarks: [],
     loadBenchmarksForGame: [],
+    // [UX-08] Las salidas por el sidebar montan Benchmarks con historial vacío.
+    // Ambos IPC de agrupación devuelven colecciones, no undefined.
+    benchmarksDelMismoJuego: [],
+    juegosDelHistorial: [],
     getRules: { params: [PARAM] },
     getHardware: {
       // Con `tags` vacío, `App` no reconstruye los perfiles (dependen del hardware), y la
@@ -322,6 +328,8 @@ vi.mock('./lib/api', () => {
               );
           }
           if (prop === 'saveComparisonEvaluada') return saveComparisonEvaluada;
+          if (prop === 'deleteComparison') return eliminarComparacionHistorica;
+          if (prop === 'deleteAllComparisons') return eliminarTodasMock;
           if (prop === 'loadBenchmarksForGame') return loadBenchmarksForGame;
           // [6.5.E.1] La vista histórica lee el historial completo y proyecta por id.
           if (prop === 'loadBenchmarks') return loadBenchmarks;
@@ -576,6 +584,9 @@ beforeEach(() => {
   // [F18-r5] Cada prueba parte sin llamadas del modal anterior.
   llamadasAPresentacion.length = 0;
   vi.clearAllMocks();
+  COMPARACIONES_GUARDADAS.length = 0;
+  eliminarComparacionHistorica.mockReset();
+  eliminarTodasMock.mockReset().mockResolvedValue(undefined);
   juegos = [JUEGO_A, JUEGO_B];
   perfiles = [perfil('p1', 'Perfil uno'), perfil('p2', 'Perfil dos')];
   infoDelJuego = { name: 'Juego A', errors: [] };
@@ -1104,6 +1115,26 @@ function enLaFicha(): boolean {
   return t.includes('← Biblioteca') && t.includes('Juego A');
 }
 
+describe('UX-08: gestión de datos sin listado global', () => {
+  it('solo permite el borrado global tras confirmación explícita', TIMEOUT, async () => {
+    render(montar());
+    await screen.findByRole('button', { name: 'Gestión de datos' });
+    expect(screen.queryByRole('button', { name: 'Gestionar comparaciones' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Eliminar todas las comparaciones' })).toBeNull();
+    await pulsar('Gestión de datos');
+    await pulsar('Eliminar todas las comparaciones');
+    const cuadro = await screen.findByRole('dialog');
+    expect(cuadro.textContent).toContain('No se borrarán las grabaciones ni los perfiles');
+    expect(eliminarTodasMock).not.toHaveBeenCalled();
+    await pulsar('Cancelar');
+    expect(eliminarTodasMock).not.toHaveBeenCalled();
+    await pulsar('Gestión de datos');
+    await pulsar('Eliminar todas las comparaciones');
+    await pulsar('Eliminar todas');
+    await waitFor(() => expect(eliminarTodasMock).toHaveBeenCalledTimes(1));
+  });
+});
+
 /**
  * 6.5.A.2 · protección de navegación.
  *
@@ -1136,7 +1167,7 @@ describe('6.5.A.2 · abandonar la ficha con cambios', () => {
     await editar();
 
     // Salida por el sidebar.
-    await pulsar('Comparaciones');
+    await pulsar('Benchmarks');
 
     await waitFor(() => expect(dialogoAbierto('Cambios sin guardar')).toBe(true));
     await pulsar('Seguir editando');
@@ -1152,7 +1183,7 @@ describe('6.5.A.2 · abandonar la ficha con cambios', () => {
     await abrirJuego('Juego A');
     await editar();
 
-    await pulsar('Comparaciones');
+    await pulsar('Benchmarks');
     await waitFor(() => expect(dialogoAbierto('Cambios sin guardar')).toBe(true));
     await pulsar('Descartar');
 
@@ -1167,7 +1198,7 @@ describe('6.5.A.2 · abandonar la ficha con cambios', () => {
     await cargarPerfil('Perfil uno');
     await editar();
 
-    await pulsar('Comparaciones');
+    await pulsar('Benchmarks');
     await waitFor(() => expect(dialogoAbierto('Cambios sin guardar')).toBe(true));
     // Con perfil cargado el mensaje pregunta si guardar, y hay exactamente tres acciones:
     // Descartar, Seguir editando y Guardar y continuar, en ese orden.
@@ -1199,7 +1230,7 @@ describe('6.5.A.2 · abandonar la ficha con cambios', () => {
     await cargarPerfil('Perfil uno');
     await editar();
 
-    await pulsar('Comparaciones');
+    await pulsar('Benchmarks');
     await waitFor(() => expect(dialogoAbierto('Cambios sin guardar')).toBe(true));
     await pulsar('Guardar y continuar');
 
@@ -1209,7 +1240,7 @@ describe('6.5.A.2 · abandonar la ficha con cambios', () => {
     await waitFor(() =>
       expect(document.body.textContent).toContain('Error al actualizar perfil')
     );
-    // ¿Qué vista está activa? La de comparaciones no tiene el panel de ajustes ni el
+    // ¿Qué vista está activa? La de benchmarks no tiene el panel de ajustes ni el
     // comando de la ficha.
     // Y lo editado no se ha perdido.
     expect(document.body.textContent).toContain('DXVK_HUD=1 %command%');
@@ -3039,6 +3070,109 @@ describe('6.5.E.1 · biblioteca de juegos no detectados', () => {
     });
     await waitFor(() => expect(screen.getByText('Deskrawl')).toBeTruthy(), { timeout: 5000 });
     expect(document.body.textContent).not.toContain('error viejo de A');
+  });
+
+  it('[UX-08.R1] la ficha instalada oculta las pruebas históricas y el breadcrumb las recupera', TIMEOUT, async () => {
+    render(montar());
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+    await pedirNoInstalados();
+    fireEvent.click(await screen.findByRole('button', { name: /Deskrawl: 1 prueba guardada/i }));
+    await screen.findByRole('button', { name: 'Volver a los juegos no instalados' });
+    await abrirDesdeBuscadorSuperior('Juego A');
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Volver a los juegos no instalados' })).toBeNull());
+    await pulsar('← Biblioteca');
+    await screen.findByRole('button', { name: 'Volver a los juegos no instalados' });
+    await waitFor(() => expect(enLaFicha()).toBe(false));
+    expect(juegosHistoricos).toHaveBeenCalledTimes(1);
+    expect(loadBenchmarksHistoricos).toHaveBeenCalledTimes(1);
+  });
+
+  it('[UX-08.R1] la ficha instalada oculta la recuperación sin ficha sin perder su contexto', TIMEOUT, async () => {
+    juegosHistoricos.mockResolvedValueOnce({ juegos: [JUEGO_HISTORICO], cobertura: 'completa', ids_sin_ficha: ['c-sin-ficha'] });
+    render(montar());
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+    await pedirNoInstalados();
+    fireEvent.click(await screen.findByTestId('comparaciones-sin-ficha'));
+    await screen.findByRole('button', { name: 'Volver a los juegos no instalados' });
+    await abrirDesdeBuscadorSuperior('Juego A');
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Volver a los juegos no instalados' })).toBeNull());
+    await pulsar('← Biblioteca');
+    fireEvent.click(await screen.findByRole('button', { name: 'Volver a los juegos no instalados' }));
+    await screen.findByTestId('comparaciones-sin-ficha');
+    await waitFor(() => expect(enLaFicha()).toBe(false));
+    expect(juegosHistoricos).toHaveBeenCalledTimes(1);
+  });
+
+  it('[UX-08.R1] al recuperar la histórica tras cambiar comparaciones en una ficha instalada se actualiza una vez', TIMEOUT, async () => {
+    render(montar());
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+    await pedirNoInstalados();
+    await screen.findByText('Deskrawl');
+    await abrirDesdeBuscadorSuperior('Juego A');
+    await act(async () => { window.dispatchEvent(new Event('thoriapp:comparisons-changed')); });
+    expect(juegosHistoricos).toHaveBeenCalledTimes(1);
+    juegosHistoricos.mockResolvedValueOnce({ juegos: [], cobertura: 'completa' });
+    await pulsar('← Biblioteca');
+    await screen.findByText(/No hay juegos pendientes/);
+    expect(juegosHistoricos).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText('Deskrawl')).toBeNull();
+  });
+
+  it('[UX-08] consulta comparaciones de un juego sin grabaciones y vuelve a su ficha histórica', TIMEOUT, async () => {
+    const soloComparaciones = {
+      ...JUEGO_HISTORICO,
+      fuentes: ['comparaciones'], pruebas: 0, idsDePruebas: [],
+      comparaciones: 1, idsDeComparaciones: ['c-propia'],
+    };
+    const guardada = {
+      id: 'c-propia', game_name: 'Deskrawl', saved_at: '2026-11-02 10:00:00',
+      before_fps: 60, after_fps: 70, fps_change_percent: 16.7,
+      comparison: {
+        baseline: HISTORIAL_HISTORICO,
+        test: { ...HISTORIAL_HISTORICO, id: 'h2', avg_fps: 70 },
+        fps_change_percent: 16.7, fps_1_percent_change_percent: 0,
+        fps_0_1_percent_change_percent: 0, frame_time_change_percent: 0,
+        conclusion: '', noise_percent: 4, within_noise: false,
+      },
+    };
+    COMPARACIONES_GUARDADAS.push(guardada, { ...guardada, id: 'c-ajena' });
+    juegosHistoricos.mockResolvedValueOnce({ juegos: [soloComparaciones], cobertura: 'completa' });
+    render(montar());
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+    await pedirNoInstalados();
+    fireEvent.click(await screen.findByRole('button', { name: /Deskrawl: 1 comparación guardada/i }));
+    const boton = await screen.findByRole('button', { name: 'Ver comparaciones guardadas' });
+    expect(loadBenchmarksHistoricos).not.toHaveBeenCalled();
+    fireEvent.click(boton);
+    await screen.findByTestId('fps-c-propia');
+    expect(screen.queryByTestId('fps-c-ajena')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Eliminar todas las comparaciones/i })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /FPS\. .*Ver comparación/i }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Volver a Comparaciones' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Volver a las pruebas del juego histórico' }));
+    expect(await screen.findByRole('button', { name: 'Ver comparaciones guardadas' })).toBe(document.activeElement);
+    expect(juegosHistoricos).toHaveBeenCalledTimes(1);
+    // Se puede volver a la lista sin lanzar otro escaneo si no se cambió nada.
+    fireEvent.click(screen.getByRole('button', { name: 'Volver a los juegos no instalados' }));
+    await screen.findByRole('button', { name: /Deskrawl: 1 comparación guardada/i });
+    expect(juegosHistoricos).toHaveBeenCalledTimes(1);
+  });
+
+  it('[UX-08] actualiza el inventario histórico al volver si cambiaron las comparaciones', TIMEOUT, async () => {
+    // El evento solo se emite tras un cambio guardado. No se repite el escaneo por abrir
+    // el juego ni mientras se consulta su ficha.
+    render(montar());
+    await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
+    await pedirNoInstalados();
+    fireEvent.click(await screen.findByRole('button', { name: /Deskrawl: 1 prueba guardada/i }));
+    const volver = await screen.findByRole('button', { name: 'Volver a los juegos no instalados' });
+    await act(async () => { window.dispatchEvent(new Event('thoriapp:comparisons-changed')); });
+    expect(juegosHistoricos).toHaveBeenCalledTimes(1);
+    juegosHistoricos.mockResolvedValueOnce({ juegos: [], cobertura: 'completa' });
+    fireEvent.click(volver);
+    await screen.findByText(/No hay juegos pendientes/);
+    expect(juegosHistoricos).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText('Deskrawl')).toBeNull();
   });
 
   it('leer las pruebas usa el lector por ids exactos (A04)', TIMEOUT, async () => {

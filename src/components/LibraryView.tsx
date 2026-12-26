@@ -139,6 +139,8 @@ interface LibraryViewProps {
    * al montar la vista.
    */
   onVerNoInstalados?: () => void;
+  /** [UX-08] Abre la confirmación global; no borra directamente desde la rejilla. */
+  onEliminarTodasLasComparaciones?: () => void;
 }
 
 /**
@@ -152,6 +154,8 @@ export type EstadoBibliotecaHistorica =
       estado: 'listo';
       juegos: JuegoConDatos[];
       cobertura: CoberturaDeBibliotecaIpc;
+      /** IDs sin ficha en esta consulta; los aporta Rust. */
+      idsSinFicha?: string[];
     }
   | { estado: 'error'; mensaje: string };
 
@@ -190,6 +194,7 @@ export function BibliotecaHistoricaView({
   onVolver,
   onAbrir,
   onReintentar,
+  onAbrirSinFicha,
 }: {
   estado: EstadoBibliotecaHistorica;
   query: string;
@@ -199,6 +204,8 @@ export function BibliotecaHistoricaView({
   onVolver: () => void;
   onAbrir: (juego: JuegoConDatos) => void;
   onReintentar: () => void;
+  /** null es recuperación explícita cuando no se pudo comprobar la cobertura. */
+  onAbrirSinFicha?: (ids: string[] | null) => void;
 }) {
   const visibles =
     estado.estado === 'listo'
@@ -215,7 +222,7 @@ export function BibliotecaHistoricaView({
             Juegos no detectados
           </h2>
           <p className="text-xs text-[var(--text-dim)] mt-1">
-            Juegos que conservan pruebas guardadas y no aparecen en tu biblioteca.
+            Juegos que conservan grabaciones o comparaciones y no aparecen en tu biblioteca.
           </p>
         </div>
         <button
@@ -247,9 +254,26 @@ export function BibliotecaHistoricaView({
           >
             Reintentar
           </button>
+          {onAbrirSinFicha && (
+            <button type="button" onClick={() => onAbrirSinFicha(null)}
+              data-testid="comparaciones-sin-ficha"
+              className="ml-2 px-4 py-2 rounded-lg text-sm font-semibold border border-[var(--border)] hover:border-action/50">
+              Consultar comparaciones sin cobertura verificada
+            </button>
+          )}
         </div>
       )}
 
+      {estado.estado === 'listo' && !!estado.idsSinFicha?.length && onAbrirSinFicha && (
+        <div className="mb-4">
+          <button type="button" data-testid="comparaciones-sin-ficha"
+            onClick={() => onAbrirSinFicha(estado.idsSinFicha!)}
+            className="px-4 py-2 rounded-lg text-sm font-semibold border border-[var(--border)] hover:border-action/50">
+            Comparaciones sin ficha ({estado.idsSinFicha.length})
+          </button>
+          <p className="text-xs text-[var(--text-dim)] mt-1">Datos conservados sin una ficha disponible acreditada.</p>
+        </div>
+      )}
       {aviso && (
         <p className="p-3 mb-4 rounded-lg bg-[var(--caution-bg)] border border-[var(--caution)] text-sm">
           {aviso}
@@ -287,7 +311,7 @@ export function BibliotecaHistoricaView({
               <Archive className="w-10 h-10 text-[var(--text-dim)] mx-auto mb-3" />
               <p className="text-[var(--text-muted)]">
                 {estado.juegos.length === 0
-                  ? 'No hay juegos pendientes de la biblioteca que conserven pruebas.'
+                  ? 'No hay juegos pendientes de la biblioteca que conserven grabaciones o comparaciones.'
                   : 'Ningún juego coincide con la búsqueda.'}
               </p>
             </div>
@@ -325,11 +349,13 @@ export function LibraryView({
   vacioConfirmado = false,
   fuentesSoportadas,
   onVerNoInstalados,
+  onEliminarTodasLasComparaciones,
 }: LibraryViewProps) {
   // Diagnóstico de carátulas: muestra en un modal qué archivos hay realmente en
   // cada launcher, para depurar sin adivinar nombres.
   const [diagnostic, setDiagnostic] = useState<string | null>(null);
   const [sortOrder, setSortOrder] = useState<SortOrder>('az');
+  const [gestionAbierta, setGestionAbierta] = useState(false);
   const shown = sortGames(games, sortOrder);
 
   // [PUB-STEAM.2.C] Filtros de plataforma derivados de las fuentes **soportadas** según la
@@ -472,6 +498,30 @@ export function LibraryView({
               <Gamepad2 className="w-4 h-4" />
               {showExternalGames ? 'Ocultar' : 'Mostrar'} launchers externos ({externalCount})
             </button>
+          )}
+          {onEliminarTodasLasComparaciones && (
+            <div className="relative" onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                setGestionAbierta(false);
+                e.currentTarget.querySelector('button')?.focus();
+              }
+            }}>
+              <button type="button" aria-expanded={gestionAbierta}
+                onClick={() => setGestionAbierta((v) => !v)}
+                className="px-3 py-2 rounded-lg text-sm text-[var(--text-muted)] border border-[var(--border)] hover:bg-[var(--card-hover)]">
+                Gestión de datos
+              </button>
+              {gestionAbierta && (
+                <div className="absolute right-0 top-full mt-1 z-20 w-64 p-2 rounded-lg bg-[var(--surface)] border border-[var(--border)] shadow-lg">
+                  <button type="button" onClick={() => {
+                    setGestionAbierta(false);
+                    onEliminarTodasLasComparaciones();
+                  }} className="w-full text-left px-3 py-2 text-sm text-[var(--error)] rounded hover:bg-error/10">
+                    Eliminar todas las comparaciones
+                  </button>
+                </div>
+              )}
+            </div>
           )}
       {/* [6.5.E.1.r1 / A01] El acceso a los no detectados vive en la **cabecera** de la
           biblioteca, no al final de la rejilla: con muchos juegos o con la biblioteca vacía

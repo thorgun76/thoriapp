@@ -1,20 +1,25 @@
-import { useMemo } from 'react';
+import { lazy, Suspense, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import type { Benchmark } from '../lib/types';
 import type { JuegoConDatos } from '../lib/api';
 import { ordenarPorFechaDesc } from '../lib/format';
+import { desplazar, desplazamientoDe } from '../lib/desplazamiento';
+
+const ComparacionesHistoricas = lazy(() =>
+  import('./DashboardView').then((m) => ({ default: m.DashboardView }))
+);
 
 /**
  * Vista de consulta de las pruebas guardadas de un juego **no detectado** (6.5.E.1).
  *
  * No reutiliza `PruebasJuego` como contenedor: aquel arrastra, sin condiciones, la carga
  * nominal (`useBenchmarks` con `currentAppid`/`currentGameName`), la captura de pruebas
- * nuevas, la optimización, la gestión de perfiles y comparaciones y el borrado masivo por
- * AppID y nombre. Nada de eso tiene sentido para un juego que la biblioteca no ve, y
- * desactivarlo con banderas habría convertido el componente en dos componentes.
+ * nuevas, la optimización, la gestión de perfiles y el borrado masivo por AppID y nombre.
+ * Nada de eso tiene sentido para un juego que la biblioteca no ve.
  *
- * Aquí solo se **consulta**: la lista identifica cada grabación por lo que quedó registrado
- * y abre su detalle. No hay «Medir», «Optimizar», «Lanzar», ni borrado de ningún tipo.
+ * Las grabaciones siguen siendo de solo consulta. UX-08 añade consulta y borrado individual
+ * de comparaciones por ids acreditados, reutilizando su vista de detalle. No hay «Medir»,
+ * «Optimizar», «Lanzar» ni borrado masivo en este contexto.
  */
 
 /**
@@ -102,11 +107,43 @@ export function PruebasHistoricas({
   onVolver: () => void;
 }) {
   const total = pruebas.length;
+  const [viendoComparaciones, setViendoComparaciones] = useState(false);
+  const posicionAnterior = useRef<number | null>(null);
+  const botonComparaciones = useRef<HTMLButtonElement>(null);
+  const scroller = () => document.querySelector<HTMLElement>('main .overflow-y-auto');
+
+  const abrirComparaciones = () => {
+    posicionAnterior.current = desplazamientoDe(scroller());
+    setViendoComparaciones(true);
+  };
+  useLayoutEffect(() => {
+    if (viendoComparaciones) {
+      desplazar(scroller(), 0);
+    } else if (posicionAnterior.current !== null) {
+      desplazar(scroller(), posicionAnterior.current);
+      posicionAnterior.current = null;
+      botonComparaciones.current?.focus({ preventScroll: true });
+    }
+  }, [viendoComparaciones]);
 
   const contador = useMemo(() => {
-    if (total === 1) return '1 prueba guardada';
-    return `${total} pruebas guardadas`;
-  }, [total]);
+    const grabaciones = total === 1 ? '1 prueba guardada' : `${total} pruebas guardadas`;
+    const n = juego.idsDeComparaciones.length;
+    const comparaciones = n === 1 ? '1 comparación guardada' : `${n} comparaciones guardadas`;
+    return n === 0 ? grabaciones : total === 0 ? comparaciones : `${grabaciones} · ${comparaciones}`;
+  }, [total, juego.idsDeComparaciones.length]);
+
+  if (viendoComparaciones) {
+    return (
+      <Suspense fallback={<p role="status">Cargando comparaciones…</p>}>
+        <ComparacionesHistoricas contexto={{
+          titulo: juego.etiqueta,
+          ids: juego.idsDeComparaciones,
+          onVolver: () => setViendoComparaciones(false),
+        }} />
+      </Suspense>
+    );
+  }
 
   return (
     <section className="space-y-4" aria-labelledby="pruebas-historicas-titulo">
@@ -130,9 +167,17 @@ export function PruebasHistoricas({
       {/* El juego no está en la biblioteca, pero sus pruebas se conservan: se dice sin
           afirmar que esté desinstalado, porque «no detectado» es todo lo que consta. */}
       <p className="text-xs text-[var(--text-dim)]">
-        Este juego no aparece en tu biblioteca. Sus pruebas guardadas se conservan y puedes
-        consultarlas aquí.
+        {juego.idsDeComparaciones.length > 0
+          ? 'Este juego no aparece en tu biblioteca. Puedes consultar sus grabaciones y comparaciones conservadas aquí.'
+          : 'Este juego no aparece en tu biblioteca. Sus pruebas guardadas se conservan y puedes consultarlas aquí.'}
       </p>
+
+      {juego.idsDeComparaciones.length > 0 && (
+        <button ref={botonComparaciones} type="button" onClick={abrirComparaciones}
+          className="px-4 py-2 rounded-lg text-sm font-semibold bg-[var(--surface)] border border-[var(--border)] hover:border-action/50">
+          Ver comparaciones guardadas
+        </button>
+      )}
 
       {error && (
         <p

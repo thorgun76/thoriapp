@@ -277,7 +277,7 @@ export interface ImportPreview {
   duplicates: number;
   stripped_commands: number;
 }
-export type SidebarView = 'library' | 'tests' | 'profiles' | 'benchmarks';
+export type SidebarView = 'library' | 'profiles' | 'benchmarks';
 /**
  * Subvista del área principal dentro de «Mi biblioteca».
  *

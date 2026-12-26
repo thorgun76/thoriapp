@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AlertTriangle, BarChart3, Trash2 } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, BarChart3 } from 'lucide-react';
 import { hayFechaDeGuardado, ordenarPorFechaDesc } from '../lib/format';
 import { ListaDeComparaciones, fechaRelativaDeGuardado } from './ListaDeComparaciones';
 import { useDetalleDeParticipante } from '../hooks/useDetalleDeParticipante';
@@ -21,11 +21,24 @@ import { ConfirmDialog, Toast } from './ConfirmDialog';
  */
 const normGame = (n: string) => n.trim().toLowerCase();
 
-/** «Comparaciones»: las comparaciones guardadas, de la más reciente a la más antigua. */
-export function DashboardView() {
+/** Comparaciones de un juego histórico o sin una ficha acreditada (UX-08). */
+export function DashboardView({ contexto }: {
+  contexto: {
+    titulo: string;
+    /** IDs acreditados por Rust; null solo en recuperación tras error de inventario. */
+    ids: readonly string[] | null;
+    tipo?: 'juego' | 'sin_ficha';
+    onVolver: () => void;
+  };
+}) {
   const { toast, setToast } = useToast();
   const { confirmState, ask, close } = useConfirm();
-  const { items, loading, remove, removeAll, error } = useSavedComparisons(setToast);
+  const { items: guardadas, loading, remove, error } = useSavedComparisons(setToast);
+  const excepcional = contexto.tipo === 'sin_ficha';
+  const ids = contexto.ids === null ? null : new Set(contexto.ids);
+  const items = ids ? guardadas.filter((c) => ids.has(c.id)) : guardadas;
+  const encontrados = new Set(items.map((c) => c.id));
+  const faltan = ids ? [...ids].filter((id) => !encontrados.has(id)).length : 0;
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
   /**
@@ -59,11 +72,6 @@ export function DashboardView() {
     if (selectedId === id) setSelectedId(null);
   };
 
-  const deleteAll = async () => {
-    await removeAll();
-    setSelectedId(null);
-  };
-
   const askDeleteOne = (c: SavedComparison) =>
     ask({
       title: 'Eliminar comparación',
@@ -72,18 +80,35 @@ export function DashboardView() {
       onConfirm: () => deleteOne(c.id),
     });
 
-  const askDeleteAll = () =>
-    ask({
-      // El alcance real es `delete_all_comparisons`: vacía las comparaciones guardadas y
-      // **no** toca las grabaciones. La etiqueta lo dice tal cual.
-      title: 'Eliminar todas las comparaciones',
-      message: `Se eliminarán las ${items.length} comparaciones guardadas. Esta acción no se puede deshacer.`,
-      confirmLabel: 'Eliminar todas',
-      onConfirm: deleteAll,
-    });
-
   const sorted = ordenarPorFechaDesc(items, (c) => c.saved_at);
   const selected = items.find((c) => c.id === selectedId) ?? null;
+
+  // El retorno al juego se ofrece en la lista, nunca en lugar del retorno del detalle.
+  const retornoContextual = (
+    <div className="flex items-center gap-3 mb-4">
+      <button type="button" onClick={contexto.onVolver}
+        className="p-2 rounded-lg border border-[var(--border)] hover:border-action/50"
+        aria-label={excepcional ? 'Volver a los juegos no instalados' : 'Volver a las pruebas del juego histórico'}>
+        <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+      </button>
+      <p className="text-sm font-semibold truncate">{contexto.titulo}</p>
+    </div>
+  );
+  const avisoExcepcional = excepcional && (
+    <p className="p-3 rounded-lg bg-[var(--caution-bg)] border border-[var(--caution)] text-sm">
+      {ids === null
+        ? 'No se pudo verificar qué comparaciones tienen una ficha disponible. Se muestran las guardadas para que puedas recuperar tus datos.'
+        : 'No se ha podido acreditar una ficha disponible para estas comparaciones. Se conservan sin atribuirlas a otro juego.'}
+    </p>
+  );
+
+  const avisoInventario = faltan > 0 && (
+    <p className="p-3 rounded-lg bg-[var(--caution-bg)] border border-[var(--caution)] text-sm">
+      {faltan === 1 ? 'Una comparación del inventario ya no está disponible.' :
+        `${faltan} comparaciones del inventario ya no están disponibles.`}
+      {' '}Si los datos han cambiado, vuelve a consultar los juegos no detectados.
+    </p>
+  );
 
   // ── Cuadro de confirmación y aviso (se muestran en todas las pantallas) ──
   const overlays = (
@@ -117,10 +142,13 @@ export function DashboardView() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-64">
-        <div className="text-center">
-          <div className="w-12 h-12 border-4 border-action/30 border-t-[var(--action)] rounded-full animate-spin mx-auto mb-4"></div>
-          <p className="text-[var(--text-muted)]">Cargando estadísticas...</p>
+      <div>
+        {retornoContextual}
+        <div className="flex items-center justify-center h-64">
+          <div className="text-center">
+            <div className="w-12 h-12 border-4 border-action/30 border-t-[var(--action)] rounded-full animate-spin mx-auto mb-4"></div>
+            <p className="text-[var(--text-muted)]">Cargando estadísticas...</p>
+          </div>
         </div>
       </div>
     );
@@ -156,6 +184,7 @@ export function DashboardView() {
   if (error) {
     return (
       <div className="max-w-[61rem] mx-auto">
+        {retornoContextual}
         <div
           role="alert"
           className="p-5 rounded-xl bg-[var(--caution-bg)] border border-caution/50"
@@ -181,17 +210,14 @@ export function DashboardView() {
   if (items.length === 0) {
     return (
       <div className="max-w-[61rem] mx-auto">
+        {retornoContextual}
+        {avisoExcepcional}
+        {avisoInventario}
         <div className="text-center py-16">
           <BarChart3 className="w-16 h-16 text-[var(--text-dim)] mx-auto mb-4" />
           <h2 className="text-2xl font-bold text-[var(--text)] mb-2">
-            No hay pruebas guardadas aún
+            {ids === null ? 'No hay pruebas guardadas aún' : 'No hay comparaciones disponibles en esta consulta'}
           </h2>
-          <p className="text-[var(--text-muted)] mb-6">
-            Aquí aparecerán las comparaciones que guardes para consultarlas cuando quieras
-          </p>
-          <div className="text-sm text-[var(--text-dim)]">
-            <p>💡 Consejo: en la pestaña "Benchmarks" compara dos grabaciones y pulsa "Guardar comparación"</p>
-          </div>
         </div>
         {overlays}
       </div>
@@ -214,7 +240,7 @@ export function DashboardView() {
   // última fecha) en una línea: sin cajas, sin iconos grandes y sin contadores sueltos.
   const subtitulo = [
     `${items.length} ${items.length === 1 ? 'comparación guardada' : 'comparaciones guardadas'}`,
-    `${idiomas.size} ${idiomas.size === 1 ? 'juego' : 'juegos'}`,
+    excepcional ? `${idiomas.size} ${idiomas.size === 1 ? 'nombre registrado' : 'nombres registrados'}` : null,
     ultimaGuardada ? `última ${fechaRelativaDeGuardado(ultimaGuardada)}` : null,
   ]
     .filter(Boolean)
@@ -230,30 +256,24 @@ export function DashboardView() {
      * deliberado.
      */
     <div className="max-w-[61rem] mx-auto space-y-5">
-      {/* Header: título, resumen en una línea y la única acción destructiva. */}
+      {retornoContextual}
+      {/* Cabecera contextual: el borrado global vive en la gestión de datos. */}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-xs text-[var(--text-muted)] mb-1">Dashboard</p>
           <h2 className="text-2xl font-bold text-[var(--text)]">Comparaciones guardadas</h2>
           <p className="text-sm text-[var(--text-muted)] mt-1">{subtitulo}</p>
         </div>
-        <button
-          type="button"
-          onClick={askDeleteAll}
-          className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-error/10 text-[var(--error)] border border-error/30 hover:bg-error/20 hover:border-error/50 transition-all duration-200 flex items-center gap-1.5 group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--error)]"
-          title="Eliminar todas las comparaciones"
-        >
-          <Trash2 className="w-3.5 h-3.5 group-hover:rotate-12 transition-transform" aria-hidden="true" />
-          Eliminar todas las comparaciones
-        </button>
       </div>
 
+      {avisoExcepcional}
+      {avisoInventario}
       {/* Lista. Una fila por comparación. El veredicto, si existe, es el **guardado**: una
           prueba antigua no se reinterpreta con las reglas de hoy. El nombre del juego solo
           se repite cuando cambia respecto a la fila de arriba: con varias pruebas seguidas
           del mismo juego, repetirlo en cada línea era la mitad del texto de la pantalla. */}
       <ListaDeComparaciones
         registros={sorted}
+        mostrarJuego={excepcional ? 'auto' : 'nunca'}
         onAbrir={(c) => setSelectedId(c.id)}
         onEliminar={askDeleteOne}
       />

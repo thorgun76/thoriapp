@@ -67,7 +67,7 @@ const porNombre = (trozo: string): SavedComparison => {
 
 /** Abre el detalle por el camino real: pulsando la tarjeta en el Dashboard. */
 function abrirDetalleDe(c: SavedComparison): HTMLElement {
-  const { container } = render(<DashboardView />);
+  const { container } = render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
   fireEvent.click(
     within(container).getByRole('button', { name: new RegExp(`^${c.game_name}:`, 'i') })
   );

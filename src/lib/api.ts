@@ -227,9 +227,17 @@ export interface ReescaneoDeBibliotecaIpc {
  * escaneo. Los dos campos salen de la **misma** consulta de biblioteca.
  */
 export interface JuegosHistoricos {
-  /** Grupos con `pruebas >= 1`, `instalacion === 'no_encontrado'` y asignación segura. */
+  /** Grupos con grabaciones o comparaciones, `instalacion === 'no_encontrado'` y asignación segura. */
   juegos: JuegoConDatos[];
   cobertura: CoberturaDeBibliotecaIpc;
+  /** [UX-08] IDs que Rust no pudo cubrir mediante una ficha disponible. */
+  ids_sin_ficha: string[];
+}
+
+export interface JuegoVisibleParaComparaciones {
+  appid: number;
+  nombre: string;
+  clave: string | null;
 }
 
 /** Motivo por el que la presentación de un juego no se pudo resolver. */
@@ -981,7 +989,7 @@ export const api = {
    */
   inventarioDeDatos: () => invoke<JuegoConDatos[]>('inventario_de_datos'),
   /**
-   * [6.5.E.1] Juegos **no detectados en la biblioteca** que conservan pruebas guardadas.
+   * [6.5.E.1 / UX-08] Juegos **no detectados** que conservan grabaciones o comparaciones.
    *
    * La selección la decide Rust (`juegos_historicos_de`); el frontend no filtra ni compara
    * identidades. `cobertura` describe el escaneo del que salió la lista: `parcial` avisa de
@@ -989,7 +997,8 @@ export const api = {
    *
    * Realiza **un** escaneo de biblioteca. No se llama al arrancar.
    */
-  juegosHistoricos: () => invoke<JuegosHistoricos>('juegos_historicos'),
+  juegosHistoricos: (juegosVisibles: JuegoVisibleParaComparaciones[]) =>
+    invoke<JuegosHistoricos>('juegos_historicos', { juegosVisibles }),
   /**
    * [6.5.E.1.r1 / A04] Grabaciones **concretas** del historial de un grupo histórico.
    *

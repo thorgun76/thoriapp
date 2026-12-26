@@ -105,7 +105,7 @@ describe('Comparaciones: resumen de cabecera', () => {
     guardadas.push(
       guardada('1', { avg_fps: 68.2 }, { avg_fps: 84.6, id: 'b2', timestamp: '2026-11-24 19:20:05' }, 24)
     );
-    const { container } = render(<DashboardView />);
+    const { container } = render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
     // Las tres tarjetas antiguas tenían estos rótulos; ahora todo va en una línea.
     expect(container.textContent).not.toMatch(/Total de pruebas|Juegos probados|Última prueba/i);
   });
@@ -115,19 +115,19 @@ describe('Comparaciones: resumen de cabecera', () => {
       guardada('1', { avg_fps: 68.2 }, { avg_fps: 84.6, id: 'b2' }, 24),
       guardada('2', { avg_fps: 75, game_name: 'Elden Ring' }, { avg_fps: 68.5, id: 'b3', game_name: 'Elden Ring' }, -8.7)
     );
-    render(<DashboardView />);
+    render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
     const texto = document.body.textContent ?? '';
     expect(texto).toMatch(/2 comparaciones guardadas/);
-    expect(texto).toMatch(/2 juegos/);
+    expect(texto).toMatch(/2 nombres registrados/);
     expect(texto).toMatch(/última/i);
   });
 
   it('en singular conjuga bien', () => {
     guardadas.push(guardada('1', {}, { id: 'b2' }, 24));
-    render(<DashboardView />);
+    render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
     const texto = document.body.textContent ?? '';
     expect(texto).toMatch(/1 comparación guardada/);
-    expect(texto).toMatch(/1 juego/);
+    expect(texto).toMatch(/1 nombre registrado/);
   });
 });
 
@@ -137,7 +137,7 @@ describe('Comparaciones: filas de la lista', () => {
       guardada('1', { avg_fps: 68.2 }, { avg_fps: 84.6, id: 'b2' }, 24),
       guardada('2', { avg_fps: 75 }, { avg_fps: 68.5, id: 'b3' }, -8.7)
     );
-    const { container } = render(<DashboardView />);
+    const { container } = render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
     expect(container.querySelectorAll('ul > li')).toHaveLength(2);
     // Una única lista con separadores, en vez de N cajas con su borde.
     expect(container.querySelectorAll('ul.divide-y')).toHaveLength(1);
@@ -154,7 +154,7 @@ describe('Comparaciones: filas de la lista', () => {
         24
       )
     );
-    render(<DashboardView />);
+    render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
     const fila = filaDe();
     expect(fila.getAttribute('aria-label')).toContain('Sin evaluación registrada');
     expect(fila.getAttribute('aria-label')).not.toMatch(/rinde mejor|rinde peor/i);
@@ -181,7 +181,7 @@ describe('Comparaciones: filas de la lista', () => {
     c.estado_de_la_evaluacion = 'soportada';
     guardadas.push(c);
 
-    render(<DashboardView />);
+    render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
     const fila = filaDe();
     expect(fila.getAttribute('aria-label')).toContain('Resultado mixto');
     expect(fila.getAttribute('aria-label')).not.toMatch(/rinde mejor/i);
@@ -216,7 +216,7 @@ describe('Comparaciones: filas de la lista', () => {
     c.estado_de_la_evaluacion = 'soportada';
     guardadas.push(c);
 
-    render(<DashboardView />);
+    render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
     const etiqueta = filaDe().getAttribute('aria-label') ?? '';
     // Se dice que el cambio es parcial, y no se anuncia una mejora sin matices.
     expect(etiqueta).toContain('en parte de las métricas');
@@ -232,7 +232,7 @@ describe('Comparaciones: filas de la lista', () => {
         2.6
       )
     );
-    render(<DashboardView />);
+    render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
     const texto = document.body.textContent ?? '';
     // El intérprete las llama «Antes»/«Después»; la lista usa la misma etiqueta que el
     // resto de la app para grabaciones sin número.
@@ -246,7 +246,7 @@ describe('Comparaciones: filas de la lista', () => {
       guardada('1', { avg_fps: 68.2 }, { avg_fps: 84.6, id: 'b2' }, 24),
       guardada('2', { avg_fps: 75 }, { avg_fps: 68.5, id: 'b3', timestamp: '2026-11-23 15:10:13' }, -8.7)
     );
-    const { container } = render(<DashboardView />);
+    const { container } = render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
     const filas = Array.from(container.querySelectorAll('ul > li'));
     const visibles = filas.map((li) =>
       Array.from(li.querySelectorAll('p')).some(
@@ -265,7 +265,7 @@ describe('Comparaciones: filas de la lista', () => {
      * garantía —que un botón de verdad abre la fila— sin atarla al marcado antiguo.
      */
     guardadas.push(guardada('1', { avg_fps: 68.2 }, { avg_fps: 84.6, id: 'b2' }, 24));
-    render(<DashboardView />);
+    render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
     const fila = filaDe();
     expect(fila.tagName).toBe('BUTTON');
     // Un botón nativo es enfocable y activable con Enter por el propio navegador; aquí se
@@ -279,7 +279,7 @@ describe('Comparaciones: filas de la lista', () => {
 
   it('h1_los_dos_controles_de_la_fila_son_hermanos_y_no_uno_dentro_de_otro', () => {
     guardadas.push(guardada('1', { avg_fps: 68.2 }, { avg_fps: 84.6, id: 'b2' }, 24));
-    render(<DashboardView />);
+    render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
 
     const abrir = filaDe();
     const eliminar = screen.getByRole('button', { name: /^Eliminar la comparación de/i });
@@ -299,7 +299,7 @@ describe('Comparaciones: filas de la lista', () => {
 
   it('h1_eliminar_no_abre_la_comparacion', () => {
     guardadas.push(guardada('1', { avg_fps: 68.2 }, { avg_fps: 84.6, id: 'b2' }, 24));
-    render(<DashboardView />);
+    render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
 
     fireEvent.click(screen.getByRole('button', { name: /^Eliminar la comparación de/i }));
     // Se pide confirmación y **no** se abre el detalle: antes el clic del botón interior
@@ -316,7 +316,7 @@ describe('Comparaciones: filas de la lista', () => {
 
   it('h1_abrir_la_fila_no_pide_confirmacion_de_borrado', () => {
     guardadas.push(guardada('1', { avg_fps: 68.2 }, { avg_fps: 84.6, id: 'b2' }, 24));
-    render(<DashboardView />);
+    render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
 
     fireEvent.click(filaDe());
     // La acción de abrir no dispara la de eliminar: la simetría de la prueba anterior.
@@ -328,7 +328,7 @@ describe('Comparaciones: filas de la lista', () => {
       guardada('1', { avg_fps: 68.2 }, { avg_fps: 84.6, id: 'b2', timestamp: '2026-11-24 19:20:05' }, 24),
       guardada('2', { avg_fps: 75 }, { avg_fps: 68.5, id: 'b3', timestamp: '2026-11-23 15:10:13' }, -8.7)
     );
-    render(<DashboardView />);
+    render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
     const fechas = screen.getAllByRole('button', { name: /FPS\./ }).map((el) => el.textContent ?? '');
     expect(fechas[0]).toContain('24/11/2026');
     expect(fechas[1]).toContain('23/11/2026');
@@ -339,7 +339,7 @@ describe('Comparaciones: filas de la lista', () => {
   it('s51 avisa cuando no se pudo leer el archivo en vez de decir que no hay pruebas', () => {
     errorLectura =
       'Tus pruebas guardadas está dañado (expected value). No se ha modificado nada en disco.';
-    render(<DashboardView />);
+    render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
 
     expect(screen.getByRole('alert')).toBeTruthy();
     expect(screen.getByText(/No se pudieron leer tus pruebas guardadas/)).toBeTruthy();
@@ -349,7 +349,7 @@ describe('Comparaciones: filas de la lista', () => {
 
   it('s51 el aviso dice dónde siguen los datos, para no asustar sin motivo', () => {
     errorLectura = 'Tus pruebas guardadas está dañado.';
-    render(<DashboardView />);
+    render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
 
     const alerta = screen.getByRole('alert');
     expect(alerta.textContent).toContain('saved_comparisons.json');
@@ -357,7 +357,7 @@ describe('Comparaciones: filas de la lista', () => {
   });
 
   it('s51 sin error sigue diciendo «no hay pruebas» cuando de verdad no hay', () => {
-    render(<DashboardView />);
+    render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
 
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.getByText(/No hay pruebas guardadas aún/)).toBeTruthy();
@@ -386,7 +386,7 @@ describe('Comparaciones · detalle individual de un participante (C.1.D.3)', () 
 
   it('abre el detalle de cada uno de los dos participantes', async () => {
     guardadas.push(guardada('1', { id: 'base1' }, { id: 'test1', avg_fps: 84.6 }, 24));
-    render(<DashboardView />);
+    render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
     await abrirComparacion();
 
     // Los dos lados de la comparación tienen su propio acceso.
@@ -406,7 +406,7 @@ describe('Comparaciones · detalle individual de un participante (C.1.D.3)', () 
 
   it('la ficha se rotula como procedente de una comparación guardada', async () => {
     guardadas.push(guardada('1', { id: 'base1' }, { id: 'test1' }, 24));
-    render(<DashboardView />);
+    render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
     await abrirComparacion();
 
     fireEvent.click(screen.getByTestId('abrir-detalle-participante-base1'));
@@ -418,7 +418,7 @@ describe('Comparaciones · detalle individual de un participante (C.1.D.3)', () 
 
   it('la ficha sobrevive a que la comparación desaparezca de la lista', async () => {
     guardadas.push(guardada('1', { id: 'base1' }, { id: 'test1' }, 24));
-    const { rerender } = render(<DashboardView />);
+    const { rerender } = render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
     await abrirComparacion();
     fireEvent.click(screen.getByTestId('abrir-detalle-participante-base1'));
     expect(screen.getByTestId('detalle-grabacion')).toBeTruthy();
@@ -426,7 +426,7 @@ describe('Comparaciones · detalle individual de un participante (C.1.D.3)', () 
     // La colección se vacía (otra pestaña borró, la lectura falló…): lo que se está leyendo
     // viene de una copia y no depende de que la comparación siga en la lista.
     guardadas.length = 0;
-    rerender(<DashboardView />);
+    rerender(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
 
     expect(screen.getByTestId('detalle-grabacion')).toBeTruthy();
     // Y no se afirma que la comparación se borrara: no hay evidencia de la causa.
@@ -438,7 +438,7 @@ describe('Comparaciones · detalle individual de un participante (C.1.D.3)', () 
     errorLectura = null;
     // Se entra por la lista y luego se simula el fallo de lectura en el módulo.
     const { DashboardView: Vista } = await import('./DashboardView');
-    render(<Vista />);
+    render(<Vista contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
     await abrirComparacion();
     fireEvent.click(screen.getByTestId('abrir-detalle-participante-base1'));
     expect(screen.getByTestId('detalle-grabacion')).toBeTruthy();
@@ -448,7 +448,7 @@ describe('Comparaciones · detalle individual de un participante (C.1.D.3)', () 
     cleanup();
     // Al remontar con error, sin ficha abierta, se ve el aviso: se comprueba el orden de
     // ramas sin confundir «no se pudo leer» con «no hay nada».
-    render(<Vista />);
+    render(<Vista contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
     expect(screen.getByRole('alert')).toBeTruthy();
     expect(screen.queryByTestId('detalle-grabacion')).toBeNull();
     errorLectura = null;
@@ -462,7 +462,7 @@ describe('Comparaciones · detalle individual de un participante (C.1.D.3)', () 
    */
   it('Escape con la ficha abierta cierra solo la ficha', async () => {
     guardadas.push(guardada('1', { id: 'base1' }, { id: 'test1' }, 24));
-    render(<DashboardView />);
+    render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
     await abrirComparacion();
 
     fireEvent.click(screen.getByTestId('abrir-detalle-participante-base1'));
@@ -486,7 +486,7 @@ describe('Comparaciones · detalle individual de un participante (C.1.D.3)', () 
    */
   it('con una confirmación abierta, Escape cierra la confirmación y no la ficha', async () => {
     guardadas.push(guardada('1', { id: 'base1' }, { id: 'test1' }, 24));
-    render(<DashboardView />);
+    render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
     await abrirComparacion();
 
     // Confirmación abierta (borrar la comparación) y, encima, la ficha de un participante.
@@ -510,7 +510,7 @@ describe('Comparaciones · detalle individual de un participante (C.1.D.3)', () 
    */
   it('volver devuelve el foco al botón que abrió la ficha', async () => {
     guardadas.push(guardada('1', { id: 'base1' }, { id: 'test1' }, 24));
-    render(<DashboardView />);
+    render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
     await abrirComparacion();
 
     fireEvent.click(screen.getByTestId('abrir-detalle-participante-base1'));
@@ -534,7 +534,7 @@ describe('Comparaciones · detalle individual de un participante (C.1.D.3)', () 
     render(
       <main>
         <div className="flex-1 overflow-y-auto" data-testid="scroller">
-          <DashboardView />
+          <DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />
         </div>
       </main>
     );
@@ -563,13 +563,13 @@ describe('Comparaciones · detalle individual de un participante (C.1.D.3)', () 
    */
   it('si el botón de origen desapareció, volver no falla', async () => {
     guardadas.push(guardada('1', { id: 'base1' }, { id: 'test1' }, 24));
-    const { rerender } = render(<DashboardView />);
+    const { rerender } = render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
     await abrirComparacion();
 
     fireEvent.click(screen.getByTestId('abrir-detalle-participante-base1'));
     // La lista se vacía mientras la ficha está abierta.
     guardadas.length = 0;
-    rerender(<DashboardView />);
+    rerender(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
     expect(screen.getByTestId('detalle-grabacion')).toBeTruthy();
 
     // No anuncia una comparación que ya no consta: vuelve a su listado.
@@ -579,7 +579,7 @@ describe('Comparaciones · detalle individual de un participante (C.1.D.3)', () 
 
   it('volver desde la ficha devuelve a la comparación, no a la lista', async () => {
     guardadas.push(guardada('1', { id: 'base1' }, { id: 'test1' }, 24));
-    render(<DashboardView />);
+    render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
     await abrirComparacion();
 
     fireEvent.click(screen.getByTestId('abrir-detalle-participante-base1'));
@@ -619,7 +619,7 @@ describe('Comparaciones · T6: el orden es el de guardado, y se ve', () => {
       conFechas('nueva', '2026-01-01 10:00:00', '2026-03-01 09:00:00', { game_name: 'Nueva Guardada Pronto' })
     );
 
-    render(<DashboardView />);
+    render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
 
     const texto = document.body.textContent ?? '';
     const posVieja = texto.indexOf('Vieja Guardada Tarde');
@@ -632,7 +632,7 @@ describe('Comparaciones · T6: el orden es el de guardado, y se ve', () => {
 
   it('cada fila dice la fecha de guardado, además de la de la prueba', () => {
     guardadas.push(conFechas('uno', '2026-11-24 19:20:05', '2026-11-02 14:43:52'));
-    render(<DashboardView />);
+    render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
 
     const guardadaEn = screen.getByTestId('guardada-uno');
     expect(guardadaEn.textContent).toMatch(/guardada/i);
@@ -650,14 +650,14 @@ describe('Comparaciones · T6: el orden es el de guardado, y se ve', () => {
       conFechas('vieja', '2026-03-01 10:00:00', '2026-01-01 09:00:00', { game_name: 'Juego A' }),
       conFechas('nueva', '2026-01-01 10:00:00', '2026-03-01 09:00:00', { game_name: 'Juego B' })
     );
-    render(<DashboardView />);
+    render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
     // «última» se refiere al orden real de la lista (por guardado), no a la grabación superior.
     expect(document.body.textContent).toMatch(/última/i);
   });
 
   it('el detalle enseña la fecha de guardado rotulada', async () => {
     guardadas.push(conFechas('det', '2026-11-24 19:20:05', '2026-11-02 14:43:52'));
-    render(<DashboardView />);
+    render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
 
     // El botón de la fila se anuncia con juego, papeles y titular: se pulsa ese.
     const fila = (await screen.findAllByRole('button')).find((b) =>
@@ -690,7 +690,7 @@ describe('F2 · fechas de guardado', () => {
   it('una fecha de guardado futura no se presenta como reciente', () => {
     // F2.A: antes salía «hace menos de 1 hora» porque el diff negativo nunca llegaba a 1.
     guardadas.push(conFecha('futura', '2099-06-01 10:00:00', 'Juego Futuro'));
-    render(<DashboardView />);
+    render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
 
     const texto = document.body.textContent ?? '';
     expect(texto).not.toMatch(/hace menos de 1 hora/i);
@@ -700,7 +700,7 @@ describe('F2 · fechas de guardado', () => {
   it('una fecha de guardado imposible se declara no disponible', () => {
     // F2.B: `2026-02-30` no existe; no se le inventa un 2 de marzo.
     guardadas.push(conFecha('imposible', '2026-02-30 10:00:00', 'Juego Imposible'));
-    render(<DashboardView />);
+    render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
 
     const fila = screen.getByTestId('guardada-imposible');
     expect(fila.textContent).toMatch(/Fecha de guardado no disponible/i);
@@ -712,7 +712,7 @@ describe('F2 · fechas de guardado', () => {
 
   it('una fecha de guardado vacía se declara no disponible', () => {
     guardadas.push(conFecha('vacia', '', 'Juego Sin Fecha'));
-    render(<DashboardView />);
+    render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
 
     const fila = screen.getByTestId('guardada-vacia');
     expect(fila.textContent).toMatch(/Fecha de guardado no disponible/i);
@@ -720,7 +720,7 @@ describe('F2 · fechas de guardado', () => {
 
   it('una fecha de guardado con texto inesperado se declara no disponible', () => {
     guardadas.push(conFecha('rara', 'ayer por la tarde', 'Juego Raro'));
-    render(<DashboardView />);
+    render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
 
     const fila = screen.getByTestId('guardada-rara');
     expect(fila.textContent).toMatch(/Fecha de guardado no disponible/i);
@@ -734,7 +734,7 @@ describe('F2 · fechas de guardado', () => {
       conFecha('a', '2026-02-30 10:00:00', 'Juego A'),
       conFecha('b', '', 'Juego B')
     );
-    render(<DashboardView />);
+    render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
 
     const texto = document.body.textContent ?? '';
     // Las dos siguen apareciendo: no se ocultan registros del usuario.
@@ -750,7 +750,7 @@ describe('F2 · fechas de guardado', () => {
       conFecha('valida', '2026-11-24 19:20:05', 'Juego Válido'),
       conFecha('invalida', '2026-02-30 10:00:00', 'Juego Inválido')
     );
-    render(<DashboardView />);
+    render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
 
     // La válida encabeza la lista (las inválidas van al final) y el subtítulo habla de ella.
     const texto = document.body.textContent ?? '';
@@ -762,7 +762,7 @@ describe('F2 · fechas de guardado', () => {
   it('el detalle declara la fecha de guardado no disponible sin ocultar la de la prueba', async () => {
     // F2.B en el detalle: antes, con `savedAt` inutilizable no se pintaba nada.
     guardadas.push(conFecha('det-inv', '2026-02-30 10:00:00', 'Juego Detalle'));
-    render(<DashboardView />);
+    render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
 
     const fila = (await screen.findAllByRole('button')).find((b) =>
       (b.getAttribute('aria-label') ?? '').includes('FPS')
@@ -779,7 +779,7 @@ describe('F2 · fechas de guardado', () => {
     // Coherencia: cada fecha se conserva en su papel. La de la prueba no hereda la de
     // guardado aunque esta falte.
     guardadas.push(conFecha('conserva', '2026-02-30 10:00:00', 'Juego Conserva'));
-    render(<DashboardView />);
+    render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
 
     const fila = screen.getByTestId('guardada-conserva');
     expect(fila.textContent).toMatch(/Fecha de guardado no disponible/i);
@@ -794,7 +794,7 @@ describe('DashboardView · F6 texto exacto de la fecha de guardado', () => {
   it('fecha válida: exactamente «guardada el <fecha>»', () => {
     // `conFecha` es el ayudante de **este** bloque: crea la guardada con la fecha dada.
     guardadas.push(conFecha('exacta', '2026-11-24 19:20:05', 'Juego Exacto'));
-    render(<DashboardView />);
+    render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
 
     // Aserción **exacta**: no basta con que aparezca la fecha ni con que aparezca la
     // palabra «guardada». Anteponer el rótulo a una frase entera producía
@@ -806,7 +806,7 @@ describe('DashboardView · F6 texto exacto de la fecha de guardado', () => {
 
   it('fecha inválida: exactamente «Fecha de guardado no disponible», sin prefijo', () => {
     guardadas.push(conFecha('no-disp', '2026-02-30 10:00:00', 'Juego Imposible'));
-    render(<DashboardView />);
+    render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
 
     // El defecto exacto: «Guardada el Fecha de guardado no disponible».
     expect(screen.getByTestId('guardada-no-disp').textContent).toBe(
@@ -816,7 +816,7 @@ describe('DashboardView · F6 texto exacto de la fecha de guardado', () => {
 
   it('fecha ausente: el mismo texto exacto, sin prefijo', () => {
     guardadas.push(conFecha('sin', '', 'Juego Sin Fecha'));
-    render(<DashboardView />);
+    render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
 
     expect(screen.getByTestId('guardada-sin').textContent).toBe(
       'Fecha de guardado no disponible'
@@ -836,7 +836,7 @@ describe('DashboardView · F6 texto exacto de la fecha de guardado', () => {
 describe('DashboardView · F03 jerarquía de la fila de comparación', () => {
   it('muestra los dos FPS y la diferencia observada en su propio bloque', () => {
     guardadas.push(guardada('1', { avg_fps: 100 }, { avg_fps: 140, id: 'b2' }, 40));
-    render(<DashboardView />);
+    render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
     // Se identifica por el id de la comparación guardada.
     const bloque = screen.getByTestId('fps-1');
     const texto = bloque.textContent ?? '';
@@ -848,7 +848,7 @@ describe('DashboardView · F03 jerarquía de la fila de comparación', () => {
 
   it('la diferencia va rotulada como observada, no como veredicto', () => {
     guardadas.push(guardada('1', { avg_fps: 100 }, { avg_fps: 140, id: 'b2' }, 40));
-    render(<DashboardView />);
+    render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
     // El porcentaje es una magnitud medida: lleva su rótulo al lado.
     expect(screen.getAllByText(/^observado$/).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByTestId('fps-1').parentElement?.textContent).toMatch(/40\.0%/);
@@ -856,7 +856,7 @@ describe('DashboardView · F03 jerarquía de la fila de comparación', () => {
 
   it('el titular del veredicto no se trunca', () => {
     guardadas.push(guardada('1', { avg_fps: 68.2 }, { avg_fps: 84.6, id: 'b2' }, 24));
-    const { container } = render(<DashboardView />);
+    const { container } = render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
     // Una conclusión recortada no se puede leer: ningún titular del veredicto lleva
     // `truncate`. Se busca por la clase del texto que el motor decidió.
     const titulares = Array.from(
@@ -875,38 +875,75 @@ describe('DashboardView · F03 jerarquía de la fila de comparación', () => {
  * texto y el alcance sigan coincidiendo.
  */
 describe('[6.4.D · acabado] borrado colectivo y ancho', () => {
-  it('el control se llama «Eliminar todas las comparaciones»', () => {
-    guardadas.push(guardada('1', { avg_fps: 68.2 }, { avg_fps: 84.6, id: 'b2' }, 24));
-    render(<DashboardView />);
-    expect(
-      screen.getByRole('button', { name: /Eliminar todas las comparaciones/i })
-    ).toBeTruthy();
-    // La denominación anterior no debe quedar en el control.
+  it('no ofrece borrado global en la consulta excepcional', () => {
+    guardadas.push(guardada('1', {}, { id: 'b2' }, 24));
+    render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: ['1'], onVolver: vi.fn() }} />);
+    expect(screen.queryByRole('button', { name: /Eliminar todas las comparaciones/i })).toBeNull();
     expect(screen.queryByRole('button', { name: /^Borrar todas las pruebas$/i })).toBeNull();
   });
 
-  it('la confirmación habla de comparaciones y no de grabaciones', () => {
-    guardadas.push(
-      guardada('1', { avg_fps: 68.2 }, { avg_fps: 84.6, id: 'b2' }, 24),
-      guardada('2', { avg_fps: 75, game_name: 'Elden Ring' }, { avg_fps: 68.5, id: 'b3', game_name: 'Elden Ring' }, -8.7)
-    );
-    render(<DashboardView />);
-    fireEvent.click(screen.getByRole('button', { name: /Eliminar todas las comparaciones/i }));
-
-    const cuadro = screen.getByText(/Eliminar todas las comparaciones/i, {
-      selector: '#confirm-title',
-    }).closest('div')!;
-    expect(cuadro.textContent).toMatch(/2 comparaciones guardadas/);
-    // Ni «pruebas» ni «grabaciones»: el alcance es el guardado, no el historial.
-    expect(cuadro.textContent).not.toMatch(/grabaci/i);
+  it('advierte de la cobertura no verificada y permite volver', () => {
+    const onVolver = vi.fn();
+    render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver }} />);
+    expect(screen.getByText(/No se pudo verificar qué comparaciones/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Volver a los juegos no instalados' }));
+    expect(onVolver).toHaveBeenCalledTimes(1);
   });
 
   it('el listado se centra con un máximo de 61rem', () => {
     guardadas.push(guardada('1', { avg_fps: 68.2 }, { avg_fps: 84.6, id: 'b2' }, 24));
-    const { container } = render(<DashboardView />);
+    const { container } = render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
     // Se comprueba la clase declarada: jsdom no aplica CSS ni mide anchos.
     const centrado = container.querySelector('.max-w-\\[61rem\\]');
     expect(centrado).toBeTruthy();
     expect(centrado?.className).toMatch(/mx-auto/);
+  });
+});
+
+
+describe('[UX-08] Comparaciones de un juego histórico por IDs acreditados', () => {
+  it('solo muestra las comparaciones de los IDs entregados, incluso entre homónimos', () => {
+    guardadas.push(
+      guardada('propia', { game_name: 'Deskrawl' }, { id: 'b2', game_name: 'Deskrawl' }, 24),
+      guardada('ajena', { game_name: 'Deskrawl' }, { id: 'b3', game_name: 'Deskrawl' }, -8.7)
+    );
+    const onVolver = vi.fn();
+    render(<DashboardView contexto={{ titulo: 'Deskrawl', ids: ['propia', 'propia'], onVolver }} />);
+    expect(screen.getAllByRole('button', { name: /FPS\./ })).toHaveLength(1);
+    expect(screen.getByTestId('fps-propia')).toBeTruthy();
+    expect(screen.queryByTestId('fps-ajena')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Eliminar todas las comparaciones/i })).toBeNull();
+    fireEvent.click(filaDe());
+    expect(screen.getByRole('button', { name: 'Volver a Comparaciones' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Volver a Comparaciones' }));
+    expect(screen.getByTestId('fps-propia')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Volver a las pruebas del juego histórico' }));
+    expect(onVolver).toHaveBeenCalledTimes(1);
+  });
+
+  it('no sustituye IDs desaparecidos por comparaciones homónimas', () => {
+    guardadas.push(guardada('ajena', { game_name: 'Deskrawl' }, { id: 'b3' }, 10));
+    render(<DashboardView contexto={{ titulo: 'Deskrawl', ids: ['desaparecida'], onVolver: vi.fn() }} />);
+    expect(screen.getByText('No hay comparaciones disponibles en esta consulta')).toBeTruthy();
+    expect(screen.getByText(/Una comparación del inventario ya no está disponible/)).toBeTruthy();
+    expect(screen.queryByTestId('fps-ajena')).toBeNull();
+  });
+
+  it('conserva el borrado individual confirmado y no expone el global', () => {
+    guardadas.push(guardada('propia', {}, { id: 'b2' }, 24));
+    render(<DashboardView contexto={{ titulo: 'Deskrawl', ids: ['propia'], onVolver: vi.fn() }} />);
+    fireEvent.click(screen.getByRole('button', { name: /^Eliminar la comparación de/i }));
+    expect(screen.getByRole('button', { name: /^Eliminar$/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Eliminar todas las comparaciones/i })).toBeNull();
+  });
+
+  it('un error de lectura no se convierte en una lista vacía y permite volver', () => {
+    errorLectura = 'lectura fallida';
+    const onVolver = vi.fn();
+    render(<DashboardView contexto={{ titulo: 'Deskrawl', ids: ['propia'], onVolver }} />);
+    expect(screen.getByRole('alert').textContent).toContain('lectura fallida');
+    expect(screen.queryByText('No hay comparaciones disponibles en esta consulta')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Volver a las pruebas del juego histórico' }));
+    expect(onVolver).toHaveBeenCalledTimes(1);
   });
 });

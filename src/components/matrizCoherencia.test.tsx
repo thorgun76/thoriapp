@@ -435,7 +435,7 @@ describe('matriz de coherencia: BenchmarksView × SavedComparisonDetail × Dashb
         guardadas.length = 0;
         guardadas.push(guardada as never);
 
-        const { container } = render(<DashboardView />);
+        const { container } = render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />);
         const texto = textoDe(container);
         for (const p of esc.prohibido) expect(texto).not.toMatch(p);
       });

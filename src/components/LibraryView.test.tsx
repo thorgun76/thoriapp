@@ -30,6 +30,18 @@ function renderLibrary(props: Partial<Parameters<typeof LibraryView>[0]> = {}) {
   );
 }
 
+describe('UX-08: gestión de datos desde Biblioteca', () => {
+  it('ofrece la acción global en un menú, incluso sin juegos instalados', () => {
+    const onEliminarTodasLasComparaciones = vi.fn();
+    renderLibrary({ onEliminarTodasLasComparaciones, vacioConfirmado: true });
+    expect(screen.queryByRole('button', { name: 'Gestionar comparaciones' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Eliminar todas las comparaciones' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Gestión de datos' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Eliminar todas las comparaciones' }));
+    expect(onEliminarTodasLasComparaciones).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('LibraryView: avisos de juegos ocultos', () => {
   // Heronite no borra la entrada al desinstalar (guarda las horas jugadas), así que
   // esos juegos se ocultan de la lista. El recuento que se mostraba antes era ruido
@@ -232,6 +244,35 @@ describe('LibraryView: acceso a la biblioteca histórica (6.5.E.1.r1 / A01, A05)
     renderVista();
     expect(screen.getByText('Deskrawl')).toBeTruthy();
     expect(screen.getByText('2 pruebas guardadas')).toBeTruthy();
+  });
+
+  it('[UX-08] muestra una tarjeta con comparaciones aunque no tenga grabaciones', () => {
+    const soloComparaciones = juego({
+      fuentes: ['comparaciones'], pruebas: 0, idsDePruebas: [],
+      comparaciones: 1, idsDeComparaciones: ['c1'],
+    });
+    const onAbrir = vi.fn();
+    renderVista({ estado: { estado: 'listo', juegos: [soloComparaciones], cobertura: 'completa' }, onAbrir });
+    const tarjeta = screen.getByRole('button', { name: /Deskrawl: 1 comparación guardada/i });
+    expect(tarjeta.textContent).not.toContain('0 pruebas guardadas');
+    fireEvent.click(tarjeta);
+    expect(onAbrir).toHaveBeenCalledWith(soloComparaciones);
+  });
+
+  it('[UX-08] el acceso excepcional solo aparece con IDs sin ficha', () => {
+    const onAbrirSinFicha = vi.fn();
+    const { rerender } = renderVista({ onAbrirSinFicha, estado: { estado: 'listo', juegos: [], cobertura: 'completa', idsSinFicha: [] } });
+    expect(screen.queryByTestId('comparaciones-sin-ficha')).toBeNull();
+    rerender(<BibliotecaHistoricaView {...props({ onAbrirSinFicha, estado: { estado: 'listo', juegos: [], cobertura: 'completa', idsSinFicha: ['c1'] } })} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Comparaciones sin ficha (1)' }));
+    expect(onAbrirSinFicha).toHaveBeenCalledWith(['c1']);
+  });
+
+  it('[UX-08] un error de inventario permite recuperación explícita', () => {
+    const onAbrirSinFicha = vi.fn();
+    renderVista({ onAbrirSinFicha, estado: { estado: 'error', mensaje: 'lectura fallida' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Consultar comparaciones sin cobertura verificada' }));
+    expect(onAbrirSinFicha).toHaveBeenCalledWith(null);
   });
 
   it('ofrece volver a instalados', () => {

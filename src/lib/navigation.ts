@@ -3,7 +3,7 @@
  *
  * La vista de juego (reglas, ProtonDB, motor, recomendaciones) solo se pinta
  * dentro de la sección "Mi biblioteca" de App.tsx. Abrir un juego desde el
- * buscador estando en pruebas, perfiles o benchmarks dejaba el estado `current`
+ * buscador estando en perfiles o benchmarks dejaba el estado `current`
  * cargado pero sin vista que lo mostrara: el clic en la sugerencia no hacía nada.
  */
 import type { SidebarView } from './types';

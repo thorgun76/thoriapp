@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Home, Star, TrendingUp, Activity, MonitorDot } from 'lucide-react';
+import { Home, Star, Activity, MonitorDot } from 'lucide-react';
 import type { SidebarView, EstadoObservador } from '../lib/types';
 import logo from '../assets/thoriapp-logo.png';
 import { Toggle } from './Toggle';
@@ -8,7 +8,6 @@ interface SidebarProps {
   sidebarView: SidebarView;
   /** true si hay un juego abierto (la biblioteca muestra la vista de juego). */
   hasCurrentGame: boolean;
-  savedTestsCount: number;
   profilesCount: number;
   onNavigate: (view: SidebarView) => void;
   /** Estado del observador de procesos, si la app ya lo ha consultado. */
@@ -28,7 +27,6 @@ interface NavItem {
 export function Sidebar({
   sidebarView,
   hasCurrentGame,
-  savedTestsCount,
   profilesCount,
   onNavigate,
   observador,
@@ -36,7 +34,6 @@ export function Sidebar({
 }: SidebarProps) {
   const items: NavItem[] = [
     { view: 'library', label: 'Mi biblioteca', icon: Home },
-    { view: 'tests', label: 'Comparaciones', icon: TrendingUp, badge: savedTestsCount },
     { view: 'profiles', label: 'Perfiles', icon: Star, badge: profilesCount },
     { view: 'benchmarks', label: 'Benchmarks', icon: Activity },
   ];

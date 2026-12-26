@@ -7543,7 +7543,7 @@ pub fn presentacion_de_juego(
 /// distinguirlo de un lanzador ausente.
 #[tauri::command]
 pub fn inventario_de_datos() -> Result<Vec<JuegoConDatos>, String> {
-    Ok(leer_inventario()?.0)
+    Ok(leer_inventario()?.inventario)
 }
 
 /// [6.5.E.1] Cobertura de la biblioteca en la forma mínima que viaja por IPC.
@@ -7587,6 +7587,8 @@ impl From<crate::cobertura::CoberturaDeBiblioteca> for CoberturaIpc {
 pub struct JuegosHistoricos {
     pub juegos: Vec<JuegoConDatos>,
     pub cobertura: CoberturaIpc,
+    /// [UX-08] Comparaciones sin ruta contextual acreditada en esta consulta.
+    pub ids_sin_ficha: Vec<String>,
 }
 
 /// [6.5.E.1] Selecciona los juegos que forman la biblioteca histórica.
@@ -7594,8 +7596,8 @@ pub struct JuegosHistoricos {
 /// Función **pura**: no lee, no escribe, no escanea y no compara identidades. Aplica tres
 /// condiciones acumulativas sobre campos que `inventario_de_datos_conservados` ya calculó:
 ///
-/// 1. `pruebas >= 1` — tiene al menos una grabación del historial. Las comparaciones y los
-///    perfiles por sí solos no la cumplen: la vista es de **pruebas** guardadas.
+/// 1. [UX-08] `pruebas >= 1 || comparaciones >= 1` — conserva al menos una grabación
+///    o una comparación. Un perfil por sí solo no basta.
 /// 2. `instalacion == NoEncontrado` — la biblioteca se pudo leer y el juego no apareció en
 ///    ella. Ni `Instalado` (está, se ve en la biblioteca normal) ni `SinEvidencia` (no
 ///    consta: sin AppID acreditado ni clave estructurada no hay nada que buscar).
@@ -7615,7 +7617,7 @@ pub(crate) fn juegos_historicos_de(inventario: &[JuegoConDatos]) -> Vec<JuegoCon
     inventario
         .iter()
         .filter(|j| {
-            j.pruebas >= 1
+            (j.pruebas >= 1 || j.comparaciones >= 1)
                 && j.instalacion == EstadoDeInstalacion::NoEncontrado
                 && j.asignacion_segura
         })
@@ -7623,9 +7625,65 @@ pub(crate) fn juegos_historicos_de(inventario: &[JuegoConDatos]) -> Vec<JuegoCon
         .collect()
 }
 
+/// Contexto de una ficha disponible en la biblioteca publicada por el frontend.
+/// Se transportan los mismos tres campos que usa `presentacion_de_juego`.
+#[derive(Debug, serde::Deserialize)]
+pub struct JuegoVisibleParaComparaciones {
+    appid: u32,
+    nombre: String,
+    clave: Option<String>,
+}
+
+/// [UX-08] Cobertura de navegación, no una nueva regla de identidad. Una comparación
+/// queda cubierta si Rust la publica en una ficha histórica o si el resolver productivo
+/// la devuelve para alguna ficha instalada realmente disponible. Lo demás sigue accesible
+/// como excepción, incluso con cobertura de biblioteca limitada.
+fn ids_de_comparaciones_sin_ficha(
+    inventario: &[JuegoConDatos],
+    comparaciones: &[SavedComparison],
+    juegos_historicos: &[JuegoConDatos],
+    biblioteca: &ConsultaDeBiblioteca,
+    juegos_visibles: &[JuegoVisibleParaComparaciones],
+) -> Vec<String> {
+    use std::collections::BTreeSet;
+    let mut pendientes: BTreeSet<String> = comparaciones.iter().map(|c| c.id.clone()).collect();
+    for id in juegos_historicos.iter().flat_map(|j| &j.ids_de_comparaciones) {
+        pendientes.remove(id);
+    }
+    let historicas = comparaciones_historicas(comparaciones);
+    for juego in juegos_visibles {
+        if pendientes.is_empty() {
+            break;
+        }
+        let contexto = ContextoDeJuegoAbierto {
+            appid: juego.appid,
+            nombre: juego.nombre.clone(),
+            clave: juego.clave.clone(),
+            identidades_de_la_biblioteca: biblioteca.identidades_con_ese_nombre(&juego.nombre),
+        };
+        match resolver_presentacion_de_juego(inventario, &contexto, &historicas) {
+            PresentacionDeJuego::Resuelta { ids_de_comparaciones, .. }
+            | PresentacionDeJuego::Historica { ids_de_comparaciones, .. } => {
+                for id in ids_de_comparaciones {
+                    pendientes.remove(&id);
+                }
+            }
+            PresentacionDeJuego::SinResolucion { .. } => {}
+        }
+    }
+    pendientes.into_iter().collect()
+}
+
+/// Lectura compartida, sin duplicar escaneos ni recargar los datos para comprobar cobertura.
+struct InventarioLeido {
+    inventario: Vec<JuegoConDatos>,
+    comparaciones: Vec<SavedComparison>,
+    biblioteca: ConsultaDeBiblioteca,
+}
+
 /// Lee las tres fuentes con los lectores que **propagan error** y consulta la biblioteca
-/// **una sola vez**, devolviendo el inventario y la cobertura de ese mismo escaneo.
-fn leer_inventario() -> Result<(Vec<JuegoConDatos>, CoberturaIpc), String> {
+/// **una sola vez**, conservando los datos de esa misma consulta para resolver las rutas.
+fn leer_inventario() -> Result<InventarioLeido, String> {
     // F17: se lee con el lector que **propaga** el error. `load_benchmarks_data` devuelve un
     // historial vacío cuando el archivo está roto, y eso convertía un fallo de lectura en un
     // inventario «válido» con cero pruebas, que es peor que no enseñar nada: el usuario
@@ -7647,22 +7705,17 @@ fn leer_inventario() -> Result<(Vec<JuegoConDatos>, CoberturaIpc), String> {
     // que ya calcula el backend (`IdentidadDeJuego::clave`), no se compara por nombre.
     let biblioteca = consultar_biblioteca();
     let instalados = biblioteca.claves();
-    // La cobertura sale de **esta** consulta, no de un segundo escaneo.
-    let cobertura = CoberturaIpc::from(biblioteca.estado);
-
-    Ok((
-        inventario_de_datos_conservados_en(
-            &historial,
-            &comparaciones,
-            &perfiles,
-            instalados,
-            biblioteca.espacios_afirmables(),
-        ),
-        cobertura,
-    ))
+    let inventario = inventario_de_datos_conservados_en(
+        &historial,
+        &comparaciones,
+        &perfiles,
+        instalados,
+        biblioteca.espacios_afirmables(),
+    );
+    Ok(InventarioLeido { inventario, comparaciones, biblioteca })
 }
 
-/// IPC de 6.5.E.1: los juegos **no detectados en la biblioteca** que conservan pruebas.
+/// IPC de 6.5.E.1 / UX-08: juegos **no detectados** que conservan grabaciones o comparaciones.
 ///
 /// Devuelve la selección ya decidida por Rust junto a la cobertura del escaneo del que
 /// salió. No escribe nada y no añade escaneos: reutiliza `leer_inventario`, la misma
@@ -7672,11 +7725,22 @@ fn leer_inventario() -> Result<(Vec<JuegoConDatos>, CoberturaIpc), String> {
 /// instalado en la fuente no leída aparecerá aquí; por eso `cobertura` viaja en la respuesta
 /// y la vista lo advierte en vez de presentar la lista como un hecho cerrado.
 #[tauri::command]
-pub fn juegos_historicos() -> Result<JuegosHistoricos, String> {
-    let (inventario, cobertura) = leer_inventario()?;
+pub fn juegos_historicos(
+    juegos_visibles: Option<Vec<JuegoVisibleParaComparaciones>>,
+) -> Result<JuegosHistoricos, String> {
+    let datos = leer_inventario()?;
+    let juegos = juegos_historicos_de(&datos.inventario);
+    let ids_sin_ficha = ids_de_comparaciones_sin_ficha(
+        &datos.inventario,
+        &datos.comparaciones,
+        &juegos,
+        &datos.biblioteca,
+        juegos_visibles.as_deref().unwrap_or_default(),
+    );
     Ok(JuegosHistoricos {
-        juegos: juegos_historicos_de(&inventario),
-        cobertura,
+        juegos,
+        cobertura: CoberturaIpc::from(datos.biblioteca.estado),
+        ids_sin_ficha,
     })
 }
 
@@ -15847,8 +15911,8 @@ mod pruebas_quinta_correccion {
         );
         assert_eq!(j.instalacion, EstadoDeInstalacion::NoEncontrado);
 
-        // No entra igualmente porque la vista exige pruebas, y aquí solo hay un perfil:
-        // la condición `pruebas >= 1` es la que lo deja fuera, no la falta de AppID.
+        // Solo hay un perfil: no cumple la condición de grabaciones o comparaciones,
+        // independientemente de que no tenga AppID.
         assert!(juegos_historicos_de(&inv).is_empty());
     }
 
@@ -15868,12 +15932,9 @@ mod pruebas_quinta_correccion {
         );
     }
 
-    /// Solo comparaciones: tampoco entra.
-    ///
-    /// Las comparaciones son independientes de las pruebas: se conservan, pero la vista
-    /// histórica de E.1 es una lista de juegos con grabaciones del historial.
+    /// [UX-08] Una comparación conservada basta aunque ya no haya grabaciones vivas.
     #[test]
-    fn e1_solo_comparaciones_se_excluye() {
+    fn ux08_solo_comparaciones_entra_en_historica() {
         let a = con_appid_declarado(4623570, "Deskrawl");
         let comparaciones = vec![comparacion_de("c1", &a, &a)];
         let instalados = biblioteca_sin(&[]);
@@ -15881,7 +15942,83 @@ mod pruebas_quinta_correccion {
         let j = buscar(&inv, "deskrawl").expect("aparece por su comparación");
         assert_eq!(j.comparaciones, 1);
         assert_eq!(j.pruebas, 0);
-        assert!(juegos_historicos_de(&inv).is_empty());
+        let sel = juegos_historicos_de(&inv);
+        assert_eq!(sel.len(), 1);
+        assert_eq!(sel[0].ids_de_comparaciones, vec!["c1".to_string()]);
+        assert!(sel[0].ids_de_pruebas.is_empty());
+    }
+
+    #[test]
+    fn ux08_solo_comparaciones_no_relaja_identidad_ni_instalacion() {
+        let a = con_appid_declarado(4623570, "Deskrawl");
+        let comparaciones = vec![comparacion_de("c1", &a, &a)];
+        let instalados = biblioteca_sin(&["steam:4623570"]);
+        let inv = inventario_de_datos_conservados(&[], &comparaciones, &[], instalados.as_ref());
+        assert!(juegos_historicos_de(&inv).is_empty(), "instalado");
+        let inv = inventario_de_datos_conservados(&[], &comparaciones, &[], None);
+        assert!(juegos_historicos_de(&inv).is_empty(), "sin evidencia");
+        let ausentes = biblioteca_sin(&[]);
+        let mut inv = inventario_de_datos_conservados(&[], &comparaciones, &[], ausentes.as_ref());
+        assert_eq!(juegos_historicos_de(&inv).len(), 1);
+        inv[0].asignacion_segura = false;
+        assert!(juegos_historicos_de(&inv).is_empty(), "asignacion insegura");
+    }
+
+    #[test]
+    fn ux08_cobertura_no_confunde_instalacion_con_una_ficha_disponible() {
+        let a = con_appid_declarado(4623570, "Deskrawl");
+        let b = con_appid_declarado(1623730, "Palworld");
+        let c = con_appid_declarado(999, "Otro");
+        let comparaciones = vec![
+            comparacion_de("instalada", &a, &a),
+            comparacion_de("historica", &b, &b),
+            comparacion_de("no_publicada", &c, &c),
+            comparacion_de("incompatible", &a, &b),
+        ];
+        let biblioteca = ConsultaDeBiblioteca {
+            claves: biblioteca_sin(&["steam:4623570", "steam:999"]),
+            juegos: vec![("Deskrawl".into(), "steam:4623570".into()), ("Otro".into(), "steam:999".into())],
+            estado: CoberturaDeBiblioteca::Completa,
+            espacios_afirmables: ["steam".to_string()].into_iter().collect(),
+            tiene_deshabilitadas: true,
+        };
+        let inv = inventario_de_datos_conservados_en(
+            &[], &comparaciones, &[], biblioteca.claves(), biblioteca.espacios_afirmables(),
+        );
+        let historicos = juegos_historicos_de(&inv);
+        assert_eq!(historicos.len(), 1);
+        assert_eq!(historicos[0].ids_de_comparaciones, vec!["historica".to_string()]);
+        let visibles = vec![JuegoVisibleParaComparaciones {
+            appid: 4623570, nombre: "Deskrawl".into(), clave: Some("steam:4623570".into()),
+        }];
+        assert_eq!(
+            ids_de_comparaciones_sin_ficha(&inv, &comparaciones, &historicos, &biblioteca, &visibles),
+            vec!["incompatible".to_string(), "no_publicada".to_string()]
+        );
+        assert_eq!(
+            ids_de_comparaciones_sin_ficha(&inv, &comparaciones, &historicos, &biblioteca, &[]),
+            vec!["incompatible".to_string(), "instalada".to_string(), "no_publicada".to_string()]
+        );
+    }
+
+    #[test]
+    fn ux08_cobertura_parcial_no_oculta_comparaciones_sin_ficha() {
+        let a = con_appid_declarado(4623570, "Deskrawl");
+        let comparaciones = vec![comparacion_de("c1", &a, &a)];
+        let biblioteca = ConsultaDeBiblioteca {
+            claves: None,
+            juegos: vec![],
+            estado: CoberturaDeBiblioteca::NoDisponible,
+            espacios_afirmables: Default::default(),
+            tiene_deshabilitadas: true,
+        };
+        let inv = inventario_de_datos_conservados_en(
+            &[], &comparaciones, &[], biblioteca.claves(), biblioteca.espacios_afirmables(),
+        );
+        let historicos = juegos_historicos_de(&inv);
+        assert!(historicos.is_empty());
+        assert_eq!(ids_de_comparaciones_sin_ficha(&inv, &comparaciones, &historicos, &biblioteca, &[]), vec!["c1".to_string()]);
+        assert!(ids_de_comparaciones_sin_ficha(&inv, &[], &historicos, &biblioteca, &[]).is_empty());
     }
 
     // ==================== [PUB-STEAM.2.A] espacios afirmables ====================

@@ -573,7 +573,7 @@ export function PruebasJuego({
           estado: 'listo',
           situacion: 'identidad_sin_resolver',
           mensaje:
-            'Los datos conservados de este juego se contradicen entre sí, así que no se le asignan comparaciones. Siguen accesibles desde la sección global.',
+            'Los datos conservados de este juego se contradicen entre sí, así que no se le asignan comparaciones. Puedes consultar las que no tengan ficha desde Mi biblioteca → Ver no instalados → Comparaciones sin ficha.',
         });
         return;
       }

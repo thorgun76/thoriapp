@@ -20,7 +20,6 @@ describe('Sidebar · interruptor del observador (5.3)', () => {
   const base = {
     sidebarView: 'library' as const,
     hasCurrentGame: false,
-    savedTestsCount: 0,
     profilesCount: 0,
     onNavigate: vi.fn(),
   };
@@ -49,12 +48,11 @@ describe('Sidebar · interruptor del observador (5.3)', () => {
     expect(bloque.parentElement!.children.length).toBe(1);
   });
 
-  it('conserva las cuatro entradas y sus destinos de navegación', () => {
+  it('conserva tres entradas y retira Comparaciones del menú lateral', () => {
     const onNavigate = vi.fn();
     render(<Sidebar {...base} onNavigate={onNavigate} />);
     const destinos = [
       ['Mi biblioteca', 'library'],
-      ['Comparaciones', 'tests'],
       ['Perfiles', 'profiles'],
       ['Benchmarks', 'benchmarks'],
     ];
@@ -62,7 +60,17 @@ describe('Sidebar · interruptor del observador (5.3)', () => {
       fireEvent.click(screen.getByRole('button', { name: nombre }));
       expect(onNavigate).toHaveBeenLastCalledWith(destino);
     }
-    expect(onNavigate).toHaveBeenCalledTimes(4);
+    expect(onNavigate).toHaveBeenCalledTimes(3);
+    expect(screen.queryByRole('button', { name: /Comparaciones/i })).toBeNull();
+  });
+
+  it('marca Biblioteca como sección activa en sus subvistas', () => {
+    const onNavigate = vi.fn();
+    render(<Sidebar {...base} sidebarView="library" onNavigate={onNavigate} />);
+    const biblioteca = screen.getByRole('button', { name: 'Mi biblioteca' });
+    expect(biblioteca.className).toContain('bg-action/10');
+    fireEvent.click(biblioteca);
+    expect(onNavigate).toHaveBeenCalledWith('library');
   });
 
   it('el carril y el círculo tienen medidas compatibles en ambos estados', () => {

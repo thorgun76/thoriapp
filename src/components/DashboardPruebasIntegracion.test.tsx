@@ -151,7 +151,7 @@ describe('Integración Pruebas del juego → Dashboard (F25)', () => {
           onClose={vi.fn()}
           onMedir={vi.fn()}
         />
-        <DashboardView />
+        <DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />
       </>
     );
 
@@ -194,7 +194,7 @@ describe('Integración Pruebas del juego → Dashboard (F25)', () => {
           onClose={vi.fn()}
           onMedir={vi.fn()}
         />
-        <DashboardView />
+        <DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver: () => {} }} />
       </>
     );
     await waitFor(() =>

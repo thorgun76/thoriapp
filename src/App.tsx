@@ -85,6 +85,8 @@ import {
   editandoAMano,
 } from './lib/comandoManual';
 import { useConfirm, useToast } from './hooks/useConfirm';
+import { COMPARISONS_CHANGED_EVENT, eliminarTodasLasComparaciones } from './hooks/useSavedComparisons';
+import { desplazar, desplazamientoDe } from './lib/desplazamiento';
 import { ArgumentosConservados } from './components/ArgumentosConservados';
 import { BarreraDeErrores } from './components/BarreraDeErrores';
 import { ConfirmDialog } from './components/ConfirmDialog';
@@ -229,6 +231,8 @@ function App() {
    * botón de «Mi biblioteca», y solo él, así que hay un único punto de lanzamiento.
    */
   const [historicos, setHistoricos] = useState<EstadoBibliotecaHistorica>({ estado: 'inactivo' });
+  const [comparacionesSinFicha, setComparacionesSinFicha] = useState<{ ids: string[] | null } | null>(null);
+  const posicionSinFicha = useRef<number | null>(null);
   /**
    * [6.5.E.1] Juego histórico abierto y las grabaciones ya cruzadas por id.
    *
@@ -278,6 +282,16 @@ function App() {
    * cambia.
    */
   const historicoVisibleRef = useRef(false);
+  // El inventario se refresca al volver de una gestión histórica que haya cambiado datos.
+  // No se escanea al montar ni se añade un segundo punto de lanzamiento.
+  const historicoComparacionesCambiadas = useRef(false);
+  useEffect(() => {
+    const marcarCambio = () => {
+      if (historicoVisibleRef.current) historicoComparacionesCambiadas.current = true;
+    };
+    window.addEventListener(COMPARISONS_CHANGED_EVENT, marcarCambio);
+    return () => window.removeEventListener(COMPARISONS_CHANGED_EVENT, marcarCambio);
+  }, []);
   // [INC-06.B.2.2] `pedirJuegosHistoricosRef` desaparece: la reentrada pendiente la despacha
   // `liberar` a través de `despacharRef`, con el estado vigente.
   /**
@@ -475,6 +489,7 @@ function App() {
   const {
     library,
     externalGames,
+    juegosDisponibles,
     hiddenDuplicates,
     counts: launcherCounts,
     derivado,
@@ -741,10 +756,15 @@ function App() {
       try {
         if (!montadoRef.current) return;
         setHistoricos({ estado: 'cargando' });
-        const r = await api.juegosHistoricos();
+        const r = await api.juegosHistoricos(juegosDisponibles().map((juego) => ({
+          appid: juego.appid,
+          nombre: juego.name,
+          clave: claveDeJuegoDeLaBiblioteca(juego),
+        })));
         if (!montadoRef.current) return;
         if (gen !== generacionHistoricoVigente.current) return;
-        setHistoricos({ estado: 'listo', juegos: r.juegos, cobertura: r.cobertura });
+        if (!Array.isArray(r.ids_sin_ficha)) throw new Error('No se pudo comprobar la cobertura de comparaciones.');
+        setHistoricos({ estado: 'listo', juegos: r.juegos, cobertura: r.cobertura, idsSinFicha: r.ids_sin_ficha });
       } catch (e) {
         if (!montadoRef.current) return;
         if (gen !== generacionHistoricoVigente.current) return;
@@ -756,7 +776,7 @@ function App() {
         liberarRef.current(gen, 'historico');
       }
     })();
-  }, []);
+  }, [juegosDisponibles]);
   lanzarHistoricoRef.current = lanzarHistorico;
 
   /**
@@ -1008,21 +1028,6 @@ function App() {
    */
 
   // Fase 5: Perfiles (estado y comandos los gestiona useProfiles)
-  // Número de pruebas guardadas (se muestra junto a "Mis pruebas" en el menú)
-  const [savedTestsCount, setSavedTestsCount] = useState(0);
-  useEffect(() => {
-    const refresh = async () => {
-      try {
-        const list = await api.loadComparisons();
-        setSavedTestsCount(list.length);
-      } catch (e) {
-        console.error('Error al contar las pruebas guardadas:', e);
-      }
-    };
-    refresh();
-    window.addEventListener('thoriapp:comparisons-changed', refresh);
-    return () => window.removeEventListener('thoriapp:comparisons-changed', refresh);
-  }, []);
   const [showSaveProfileModal, setShowSaveProfileModal] = useState(false);
   const [newProfileName, setNewProfileName] = useState('');
   const [newProfileNotes, setNewProfileNotes] = useState('');
@@ -1138,6 +1143,8 @@ function App() {
    * recordar invocarla, que era el defecto que dejaba ramas a medias.
    */
   const fijarDestinoDeApertura = () => {
+    // [INC-08.R13 / UX-08] Abrir desde el buscador no abandona el contexto histórico.
+    // La ficha instalada lo oculta; el breadcrumb recupera el contexto que sigue vigente.
     setSidebarView(viewForOpenedGame(sidebarView));
     // Entrar en un juego siempre deja la ficha delante, nunca la subvista de pruebas de
     // otro juego.
@@ -2613,6 +2620,8 @@ function App() {
    * lanzará al liberarse.
    */
   const pedirJuegosHistoricos = () => {
+    historicoComparacionesCambiadas.current = false;
+    setComparacionesSinFicha(null);
     setHistoricoVisible(true);
     historicoVisibleRef.current = true;
     // [INC-06.B.2.2] La vista muestra carga mientras la consulta está admitida, aunque
@@ -2645,6 +2654,8 @@ function App() {
   const volverAInstalados = () => {
     aperturaHistorica.current += 1;
     setHistoricoAbierto(null);
+    setComparacionesSinFicha(null);
+    posicionSinFicha.current = null;
     setHistoricoVisible(false);
     historicoVisibleRef.current = false;
     // [INC-06.B.2.2] Salir de la vista histórica invalida la petición en vuelo (su respuesta
@@ -2657,6 +2668,18 @@ function App() {
     invalidarInventarioHistorico();
   };
 
+  // [UX-08] Cerrar la ficha instalada recupera la histórica, si sigue activa.
+  // Si cambiaron comparaciones mientras estaba cubierta, volver a la lista con
+  // un inventario vigente, sin reutilizar IDs de una consulta anterior.
+  const cerrarFichaYVolverALaBiblioteca = () => {
+    cerrarFicha();
+    if (!historicoVisibleRef.current || !historicoComparacionesCambiadas.current) return;
+    aperturaHistorica.current += 1;
+    setHistoricoAbierto(null);
+    posicionSinFicha.current = null;
+    pedirJuegosHistoricos();
+  };
+
   /**
    * [6.5.E.1.r1 / A05] Vuelve de las pruebas de un juego histórico a la **lista** histórica.
    *
@@ -2667,6 +2690,7 @@ function App() {
   const volverALaListaHistorica = () => {
     aperturaHistorica.current += 1;
     setHistoricoAbierto(null);
+    if (historicoComparacionesCambiadas.current) pedirJuegosHistoricos();
   };
 
   /**
@@ -2687,10 +2711,12 @@ function App() {
       pruebas: [],
       faltan: 0,
       duplicados: [],
-      cargando: true,
+      cargando: juego.idsDePruebas.length > 0,
       error: null,
       detalle: null,
     });
+    // Una comparación puede sobrevivir a todas sus grabaciones del historial.
+    if (juego.idsDePruebas.length === 0) return;
     try {
       // [A04] Se leen **por los ids exactos** que publicó Rust, sin recortar: el lector
       // habitual aplica `trim_history` y, en archivos legados, no devolvería grabaciones
@@ -3027,6 +3053,81 @@ function App() {
     else fondo.removeAttribute('inert');
   }, [showSaveProfileModal, confirmState]);
 
+  // [UX-08] El borrado global solo se ofrece en gestión de datos de la biblioteca.
+  const pedirEliminarTodasLasComparaciones = () => ask({
+    title: 'Eliminar todas las comparaciones',
+    message: 'Se eliminarán todas las comparaciones guardadas. No se borrarán las grabaciones ni los perfiles. Esta acción no se puede deshacer.',
+    confirmLabel: 'Eliminar todas',
+    onConfirm: () => { void eliminarTodasLasComparaciones(setToast); },
+  });
+
+  const abrirComparacionesSinFicha = (ids: string[] | null) => {
+    posicionSinFicha.current = desplazamientoDe(contenidoRef.current);
+    setComparacionesSinFicha({ ids });
+  };
+  const volverDeComparacionesSinFicha = () => {
+    setComparacionesSinFicha(null);
+    if (historicoComparacionesCambiadas.current) pedirJuegosHistoricos();
+  };
+  useLayoutEffect(() => {
+    // La ficha instalada tiene prioridad: no desplazar ni enfocar desde una vista oculta.
+    if (current || sidebarView !== 'library') return;
+    if (comparacionesSinFicha) desplazar(contenidoRef.current, 0);
+    else if (posicionSinFicha.current !== null && historicoVisible && !historicoAbierto && historicos.estado !== 'cargando') {
+      desplazar(contenidoRef.current, posicionSinFicha.current);
+      posicionSinFicha.current = null;
+      const destino = contenidoRef.current?.querySelector<HTMLElement>('[data-testid="comparaciones-sin-ficha"]')
+        ?? contenidoRef.current?.querySelector<HTMLElement>('button');
+      destino?.focus({ preventScroll: true });
+    }
+  }, [current, sidebarView, comparacionesSinFicha, historicoVisible, historicoAbierto, historicos.estado]);
+
+  // [UX-08] Las entradas del sidebar mantienen las guardas de navegación existentes.
+  // [D3-F1] Se consulta el ref, no el estado: evita desmontar Pruebas del juego
+  // mientras el guardado de una comparación está en vuelo, incluso antes del render.
+  const navegarSeccion = (v: SidebarView) => {
+    if (bloqueoDeNavegacion.current) { setToast(BLOQUEO_POR_GUARDADO); return; }
+    // [6.5.E.1.r1 / A01] Salir de la biblioteca por la barra lateral **invalida** el
+    // contexto histórico: al volver se entra en la rejilla instalada, no en una vista
+    // que el usuario ya había abandonado. El caché de resultados se conserva (reentrar
+    // no escanea), pero la vista abierta y el juego abierto se cierran. Pulsar
+    // «Mi biblioteca» estando ya en ella no debe cerrar nada.
+    if (v !== 'library') {
+      aperturaHistorica.current += 1;
+      setHistoricoAbierto(null);
+      setComparacionesSinFicha(null);
+      posicionSinFicha.current = null;
+      setHistoricoVisible(false);
+      historicoVisibleRef.current = false;
+      // [INC-06.B.2.2] Igual que «Volver a instalados»: se invalida la histórica en
+      // vuelo y se cancela una histórica pendiente.
+      generacionHistoricoVigente.current = 0;
+      if (intencionPendiente.current === 'historicos') intencionPendiente.current = null;
+      // [6.5.E.1.r2] Abandonar la biblioteca por la barra lateral invalida también
+      // el inventario: al volver se consulta de nuevo, no se resucita la vista
+      // abandonada ni su resultado.
+      invalidarInventarioHistorico();
+      // [INC-06.B.2.2] Si había un reescaneo manual esperando turno, abandonar la
+      // biblioteca lo cancela: no se ejecuta un reescaneo que el usuario ya no espera.
+      if (intencionPendiente.current === 'manual') intencionPendiente.current = null;
+    }
+    abandonarFicha(() => {
+      // [INC-08] Pulsar «Mi biblioteca» estando ya en la biblioteca no cambia de sección
+      // (el estado ya es `library`), así que el bloque de arriba no puede limpiar el
+      // contexto histórico: la vista histórica seguiría montada. Se reutiliza «Volver a
+      // instalados», que es exactamente la transición que se pide, y se consulta el ref
+      // porque el destino puede diferirse (diálogo de cambios pendientes) y el estado
+      // capturado en el cierre podría estar obsoleto.
+      if (v === 'library' && historicoVisibleRef.current) {
+        volverAInstalados();
+      }
+
+      setSidebarView(v);
+      setSubvistaDeJuego('ficha');
+      cerrarFicha();
+    });
+  };
+
   return (
     <div className="h-screen flex bg-[var(--bg)] text-[var(--text)] overflow-hidden">
       {/* Contenedor de layout: replica el reparto flex del root (Sidebar `w-64` + main
@@ -3035,54 +3136,8 @@ function App() {
       <Sidebar
         sidebarView={sidebarView}
         hasCurrentGame={!!current}
-        savedTestsCount={savedTestsCount}
         profilesCount={profiles.length}
-        /*
-          [D3-F1] Mientras el guardado de una comparación está en vuelo, cambiar de sección
-          desmontaría Pruebas del juego y perdería la operación a medias. Se comprueba el
-          **ref**, no solo el estado: entre el `setState` y su render hay un tick en el que el
-          estado todavía dice «libre», y la navegación podría colarse por ahí.
-        */
-        onNavigate={(v) => {
-          if (bloqueoDeNavegacion.current) { setToast(BLOQUEO_POR_GUARDADO); return; }
-          // [6.5.E.1.r1 / A01] Salir de la biblioteca por la barra lateral **invalida** el
-          // contexto histórico: al volver se entra en la rejilla instalada, no en una vista
-          // que el usuario ya había abandonado. El caché de resultados se conserva (reentrar
-          // no escanea), pero la vista abierta y el juego abierto se cierran. Pulsar
-          // «Mi biblioteca» estando ya en ella no debe cerrar nada.
-          if (v !== 'library') {
-            aperturaHistorica.current += 1;
-            setHistoricoAbierto(null);
-            setHistoricoVisible(false);
-            historicoVisibleRef.current = false;
-            // [INC-06.B.2.2] Igual que «Volver a instalados»: se invalida la histórica en
-            // vuelo y se cancela una histórica pendiente.
-            generacionHistoricoVigente.current = 0;
-            if (intencionPendiente.current === 'historicos') intencionPendiente.current = null;
-            // [6.5.E.1.r2] Abandonar la biblioteca por la barra lateral invalida también
-            // el inventario: al volver se consulta de nuevo, no se resucita la vista
-            // abandonada ni su resultado.
-            invalidarInventarioHistorico();
-            // [INC-06.B.2.2] Si había un reescaneo manual esperando turno, abandonar la
-            // biblioteca lo cancela: no se ejecuta un reescaneo que el usuario ya no espera.
-            if (intencionPendiente.current === 'manual') intencionPendiente.current = null;
-          }
-          abandonarFicha(() => {
-            // [INC-08] Pulsar «Mi biblioteca» estando ya en la biblioteca no cambia de sección
-            // (el estado ya es `library`), así que el bloque de arriba no puede limpiar el
-            // contexto histórico: la vista histórica seguiría montada. Se reutiliza «Volver a
-            // instalados», que es exactamente la transición que se pide, y se consulta el ref
-            // porque el destino puede diferirse (diálogo de cambios pendientes) y el estado
-            // capturado en el cierre podría estar obsoleto.
-            if (v === 'library' && historicoVisibleRef.current) {
-              volverAInstalados();
-            }
-
-            setSidebarView(v);
-            setSubvistaDeJuego('ficha');
-            cerrarFicha();
-          });
-        }}
+        onNavigate={navegarSeccion}
         observador={estadoObservador}
         onCambiarObservador={cambiarObservador}
       />
@@ -3126,7 +3181,7 @@ function App() {
             sidebarView === 'library' && subvistaDeJuego === 'pruebas'
               // La cabecera de Pruebas reúne ahora todos los retornos y puede envolver.
               ? ' scroll-pt-56 md:scroll-pt-44 xl:scroll-pt-28'
-              : sidebarView === 'tests'
+              : sidebarView === 'library' && !current && (historicoAbierto || comparacionesSinFicha)
                 ? ' scroll-pt-14'
                 : sidebarView === 'library' && current && !gameLoading && !gameError && rules && info && subvistaDeJuego === 'ficha'
                   // La cabecera compacta puede envolver controles según el ancho y los
@@ -3181,6 +3236,7 @@ function App() {
                   /* [6.5.E.1] La biblioteca histórica solo avisa del clic: la petición la
                      arranca `pedirJuegosHistoricos`, que es el único punto de lanzamiento. */
                   onVerNoInstalados={pedirJuegosHistoricos}
+                  onEliminarTodasLasComparaciones={pedirEliminarTodasLasComparaciones}
                 />
               </motion.div>
             )}
@@ -3198,7 +3254,16 @@ function App() {
                   exit={{ opacity: 0 }}
                   className="p-4 lg:p-6 xl:p-8"
                 >
-                  <BibliotecaHistoricaView
+                  {comparacionesSinFicha ? (
+                    <Suspense fallback={<ViewLoading label="Cargando comparaciones…" />}>
+                      <DashboardView contexto={{
+                        titulo: 'Comparaciones sin ficha',
+                        tipo: 'sin_ficha',
+                        ids: comparacionesSinFicha.ids,
+                        onVolver: volverDeComparacionesSinFicha,
+                      }} />
+                    </Suspense>
+                  ) : <BibliotecaHistoricaView
                     estado={historicos}
                     query={historicosContexto.query}
                     sortOrder={historicosContexto.orden}
@@ -3211,14 +3276,15 @@ function App() {
                     onVolver={volverAInstalados}
                     onAbrir={abrirPruebasHistoricas}
                     onReintentar={pedirJuegosHistoricos}
-                  />
+                    onAbrirSinFicha={abrirComparacionesSinFicha}
+                  />}
                 </motion.div>
               )}
 
             {/* [6.5.E.1] Pruebas de un juego que la biblioteca no detecta. Sustituye a la
                 biblioteca mientras dura, igual que la ficha oculta la rejilla: no se monta
                 ningún contexto instalado (`current` no se toca). */}
-            {sidebarView === 'library' && historicoAbierto && (
+            {sidebarView === 'library' && !current && historicoAbierto && (
               <motion.div
                 key="pruebas-historicas"
                 initial={false}
@@ -3293,7 +3359,7 @@ function App() {
                   </h3>
                   <p className="text-sm text-[var(--text-muted)] mb-4">{gameError}</p>
                   <button
-                    onClick={cerrarFicha}
+                    onClick={cerrarFichaYVolverALaBiblioteca}
                     className="px-4 py-2 rounded-lg text-sm font-semibold bg-[var(--surface)] text-[var(--text)] border border-[var(--border)] hover:bg-[var(--card-hover)] transition-colors"
                   >
                     Volver a la biblioteca
@@ -3327,7 +3393,7 @@ function App() {
                   >
                     <p className="flex min-w-0 flex-[1_1_12rem] items-center text-xs text-[var(--text-muted)]">
                       <button
-                        onClick={() => abandonarFicha(cerrarFicha)}
+                        onClick={() => abandonarFicha(cerrarFichaYVolverALaBiblioteca)}
                         className="shrink-0 hover:text-[var(--action)] hover:underline transition-colors"
                       >
                         ← Biblioteca
@@ -3740,14 +3806,6 @@ function App() {
               </motion.div>
             )}
 
-            {/* DASHBOARD VIEW - MIS PRUEBAS */}
-            {sidebarView === 'tests' && (
-              <motion.div key="dashboard" initial={false} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="p-4 lg:p-6 xl:p-8">
-                <Suspense fallback={<ViewLoading label="Cargando tus pruebas…" />}>
-                  <DashboardView />
-                </Suspense>
-              </motion.div>
-            )}
           </AnimatePresence>
         </div>
       </main>

@@ -202,7 +202,15 @@ export function useLibrary({ onNotify }: UseLibraryOptions) {
     setShowSug(false);
   }, []);
 
+  // [UX-08] La consulta histórica puede arrancar al liberar un reescaneo, antes de
+  // que React vuelva a renderizar. Leer la publicación vigente, no el cierre anterior.
+  const juegosDisponibles = useCallback((): Game[] => [
+    ...publicacionRef.current.estado.aceptado.steam,
+    ...publicacionRef.current.derivado.externosVisibles,
+  ], []);
+
   return {
+    juegosDisponibles,
     // datos derivados del estado de fuentes (única fuente de verdad)
     library: fuentes.aceptado.steam,
     externalGames: derivado.externosVisibles,

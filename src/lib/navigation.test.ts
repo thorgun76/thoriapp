@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { GAME_VIEW_SECTION, viewForOpenedGame } from './navigation';
 import type { SidebarView } from './types';
 
-const SECTIONS: SidebarView[] = ['library', 'tests', 'profiles', 'benchmarks'];
+const SECTIONS: SidebarView[] = ['library', 'profiles', 'benchmarks'];
 
 describe('viewForOpenedGame', () => {
   // Regresión: buscar en el buscador estando en pruebas/perfiles/benchmarks

@@ -56,13 +56,20 @@ export function GameCardHistorica({
 
   const etiquetaPruebas =
     juego.pruebas === 1 ? '1 prueba guardada' : `${juego.pruebas} pruebas guardadas`;
+  const etiquetaComparaciones = juego.comparaciones === 1
+    ? '1 comparación guardada'
+    : `${juego.comparaciones} comparaciones guardadas`;
+  const resumen = [
+    juego.pruebas > 0 ? etiquetaPruebas : null,
+    juego.comparaciones > 0 ? etiquetaComparaciones : null,
+  ].filter(Boolean).join(' · ') || etiquetaPruebas;
 
   return (
     <button
       type="button"
       onClick={() => onVerPruebas(juego)}
       title={juego.etiqueta}
-      aria-label={`${juego.etiqueta}: ${etiquetaPruebas}. Ver pruebas`}
+      aria-label={`${juego.etiqueta}: ${resumen}. Ver pruebas`}
       className="group relative aspect-[3/4] rounded-xl bg-[var(--card)] border border-[var(--border)] hover:border-action/50 hover:scale-[1.02] transition-all motion-reduce:transform-none motion-reduce:transition-none overflow-hidden text-left"
     >
       {showCover ? (
@@ -100,7 +107,7 @@ export function GameCardHistorica({
 
       <div className="absolute inset-x-0 bottom-0 z-10 p-2.5">
         <p className="text-xs font-semibold text-white drop-shadow line-clamp-2">{juego.etiqueta}</p>
-        <p className="text-[11px] text-[var(--text-dim)] mt-0.5">{etiquetaPruebas}</p>
+        <p className="text-[11px] text-[var(--text-dim)] mt-0.5">{resumen}</p>
       </div>
     </button>
   );
