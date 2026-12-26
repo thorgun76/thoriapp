@@ -5,9 +5,15 @@ y el proyecto usa [versionado semántico](https://semver.org/lang/es/).
 
 ## [Unreleased]
 
+### Mejorado — 6.5.F.4 (UX-05)
+
+- **6.5.F.4 — UX-05: acreditación técnica y funcional (2026-12-26).** Producción `522b56757e97cd08fcb1237ddba0303d76ae0472`, publicada en main con CI verde confirmada por el propietario. Cierre oficial condicionado a publicación y CI verde de esta consolidación documental. Siguiente actuación: Preparar 6.5.F.5 — UX-06: arranque corporativo (diagnóstico y diseño), tras cierre documental de F.4. No se certifica preparación pública.
+- Cuadrícula de Perfiles por juego, controles de perfiles y hardware en cabecera, retirada del panel lateral, Gestión de datos y distribución adaptable de Benchmarks. Sin cambios de Rust, IPC ni persistencia.
+- Frontend 2477/2477, Rust 2266 superadas y 36 ignoradas en cada modalidad, validación real 40/40. Véase `STATUS.md` y `docs/validacion-real.md`.
+
 ### Mejorado — 6.5.F.3 bis (UX-08 de 6.5.F)
 
-- **6.5.F.3 bis — UX-08 (6.5.F): acreditación técnica y funcional (2026-12-26).** Producción `2b7767e1d354becb28ffe0a518bb03544a8249e3`, publicada en main con CI verde confirmada por el propietario. Cierre oficial condicionado a publicación y CI verde de esta consolidación documental. Siguiente actuación: Preparar 6.5.F.4 — UX-05: Perfiles (diagnóstico y diseño), tras cierre documental de F.3 bis. No se certifica preparación pública.
+- **6.5.F.3 bis — UX-08 (6.5.F): cierre oficial (2026-12-26).** Producción `2b7767e1d354becb28ffe0a518bb03544a8249e3`, cierre documental `e6b169ce8ab6db281d029059fbb4e7f8c44060dd`, ambos con CI verde confirmada por el propietario.
 - Comparaciones centralizadas por juego; retirada del destino global y contador lateral. Fichas históricas con grabaciones o comparaciones; recuperación excepcional sin ficha y borrado global sujeto a confirmación desde Gestión de datos de Mi biblioteca. Sin cambios del motor ni persistencia.
 - B.1.R1 y B.2.R1: correcciones de mocks y navegación histórica (INC-08.R13). Frontend 2448/2448; Rust 2266 superadas, 36 ignoradas y 0 fallidas con 2, 4 y paralelismo predeterminado; validación real 7/7 + 10/10. Detalle en `STATUS.md` y `docs/validacion-real.md`.
 

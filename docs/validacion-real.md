@@ -145,7 +145,7 @@ B3 validada en F.2 (VR-F2.4 8/8); véase el registro siguiente.
 - Integración final C.6.1: 15 archivos frontend y pruebas, +540/−252; 697/697 pruebas focalizadas (incluidas en 2430/2430 frontend, 100 archivos), TypeScript y build correctos según evidencia de integración auditada previamente. Paquete `6.5.F.2.C.6.1-integracion.zip`, SHA-256 `54e2ce28f55e6d75cdf90022ce85f77747eee6f82327ddc8b1e6fef231352e7b`. CI de producción confirmada por el propietario. No se repiten pruebas en el cierre documental.
 - Validación real: VR-F2.1 inicial 7/7 y aprobación visual general R1; VR-F2.2 inicial 8/8, aprobación visual general R1 y R2 7/7; VR-F2.3 6/6, VR-F2.4 8/8, VR-F2.5 8/8. Los refinamientos R1 tienen aprobación visual general, no confirmación individual de los 5 y 6 casos respectivamente. No se presenta el agregado nominal 55/55 como recuento de comprobaciones individuales.
 - Antecedente C.3: fallo intermitente en `GameCardHistorica.test.tsx`, prueba de CDN tras fallo de decodificación local; aislado 17/17 y repetición completa 2426/2426. C.6.1 sin reproducción comunicada. No se reabre INC-05. Avisos pi-lens registrados, sin corrección fuera de alcance.
-- F.3 (UX-07) cerrada oficialmente (`543a854`): bloque visual retirado y textos simplificados, detección interna y observador conservados. F.3 bis (UX-08 de 6.5.F) acreditada, pendiente de CI documental. F.4 (UX-05) conserva su alcance; estudiar integración de perfiles en cabecera y retirada del panel lateral durante su diagnóstico, sin autorización de implementación anticipada. F.5, F.C y 6.5.G pendientes. MF-001–004, DEP-01–04, F19.1/F19.6 y residual de INC-03 sin cambios.
+- F.3 (UX-07) cerrada oficialmente (`543a854`): bloque visual retirado y textos simplificados, detección interna y observador conservados. F.3 bis (UX-08 de 6.5.F) cerrada oficialmente (`e6b169c`). F.4 (UX-05) acreditada, pendiente de CI documental. F.5, F.C y 6.5.G pendientes. MF-001–004, DEP-01–04, F19.1/F19.6 y residual de INC-03 sin cambios.
 
 
 ## 6.5.F.3 — Validación real VR-F3 (2026-12-24)
@@ -158,4 +158,11 @@ B3 validada en F.2 (VR-F2.4 8/8); véase el registro siguiente.
 - VR-UX08-B1: 7/7 comunicadas por el propietario (sidebar, acceso provisional, listado, detalle, retorno, comparaciones contextuales y navegación a Benchmarks/Perfiles). Etapa transitoria, sustituida por B.2.R1.
 - VR-UX08-B2: 10/10 comunicadas por el propietario (ausencia de acceso lateral y provisional, comparaciones por juego, detalle y retorno, biblioteca histórica, acceso excepcional condicionado, gestión de datos, confirmación y cancelación del borrado global). No se acredita ejecución de borrado real.
 - Capturas revisadas: Juegos no detectados sin fichas históricas disponibles y acceso «Comparaciones sin ficha (3)»; listado de tres comparaciones de Deskrawl con advertencia de ausencia de ficha acreditada. No acreditan la causa de esa ausencia ni desinstalación física.
-- Producción `2b7767e`, CI verde comunicada. Las pruebas de fixtures no acreditan todos los escenarios reales. Cierre oficial condicionado a CI documental verde.
+- Producción `2b7767e`, CI verde comunicada. Las pruebas de fixtures no acreditan todos los escenarios reales. Cierre oficial de F.3 bis acreditado mediante `e6b169c`, CI verde confirmada por el propietario.
+
+## 6.5.F.4 — Validación real UX-05 (2026-12-26)
+
+- VR-F4.B1: 15/15; VR-F4.B1.R1: 6/6; VR-F4.B2: 14/14, comunicadas por el propietario.
+- VR-F4.B2.R1: Escape, clic exterior, confirmación de eliminación y ancho/centrado de Benchmarks correctos (4/5); distribución adaptable fallida por desbordamiento de texto.
+- VR-F4.B2.R1.1: ventana maximizada, reducida y muy estrecha correctas (3/3), sin observaciones. Reevaluación del criterio pendiente, no tres criterios nuevos. Total 40/40.
+- Producción `522b567`, CI verde confirmada por el propietario. Validación real en CachyOS/WebKit; no acredita cobertura universal. Cierre oficial condicionado a CI documental verde.
