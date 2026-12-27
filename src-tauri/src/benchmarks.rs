@@ -14316,19 +14316,23 @@ mod tests {
             "no hay protección de instancia única en main.rs; el Mutex de proceso no \
              protegería el archivo si la app corre dos veces"
         );
-        // Y que se ejerza de verdad al arrancar, no que solo exista la función.
-        assert!(
-            main.contains("let Some(_cerrojo) = tomar_cerrojo_de_instancia()"),
-            "el cerrojo de instancia se declara pero main() no lo toma"
-        );
-        // Se toma antes que nada: si se tomara después de arrancar la UI, la segunda
-        // ventana ya habría abierto los archivos.
-        let cuerpo_main = &main[main.find("fn main()").unwrap()..];
-        assert!(
-            cuerpo_main.find("tomar_cerrojo_de_instancia()")
-                < cuerpo_main.find("tauri::Builder::default()"),
-            "el cerrojo debe tomarse antes de arrancar la interfaz"
-        );
+        // Comprobar el orden en main y conservar el descriptor durante su ejecución.
+        let cuerpo_main = &main[main.find("fn main() {").unwrap()..];
+        let identidad = cuerpo_main.find("verificar_identidad()").unwrap();
+        let cerrojo = cuerpo_main
+            .find("let _cerrojo = match tomar_cerrojo_de_instancia()")
+            .expect("el arranque debe adquirir y conservar el cerrojo");
+        let observador = cuerpo_main
+            .find("sessions_service::servicio().hidratar_preferencia()")
+            .unwrap();
+        let interfaz = cuerpo_main.find("tauri::Builder::default()").unwrap();
+        assert!(identidad < cerrojo && cerrojo < observador && observador < interfaz);
+        let ramas = &cuerpo_main[cerrojo..observador];
+        assert!(ramas.contains("Ok(Some(cerrojo)) => cerrojo"));
+        assert!(ramas.contains("Ok(None) => {"));
+        assert!(ramas.contains("std::process::exit(0)"));
+        assert!(ramas.contains("Err(error) => {"));
+        assert!(ramas.contains("std::process::exit(1)"));
     }
 
     /// 5. Las pruebas en vivo no tocan los archivos del usuario.

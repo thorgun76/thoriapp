@@ -625,28 +625,36 @@ fn compare_benchmark_groups(
     ))
 }
 
-/// ¿Se está ejecutando como root?
-///
-/// Thoriapp escribe en la configuración del usuario (`~/.config/MangoHud`,
-/// `~/.config/thoriapp`). Lanzada con `sudo`, crearía archivos con dueño root que
-/// luego el usuario no puede modificar, y rompería el escritorio del usuario. Se
-/// lee `/proc/self/status` para no añadir la dependencia `libc` solo por esto.
-/// Interpreta el campo `Uid:` de `/proc/self/status`. Separado de
-/// [`running_as_root`] para poder probarlo sin depender de con qué usuario
-/// corren los tests.
-fn uid_is_root(status: &str) -> bool {
-    status
-        .lines()
-        .find(|l| l.starts_with("Uid:"))
-        .and_then(|l| l.split_whitespace().nth(1))
-        .and_then(|uid| uid.parse::<u32>().ok())
-        == Some(0)
+/// Verifica los cuatro UID de Linux antes de permitir escrituras.
+fn verificar_uid(status: &str) -> Result<(), &'static str> {
+    let mut lineas = status.lines().filter_map(|l| l.strip_prefix("Uid:"));
+    let linea = lineas.next().ok_or("campo Uid ausente")?;
+    if lineas.next().is_some() {
+        return Err("campo Uid duplicado");
+    }
+    let mut campos = linea.split_whitespace();
+    let mut privilegiado = false;
+    for _ in 0..4 {
+        let uid = campos
+            .next()
+            .ok_or("campo Uid incompleto")?
+            .parse::<u32>()
+            .map_err(|_| "campo Uid inválido")?;
+        privilegiado |= uid == 0;
+    }
+    if campos.next().is_some() {
+        return Err("campo Uid inesperado");
+    }
+    if privilegiado {
+        return Err("Thoriapp no debe ejecutarse como root");
+    }
+    Ok(())
 }
 
-fn running_as_root() -> bool {
-    std::fs::read_to_string("/proc/self/status")
-        .map(|s| uid_is_root(&s))
-        .unwrap_or(false)
+fn verificar_identidad() -> Result<(), String> {
+    let status = std::fs::read_to_string("/proc/self/status")
+        .map_err(|e| format!("No se puede verificar la identidad del proceso: {e}"))?;
+    verificar_uid(&status).map_err(str::to_owned)
 }
 
 /// Cerrojo de instancia única: `<config>/thoriapp/instancia.lock`.
@@ -664,28 +672,46 @@ struct CerrojoDeInstancia {
     _archivo: std::fs::File,
 }
 
-fn tomar_cerrojo_de_instancia() -> Option<CerrojoDeInstancia> {
-    let dir = dirs::config_dir()?.join("thoriapp");
-    std::fs::create_dir_all(&dir).ok()?;
+fn tomar_cerrojo_de_instancia() -> std::io::Result<Option<CerrojoDeInstancia>> {
+    let dir = dirs::config_dir()
+        .ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "directorio de configuración no disponible",
+            )
+        })?
+        .join("thoriapp");
+    tomar_cerrojo_en(&dir)
+}
+
+fn tomar_cerrojo_en(dir: &std::path::Path) -> std::io::Result<Option<CerrojoDeInstancia>> {
+    std::fs::create_dir_all(dir)?;
     let ruta = dir.join("instancia.lock");
     let archivo = std::fs::OpenOptions::new()
         .create(true)
         .read(true)
         .write(true)
         .truncate(false)
-        .open(&ruta)
-        .ok()?;
+        .open(&ruta)?;
 
     #[cfg(unix)]
     {
         use std::os::unix::io::AsRawFd;
-        // LOCK_EX | LOCK_NB: si otra instancia lo tiene, falla en vez de esperar.
-        let r = unsafe { libc_flock(archivo.as_raw_fd(), 2 | 4) };
-        if r != 0 {
-            return None;
+        loop {
+            // LOCK_EX | LOCK_NB: no esperar si otra instancia posee el cerrojo.
+            let r = unsafe { libc_flock(archivo.as_raw_fd(), 2 | 4) };
+            if r == 0 {
+                break;
+            }
+            let error = std::io::Error::last_os_error();
+            match error.kind() {
+                std::io::ErrorKind::WouldBlock => return Ok(None),
+                std::io::ErrorKind::Interrupted => continue,
+                _ => return Err(error),
+            }
         }
     }
-    Some(CerrojoDeInstancia { _archivo: archivo })
+    Ok(Some(CerrojoDeInstancia { _archivo: archivo }))
 }
 
 // `flock(2)`. Se declara a mano para no añadir la caja `libc` por una sola llamada.
@@ -893,22 +919,22 @@ async fn fijar_configuracion_de_sesion(
 }
 
 fn main() {
-    // Antes que nada: dos instancias no pueden compartir los archivos de datos.
-    let Some(_cerrojo) = tomar_cerrojo_de_instancia() else {
-        eprintln!(
-            "Thoriapp ya está abierto. Usa la ventana que ya tienes: dos ventanas a la vez \
-             escribirían el mismo historial de pruebas."
-        );
-        std::process::exit(0);
-    };
-
-    if running_as_root() {
-        eprintln!(
-            "Thoriapp no debe ejecutarse como root: escribiría la configuración del \
-             escritorio con dueño root. Ejecútala con tu usuario normal."
-        );
+    if let Err(error) = verificar_identidad() {
+        eprintln!("{error}. Ejecuta Thoriapp con tu usuario normal.");
         std::process::exit(1);
     }
+
+    let _cerrojo = match tomar_cerrojo_de_instancia() {
+        Ok(Some(cerrojo)) => cerrojo,
+        Ok(None) => {
+            eprintln!("Thoriapp ya está abierto. Usa la ventana que ya tienes.");
+            std::process::exit(0);
+        }
+        Err(error) => {
+            eprintln!("No se pudo adquirir el cerrojo de instancia de Thoriapp: {error}");
+            std::process::exit(1);
+        }
+    };
 
     // El observador de sesiones arranca aquí y vive lo que viva la app: no depende de la
     // pantalla abierta, porque el juego se lanza desde Steam con Thoriapp minimizado.
@@ -1030,28 +1056,87 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{host_matches, uid_is_root};
+    use super::{host_matches, tomar_cerrojo_en, verificar_uid};
 
     #[test]
-    fn el_chequeo_de_root_entiende_el_formato_de_proc() {
-        // Formato real: "Uid:\t<real>\t<efectivo>\t<salvado>\t<fs>". Se usa el
-        // primero, que es el del usuario real del proceso.
-        assert!(uid_is_root(
-            "Name:\tthoriapp\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0"
-        ));
-        assert!(!uid_is_root(
-            "Name:\tthoriapp\nUid:\t1000\t1000\t1000\t1000"
-        ));
+    fn identidad_rechaza_cualquier_uid_root() {
+        for status in [
+            "Uid: 0 1000 1000 1000",
+            "Uid: 1000 0 1000 1000",
+            "Uid: 1000 1000 0 1000",
+            "Uid: 1000 1000 1000 0",
+            "Uid: 0 0 0 0",
+        ] {
+            assert!(verificar_uid(status).is_err());
+        }
+        assert!(verificar_uid("Name: thoriapp\nUid:\t1000\t1000\t1000\t1000").is_ok());
     }
 
     #[test]
-    fn el_chequeo_de_root_no_acepta_basura() {
-        // Sin línea `Uid:` no se asume root (mejor abrir que bloquear por un
-        // formato inesperado en otro sistema).
-        assert!(!uid_is_root(""));
-        assert!(!uid_is_root("Gid:\t0\t0\t0\t0"));
-        assert!(!uid_is_root("Uid:\troot\t0\t0\t0"));
-        assert!(!uid_is_root("Uid:"));
+    fn identidad_no_verificable_impide_arranque() {
+        for status in [
+            "",
+            "Gid: 0 0 0 0",
+            "Uid:",
+            "Uid: root 0 0 0",
+            "Uid: 1000 1000 1000",
+            "Uid: 1000 1000 1000 1000 1000",
+            "Uid: 1000 1000 1000 1000\nUid: 1000 1000 1000 1000",
+        ] {
+            assert!(verificar_uid(status).is_err());
+        }
+    }
+
+    // Directorio exclusivo de cada prueba; no modifica HOME ni XDG_CONFIG_HOME.
+    struct DirectorioPrueba(std::path::PathBuf);
+
+    impl DirectorioPrueba {
+        fn nuevo() -> Self {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static SECUENCIA: AtomicU64 = AtomicU64::new(0);
+            loop {
+                let n = SECUENCIA.fetch_add(1, Ordering::Relaxed);
+                let ruta = std::env::temp_dir()
+                    .join(format!("thoriapp-test-arranque-{}-{n}", std::process::id()));
+                match std::fs::create_dir(&ruta) {
+                    Ok(()) => return Self(ruta),
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                    Err(e) => panic!("No se pudo crear el directorio de prueba: {e}"),
+                }
+            }
+        }
+    }
+
+    impl Drop for DirectorioPrueba {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn cerrojo_excluye_segunda_apertura_y_se_libera_al_cerrar() {
+        let dir = DirectorioPrueba::nuevo();
+        let ruta = dir.0.join("config");
+        let primero = tomar_cerrojo_en(&ruta).unwrap().unwrap();
+        assert!(tomar_cerrojo_en(&ruta).unwrap().is_none());
+        drop(primero);
+        assert!(tomar_cerrojo_en(&ruta).unwrap().is_some());
+    }
+
+    #[test]
+    fn cerrojo_distingue_error_de_directorio_de_contencion() {
+        let dir = DirectorioPrueba::nuevo();
+        let ruta = dir.0.join("archivo");
+        std::fs::write(&ruta, b"no es un directorio").unwrap();
+        assert!(tomar_cerrojo_en(&ruta).is_err());
+    }
+
+    #[test]
+    fn cerrojo_distingue_error_de_apertura_de_contencion() {
+        let dir = DirectorioPrueba::nuevo();
+        std::fs::create_dir(dir.0.join("instancia.lock")).unwrap();
+        assert!(tomar_cerrojo_en(&dir.0).is_err());
     }
 
     #[test]
