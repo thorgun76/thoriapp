@@ -1,6 +1,15 @@
 # Validación real en el equipo (CachyOS)
 
-> **6.5.F — acreditación final (2026-12-27).** Producción `803e6fb`, CI verde confirmada por el propietario. Cierre oficial condicionado a publicación y CI verde de esta consolidación documental. Siguiente: 6.5.G — Validación integral, no iniciada. No se certifica preparación pública.
+### 6.5.G.D.1 — SEG-01 y SEG-07 (2026-12-27)
+
+- Base de intervención `55998f5` (cierre oficial de 6.5.F con CI verde confirmada por el propietario). 6.5.G iniciada: A, diagnóstico y planificación; B, auditoría transversal en curso; D.1, corrección prioritaria de seguridad del arranque. C, validación integral, y E, evaluación final, pendientes.
+- SEG-01: verificar los cuatro UID de `/proc/self/status` antes de adquirir el cerrojo o escribir durante el arranque; rechazar UID cero, identidad ausente, ambigua o inválida y errores de lectura, con salida 1. SEG-07: conservar el descriptor de `flock`; distinguir contención (salida 0) de error (salida 1), reintentar interrupciones. Sin nuevas dependencias.
+- D.1 y R1: dos archivos Rust, +163/−74 respecto a la base. R1 corrige formato de pruebas, adapta y refuerza S51 y añade tres regresiones de cerrojo (contención/liberación, error de directorio y error de apertura). Sin cambios de producción en R1. Evidencia `6.5.G.D.1.A.R1-integracion.zip`, SHA-256 `3f0607e173bf94c661ef0a3dc267a546a3edcb0ed37f96a31fe47efb32fc8f35`.
+- Auditoría independiente favorable; frontend 2496/2496 (104 archivos), Rust 2270 superadas, 0 fallidas, 36 ignoradas en cada ejecución (2, 4 y paralelismo predeterminado); total 4766 sin duplicar suites. TypeScript, build y Clippy estricto RC=0; npm audit de producción 0 vulnerabilidades; cargo audit RC=0 con siete avisos permitidos. Formato global RC=1 por deuda histórica, sin discrepancias nuevas respecto a la base. Avisos tardíos del analizador en `stats_b2.rs` no modificado; causa exacta no acreditada.
+- Validación real D.1.B comunicada por el propietario: VR-01 arranque normal, VR-02 pantalla inicial, VR-03 rechazo de segunda instancia, VR-04 primera instancia operativa, VR-05 cierre, VR-06 reapertura, VR-07 error de adquisición con salida 1: 7/7. No se aportaron transcripciones de terminal; se registra confirmación del propietario. No se ejecutó como root; identidad privilegiada cubierta por pruebas sintéticas. No se reprodujeron `EINTR`, `ENOLCK` ni ausencia de directorio de configuración en ejecución real.
+- Producción `7410f3b`, CI verde confirmada por el propietario. SEG-01 y SEG-07 técnicamente resueltas; cierre oficial condicionado a publicación y CI verde de esta consolidación documental. No se repiten pruebas funcionales en el cierre.
+
+> **6.5.F — acreditación final (2026-12-27).** Producción `803e6fb`, CI verde confirmada por el propietario. Cierre oficial `55998f5`, CI verde confirmada por el propietario. 6.5.G — Validación integral, en curso. No se certifica preparación pública.
 
 ### 6.5.F.C — Validación final y cierre
 
@@ -10,7 +19,7 @@
 - Integración de 11 archivos (+187/−22); R1 resuelve E0505 trasladando el predicado al closure transaccional. Evidencia `6.5.F.C.3-bis-ter.C.R1-evidencias.zip`, SHA-256 `b943a32d4dab5c35aca69f1a682afd3f9a559b84a5eb2c49e9ccb6d44f69fc14`.
 - Validación final: TypeScript, build y Clippy estricto RC=0; frontend 2496/2496 (104 archivos); Rust 2267 superadas, 0 fallidas, 36 ignoradas en cada ejecución (2, 4 y paralelismo predeterminado). Total 4763 sin duplicar suites; npm audit 0 vulnerabilidades, cargo audit RC=0 con siete avisos conocidos permitidos.
 - Validación real específica del propietario en CachyOS: VR-TER 6/6, VR-BIS 11/11, sin observaciones. Total final 47/47 entre ambas rondas, no una única ejecución sobre la misma base. Producción `803e6fb` con CI verde confirmada por el propietario.
-- Cierre oficial de F condicionado a CI documental verde. 6.5.G no iniciada; MF-001 integrada en MF-004, MF-002–004 pendientes de estudio, DEP-01–04, F19.1/F19.6 e INC-03 residual sin cambios. No se certifica preparación pública.
+- Cierre oficial de F acreditado mediante `55998f5` con CI verde. 6.5.G en curso; MF-001 integrada en MF-004, MF-002–004 pendientes de estudio, DEP-01–04, F19.1/F19.6 e INC-03 residual sin cambios. No se certifica preparación pública.
 
 Procedimiento para comprobar el observador de sesiones con datos reales. Separado de
 `sesiones-de-ejecucion.md`, que describe **cómo funciona** el observador; aquí se describe
@@ -157,7 +166,7 @@ B3 validada en F.2 (VR-F2.4 8/8); véase el registro siguiente.
 - Integración final C.6.1: 15 archivos frontend y pruebas, +540/−252; 697/697 pruebas focalizadas (incluidas en 2430/2430 frontend, 100 archivos), TypeScript y build correctos según evidencia de integración auditada previamente. Paquete `6.5.F.2.C.6.1-integracion.zip`, SHA-256 `54e2ce28f55e6d75cdf90022ce85f77747eee6f82327ddc8b1e6fef231352e7b`. CI de producción confirmada por el propietario. No se repiten pruebas en el cierre documental.
 - Validación real: VR-F2.1 inicial 7/7 y aprobación visual general R1; VR-F2.2 inicial 8/8, aprobación visual general R1 y R2 7/7; VR-F2.3 6/6, VR-F2.4 8/8, VR-F2.5 8/8. Los refinamientos R1 tienen aprobación visual general, no confirmación individual de los 5 y 6 casos respectivamente. No se presenta el agregado nominal 55/55 como recuento de comprobaciones individuales.
 - Antecedente C.3: fallo intermitente en `GameCardHistorica.test.tsx`, prueba de CDN tras fallo de decodificación local; aislado 17/17 y repetición completa 2426/2426. C.6.1 sin reproducción comunicada. No se reabre INC-05. Avisos pi-lens registrados, sin corrección fuera de alcance.
-- F.3 (UX-07) cerrada oficialmente (`543a854`): bloque visual retirado y textos simplificados, detección interna y observador conservados. F.3 bis (UX-08 de 6.5.F) cerrada oficialmente (`e6b169c`). F.4 (UX-05) cerrada oficialmente (`5ad8129`). F.5 cerrada oficialmente (`6541810`); F.C acreditada, pendiente de CI documental; 6.5.G no iniciada. MF-001–004, DEP-01–04, F19.1/F19.6 y residual de INC-03 sin cambios.
+- F.3 (UX-07) cerrada oficialmente (`543a854`): bloque visual retirado y textos simplificados, detección interna y observador conservados. F.3 bis (UX-08 de 6.5.F) cerrada oficialmente (`e6b169c`). F.4 (UX-05) cerrada oficialmente (`5ad8129`). F.5 cerrada oficialmente (`6541810`); F.C cerrada oficialmente (`55998f5`); 6.5.G en curso. MF-001–004, DEP-01–04, F19.1/F19.6 y residual de INC-03 sin cambios.
 
 
 ## 6.5.F.3 — Validación real VR-F3 (2026-12-24)
