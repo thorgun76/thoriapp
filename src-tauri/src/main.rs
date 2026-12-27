@@ -458,28 +458,8 @@ async fn analyze_log(path: String) -> Result<log::Stats, String> {
         .map_err(|e| e.to_string())?
 }
 
-/// Extrae el host de una URL https y comprueba que NO sea solo el prefijo.
-///
-/// Antes se usaba `starts_with("https://github.com/")`, que acepta
-/// `https://github.com.evil.com/` porque el texto empieza igual. Aquí se separa
-/// el host real (hasta el primer `/`, `?` o `#`) y se compara exacto.
-fn host_matches(url: &str, allowed_host: &str) -> bool {
-    let Some(rest) = url.strip_prefix("https://") else {
-        return false;
-    };
-
-    // El host termina en el primer `/`, `?` o `#`. Sin ninguno, es el host entero.
-    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
-
-    // Se descartan credenciales (`user@host`) y puerto (`host:443`).
-    let host = host.rsplit('@').next().unwrap_or(host);
-    let host = host.split(':').next().unwrap_or(host);
-
-    host.eq_ignore_ascii_case(allowed_host)
-}
-
-#[tauri::command]
-fn open_url(url: String) -> Result<(), String> {
+/// Valida el destino y devuelve exactamente la URL que se abrirá.
+fn validar_url_externa(raw: &str) -> Result<tauri::Url, String> {
     const ALLOWED_HOSTS: [&str; 7] = [
         "www.protondb.com",
         "store.steampowered.com",
@@ -489,15 +469,34 @@ fn open_url(url: String) -> Result<(), String> {
         "wiki.archlinux.org",
         "steamspy.com",
     ];
-
-    // Solo https, y solo hacia los dominios de la lista. Comprobar el host
-    // completo evita que un dominio parecido se cuele por prefijo.
-    if !ALLOWED_HOSTS.iter().any(|h| host_matches(&url, h)) {
-        return Err(format!("URL no permitida: {url}"));
+    let error = || "URL externa no permitida".to_string();
+    let rest = raw.strip_prefix("https://").ok_or_else(error)?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty()
+        || authority.contains(['@', '%', '\\'])
+        || raw.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return Err(error());
     }
+    let url = tauri::Url::parse(raw).map_err(|_| error())?;
+    if url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port_or_known_default() != Some(443)
+        || !url
+            .host_str()
+            .is_some_and(|host| ALLOWED_HOSTS.contains(&host))
+    {
+        return Err(error());
+    }
+    Ok(url)
+}
 
+#[tauri::command]
+fn open_url(url: String) -> Result<(), String> {
+    let url = validar_url_externa(&url)?;
     let mut child = std::process::Command::new("xdg-open")
-        .arg(&url)
+        .arg(url.as_str())
         .spawn()
         .map_err(|e| format!("No pude abrir el navegador: {e}"))?;
     // xdg-open puede quedarse vivo mientras el navegador esté abierto: se espera
@@ -1056,7 +1055,7 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{host_matches, tomar_cerrojo_en, verificar_uid};
+    use super::{tomar_cerrojo_en, validar_url_externa, verificar_uid};
 
     #[test]
     fn identidad_rechaza_cualquier_uid_root() {
@@ -1140,64 +1139,94 @@ mod tests {
     }
 
     #[test]
-    fn acepta_el_dominio_exacto() {
-        assert!(host_matches("https://github.com/foo/bar", "github.com"));
-        assert!(host_matches("https://github.com", "github.com"));
-        assert!(host_matches("https://github.com/", "github.com"));
+    fn url_acepta_los_siete_dominios() {
+        for host in [
+            "www.protondb.com",
+            "store.steampowered.com",
+            "docs.kernel.org",
+            "github.com",
+            "gitlab.freedesktop.org",
+            "wiki.archlinux.org",
+            "steamspy.com",
+        ] {
+            let raw = format!("https://{host}/ruta?x=1#top");
+            assert_eq!(validar_url_externa(&raw).unwrap().as_str(), raw);
+        }
     }
 
     #[test]
-    fn rechaza_un_dominio_que_solo_empieza_igual() {
-        // Este era el agujero: starts_with("https://github.com/") lo aceptaba.
-        assert!(!host_matches("https://github.com.evil.com/x", "github.com"));
-        assert!(!host_matches("https://github.com.evil.com/", "github.com"));
-        assert!(!host_matches("https://githubXcom/x", "github.com"));
+    fn url_normaliza_el_destino_validado() {
+        for raw in ["https://GITHUB.COM", "https://github.com:443/"] {
+            assert_eq!(
+                validar_url_externa(raw).unwrap().as_str(),
+                "https://github.com/"
+            );
+        }
     }
 
     #[test]
-    fn rechaza_subdominios_no_listados() {
-        assert!(!host_matches("https://evil.github.com/x", "github.com"));
-    }
-
-    #[test]
-    fn rechaza_http_sin_tls() {
-        assert!(!host_matches("http://github.com/x", "github.com"));
-        assert!(!host_matches("file:///etc/passwd", "github.com"));
-        assert!(!host_matches("javascript:alert(1)", "github.com"));
-    }
-
-    #[test]
-    fn ignora_credenciales_y_puerto() {
-        assert!(host_matches("https://user:pass@github.com/x", "github.com"));
-        assert!(host_matches("https://github.com:443/x", "github.com"));
-    }
-
-    #[test]
-    fn separa_el_host_de_query_y_fragmento() {
-        assert!(host_matches("https://github.com?x=1", "github.com"));
-        assert!(host_matches("https://github.com#top", "github.com"));
-    }
-
-    #[test]
-    fn distingue_cada_dominio_de_la_lista() {
-        assert!(host_matches(
-            "https://www.protondb.com/app/440",
-            "www.protondb.com"
-        ));
-        assert!(!host_matches(
+    fn url_rechaza_dominios_ajenos() {
+        for raw in [
+            "https://github.com.evil.com/x",
+            "https://githubXcom/x",
+            "https://evil.github.com/x",
             "https://protondb.com/app/440",
-            "www.protondb.com"
-        ));
-        assert!(host_matches(
-            "https://store.steampowered.com/app/440",
-            "store.steampowered.com"
-        ));
+            "https://www.freedesktop.org/wiki/",
+            "https://github.com./",
+        ] {
+            assert!(validar_url_externa(raw).is_err(), "{raw}");
+        }
     }
 
     #[test]
-    fn una_url_vacia_no_pasa() {
-        assert!(!host_matches("", "github.com"));
-        assert!(!host_matches("https://", "github.com"));
+    fn url_rechaza_protocolos_no_autorizados() {
+        for raw in [
+            "http://github.com/x",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+        ] {
+            assert!(validar_url_externa(raw).is_err(), "{raw}");
+        }
+    }
+
+    #[test]
+    fn url_rechaza_credenciales() {
+        for raw in [
+            "https://user:pass@github.com/x",
+            "https://@github.com/x",
+            "https://github.com@evil.com/x",
+        ] {
+            assert!(validar_url_externa(raw).is_err(), "{raw}");
+        }
+    }
+
+    #[test]
+    fn url_rechaza_puertos_no_estandar() {
+        for raw in ["https://github.com:80/", "https://github.com:8443/"] {
+            assert!(validar_url_externa(raw).is_err(), "{raw}");
+        }
+    }
+
+    #[test]
+    fn url_conserva_query_y_fragmento() {
+        for raw in ["https://github.com/?x=1", "https://github.com/#top"] {
+            assert_eq!(validar_url_externa(raw).unwrap().as_str(), raw);
+        }
+    }
+
+    #[test]
+    fn url_rechaza_autoridades_ambiguas() {
+        for raw in [
+            "",
+            "https://",
+            "https:///github.com",
+            "https://%67ithub.com/",
+            "https://github.com\\@evil.com/",
+            "https://git\thub.com/",
+            "https://github.com/ ",
+        ] {
+            assert!(validar_url_externa(raw).is_err(), "{raw:?}");
+        }
     }
 }
 
