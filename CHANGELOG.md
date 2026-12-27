@@ -5,9 +5,15 @@ y el proyecto usa [versionado semántico](https://semver.org/lang/es/).
 
 ## [Unreleased]
 
+### Mejorado — 6.5.F.5 (UX-06)
+
+- **6.5.F.5 — UX-06: acreditación técnica y funcional (2026-12-27).** Producción `6ab0d2806b9653d875f71579f3361d742d1555a2`, publicada en main con CI verde confirmada por el propietario. Cierre oficial condicionado a publicación y CI verde de esta consolidación documental. Siguiente actuación: 6.5.F.C — Validación integral de F y cierre, tras cierre documental de F.5. No se certifica preparación pública.
+- Arranque corporativo sin blanco observado, logotipo adaptable de 480 px, presentación mínima de 2000 ms y fade-in de 350 ms con reducción de movimiento. Inicialización React en paralelo.
+- Frontend 2492/2492, Rust 2266 superadas previamente; validación final de producción 5 arranques y 7/7 criterios (~2,5 s). Véase `STATUS.md` y `docs/validacion-real.md`.
+
 ### Mejorado — 6.5.F.4 (UX-05)
 
-- **6.5.F.4 — UX-05: acreditación técnica y funcional (2026-12-26).** Producción `522b56757e97cd08fcb1237ddba0303d76ae0472`, publicada en main con CI verde confirmada por el propietario. Cierre oficial condicionado a publicación y CI verde de esta consolidación documental. Siguiente actuación: Preparar 6.5.F.5 — UX-06: arranque corporativo (diagnóstico y diseño), tras cierre documental de F.4. No se certifica preparación pública.
+- **6.5.F.4 — UX-05: cierre oficial.** Producción `522b567`, cierre documental `5ad8129`, ambos con CI verde confirmada por el propietario.
 - Cuadrícula de Perfiles por juego, controles de perfiles y hardware en cabecera, retirada del panel lateral, Gestión de datos y distribución adaptable de Benchmarks. Sin cambios de Rust, IPC ni persistencia.
 - Frontend 2477/2477, Rust 2266 superadas y 36 ignoradas en cada modalidad, validación real 40/40. Véase `STATUS.md` y `docs/validacion-real.md`.
 
