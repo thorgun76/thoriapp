@@ -324,7 +324,7 @@ Unifica Steam, Lutris, Heroic y Heronite en un solo formato de juego.
 
 - **Rust**: `src-tauri/src/profiles.rs` (`PROFILE_SCHEMA_VERSION`, `get_profiles_file`).
 - **IPC**: `save_profile`, `load_profiles`, `validar_carga_de_perfil`, `update_profile`,
-  `delete_profile`, `borrar_perfiles_del_juego`, `reorder_profiles`, `export_profile`,
+  `delete_profile`, `borrar_perfiles_del_juego`, `borrar_perfiles_sin_asociacion`, `reorder_profiles`, `export_profile`,
   `export_all_profiles`, `import_profile_from_text`, `preview_import_profile`. En
   `profiles.rs`.
 - **Identidad**: `IdentidadDeJuego` (enumeración) y `PerfilParaUi` (DTO). `juego_id` e
@@ -351,7 +351,7 @@ Unifica Steam, Lutris, Heroic y Heronite en un solo formato de juego.
 - **Contrato TS**: `src/lib/types.ts::Profile`, `PerfilParaUi`, `IdentidadDeJuego`,
   `PerfilesBorrados`, `ImportPreview`, `ImportedProfilePreview`.
 - **Cliente**: `api.loadProfiles`, `saveProfile`, `updateProfile`, `deleteProfile`,
-  `borrarPerfilesDelJuego`, `validarCargaDePerfil`, `reorderProfiles`, `exportProfile`,
+  `borrarPerfilesDelJuego`, `borrarPerfilesSinAsociacion`, `validarCargaDePerfil`, `reorderProfiles`, `exportProfile`,
   `exportAllProfiles`, `importProfileFromText`, `previewImportProfile`.
 - **Agrupación**: `src/lib/gameView.ts::agruparPerfilesPorJuego` (grupos por identidad
   derivada por Rust; los perfiles sin identidad van a «Perfiles sin asociación»). El
@@ -1173,3 +1173,8 @@ módulos Rust.
 - **`compare_benchmark_groups` vive en `main.rs`**, no en `benchmarks.rs` como el resto de
   comandos de medición.
 - **`fixtures_procesos.rs`** no es producción: son topologías de `/proc` de prueba.
+
+## 6.5.F.C.3 bis-ter — contratos y navegación
+
+- `borrar_perfiles_sin_asociacion(ids_confirmados)` → `api.borrarPerfilesSinAsociacion(idsConfirmados)` devuelve `PerfilesSinAsociacionBorrados` (`eliminados`, `restantes`, `ids_eliminados`), sin `juego_id`. Comparte `borrar_grupo_de_perfiles` y `transaccion_perfiles` con el comando de juego; Rust selecciona `juego_id().is_none()` y rechaza conjunto distinto, vacío, duplicados y colisiones externas. El contrato de juego permanece separado.
+- `App.tsx`: `solicitudRaizDeBenchmarks` aumenta tras navegación lateral aceptada; `BenchmarksView` recibe `solicitudRaiz` y cierra `detalle`, reutilizando restauración de foco y desplazamiento. Regresiones en `App.test.tsx`, `BenchmarksView.test.tsx`, `PerfilesTab.test.tsx`, `useProfiles.test.ts` y `profiles.rs` (`borrar_sin_asociacion_protege_grupo_y_colisiones`).

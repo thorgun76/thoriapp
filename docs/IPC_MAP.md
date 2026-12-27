@@ -131,7 +131,7 @@ reevaluación. Contratos cubiertos por `benchmarks.rs::pruebas_contrato_selector
 `save_profile` → `saveProfile` · `load_profiles` → `loadProfiles` ·
 `validar_carga_de_perfil` → `validarCargaDePerfil` · `update_profile` → `updateProfile` ·
 `delete_profile` → `deleteProfile` · `borrar_perfiles_del_juego` →
-`borrarPerfilesDelJuego` · `reorder_profiles` → `reorderProfiles` ·
+`borrarPerfilesDelJuego` · `borrar_perfiles_sin_asociacion` → `borrarPerfilesSinAsociacion` · `reorder_profiles` → `reorderProfiles` ·
 `export_profile` → `exportProfile` · `export_all_profiles` → `exportAllProfiles` ·
 `import_profile_from_text` → `importProfileFromText` · `preview_import_profile` →
 `previewImportProfile`.
@@ -283,3 +283,7 @@ intacta). **La retirada de los wrappers heredados no se ha hecho** y no forma pa
 consolidación.
 
 ---
+
+## 6.5.F.C.3 bis-ter — contratos y navegación
+
+- `borrar_perfiles_sin_asociacion(ids_confirmados)` → `api.borrarPerfilesSinAsociacion(idsConfirmados)` devuelve `PerfilesSinAsociacionBorrados` (`eliminados`, `restantes`, `ids_eliminados`), sin `juego_id`. Comparte `borrar_grupo_de_perfiles` y `transaccion_perfiles` con el comando de juego; Rust selecciona `juego_id().is_none()` y rechaza conjunto distinto, vacío, duplicados y colisiones externas. El contrato de juego permanece separado.

@@ -5,9 +5,19 @@ y el proyecto usa [versionado semántico](https://semver.org/lang/es/).
 
 ## [Unreleased]
 
+### 6.5.F.C — Validación final y cierre
+
+- UX-01–UX-08 acreditadas; F.5 cerrada oficialmente mediante `6541810` con CI verde confirmada por el propietario.
+- Base de auditoría `6541810`; validación integral inicial: 2492 frontend y 2266 Rust superadas, 36 ignoradas; validación real general 30/30 en CachyOS comunicada por el propietario.
+- C.3 bis: eliminación colectiva exclusivamente del grupo sin asociación, con confirmación de IDs, cancelación por Escape y transacción Rust que verifica conjunto exacto, duplicados y colisiones externas. C.3 ter: retorno lateral desde detalle histórico de Benchmarks, conservando desplazamiento y foco mediante el mecanismo existente.
+- Integración de 11 archivos (+187/−22); R1 resuelve E0505 trasladando el predicado al closure transaccional. Evidencia `6.5.F.C.3-bis-ter.C.R1-evidencias.zip`, SHA-256 `b943a32d4dab5c35aca69f1a682afd3f9a559b84a5eb2c49e9ccb6d44f69fc14`.
+- Validación final: TypeScript, build y Clippy estricto RC=0; frontend 2496/2496 (104 archivos); Rust 2267 superadas, 0 fallidas, 36 ignoradas en cada ejecución (2, 4 y paralelismo predeterminado). Total 4763 sin duplicar suites; npm audit 0 vulnerabilidades, cargo audit RC=0 con siete avisos conocidos permitidos.
+- Validación real específica del propietario en CachyOS: VR-TER 6/6, VR-BIS 11/11, sin observaciones. Total final 47/47 entre ambas rondas, no una única ejecución sobre la misma base. Producción `803e6fb` con CI verde confirmada por el propietario.
+- Cierre oficial de F condicionado a CI documental verde. 6.5.G no iniciada; MF-001 integrada en MF-004, MF-002–004 pendientes de estudio, DEP-01–04, F19.1/F19.6 e INC-03 residual sin cambios. No se certifica preparación pública.
+
 ### Mejorado — 6.5.F.5 (UX-06)
 
-- **6.5.F.5 — UX-06: acreditación técnica y funcional (2026-12-27).** Producción `6ab0d2806b9653d875f71579f3361d742d1555a2`, publicada en main con CI verde confirmada por el propietario. Cierre oficial condicionado a publicación y CI verde de esta consolidación documental. Siguiente actuación: 6.5.F.C — Validación integral de F y cierre, tras cierre documental de F.5. No se certifica preparación pública.
+- **6.5.F.5 — UX-06: cierre oficial.** Producción `6ab0d28`, cierre documental `6541810`, ambos con CI verde confirmada por el propietario.
 - Arranque corporativo sin blanco observado, logotipo adaptable de 480 px, presentación mínima de 2000 ms y fade-in de 350 ms con reducción de movimiento. Inicialización React en paralelo.
 - Frontend 2492/2492, Rust 2266 superadas previamente; validación final de producción 5 arranques y 7/7 criterios (~2,5 s). Véase `STATUS.md` y `docs/validacion-real.md`.
 
