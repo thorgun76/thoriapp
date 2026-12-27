@@ -1086,6 +1086,15 @@ Afecta a todas las vistas; no pertenece a una funcionalidad.
 - **Envoltorio de errores y UI base**: `src/components/BarreraDeErrores.tsx`,
   `Toggle.tsx`, `ConfirmDialog.tsx`, `Topbar.tsx`, `Sidebar.tsx`; hooks `useConfirm.ts`.
   `Sidebar.tsx` y `Topbar.tsx` los monta `src/App.tsx`; no tienen hook ni comando propio.
+- **Arranque corporativo (UX-06)**: `index.html` (fondo y recurso inicial), `src/startup.ts`
+  (carga del frontend y fallo de módulos), `src/main.tsx` (montaje),
+  `src/presentacionArranque.ts` (capa independiente, fade-in CSS de 350 ms desde la carga (sin animación con movimiento reducido),
+  mínimo 2000 ms tras carga y
+  oportunidad de pintura, retirada al cumplirse mínimo y montaje, o ante error),
+  `src/components/BarreraDeArranque.tsx` (fallo de render principal),
+  `src/assets/thoriapp-startup.webp`; fondo nativo en `src-tauri/tauri.conf.json`.
+  Tests: `src/startup.test.ts`, `src/startup.estatico.test.ts`,
+  `src/presentacionArranque.test.ts`, `src/components/BarreraDeArranque.test.tsx`.
 - **Tests transversales**: `components/matrizCoherencia.test.tsx`,
   `consistencia.test.tsx`, `verdict.test.tsx`, `responsive.test.tsx`,
   `regresionPantallaNegra.test.tsx`, `regresionesResiduales.test.tsx`,

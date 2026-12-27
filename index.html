@@ -2,12 +2,29 @@
 <html lang="es">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
+    <link rel="icon" type="image/png" href="/src/assets/thoriapp-logo.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Thoriapp</title>
+    <style>
+      :where(html, body, #root) { margin: 0; width: 100%; height: 100%; background-color: #0B0E15; }
+      #root[inert] { visibility: hidden; }
+      .arranque-corporativo { position: fixed; inset: 0; z-index: 2147483647; background-color: #0B0E15; display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; }
+      .arranque-corporativo img { display: block; width: 480px; height: auto; max-width: 80vw; max-height: 80vh; object-fit: contain; }
+      .arranque-corporativo img { opacity: 0; }
+      .arranque-corporativo img.arranque-visible { animation: arranque-aparicion 350ms ease-out both; }
+      @keyframes arranque-aparicion { from { opacity: 0; } to { opacity: 1; } }
+      @media (prefers-reduced-motion: reduce) {
+        .arranque-corporativo img.arranque-visible { animation: none; opacity: 1; }
+      }
+      .arranque-error { color: #E8EAF2; font: 16px system-ui, sans-serif; text-align: center; padding: 24px; overflow-wrap: anywhere; }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+    <div id="root" inert></div>
+    <div id="arranque-corporativo" class="arranque-corporativo" role="status" aria-label="Iniciando Thoriapp">
+      <img src="/src/assets/thoriapp-startup.webp" alt="" width="640" height="640" loading="eager" />
+      <noscript><p class="arranque-error">Thoriapp necesita JavaScript para iniciarse.</p></noscript>
+    </div>
+    <script type="module" src="/src/startup.ts"></script>
   </body>
 </html>
