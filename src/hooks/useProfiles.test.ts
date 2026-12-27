@@ -359,6 +359,20 @@ describe('useProfiles: el borrado sabe si Rust lo aceptó', () => {
     expect(r!.ids_eliminados).not.toContain('compartido-con-B');
   });
 
+  it('el borrado sin asociación usa el IPC específico y devuelve los ids', async () => {
+    mockApi();
+    vi.spyOn(api, 'loadProfiles').mockResolvedValue([]);
+    const borrar = vi.spyOn(api, 'borrarPerfilesSinAsociacion').mockResolvedValue({
+      eliminados: 1, restantes: 0, ids_eliminados: ['h'],
+    });
+    const { result } = renderHook(() => useProfiles({ getHwTags: () => [] }));
+    await act(async () => {
+      const r = await result.current.removeAllOfGame(null, ['h']);
+      expect(r?.ids_eliminados).toEqual(['h']);
+    });
+    expect(borrar).toHaveBeenCalledWith(['h']);
+  });
+
   it('si Rust rechaza el borrado colectivo no anuncia éxito', async () => {
     mockApi();
     vi.spyOn(api, 'loadProfiles').mockResolvedValue([]);

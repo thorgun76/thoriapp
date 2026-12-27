@@ -945,6 +945,7 @@ fn main() {
             profiles::validar_carga_de_perfil,
             profiles::delete_profile,
             profiles::borrar_perfiles_del_juego,
+            profiles::borrar_perfiles_sin_asociacion,
             profiles::export_profile,
             profiles::export_all_profiles,
             profiles::import_profile_from_text,

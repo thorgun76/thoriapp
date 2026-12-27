@@ -87,6 +87,7 @@ function HelpLink({ url, children }: { url: string; children: ReactNode }) {
 export type { Benchmark, BenchmarkComparison };
 
 interface BenchmarksViewProps {
+  solicitudRaiz?: number;
   currentAppid?: number;
   currentGameName?: string;
   currentLaunchCommand?: string;
@@ -653,6 +654,7 @@ export { sufijoOrigen, textoComando };
 
 /* ─────────────────────────────── Vista principal ─────────────────────────────── */
 export function BenchmarksView({
+  solicitudRaiz = 0,
   currentAppid,
   currentGameName,
   currentLaunchCommand,
@@ -1347,6 +1349,13 @@ export function BenchmarksView({
   useEffect(() => {
     setDetalle(null);
   }, [currentAppid]);
+
+  const ultimaSolicitudRaiz = useRef(solicitudRaiz);
+  useEffect(() => {
+    if (ultimaSolicitudRaiz.current === solicitudRaiz) return;
+    ultimaSolicitudRaiz.current = solicitudRaiz;
+    setDetalle(null);
+  }, [solicitudRaiz]);
 
   // Al presentar la ficha se sube a una posición de lectura coherente; al volver se devuelve
   // el desplazamiento capturado y el foco al acceso de origen.

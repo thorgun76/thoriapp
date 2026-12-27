@@ -873,7 +873,7 @@ describe('PerfilesTab · UX-05', () => {
     expect(screen.queryByText('Rendimiento')).toBeNull();
   });
 
-  it('[F4.B1.R04] los perfiles sin asociación se gestionan sin fabricar carátula ni acciones colectivas', () => {
+  it('[F4.B1.R04] los perfiles sin asociación se gestionan sin fabricar carátula ni menú de juego', () => {
     const datos = props({ claves: [null], identidades: [null], onBorrarGrupo: vi.fn() });
     render(<PerfilesTab {...datos} />);
     expect(api.getLocalCover).not.toHaveBeenCalled();
@@ -889,6 +889,21 @@ describe('PerfilesTab · UX-05', () => {
     expect(datos.onBorrarGrupo).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText('Volver a perfiles'));
     expect(screen.getByText('Perfiles sin asociación')).toBeTruthy();
+  });
+
+  it('confirma exclusivamente los ids sin asociación y permite cancelar con Escape', async () => {
+    const onBorrarGrupo = vi.fn().mockResolvedValue(null);
+    const datos = props({ claves: [null], identidades: [null], onBorrarGrupo });
+    render(<PerfilesTab {...datos} />);
+    expect(screen.queryByText('Eliminar todos')).toBeNull();
+    fireEvent.click(screen.getByText('Perfiles sin asociación'));
+    fireEvent.click(screen.getByText('Eliminar todos'));
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onBorrarGrupo).not.toHaveBeenCalled();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    fireEvent.click(screen.getByText('Eliminar todos'));
+    fireEvent.click(screen.getByText('Eliminar 1 perfil'));
+    expect(onBorrarGrupo).toHaveBeenCalledWith(null, [datos.profiles[0].id]);
   });
 
   it('[F4.B1.R05] conserva las acciones globales de importación y exportación dentro del grupo', () => {

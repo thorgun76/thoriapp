@@ -6308,3 +6308,18 @@ describe('6.5.F.4.B.2.R1 · ancho de Benchmarks', () => {
     expect(contenedor?.parentElement?.classList.contains('xl:p-8')).toBe(true);
   });
 });
+
+
+describe('6.5.F.C.3 ter · retorno lateral a Benchmarks', () => {
+  it('cierra el detalle histórico al pulsar la sección ya activa', TIMEOUT, async () => {
+    loadBenchmarks.mockResolvedValue([bench('fc3-ter', 1)]);
+    render(montar());
+    const lateral = within(screen.getByRole('complementary'));
+    fireEvent.click(lateral.getByRole('button', { name: 'Benchmarks' }));
+    fireEvent.click(await screen.findByTestId('abrir-detalle-fc3-ter', {}, { timeout: 10000 }));
+    expect(screen.getByTestId('detalle-grabacion')).toBeTruthy();
+    fireEvent.click(lateral.getByRole('button', { name: 'Benchmarks' }));
+    expect(await screen.findByTestId('abrir-detalle-fc3-ter')).toBeTruthy();
+    expect(screen.queryByTestId('detalle-grabacion')).toBeNull();
+  });
+});

@@ -451,9 +451,11 @@ export function useProfiles({ getHwTags, getGpuName, onNotify }: UseProfilesOpti
    * operación; en ese caso la colección se deja **intacta** y no se anuncia ningún éxito.
    */
   const removeAllOfGame = useCallback(
-    async (juego: IdentidadDeJuego, idsConfirmados: string[]) => {
+    async (juego: IdentidadDeJuego | null, idsConfirmados: string[]) => {
       try {
-        const resultado = await api.borrarPerfilesDelJuego(juego, idsConfirmados);
+        const resultado = juego === null
+          ? await api.borrarPerfilesSinAsociacion(idsConfirmados)
+          : await api.borrarPerfilesDelJuego(juego, idsConfirmados);
         onNotify?.(
           resultado.eliminados === 1
             ? 'Perfil eliminado'

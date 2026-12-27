@@ -1759,6 +1759,35 @@ pub fn borrar_perfiles_del_juego(
         );
     };
 
+    borrar_grupo_de_perfiles(Some(juego), juego_id, ids_confirmados)
+}
+
+/// Elimina exclusivamente el conjunto confirmado de perfiles sin clave acreditada.
+#[tauri::command]
+pub fn borrar_perfiles_sin_asociacion(
+    ids_confirmados: Vec<String>,
+) -> Result<PerfilesSinAsociacionBorrados, String> {
+    let resultado = borrar_grupo_de_perfiles(None, String::new(), ids_confirmados)?;
+    Ok(PerfilesSinAsociacionBorrados {
+        eliminados: resultado.eliminados,
+        restantes: resultado.restantes,
+        ids_eliminados: resultado.ids_eliminados,
+    })
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PerfilesSinAsociacionBorrados {
+    pub eliminados: usize,
+    pub restantes: usize,
+    pub ids_eliminados: Vec<String>,
+}
+
+fn borrar_grupo_de_perfiles(
+    juego: Option<IdentidadDeJuego>,
+    juego_id: String,
+    ids_confirmados: Vec<String>,
+) -> Result<PerfilesBorrados, String> {
+    let grupo = if juego.is_some() { "este juego" } else { "el grupo sin asociación" };
     // El conjunto confirmado tiene que ser un conjunto: ids únicos y al menos uno.
     if ids_confirmados.is_empty() {
         return Err(
@@ -1778,18 +1807,22 @@ pub fn borrar_perfiles_del_juego(
     }
 
     transaccion_perfiles(move |data| {
+        let pertenece = |p: &Profile| match &juego {
+            Some(juego) => p.identidad.as_ref().is_some_and(|i| juego.acredita(i)),
+            None => p.juego_id().is_none(),
+        };
         // Qué perfiles son de este juego, según la identidad que calcula Rust.
         let de_este_juego: Vec<&Profile> = data
             .profiles
             .iter()
             // El perfil solo cuenta si **su** identidad acredita la del juego; un perfil
             // histórico sin identidad nunca coincide con nada.
-            .filter(|p| p.identidad.as_ref().is_some_and(|i| juego.acredita(i)))
+            .filter(|p| pertenece(p))
             .collect();
 
         if de_este_juego.is_empty() {
             return Err(
-                "Ese juego no tiene ningún perfil guardado. No se ha cambiado nada.".to_string(),
+                if juego.is_some() { "Ese juego no tiene ningún perfil guardado. No se ha cambiado nada." } else { "El grupo sin asociación no tiene ningún perfil guardado. No se ha cambiado nada." }.to_string(),
             );
         }
 
@@ -1799,10 +1832,9 @@ pub fn borrar_perfiles_del_juego(
         let mut vistos = std::collections::HashSet::new();
         if de_este_juego.iter().any(|p| !vistos.insert(p.id.clone())) {
             return Err(
-                "Entre los perfiles de este juego hay identificadores repetidos, así que no \
+                format!("Entre los perfiles de {grupo} hay identificadores repetidos, así que no \
                  se puede saber con seguridad cuál se confirmó. No se ha cambiado nada. \
-                 Exporta todos los perfiles y resuelve el duplicado a mano."
-                    .to_string(),
+                 Exporta todos los perfiles y resuelve el duplicado a mano."),
             );
         }
 
@@ -1813,9 +1845,10 @@ pub fn borrar_perfiles_del_juego(
         if actuales != confirmados {
             let añadidos = actuales.len().saturating_sub(confirmados.len());
             return Err(format!(
-                "Los perfiles de ese juego han cambiado desde que lo confirmaste (coinciden \
+                "Los perfiles de {} han cambiado desde que lo confirmaste (coinciden \
                  {} de {}{}). No se ha borrado nada; vuelve a abrir el diálogo y confirma \
                  los perfiles actuales.",
+                if juego.is_some() { "ese juego" } else { "el grupo sin asociación" },
                 actuales.intersection(&confirmados).count(),
                 confirmados.len(),
                 if añadidos > 0 { " e incluyen perfiles nuevos" } else { "" }
@@ -1840,12 +1873,12 @@ pub fn borrar_perfiles_del_juego(
             .profiles
             .iter()
             .filter(|p| confirmados.contains(p.id.as_str()))
-            .filter(|p| !p.identidad.as_ref().is_some_and(|i| juego.acredita(i)))
+            .filter(|p| !pertenece(p))
             .map(|p| p.id.clone())
             .collect();
         if !colision_externa.is_empty() {
             return Err(format!(
-                "El identificador «{}» también lo usa un perfil que no es de este juego, y \
+                "El identificador «{}» también lo usa un perfil que no es de {grupo}, y \
                  borrarlo afectaría a un registro ajeno. No se ha cambiado nada. Exporta \
                  todos los perfiles y resuelve el duplicado a mano.",
                 colision_externa[0]
@@ -1855,7 +1888,7 @@ pub fn borrar_perfiles_del_juego(
         let antes = data.profiles.len();
         // Borra exclusivamente los registros que son de este juego **y** están confirmados.
         data.profiles.retain(|p| {
-            let es_de_este_juego = p.identidad.as_ref().is_some_and(|i| juego.acredita(i));
+            let es_de_este_juego = pertenece(p);
             !(es_de_este_juego && confirmados.contains(p.id.as_str()))
         });
         let eliminados = antes - data.profiles.len();
@@ -3739,6 +3772,37 @@ mod tests {
         )
         .expect("perfil de prueba");
         p.id
+    }
+
+    #[test]
+    fn borrar_sin_asociacion_protege_grupo_y_colisiones() {
+        let _e = Entorno::nuevo("borrado-sin-asociacion");
+        let asociado = crear_perfil_de(IdentidadDeJuego::Steam { appid: 440 }, "uno", 440);
+        let mut data = leer_coleccion().unwrap().data;
+        let mut historico = data.profiles[0].clone();
+        historico.identidad = None;
+        historico.id = "historico".to_string();
+        data.profiles.push(historico.clone());
+        save_profiles_data(&data).unwrap();
+        assert!(borrar_perfiles_sin_asociacion(vec![]).is_err());
+        assert!(borrar_perfiles_sin_asociacion(vec![asociado.clone()]).is_err());
+        assert!(borrar_perfiles_sin_asociacion(vec![historico.id.clone(), historico.id.clone()]).is_err());
+        data.profiles.push(historico.clone());
+        save_profiles_data(&data).unwrap();
+        assert!(borrar_perfiles_sin_asociacion(vec![historico.id.clone()]).is_err());
+        data.profiles.pop();
+        data.profiles[1].id = asociado.clone();
+        save_profiles_data(&data).unwrap();
+        assert!(borrar_perfiles_sin_asociacion(vec![asociado.clone()]).is_err());
+        assert_eq!(leer_coleccion().unwrap().data.profiles.len(), 2);
+        data.profiles[1].id = historico.id.clone();
+        save_profiles_data(&data).unwrap();
+        let resultado = borrar_perfiles_sin_asociacion(vec![historico.id.clone()]).unwrap();
+        assert_eq!(resultado.ids_eliminados, vec![historico.id]);
+        assert_eq!(resultado.eliminados, 1);
+        let quedan = leer_coleccion().unwrap().data.profiles;
+        assert_eq!(quedan.len(), 1);
+        assert_eq!(quedan[0].id, asociado);
     }
 
     #[test]

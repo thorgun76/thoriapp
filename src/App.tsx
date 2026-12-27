@@ -174,6 +174,7 @@ const BLOQUEO_POR_GUARDADO = 'Espera a que termine el guardado.';
 function App() {
   // Estados principales
   const [sidebarView, setSidebarView] = useState<SidebarView>('library');
+  const [solicitudRaizDeBenchmarks, setSolicitudRaizDeBenchmarks] = useState(0);
   const [solicitudRaizDePerfiles, setSolicitudRaizDePerfiles] = useState(0);
   /**
    * Estado del observador de procesos (subfase 5.3). Se consulta cada pocos segundos: es
@@ -2952,7 +2953,7 @@ function App() {
    * editor; si el grupo borrado es otro, la referencia queda intacta.
    */
   const borrarGrupoDePerfiles = async (
-    juego: import('./lib/types').IdentidadDeJuego,
+    juego: import('./lib/types').IdentidadDeJuego | null,
     idsConfirmados: string[]
   ) => {
     const resultado = await removeAllOfGame(juego, idsConfirmados);
@@ -3105,6 +3106,7 @@ function App() {
       // [UX-05] La sección ya puede estar activa: cada acceso lateral aceptado
       // solicita volver a su raíz sin desmontar la colección ni saltarse las guardas.
       if (v === 'profiles') setSolicitudRaizDePerfiles(n => n + 1);
+      if (v === 'benchmarks') setSolicitudRaizDeBenchmarks(n => n + 1);
       setSidebarView(v);
       setSubvistaDeJuego('ficha');
       cerrarFicha();
@@ -3737,6 +3739,7 @@ function App() {
                 <div className="min-w-0 max-w-6xl mx-auto">
                   <Suspense fallback={<ViewLoading label="Cargando benchmarks…" />}>
                     <BenchmarksView
+                      solicitudRaiz={solicitudRaizDeBenchmarks}
                       currentAppid={current?.appid}
                       currentGameName={current?.name}
                       currentLaunchCommand={launchLine()}

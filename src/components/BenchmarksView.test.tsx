@@ -1409,7 +1409,18 @@ describe('C1D3: detalle individual de una grabación', () => {
     return vista;
   };
 
-  it('abre la ficha sin disparar evaluación', async () => {
+  it('la solicitud lateral vuelve del detalle sin desmontar Benchmarks', async () => {
+    const vista = await montar();
+    fireEvent.click(screen.getByTestId('abrir-detalle-g1'));
+    expect(screen.getByTestId('detalle-grabacion')).toBeTruthy();
+    vista.rerender(<main><div className="flex-1 overflow-y-auto" data-testid="scroller">
+      <BenchmarksView currentAppid={251570} currentGameName="7 Days to Die" solicitudRaiz={1} />
+    </div></main>);
+    expect(await screen.findByTestId('abrir-detalle-g1')).toBeTruthy();
+    expect(screen.queryByTestId('detalle-grabacion')).toBeNull();
+  });
+
+  it('abre la ficha sin disparar evaluación' , async () => {
     const evaluada = vi.fn().mockResolvedValue(null);
     (api as Record<string, unknown>).compareBenchmarksEvaluada = evaluada;
     await montar();

@@ -758,6 +758,8 @@ export const api = {
    * `idsConfirmados` es el conjunto **exacto** que el usuario vio al confirmar, no un
    * recuento: Rust aborta si el conjunto actual difiere, aunque tenga el mismo tamaño.
    */
+  borrarPerfilesSinAsociacion: (idsConfirmados: string[]) =>
+    invoke<Omit<PerfilesBorrados, 'juego_id'>>('borrar_perfiles_sin_asociacion', { idsConfirmados }),
   borrarPerfilesDelJuego: (juego: IdentidadDeJuego, idsConfirmados: string[]) =>
     invoke<PerfilesBorrados>('borrar_perfiles_del_juego', { juego, idsConfirmados }),
 

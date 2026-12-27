@@ -50,7 +50,7 @@ export interface PerfilesTabProps {
    * número coincida.
    */
   onBorrarGrupo?: (
-    juego: import('../lib/types').IdentidadDeJuego,
+    juego: import('../lib/types').IdentidadDeJuego | null,
     idsConfirmados: string[]
   ) => Promise<unknown>;
   /**
@@ -152,7 +152,7 @@ export function PerfilesTab({
    */
   const [confirmandoBorrado, setConfirmandoBorrado] = useState<{
     clave: string;
-    identidad: import('../lib/types').IdentidadDeJuego;
+    identidad: import('../lib/types').IdentidadDeJuego | null;
     ids: string[];
   } | null>(null);
 
@@ -202,7 +202,7 @@ export function PerfilesTab({
       setPerfilDesplegado(null);
     }
     if (confirmandoBorrado && (estadoDeLectura !== 'disponible' ||
-      !grupos.some(g => g.juego_id === confirmandoBorrado.clave))) {
+      !grupos.some(g => (g.juego_id ?? 'sin-asociacion') === confirmandoBorrado.clave))) {
       setConfirmandoBorrado(null);
     }
   }, [grupoAbierto, grupoVigente, confirmandoBorrado, estadoDeLectura, grupos]);
@@ -243,10 +243,14 @@ export function PerfilesTab({
   }, [menuAbierto, claveDelMenuVigente]);
 
   const grupoConfirmado = confirmandoBorrado
-    ? grupos.find(g => g.juego_id === confirmandoBorrado.clave)
+    ? grupos.find(g => (g.juego_id ?? 'sin-asociacion') === confirmandoBorrado.clave)
     : undefined;
   const textosBorrado = confirmandoBorrado && grupoConfirmado
-    ? textosDeBorradoDeGrupo(confirmandoBorrado.ids.length, grupoConfirmado.nombre)
+    ? (grupoConfirmado.sinAsociacion ? {
+        pregunta: `¿Eliminar los perfiles sin asociación (${confirmandoBorrado.ids.length})?`,
+        detalle: 'Esta acción no se puede deshacer.',
+        boton: confirmandoBorrado.ids.length === 1 ? 'Eliminar 1 perfil' : `Eliminar ${confirmandoBorrado.ids.length} perfiles`,
+      } : textosDeBorradoDeGrupo(confirmandoBorrado.ids.length, grupoConfirmado.nombre))
     : null;
 
   /**
@@ -288,6 +292,17 @@ export function PerfilesTab({
       document.removeEventListener('click', alPulsarFuera, true);
     };
   }, [claveDelMenuVigente]);
+
+  useEffect(() => {
+    if (!confirmandoBorrado) return;
+    const cancelar = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setConfirmandoBorrado(null);
+      accionesDeGrupo.current.get(confirmandoBorrado.clave)?.focus();
+    };
+    document.addEventListener('keydown', cancelar);
+    return () => document.removeEventListener('keydown', cancelar);
+  }, [confirmandoBorrado]);
 
   return (
     <div className="min-w-0 max-w-6xl mx-auto">
@@ -342,8 +357,9 @@ export function PerfilesTab({
             {textosBorrado.detalle}
           </p>
           <p className="text-xs text-[var(--text-dim)] mb-3">
-            No se modifica Steam ni se borra el juego: solo se eliminan sus perfiles
-            guardados en Thoriapp.
+            {grupoConfirmado.sinAsociacion
+              ? 'No se eliminan perfiles asociados, grabaciones ni comparaciones.'
+              : 'No se modifica Steam ni se borra el juego: solo se eliminan sus perfiles guardados en Thoriapp.'}
           </p>
           <div className="flex flex-wrap gap-2 justify-end">
             <button
@@ -484,8 +500,21 @@ export function PerfilesTab({
                     </button>
                   )}
 
+                  {abierto && grupo.sinAsociacion && onBorrarGrupo && (
+                    <button type="button"
+                      ref={el => {
+                        if (el) accionesDeGrupo.current.set(claveDeGrupo, el);
+                        else accionesDeGrupo.current.delete(claveDeGrupo);
+                      }}
+                      onClick={() => setConfirmandoBorrado({
+                        clave: claveDeGrupo, identidad: null,
+                        ids: grupo.indices.map(i => profiles[i].id),
+                      })}
+                      className="shrink-0 px-3 py-1.5 rounded-lg text-xs font-semibold bg-error/10 text-[var(--error)] border border-error/30 hover:bg-error/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--error)]"
+                    >Eliminar todos</button>
+                  )}
                   {/* Menú del grupo: solo para grupos acreditados. «Perfiles sin
-                      asociación» no ofrece borrado colectivo.
+                      asociación» tiene su acción explícita en la cabecera.
 
                       F31: estado controlado, un único menú, cierre al elegir, al cancelar,
                       al pulsar fuera y con Escape. No se usa `<details>`: mantiene estado
