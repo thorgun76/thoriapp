@@ -65,6 +65,8 @@ jobs:
           node-version-file: .node-version
           cache: npm
 
+      - name: Regresiones del instalador
+        run: bash tests/install.test.sh
       - run: npm ci
       - name: Tipos
         run: npx tsc --noEmit

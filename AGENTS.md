@@ -77,6 +77,7 @@ La referencia es `.github/workflows/verify.yml`. Si cambias un comando allí, c�
 ```bash
 # Desde la raíz del proyecto (donde está package.json)
 npm ci --include=dev        # si faltan devDependencies
+bash tests/install.test.sh   # regresiones del instalador
 npx tsc --noEmit
 npx vitest run
 npm run build               # genera dist/, que Rust necesita para compilar

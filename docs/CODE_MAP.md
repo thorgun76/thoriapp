@@ -1182,3 +1182,10 @@ módulos Rust.
 
 - `borrar_perfiles_sin_asociacion(ids_confirmados)` → `api.borrarPerfilesSinAsociacion(idsConfirmados)` devuelve `PerfilesSinAsociacionBorrados` (`eliminados`, `restantes`, `ids_eliminados`), sin `juego_id`. Comparte `borrar_grupo_de_perfiles` y `transaccion_perfiles` con el comando de juego; Rust selecciona `juego_id().is_none()` y rechaza conjunto distinto, vacío, duplicados y colisiones externas. El contrato de juego permanece separado.
 - `App.tsx`: `solicitudRaizDeBenchmarks` aumenta tras navegación lateral aceptada; `BenchmarksView` recibe `solicitudRaiz` y cierra `detalle`, reutilizando restauración de foco y desplazamiento. Regresiones en `App.test.tsx`, `BenchmarksView.test.tsx`, `PerfilesTab.test.tsx`, `useProfiles.test.ts` y `profiles.rs` (`borrar_sin_asociacion_protege_grupo_y_colisiones`).
+
+## Preparación de dependencias
+
+- `install.sh`: validación sin privilegios, versión exacta de `.node-version`, iconos de
+  `src-tauri/tauri.conf.json` e instalación mediante `npm ci --include=dev`.
+- `tests/install.test.sh`: regresiones aisladas del instalador; ejecutadas también en CI.
+- `README.md`: instrucciones de preparación y compilación desde fuentes.

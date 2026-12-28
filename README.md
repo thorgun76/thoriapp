@@ -4,26 +4,42 @@ Aplicación de escritorio (Tauri 2 + React/TypeScript + Rust) para preparar, reg
 comparar configuraciones de ejecución de juegos en Linux.
 
 > **Versión**: 1.2.0
-> **Estado**: fases 1–5.3 cerradas; 5.4, 6 y 7 pendientes. El observador de ejecución es
-> **experimental, opcional y apagado por defecto**.
+> **Estado**: validación integral 6.5.G en curso; primera distribución pública aún no certificada.
+> El observador de ejecución es **experimental, opcional y apagado por defecto**.
 > **Soporte público actual: exclusivamente Steam.** Heroic, Lutris y Heronite quedan
 > temporalmente deshabilitados (véase [Compatibilidad de lanzadores](#-compatibilidad-de-lanzadores)).
 > Ver [Limitaciones conocidas](#-limitaciones-conocidas).
 
 ## 📦 Instalación
 
+Descarga o clona el proyecto completo. Para preparar y compilar desde fuentes en Linux,
+necesitas Bash, Node.js en la versión exacta de `.node-version`, npm, Rust/Cargo y las
+dependencias de compilación de Tauri 2 (incluidos WebKitGTK 4.1 y herramientas nativas).
+Consulta los [requisitos de Tauri](https://v2.tauri.app/start/prerequisites/) para tu distribución.
+La preparación y ejecución de Thoriapp se realizan como usuario sin privilegios; instala
+manualmente cualquier requisito del sistema fuera del instalador de Thoriapp.
+
+Desde la raíz del proyecto (donde está `package.json`):
+
 ```bash
-cd tauri-app
-chmod +x install.sh
-./install.sh
+bash install.sh
 npm run tauri dev
 ```
 
-Para compilar el paquete distribuible:
+El script verifica Node.js y los recursos de Tauri, y ejecuta `npm ci --include=dev`.
+Esto reconstruye `node_modules` según `package-lock.json`, incluso con `NODE_ENV=production`;
+no regenera iconos ni instala un paquete del sistema. Si falta un requisito o falla npm,
+consulta el diagnóstico y corrige la causa antes de repetir `bash install.sh`. No utilices
+`npm install` para reparar una instalación ni borres los datos de usuario. Para problemas
+de permisos de caché npm, utiliza una caché propia escribible, sin elevar privilegios.
+
+Para compilar el paquete distribuible después de preparar las dependencias:
 
 ```bash
 npm run tauri build
 ```
+
+Los lockfiles fijan las dependencias, pero no garantizan binarios idénticos entre sistemas.
 
 ## ✨ Qué hace
 
@@ -96,8 +112,9 @@ detección del observador y los datos históricos de juegos externos se conserva
 una fuente deshabilitada **no** se marca como no instalado.
 - **Eslabong (Heronite) + Tattoo Tycoon (Heroic) simultáneos**: la detección es **incompleta**
   en ambos órdenes de lanzamiento. La causa exacta no está demostrada y la incidencia queda
-  aplazada; no bloquea la fase 5.4. Reabrirla exige una captura nueva del diagnóstico con el
-  observador activo en ese escenario: los registros existentes no bastan.
+  aplazada hasta la futura reincorporación de lanzadores externos. Reabrirla exige una
+  captura nueva del diagnóstico con el observador activo en ese escenario: los registros
+  existentes no bastan.
 - El observador es **experimental**. La fase 5.3 se cerró con esta limitación declarada.
 - La detección depende del catálogo de lanzadores: un juego que no esté en él y no aporte
   evidencia propia se queda como identidad desconocida.
@@ -124,19 +141,22 @@ El detalle de módulos, símbolos y tests está en `docs/ARCHITECTURE.md`, `docs
 ## 🧪 Comprobar el proyecto
 
 ```bash
-# Tipos y tests del frontend
+# Desde la raíz, tras preparar dependencias
+bash tests/install.test.sh
 npx tsc --noEmit
 npx vitest run
+npm run build
+npm audit --omit=dev
 
 # Rust
 cd src-tauri
-export PATH="$HOME/.cargo/bin:$PATH"   # el cargo de apt es antiguo para Tauri 2
-cargo test --bins
-cargo clippy --bins
+export PATH="$HOME/.cargo/bin:$PATH"
+cargo test --locked --bins
+cargo clippy --locked --bins -- -D warnings
+cargo audit --file Cargo.lock
 ```
 
-El único test ignorado es `anticheat::tests::manual_descarga_y_busca_appids_reales`: toca la
-red real y se lanza a mano con `--ignored`.
+Las pruebas ignoradas históricas y las limitaciones de validación se registran en `STATUS.md`.
 
 ## 📚 Documentación
 
@@ -151,16 +171,9 @@ red real y se lanza a mano con `--ignored`.
 
 ## 🗺️ Roadmap
 
-| Fase | Estado |
-|---|---|
-| 1–4 — Motor, catálogo, perfiles, integridad | Cerradas |
-| 5.1 — Almacenamiento e integridad | Cerrada |
-| 5.2 — Instantáneas de configuración | Cerrada |
-| 5.3 — Captura temprana y evidencias de ejecución | **Cerrada** con la limitación de arriba |
-| 5.4 — Calidad de comparación | Pendiente |
-| 6 — Rediseño de la experiencia de usuario | Pendiente |
-| 7 — Posterior a la fase 6 | Pendiente |
+Consulta [la planificación de fases](docs/planificacion-fases.md) y [el estado técnico](STATUS.md)
+para conocer el avance y las limitaciones vigentes.
 
 ## 📄 Licencia
 
-Ver `LICENSE`.
+Licencia [MIT](LICENSE). Las dependencias y demás materiales de terceros conservan sus licencias respectivas.
