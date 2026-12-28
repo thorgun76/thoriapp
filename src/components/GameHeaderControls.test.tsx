@@ -131,6 +131,15 @@ describe('GameHeaderControls', () => {
     expect(screen.getByRole('region', { name: 'Perfiles del juego' })).toBeTruthy();
   });
 
+  it('[SEG-06] RAM desconocida se presenta sin inventar cero y conserva el resto del hardware', () => {
+    render(<GameHeaderControls perfiles={perfilesVacios} hardware={{ ...hardware, ram_gb: null }} />);
+    fireEvent.click(screen.getByText('Tu hardware'));
+    expect(screen.getByText('RAM').nextElementSibling?.textContent).toBe('Sin dato');
+    expect(screen.queryByText('0.0 GB')).toBeNull();
+    expect(screen.getByText('AMD RX 6800')).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Perfiles del juego' })).toBeTruthy();
+  });
+
   it('[F4.B2.R02] sin hardware no inventa información ni pierde el acceso a perfiles', () => {
     const onGestionar = vi.fn();
     render(<GameHeaderControls perfiles={{ ...perfilesVacios, onGestionar }} hardware={null} />);

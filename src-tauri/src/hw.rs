@@ -14,7 +14,8 @@ pub struct Hardware {
     pub gpu: String,
     pub vendor: Vendor,
     pub cpu: String,
-    pub ram_gb: f32,
+    /// RAM total en GiB. `None` si MemTotal no se pudo determinar.
+    pub ram_gb: Option<f32>,
     pub kernel: String,
     pub distro: String,
     pub session: String,
@@ -109,14 +110,7 @@ pub fn detect() -> Hardware {
         .unwrap_or("Desconocida")
         .trim()
         .to_string();
-    let mem = fs::read_to_string("/proc/meminfo").unwrap_or_default();
-    let kb: f32 = mem
-        .lines()
-        .find(|l| l.starts_with("MemTotal"))
-        .and_then(|l| l.split_whitespace().nth(1))
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0.0);
-    hw.ram_gb = kb / 1024.0 / 1024.0;
+    hw.ram_gb = ram_desde_meminfo(fs::read_to_string("/proc/meminfo"));
 
     hw.kernel = run("uname", &["-r"]).trim().to_string();
     hw.distro = fs::read_to_string("/etc/os-release")
@@ -148,6 +142,30 @@ pub fn detect() -> Hardware {
 }
 
 // ==================== LECTURA PURA (testeable sin tocar el sistema) ====================
+
+/// MemTotal de Linux: entero positivo en kB (KiB). Una lectura fallida o un
+/// campo ausente, ambiguo o inválido no acredita ninguna cantidad de RAM.
+fn ram_desde_meminfo(lectura: std::io::Result<String>) -> Option<f32> {
+    let meminfo = lectura.ok()?;
+    let mut totales = meminfo
+        .lines()
+        .filter_map(|linea| linea.strip_prefix("MemTotal:"));
+    let mut campos = totales.next()?.split_whitespace();
+    if totales.next().is_some() {
+        return None;
+    }
+    let cantidad = campos.next()?;
+    if !cantidad.bytes().all(|b| b.is_ascii_digit())
+        || campos.next() != Some("kB")
+        || campos.next().is_some()
+    {
+        return None;
+    }
+    // El rango entero de u64 cabe como f32 finito; la conversión conserva la
+    // unidad histórica (GiB), sin aceptar NaN, infinitos ni cantidades negativas.
+    let kb = cantidad.parse::<u64>().ok()?;
+    (kb > 0).then_some(kb as f32 / 1024.0 / 1024.0)
+}
 
 /// `nproc`: número de hilos lógicos que ve el sistema.
 pub fn count_cpu_threads(cpuinfo: &str) -> Option<u32> {
@@ -319,6 +337,70 @@ impl Hardware {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn seg06_memtotal_valido_conserva_la_cantidad() {
+        for (texto, esperado) in [
+            ("MemTotal:       16777216 kB\nMemFree: 1 kB\n", 16.0),
+            ("MemTotal:\t16252928 kB\n", 15.5),
+            ("MemTotal: 1048576 kB\n", 1.0),
+        ] {
+            assert_eq!(ram_desde_meminfo(Ok(texto.into())), Some(esperado));
+        }
+    }
+
+    #[test]
+    fn seg06_memtotal_ausente_no_inventa_cero() {
+        for texto in ["", "MemFree: 16777216 kB", "MemTotalExtra: 16777216 kB"] {
+            assert_eq!(ram_desde_meminfo(Ok(texto.into())), None);
+        }
+    }
+
+    #[test]
+    fn seg06_lectura_fallida_no_inventa_cero() {
+        for clase in [
+            std::io::ErrorKind::PermissionDenied,
+            std::io::ErrorKind::NotFound,
+            std::io::ErrorKind::InvalidData,
+        ] {
+            assert_eq!(ram_desde_meminfo(Err(std::io::Error::from(clase))), None);
+        }
+    }
+
+    #[test]
+    fn seg06_memtotal_invalido_o_ambiguo_no_acredita_ram() {
+        for texto in [
+            "MemTotal: 0 kB",
+            "MemTotal: -1 kB",
+            "MemTotal: +1 kB",
+            "MemTotal: NaN kB",
+            "MemTotal: inf kB",
+            "MemTotal: 1.5 kB",
+            "MemTotal: 1e9 kB",
+            "MemTotal: 18446744073709551616 kB",
+            "MemTotal: 16 MB",
+            "MemTotal: 16",
+            "MemTotal: 16 kB extra",
+            "MemTotal: kB",
+            "MemTotal: 1 kB\nMemTotal: 2 kB",
+            "MemTotal: inválido\nMemTotal: 16777216 kB",
+        ] {
+            assert_eq!(ram_desde_meminfo(Ok(texto.into())), None, "{texto}");
+        }
+    }
+
+    #[test]
+    fn seg06_hardware_serializa_ram_desconocida_como_null() {
+        let hw = Hardware::default();
+        let json = serde_json::to_value(&hw).unwrap();
+        assert_eq!(json.get("ram_gb"), Some(&serde_json::Value::Null));
+        let hw = Hardware {
+            ram_gb: Some(15.5),
+            ..hw
+        };
+        let json = serde_json::to_value(hw).unwrap();
+        assert_eq!(json["ram_gb"].as_f64(), Some(15.5));
+    }
 
     const CPUINFO_6C12T: &str = "processor\t: 0\nphysical id\t: 0\ncore id\t\t: 0\ncpu cores\t: 6\nflags\t\t: fpu vme avx avx2 sse4_2\n\nprocessor\t: 1\nphysical id\t: 0\ncore id\t\t: 1\ncpu cores\t: 6\nflags\t\t: fpu avx avx2\n";
 

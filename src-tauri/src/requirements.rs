@@ -54,7 +54,7 @@ pub struct RequirementCheck {
     pub tier: String,
     /// Qué pide el juego ("8 GB RAM").
     pub required: String,
-    /// Qué tiene la máquina ("15.6 GB"), ya formateado.
+    /// Qué tiene la máquina ("15.6 GB"), ya formateado; vacío si la RAM es desconocida.
     pub actual: String,
     pub verdict: Verdict,
     /// Frase corta para la UI ("Necesitas 8 GB de RAM y tienes 15.6 GB").
@@ -66,7 +66,8 @@ pub struct RequirementCheck {
 pub struct RequirementsReport {
     /// `None` = Steam no publica requisitos para este juego.
     pub checks: Vec<RequirementCheck>,
-    /// Peor veredicto de todos (el que manda para el banner).
+    /// Veredicto global para el banner. La RAM desconocida ante un mínimo
+    /// evaluable impide confirmar cumplimiento; un fallo acreditado prevalece.
     pub overall: Verdict,
     /// Margen ya aplicado a la comparación, en % (0 si no se aplicó).
     pub proton_margin: u32,
@@ -422,7 +423,8 @@ pub fn fmt_gb(gb: f32) -> String {
 /// Lo que la máquina tiene, ya en las unidades que se comparan.
 #[derive(Debug, Clone, Default)]
 pub struct Machine {
-    pub ram_gb: f32,
+    /// RAM total en GiB; `None` si no se pudo determinar.
+    pub ram_gb: Option<f32>,
     pub vram_mb: Option<u64>,
     pub cpu_threads: Option<u32>,
     pub cpu_cores: Option<u32>,
@@ -526,15 +528,26 @@ pub fn evaluate(
                 // "sin dato" explícito por cada línea rara llenaría la tarjeta
                 // de ruido sin informar de nada.
                 if let Some(req) = parse_size_gb(&r.text) {
-                    checks.push(compare_amount(
-                        "ram",
-                        &r.tier,
-                        req,
-                        machine.ram_gb,
-                        &r.text,
-                        "El juego",
-                        margin,
-                    ));
+                    if let Some(ram) = machine.ram_gb.filter(|v| v.is_finite() && *v > 0.0) {
+                        checks.push(compare_amount(
+                            "ram",
+                            &r.tier,
+                            req,
+                            ram,
+                            &r.text,
+                            "El juego",
+                            margin,
+                        ));
+                    } else {
+                        checks.push(RequirementCheck {
+                            kind: "ram".into(),
+                            tier: r.tier.clone(),
+                            required: r.text.clone(),
+                            actual: String::new(),
+                            verdict: Verdict::Unknown,
+                            detail: "No se ha podido determinar la RAM del equipo.".into(),
+                        });
+                    }
                 }
             }
             "vram" => {
@@ -772,6 +785,19 @@ pub fn evaluate(
         _ => Verdict::Unknown,
     });
 
+    // Un mínimo de RAM evaluable sin dato del equipo impide confirmar el mínimo
+    // global, pero no borra un incumplimiento acreditado en otro componente.
+    // Las demás filas informativas/desconocidas conservan su semántica anterior.
+    let overall = if overall != Verdict::Fail
+        && checks
+            .iter()
+            .any(|c| c.kind == "ram" && c.verdict == Verdict::Unknown)
+    {
+        Verdict::Unknown
+    } else {
+        overall
+    };
+
     let margin_note = if margin == 0 {
         "El juego usa Vulkan nativo: sin margen extra.".to_string()
     } else {
@@ -1006,7 +1032,7 @@ mod tests {
 
     fn maquina(ram: f32, vram_mb: Option<u64>, libre: Option<f32>) -> Machine {
         Machine {
-            ram_gb: ram,
+            ram_gb: Some(ram),
             vram_mb,
             cpu_threads: Some(12),
             cpu_cores: Some(6),
@@ -1015,6 +1041,154 @@ mod tests {
             cpu_name: "AMD Ryzen 5 3600 6-Core Processor".into(),
             gpu_name: "AMD Radeon RX 6800 XT".into(),
             free_disk_gb: libre,
+        }
+    }
+
+    fn requisito_seg06(kind: &str, tier: &str, text: &str) -> Requirement {
+        Requirement {
+            kind: kind.into(),
+            tier: tier.into(),
+            text: text.into(),
+        }
+    }
+
+    #[test]
+    fn seg06_ram_desconocida_emite_unknown_no_fail() {
+        let raw = [requisito_seg06("ram", "minimum", "16 GB RAM")];
+        for ram_gb in [
+            None,
+            Some(0.0),
+            Some(-1.0),
+            Some(f32::NAN),
+            Some(f32::INFINITY),
+        ] {
+            let machine = Machine {
+                ram_gb,
+                ..Machine::default()
+            };
+            let rep = evaluate(&raw, &machine, Some("dxvk"));
+            assert_eq!(rep.overall, Verdict::Unknown);
+            assert_eq!(rep.checks.len(), 1);
+            let ram = &rep.checks[0];
+            assert_eq!(ram.verdict, Verdict::Unknown);
+            assert_eq!(ram.required, "16 GB RAM");
+            assert!(ram.actual.is_empty());
+            assert_eq!(ram.detail, "No se ha podido determinar la RAM del equipo.");
+            let json = serde_json::to_value(&rep).unwrap();
+            assert_eq!(json["overall"], "unknown");
+            assert_eq!(json["checks"][0]["verdict"], "unknown");
+        }
+    }
+
+    #[test]
+    fn seg06_ram_desconocida_impide_confirmar_minimo_global() {
+        let raw = [
+            requisito_seg06("ram", "minimum", "16 GB RAM"),
+            requisito_seg06("vram", "minimum", "8 GB"),
+        ];
+        for (vram_mb, esperado) in [
+            (Some(16384), Verdict::Ok),
+            (Some(8192), Verdict::Tight),
+            (Some(4096), Verdict::Fail),
+        ] {
+            let machine = Machine {
+                vram_mb,
+                ..Machine::default()
+            };
+            let rep = evaluate(&raw, &machine, Some("dxvk"));
+            assert_eq!(rep.checks[0].verdict, Verdict::Unknown);
+            assert_eq!(rep.checks[1].verdict, esperado);
+            let global = if esperado == Verdict::Fail {
+                Verdict::Fail
+            } else {
+                Verdict::Unknown
+            };
+            assert_eq!(rep.overall, global);
+            let inverso = [raw[1].clone(), raw[0].clone()];
+            assert_eq!(evaluate(&inverso, &machine, Some("dxvk")).overall, global);
+        }
+    }
+
+    #[test]
+    fn seg06_sin_minimo_ram_evaluable_conserva_agregacion() {
+        let machine = Machine {
+            free_disk_gb: Some(100.0),
+            ..Machine::default()
+        };
+        for ram in [
+            None,
+            Some(requisito_seg06("ram", "recommended", "16 GB")),
+            Some(requisito_seg06("ram", "minimum", "No especificado")),
+        ] {
+            let mut raw = vec![requisito_seg06("storage", "minimum", "20 GB")];
+            raw.extend(ram);
+            let rep = evaluate(&raw, &machine, Some("dxvk"));
+            assert_eq!(rep.checks.len(), 1);
+            assert_eq!(rep.overall, Verdict::Ok);
+        }
+    }
+
+    #[test]
+    fn seg06_cpu_y_gpu_conocidas_no_sustituyen_la_ram_desconocida() {
+        let raw = [
+            requisito_seg06("ram", "minimum", "16 GB RAM"),
+            requisito_seg06("cpu", "minimum", "Intel i5-4460"),
+            requisito_seg06("gpu", "minimum", "GTX 1060 6GB / RX 580 8GB"),
+        ];
+        let mut machine = maquina(32.0, Some(8192), Some(200.0));
+        // Primero acreditamos que las dos comparaciones sí son positivas.
+        let conocida = evaluate(&raw, &machine, Some("dxvk"));
+        assert_eq!(conocida.checks.len(), 3);
+        assert!(conocida.checks.iter().all(|c| c.verdict == Verdict::Ok));
+        assert_eq!(conocida.overall, Verdict::Ok);
+
+        machine.ram_gb = None;
+        let desconocida = evaluate(&raw, &machine, Some("dxvk"));
+        assert_eq!(desconocida.checks.len(), 3);
+        for check in &desconocida.checks {
+            let esperado = if check.kind == "ram" {
+                Verdict::Unknown
+            } else {
+                Verdict::Ok
+            };
+            assert_eq!(check.verdict, esperado, "{}", check.kind);
+        }
+        assert_eq!(desconocida.overall, Verdict::Unknown);
+    }
+
+    #[test]
+    fn seg06_no_cambia_precedencia_de_otros_datos_desconocidos() {
+        let raw = [
+            requisito_seg06("ram", "minimum", "16 GB RAM"),
+            requisito_seg06("vram", "minimum", "8 GB"),
+        ];
+        let machine = Machine {
+            ram_gb: Some(32.0),
+            ..Machine::default()
+        };
+        let rep = evaluate(&raw, &machine, Some("dxvk"));
+        assert_eq!(rep.checks[0].verdict, Verdict::Ok);
+        assert_eq!(rep.checks[1].verdict, Verdict::Unknown);
+        assert_eq!(rep.overall, Verdict::Ok);
+    }
+
+    #[test]
+    fn seg06_ram_conocida_conserva_margenes_y_veredictos() {
+        let raw = [requisito_seg06("ram", "minimum", "16 GB")];
+        for (ram, api, esperado) in [
+            (16.0, "vulkan", Verdict::Ok),
+            (16.0, "dxvk", Verdict::Tight),
+            (17.0, "vkd3d", Verdict::Tight),
+            (20.0, "vkd3d", Verdict::Ok),
+            (8.0, "vulkan", Verdict::Fail),
+        ] {
+            let machine = Machine {
+                ram_gb: Some(ram),
+                ..Machine::default()
+            };
+            let rep = evaluate(&raw, &machine, Some(api));
+            assert_eq!(rep.checks[0].verdict, esperado);
+            assert_eq!(rep.overall, esperado);
         }
     }
 

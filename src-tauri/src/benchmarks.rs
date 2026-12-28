@@ -4481,6 +4481,13 @@ fn leer_resumen_de_la_grabacion(log_path: &str, ahora: &str) -> Option<ResumenOr
     })
 }
 
+/// Conserva la procedencia de la RAM detectada sin materializar un valor ausente.
+fn ram_para_instantanea(ram_gb: Option<f32>, ahora: &str) -> Option<ConProcedencia<f32>> {
+    ram_gb
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .map(|v| ConProcedencia::nuevo(v, Procedencia::DetectadoEnSistema).con_fecha(ahora))
+}
+
 /// Lee del sistema lo que se pueda del entorno. Lo que no se pueda leer queda en `None`.
 /// `ahora` se sella en cada dato para poder ver si se leyó todo junto o a saltos.
 fn leer_entorno(appid: u32, ahora: &str) -> EntornoInstantanea {
@@ -4492,9 +4499,7 @@ fn leer_entorno(appid: u32, ahora: &str) -> EntornoInstantanea {
     EntornoInstantanea {
         gpu: texto(&hw.gpu).map(detectado),
         cpu: texto(&hw.cpu).map(detectado),
-        ram_gb: (hw.ram_gb > 0.0).then(|| {
-            ConProcedencia::nuevo(hw.ram_gb, Procedencia::DetectadoEnSistema).con_fecha(ahora)
-        }),
+        ram_gb: ram_para_instantanea(hw.ram_gb, ahora),
         kernel: texto(&hw.kernel).map(detectado),
         // `Hardware` no detecta la versión del driver propietario: queda desconocida en
         // lugar de deducirse del nombre de la GPU.
@@ -10043,6 +10048,45 @@ pub(crate) fn instantanea_solo_hardware(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn seg06_ram_instantanea_preserva_ausencia_y_procedencia() {
+        let ahora = "2026-12-28 12:00:00";
+        for ram in [
+            None,
+            Some(0.0),
+            Some(-1.0),
+            Some(f32::NAN),
+            Some(f32::INFINITY),
+        ] {
+            assert_eq!(ram_para_instantanea(ram, ahora), None);
+        }
+        let ram = ram_para_instantanea(Some(15.5), ahora).unwrap();
+        assert_eq!(ram.valor, 15.5);
+        assert_eq!(ram.procedencia, Procedencia::DetectadoEnSistema);
+        assert_eq!(ram.capturado_en.as_deref(), Some(ahora));
+    }
+
+    #[test]
+    fn seg06_entorno_historico_conserva_contrato_de_ram() {
+        for antiguo in [
+            serde_json::json!({}),
+            serde_json::json!({"ram_gb": null}),
+            serde_json::json!({"ram_gb": {"valor": 32.0, "procedencia": "detectado_en_sistema"}}),
+        ] {
+            let entorno: EntornoInstantanea = serde_json::from_value(antiguo.clone()).unwrap();
+            let salida = serde_json::to_value(&entorno).unwrap();
+            if let Some(ram) = antiguo.get("ram_gb").filter(|v| !v.is_null()) {
+                assert_eq!(salida["ram_gb"]["valor"], ram["valor"]);
+                assert_eq!(salida["ram_gb"]["procedencia"], ram["procedencia"]);
+                assert!(salida["ram_gb"]["capturado_en"].is_null());
+            } else {
+                assert!(salida["ram_gb"].is_null());
+            }
+            let vuelta: EntornoInstantanea = serde_json::from_value(salida).unwrap();
+            assert_eq!(vuelta, entorno);
+        }
+    }
 
     /// Cerrojo **único** para todo lo que redirige `THORIAPP_BENCHMARKS_DIR`.
     ///

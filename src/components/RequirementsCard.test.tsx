@@ -29,6 +29,36 @@ function report(over: Partial<RequirementsReport> = {}): RequirementsReport {
 }
 
 describe('RequirementsCard', () => {
+  it('[SEG-06] RAM desconocida no muestra cumplimiento ni incumplimiento global', () => {
+    render(<RequirementsCard report={report({
+      overall: 'unknown',
+      checks: [
+        check({ actual: '', verdict: 'unknown', detail: 'No se ha podido determinar la RAM del equipo.' }),
+        check({ kind: 'storage', required: '20 GB', actual: '100 GB', verdict: 'ok', detail: 'El juego pide 20 GB y tienes 100 GB' }),
+      ],
+    })} />);
+    expect(screen.getByText('Sin dato')).toBeTruthy();
+    expect(screen.getByText('No se ha podido determinar la RAM del equipo.')).toBeTruthy();
+    expect(screen.getByText('Cumple')).toBeTruthy();
+    expect(screen.queryByText('Tu equipo supera el mínimo de Steam')).toBeNull();
+    expect(screen.queryByText('Llegas al mínimo, pero justo')).toBeNull();
+    expect(screen.queryByText('Tu equipo no llega al mínimo de Steam')).toBeNull();
+    expect(screen.queryByText(/→ 0(?:\.0)? GB/)).toBeNull();
+  });
+
+  it('[SEG-06] RAM desconocida no oculta un incumplimiento acreditado', () => {
+    render(<RequirementsCard report={report({
+      overall: 'fail',
+      checks: [
+        check({ actual: '', verdict: 'unknown', detail: 'No se ha podido determinar la RAM del equipo.' }),
+        check({ kind: 'storage', required: '20 GB', actual: '5 GB', verdict: 'fail', detail: 'El juego pide 20 GB y tienes 5 GB.' }),
+      ],
+    })} />);
+    expect(screen.getByText('Tu equipo no llega al mínimo de Steam')).toBeTruthy();
+    expect(screen.getByText('Sin dato')).toBeTruthy();
+    expect(screen.getByText('No cumple')).toBeTruthy();
+  });
+
   it('dice en voz alta cuando el equipo no llega al mínimo', () => {
     render(
       <RequirementsCard

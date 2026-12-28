@@ -42,7 +42,9 @@ export function GameHeaderControls({ hardware, perfiles }: GameHeaderControlsPro
             </div>
             <div className="min-w-0">
               <dt className="text-[var(--text-muted)]">RAM</dt>
-              <dd className="break-words font-semibold text-[var(--text)]">{hardware.ram_gb.toFixed(1)} GB</dd>
+              <dd className="break-words font-semibold text-[var(--text)]">
+                {hardware.ram_gb == null ? 'Sin dato' : `${hardware.ram_gb.toFixed(1)} GB`}
+              </dd>
             </div>
             <div className="min-w-0">
               <dt className="text-[var(--text-muted)]">Kernel</dt>

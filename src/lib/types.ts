@@ -6,7 +6,8 @@ export interface Hardware {
   gpu: string;
   vendor: string;
   cpu: string;
-  ram_gb: number;
+  /** RAM total detectada; null si no se pudo determinar. */
+  ram_gb: number | null;
   kernel: string;
   distro: string;
   session: string;

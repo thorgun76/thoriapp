@@ -915,6 +915,10 @@ Dos fuentes que **no se mezclan**: lo que registró MangoHud y lo detectado al a
   `src-tauri/src/cpu_rank.rs` (`CPUS`), `src-tauri/src/gpu_rank.rs` (`GPUS`).
 - **IPC**: `get_hardware` (en `main.rs`).
 - **Contrato TS**: `src/lib/types.ts::Hardware`, `HardwareResponse`.
+- **SEG-06**: `hw.rs::ram_desde_meminfo` valida `MemTotal` (kB positivos, sin
+  ambigüedad); `Hardware.ram_gb` es `Option<f32>` y viaja como `number | null`.
+  `GameHeaderControls.tsx` muestra «Sin dato» si falta RAM; `benchmarks.rs::ram_para_instantanea`
+  conserva ausencia y procedencia sin cambiar el esquema histórico.
 - **Cliente**: `api.getHardware`.
 - **Hook/UI**: `src/hooks/useHardware.ts` → `src/components/DashboardView.tsx`,
   `RankingCard.tsx`, `GameCard.tsx`.
@@ -935,6 +939,11 @@ Dos fuentes que **no se mezclan**: lo que registró MangoHud y lo detectado al a
 - **Cliente**: `api.getAnticheatInfo`, `getProtonPulseReports`, `getRequirements`.
 - **Hook/UI**: `src/hooks/useGameDetails.ts` → `src/components/CompatTab.tsx`,
   `ProtonPulseCard.tsx`, `RequirementsCard.tsx`.
+- **SEG-06**: `Machine.ram_gb` opcional; `evaluate` mantiene márgenes existentes,
+  emite `Unknown` si el mínimo de RAM es evaluable pero falta la RAM del equipo,
+  e impide confirmar el mínimo global salvo que exista un `Fail` acreditado.
+  Regresiones `seg06_*` en `hw.rs`, `requirements.rs`, `benchmarks.rs` y
+  `[SEG-06]` en `GameHeaderControls.test.tsx` y `RequirementsCard.test.tsx`.
 - **Lógica pura TS**: `src/lib/anticheat.ts`.
 - **Tests**: `anticheat.rs::tests`, `proton_pulse.rs::tests`, `requirements.rs::tests`,
   `net.rs::tests` · `components/CompatTab.test.tsx`, `ProtonPulseCard.test.tsx`,
