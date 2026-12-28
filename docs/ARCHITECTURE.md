@@ -686,4 +686,4 @@ código.
 - `tests/fixtures/mangohud/` — grabaciones reales; **no se modifican ni se borran**.
 - `src-tauri/src/fixtures_procesos.rs` — topologías de `/proc` de prueba, no código de
   producción.
-- `thoriapp-benchmark-prototipo-v2.html` — prototipo suelto, no forma parte del build.
+- `thoriapp-benchmark-prototipo-v2.html` — prototipo histórico no versionado, archivado fuera del repositorio; no forma parte del build. Se conserva su regla de exclusión en `.gitignore`.
