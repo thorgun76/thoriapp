@@ -14,6 +14,7 @@
 // se puede poner en un <img>: haría falta habilitar el protocolo `asset` y la
 // CSP. Así el frontend recibe un `src` que funciona sin permisos extra.
 
+use crate::launchers::{soportado, soportado_con, PoliticaDeSoporte};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -416,14 +417,21 @@ fn steam_cover_in(cache: &Path, appid: u32) -> Option<String> {
     None
 }
 
-/// Conserva el fallback local anterior, sin cambiar las ramas de otros launchers.
+/// Conserva el fallback local solo cuando Lutris está soportado.
 fn steam_o_lutris(
+    politica: PoliticaDeSoporte,
     appid: Option<u32>,
     steam: impl FnOnce(u32) -> Option<String>,
     lutris: impl FnOnce(&str) -> Option<String>,
 ) -> Option<String> {
     let id = appid?;
-    steam(id).or_else(|| lutris(&format!("steam-{id}")))
+    steam(id).or_else(|| {
+        if soportado_con(politica, "lutris") {
+            lutris(&format!("steam-{id}"))
+        } else {
+            None
+        }
+    })
 }
 
 // ==================== HERONITE ====================
@@ -813,18 +821,40 @@ fn subdirs_ordenados(dir: &Path) -> Vec<String> {
     subdirs
 }
 
-/// Vuelca qué carpetas y archivos de carátulas existen realmente.
-///
-/// Sin esto, saber por qué un juego sale con el icono de mando obliga a adivinar
-/// nombres de archivo. Se ejecuta bajo demanda (botón de la UI), no en cada
-/// arranque, y no lee imágenes: solo lista rutas.
+/// Diagnóstico bajo demanda de las fuentes soportadas. No lee imágenes.
 pub fn diagnose() -> String {
+    diagnose_segun(
+        soportado,
+        [
+            ("steam", "Steam", diagnose_steam),
+            ("lutris", "Lutris", diagnose_lutris),
+            ("heroic", "Heroic", diagnose_heroic),
+            ("heronite", "Heronite", diagnose_heronite),
+        ],
+    )
+}
+
+type FuenteDiagnostico<'a> = (&'a str, &'a str, fn() -> String);
+
+/// Las consultas son diferidas: una fuente deshabilitada no se inspecciona.
+fn diagnose_segun(
+    politica: PoliticaDeSoporte,
+    fuentes: [FuenteDiagnostico<'_>; 4],
+) -> String {
     let mut out = String::from("=== Carátulas: diagnóstico ===\n");
+    for (lanzador, titulo, consultar) in fuentes {
+        out.push_str(&format!("\n-- {titulo} --\n"));
+        if soportado_con(politica, lanzador) {
+            out.push_str(&consultar());
+        } else {
+            out.push_str("Deshabilitado por la política de soporte.\n");
+        }
+    }
+    out
+}
 
-    out.push_str("\n-- Steam --\n");
-    out.push_str(&diagnose_steam());
-
-    out.push_str("\n-- Lutris --\n");
+fn diagnose_lutris() -> String {
+    let mut out = String::new();
     for dir in lutris_cover_dirs() {
         out.push_str(&format!("{}: {}\n", dir.display(), if dir.is_dir() { "existe" } else { "no existe" }));
         if dir.is_dir() {
@@ -833,8 +863,11 @@ pub fn diagnose() -> String {
             }
         }
     }
+    out
+}
 
-    out.push_str("\n-- Heroic --\n");
+fn diagnose_heroic() -> String {
+    let mut out = String::new();
     for dir in heroic_dirs() {
         out.push_str(&format!("{}: {}\n", dir.display(), if dir.is_dir() { "existe" } else { "no existe" }));
         if !dir.is_dir() {
@@ -866,8 +899,11 @@ pub fn diagnose() -> String {
             }
         }
     }
+    out
+}
 
-    out.push_str("\n-- Heronite --\n");
+fn diagnose_heronite() -> String {
+    let mut out = String::new();
     // Heronite guarda el arte como URL en sus JSONs y `images-cache` es la
     // caché HTTP de esas URLs (nombre = SHA-256 de la URL). Para que este
     // diagnóstico sirva de algo se muestra cada juego con la URL de arte que
@@ -1016,7 +1052,6 @@ pub fn diagnose() -> String {
             ));
         }
     }
-
     out
 }
 
@@ -1067,8 +1102,8 @@ pub fn local_cover(launcher: &str, appid: Option<u32>, key: &str) -> Option<Stri
 /// Igual que [`local_cover`], con el runner del launcher (`gog`, `sideload`...).
 /// Heronite indexa su arte por `"<runner>:<appName>"`, así que sin el runner
 /// solo se encontraría el arte guardado bajo la clave sin prefijo.
-/// Punto de entrada de `get_local_cover`: valida lo que manda el frontend antes
-/// de tocar el disco.
+/// Punto de entrada de `get_local_cover`: aplica la política central de soporte
+/// y valida lo que manda el frontend antes de tocar el disco.
 ///
 /// `key` y `runner` los decide la UI, así que se tratan como dato no confiable.
 /// `key` lleva candidatas separadas por `|`: basta con que **una** sea insegura
@@ -1080,6 +1115,42 @@ pub fn local_cover_with_runner(
     key: &str,
     runner: Option<&str>,
 ) -> Option<String> {
+    local_cover_segun(
+        soportado,
+        launcher,
+        appid,
+        key,
+        runner,
+        ConsultasCaratula {
+            steam: steam_cover,
+            lutris: lutris_cover,
+            heroic: heroic_cover,
+            heronite: heronite_cover_with_runner,
+        },
+    )
+}
+
+/// Consultas diferidas para probar la frontera real sin disco ni red.
+struct ConsultasCaratula {
+    steam: fn(u32) -> Option<String>,
+    lutris: fn(&str) -> Option<String>,
+    heroic: fn(&str) -> Option<String>,
+    heronite: fn(&str, Option<&str>) -> Option<String>,
+}
+
+/// Autoriza y valida antes de ejecutar la consulta, incluso la de caché local.
+fn local_cover_segun(
+    politica: PoliticaDeSoporte,
+    launcher: &str,
+    appid: Option<u32>,
+    key: &str,
+    runner: Option<&str>,
+    consultas: ConsultasCaratula,
+) -> Option<String> {
+    if !soportado_con(politica, launcher) {
+        return None;
+    }
+
     // Cada candidata se valida por separado: `build_lutris_cover_key` y el escaneo
     // de Heronite ya generan `slug|slug` y claves tipo `steam_123|titulo`.
     if key
@@ -1102,12 +1173,12 @@ pub fn local_cover_with_runner(
     }
 
     match launcher {
-        "lutris" => lutris_cover(key),
-        "heroic" => heroic_cover(key),
-        "heronite" => heronite_cover_with_runner(key, runner),
+        "lutris" => (consultas.lutris)(key),
+        "heroic" => (consultas.heroic)(key),
+        "heronite" => (consultas.heronite)(key, runner),
         // Steam guarda el arte de su biblioteca en `appcache/librarycache`.
-        // Se prueba antes que el CDN porque es el que el usuario ve.
-        _ => steam_o_lutris(appid, steam_cover, lutris_cover),
+        "steam" => steam_o_lutris(politica, appid, consultas.steam, consultas.lutris),
+        _ => None,
     }
 }
 
@@ -1123,26 +1194,190 @@ mod tests {
         assert!(heroic_cover("../../x").is_none());
     }
 
+    fn consultas_prohibidas() -> ConsultasCaratula {
+        ConsultasCaratula {
+            steam: |_| panic!("no debe consultar Steam"),
+            lutris: |_| panic!("no debe consultar Lutris"),
+            heroic: |_| panic!("no debe consultar Heroic"),
+            heronite: |_, _| panic!("no debe consultar Heronite"),
+        }
+    }
+
     #[test]
     fn local_cover_valida_lo_que_manda_el_frontend() {
-        // Ninguna de estas debe llegar al disco. No hace falta que el archivo
-        // exista: si la validación falla, se corta antes de mirar carpetas.
-        assert!(local_cover_with_runner("lutris", None, "../../../etc/passwd", None).is_none());
-        assert!(local_cover_with_runner("lutris", None, "ok|../../secreto", None).is_none());
-        assert!(local_cover_with_runner("heroic", None, "a/b", None).is_none());
-        // El runner tampoco puede traer ruta: solo es prefijo de una clave JSON.
-        assert!(
-            local_cover_with_runner("heronite", None, "juego", Some("../legendary")).is_none()
-        );
+        // Política permisiva: el rechazo debe venir de la validación de datos,
+        // no de la deshabilitación de los lanzadores externos.
+        let politica = crate::launchers::todos_los_lanzadores;
+        for (launcher, key, runner) in [
+            ("lutris", "../../../etc/passwd", None),
+            ("lutris", "ok|../../secreto", None),
+            ("heroic", "a/b", None),
+            ("heronite", "juego", Some("../legendary")),
+        ] {
+            assert!(local_cover_segun(
+                politica,
+                launcher,
+                None,
+                key,
+                runner,
+                consultas_prohibidas(),
+            )
+            .is_none());
+        }
     }
 
     #[test]
     fn local_cover_acepta_una_clave_con_varias_candidatas() {
-        // `slug|slug-timestamp|123` es lo que genera el escáner de Lutris.
-        assert!(local_cover_with_runner("lutris", None, "a|b|c", None).is_none());
-        // ...pero solo porque no existe la imagen, no porque se rechace la clave.
+        let resultado = local_cover_segun(
+            crate::launchers::todos_los_lanzadores,
+            "lutris",
+            None,
+            "a|b|c",
+            None,
+            ConsultasCaratula {
+                lutris: |key| {
+                    assert_eq!(key, "a|b|c");
+                    Some("consultada".into())
+                },
+                ..consultas_prohibidas()
+            },
+        );
+        assert_eq!(resultado.as_deref(), Some("consultada"));
         assert!(is_safe_cover_name("a"));
         assert!(is_safe_cover_name("steam_123|titulo con espacios"));
+    }
+
+    #[test]
+    fn seg09_no_consulta_lanzadores_deshabilitados_ni_desconocidos() {
+        for launcher in ["lutris", "heroic", "heronite", "desconocido", "", "Steam"] {
+            assert!(local_cover_segun(
+                soportado,
+                launcher,
+                Some(42),
+                "juego",
+                None,
+                consultas_prohibidas(),
+            )
+            .is_none());
+        }
+    }
+
+    #[test]
+    fn seg09_steam_admitido_y_clave_invalida_rechazada() {
+        assert_eq!(
+            local_cover_segun(
+                soportado,
+                "steam",
+                Some(42),
+                "juego",
+                None,
+                ConsultasCaratula {
+                    steam: |id| {
+                        assert_eq!(id, 42);
+                        Some("steam".into())
+                    },
+                    ..consultas_prohibidas()
+                },
+            )
+            .as_deref(),
+            Some("steam")
+        );
+        assert!(local_cover_segun(
+            soportado,
+            "steam",
+            Some(42),
+            "../juego",
+            None,
+            consultas_prohibidas(),
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn seg09_desconocido_no_es_steam_aun_con_politica_permisiva() {
+        assert!(local_cover_segun(
+            crate::launchers::todos_los_lanzadores,
+            "desconocido",
+            Some(42),
+            "juego",
+            None,
+            consultas_prohibidas(),
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn seg09_ramas_externas_conservadas_con_politica_permisiva() {
+        let politica = crate::launchers::todos_los_lanzadores;
+        for launcher in ["lutris", "heroic", "heronite"] {
+            let resultado = local_cover_segun(
+                politica,
+                launcher,
+                Some(42),
+                "juego",
+                Some("gog"),
+                ConsultasCaratula {
+                    steam: |_| panic!("no debe consultar Steam"),
+                    lutris: |key| {
+                        assert_eq!(key, "juego");
+                        Some("lutris".into())
+                    },
+                    heroic: |key| {
+                        assert_eq!(key, "juego");
+                        Some("heroic".into())
+                    },
+                    heronite: |key, runner| {
+                        assert_eq!(key, "juego");
+                        assert_eq!(runner, Some("gog"));
+                        Some("heronite".into())
+                    },
+                },
+            );
+            assert_eq!(resultado.as_deref(), Some(launcher));
+        }
+    }
+
+    #[test]
+    fn seg09_diagnostico_no_consulta_fuentes_deshabilitadas() {
+        fn prohibido() -> String {
+            panic!("no debe consultar una fuente deshabilitada")
+        }
+        let resultado = diagnose_segun(
+            soportado,
+            [
+                ("steam", "Steam", || "steam consultado\n".into()),
+                ("lutris", "Lutris", prohibido),
+                ("heroic", "Heroic", prohibido),
+                ("heronite", "Heronite", prohibido),
+            ],
+        );
+        assert_eq!(
+            resultado,
+            concat!(
+                "=== Carátulas: diagnóstico ===\n",
+                "\n-- Steam --\nsteam consultado\n",
+                "\n-- Lutris --\nDeshabilitado por la política de soporte.\n",
+                "\n-- Heroic --\nDeshabilitado por la política de soporte.\n",
+                "\n-- Heronite --\nDeshabilitado por la política de soporte.\n",
+            )
+        );
+    }
+
+    #[test]
+    fn seg09_diagnostico_conserva_consultas_con_politica_permisiva() {
+        let resultado = diagnose_segun(
+            crate::launchers::todos_los_lanzadores,
+            [
+                ("steam", "Steam", || "steam consultado\n".into()),
+                ("lutris", "Lutris", || "lutris consultado\n".into()),
+                ("heroic", "Heroic", || "heroic consultado\n".into()),
+                ("heronite", "Heronite", || "heronite consultado\n".into()),
+            ],
+        );
+        for launcher in ["steam", "lutris", "heroic", "heronite"] {
+            assert!(resultado.contains(&format!("{launcher} consultado\n")));
+        }
+        assert!(!resultado.contains("Deshabilitado"));
     }
 
     #[test]
@@ -1571,14 +1806,48 @@ mod tests {
 
     #[test]
     fn steam_conserva_fallback_sin_depender_de_home() {
-        assert_eq!(steam_o_lutris(Some(42), |_| None, |key| {
-            assert_eq!(key, "steam-42");
-            Some("lutris".into())
-        }).as_deref(), Some("lutris"));
-        assert_eq!(steam_o_lutris(Some(42), |_| Some("steam".into()), |_| {
-            panic!("no debe consultar Lutris")
-        }).as_deref(), Some("steam"));
-        assert!(steam_o_lutris(None, |_| panic!(), |_| panic!()).is_none());
+        let politica = crate::launchers::todos_los_lanzadores;
+        assert_eq!(
+            steam_o_lutris(politica, Some(42), |_| None, |key| {
+                assert_eq!(key, "steam-42");
+                Some("lutris".into())
+            })
+            .as_deref(),
+            Some("lutris")
+        );
+        assert_eq!(
+            steam_o_lutris(politica, Some(42), |_| Some("steam".into()), |_| {
+                panic!("no debe consultar Lutris")
+            })
+            .as_deref(),
+            Some("steam")
+        );
+        assert!(steam_o_lutris(politica, None, |_| panic!(), |_| panic!()).is_none());
+    }
+
+    #[test]
+    fn seg09_steam_sin_fallback_a_lutris_deshabilitado() {
+        assert!(local_cover_segun(
+            soportado,
+            "steam",
+            Some(42),
+            "juego",
+            None,
+            ConsultasCaratula {
+                steam: |_| None,
+                ..consultas_prohibidas()
+            },
+        )
+        .is_none());
+        assert!(local_cover_segun(
+            soportado,
+            "steam",
+            None,
+            "juego",
+            None,
+            consultas_prohibidas(),
+        )
+        .is_none());
     }
 
     #[test]

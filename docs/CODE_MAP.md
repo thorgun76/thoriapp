@@ -129,7 +129,11 @@ Unifica Steam, Lutris, Heroic y Heronite en un solo formato de juego.
   de `librarycache`; selección determinista: calidad del recurso en orden
   `library_capsule_2x.jpg` → `library_capsule.jpg` → `library_600x900.jpg`, subdirectorios
   ordenados por nombre (`subdirs_ordenados`) para desempatar; se conserva el fallback local
-  preexistente de Lutris (`steam_o_lutris`) tras intentar la carátula de Steam).
+  preexistente de Lutris (`steam_o_lutris`) tras intentar la carátula de Steam **solo si
+  Lutris está soportado**). SEG-09: `local_cover_segun` aplica la política central antes
+  de ejecutar las consultas diferidas de `ConsultasCaratula`; `diagnose_segun` difiere las de
+  `diagnose_steam`, `diagnose_lutris`, `diagnose_heroic` y `diagnose_heronite` hasta verificar
+  el soporte. Las regresiones `covers.rs::tests::seg09_*` comprueban la frontera y el fallback.
 - **IPC**: `scan_library`, `scan_external_launchers`, `refresh_library`,
   `reescaneo_de_biblioteca` (INC-06.B.1), `search_store`,
   `steam_launch_options`, `steam_launch_options_para_juego`,
