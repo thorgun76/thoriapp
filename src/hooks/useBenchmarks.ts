@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../lib/api';
 import { registroDeMarcas } from './registroDeMarcas';
+import { invalidarRecuentoDeBenchmarks, leerHistorialGlobal } from './recuentoDeBenchmarks';
 import type { ContextoDeCaptura } from '../lib/api';
 import type {
   Benchmark,
@@ -270,7 +271,7 @@ export function useBenchmarks({
       const hayJuego = currentAppid !== undefined && currentAppid !== null;
       const list = hayJuego
         ? await api.loadBenchmarksForGame({ appid: currentAppid, gameName: currentGameName })
-        : await api.loadBenchmarks();
+        : await leerHistorialGlobal();
       setBenchmarks(list);
       setError(null);
       // C.1.D.1.B: quien llama tiene que saber si el historial se refrescó de verdad. Antes
@@ -534,6 +535,10 @@ export function useBenchmarks({
           steamCommand,
           notes: notes || null,
           contexto,
+        }).catch(e => {
+          // Un rechazo de transporte no acredita que Rust no haya escrito.
+          invalidarRecuentoDeBenchmarks();
+          throw e;
         });
 
         // Una grabación con desenlace definitivo queda marcada como conocida, **también**
@@ -611,6 +616,7 @@ export function useBenchmarks({
             // El refresco es un paso **posterior** a una persistencia ya confirmada. Si
             // falla, la grabación sigue guardada: no puede convertirse en un guardado
             // fallido ni en `null`.
+            invalidarRecuentoDeBenchmarks();
             const refrescado = await load();
             if (!refrescado) {
               onNotify?.('Grabación guardada, pero no se pudo actualizar el historial.');
@@ -668,7 +674,7 @@ export function useBenchmarks({
   const remove = useCallback(
     async (id: string) => {
       try {
-        await api.deleteBenchmark(id);
+        await api.deleteBenchmark(id).finally(invalidarRecuentoDeBenchmarks);
         onNotify?.('✓ Benchmark eliminado');
         await load();
       } catch (e) {
@@ -680,7 +686,7 @@ export function useBenchmarks({
 
   const removeAll = useCallback(async () => {
     try {
-      await api.deleteAllBenchmarks();
+      await api.deleteAllBenchmarks().finally(invalidarRecuentoDeBenchmarks);
       onNotify?.(`✓ Se eliminaron ${benchmarks.length} benchmarks`);
       await load();
       // C.1.D.1.A: el borrado de benchmarks **no** toca las comparaciones guardadas, así
@@ -703,7 +709,7 @@ export function useBenchmarks({
       const borradas = await api.deleteBenchmarksForGame({
         appid: currentAppid ?? 0,
         gameName: currentGameName ?? '',
-      });
+      }).finally(invalidarRecuentoDeBenchmarks);
       onNotify?.(
         borradas ? `✓ Se eliminaron ${borradas} pruebas de este juego` : 'No había pruebas que borrar'
       );

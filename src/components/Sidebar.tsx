@@ -8,7 +8,9 @@ interface SidebarProps {
   sidebarView: SidebarView;
   /** true si hay un juego abierto (la biblioteca muestra la vista de juego). */
   hasCurrentGame: boolean;
-  profilesCount: number;
+  libraryCount?: number;
+  profilesCount?: number;
+  benchmarksCount?: number;
   onNavigate: (view: SidebarView) => void;
   /** Estado del observador de procesos, si la app ya lo ha consultado. */
   observador?: EstadoObservador | null;
@@ -27,15 +29,17 @@ interface NavItem {
 export function Sidebar({
   sidebarView,
   hasCurrentGame,
+  libraryCount,
   profilesCount,
+  benchmarksCount,
   onNavigate,
   observador,
   onCambiarObservador,
 }: SidebarProps) {
   const items: NavItem[] = [
-    { view: 'library', label: 'Mi biblioteca', icon: Home },
+    { view: 'library', label: 'Mi biblioteca', icon: Home, badge: libraryCount },
     { view: 'profiles', label: 'Perfiles', icon: Star, badge: profilesCount },
-    { view: 'benchmarks', label: 'Benchmarks', icon: Activity },
+    { view: 'benchmarks', label: 'Benchmarks', icon: Activity, badge: benchmarksCount },
   ];
 
   return (
@@ -73,6 +77,8 @@ export function Sidebar({
                 <button
                   key={view}
                   type="button"
+                  aria-label={label}
+                  aria-describedby={badge === undefined ? undefined : `sidebar-recuento-${view}`}
                   onClick={() => onNavigate(view)}
                   className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors ${
                     active
@@ -82,8 +88,8 @@ export function Sidebar({
                 >
                   <Icon className="w-4 h-4" />
                   <span>{label}</span>
-                  {badge !== undefined && badge > 0 && (
-                    <span className="ml-auto text-xs bg-action/20 text-[var(--action)] px-2 py-0.5 rounded-full">
+                  {badge !== undefined && (
+                    <span id={`sidebar-recuento-${view}`} className="ml-auto text-xs bg-action/20 text-[var(--action)] px-2 py-0.5 rounded-full">
                       {badge}
                     </span>
                   )}

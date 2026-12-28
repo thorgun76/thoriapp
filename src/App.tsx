@@ -76,6 +76,7 @@ import { useRuntimeEnv } from './hooks/useRuntimeEnv';
 import { useRecogidaAutomatica } from './hooks/useRecogidaAutomatica';
 import { leerWarmup } from './lib/warmup';
 import { useBenchmarksConContexto } from './hooks/useBenchmarksConContexto';
+import { useRecuentoDeBenchmarks } from './hooks/recuentoDeBenchmarks';
 import { usarOpcionesSteam } from './hooks/useSteamLaunch';
 import {
   claveJuego,
@@ -2114,8 +2115,10 @@ function App() {
     ? [...filteredLib, ...filteredExternalGames]
     : filteredLib;
 
-  // Total real de la biblioteca (sin filtrar), para el contador de arriba.
-  const libraryTotal = showExternalGames ? library.length + externalGames.length : library.length;
+  // Total de la biblioteca soportada y aceptada, independiente de los filtros.
+  // Una cobertura limitada o fallida no acredita un total completo.
+  const libraryTotal = derivado.fuentesSoportadas.length > 0 && !derivado.avisoDeCobertura
+    ? derivado.totalVisible : undefined;
 
   /**
    * Payload del perfil tal como está ahora.
@@ -2980,6 +2983,8 @@ function App() {
         }
       : null;
 
+  const benchmarksCount = useRecuentoDeBenchmarks();
+
   /**
    * Guardado compartido: lo usan la vista de pruebas y la recogida automática. Es **una**
    * instancia, así que un guardado hecho a mano y uno automático pasan por el mismo flujo y
@@ -3121,7 +3126,9 @@ function App() {
       <Sidebar
         sidebarView={sidebarView}
         hasCurrentGame={!!current}
-        profilesCount={profiles.length}
+        libraryCount={libraryTotal}
+        profilesCount={estadoDeLectura.tipo === 'disponible' ? profiles.length : undefined}
+        benchmarksCount={benchmarksCount}
         onNavigate={navegarSeccion}
         observador={estadoObservador}
         onCambiarObservador={cambiarObservador}
@@ -3133,8 +3140,6 @@ function App() {
           query={query}
           suggestions={suggestions}
           showSuggestions={showSug}
-          gameCount={libraryTotal}
-          matchedCount={combinedLibrary.length}
           scanningLaunchers={scanningInstalado || historicos.estado === 'cargando'}
           hardware={hw}
           onQueryChange={handleQueryChange}
@@ -3192,7 +3197,7 @@ function App() {
                   // La vista recibe `games` ya filtrada, así que necesita saber si el vacío
                   // viene de la búsqueda, de la plataforma o de que no hay nada instalado.
                   // `detectedTotal` es lo detectado **sin** aplicar visibilidad de launchers:
-                  // con los externos ocultos, `libraryTotal` sería 0 y se diría «no hay
+                  // con los externos ocultos, el total de la rejilla podría ser 0 y se diría «no hay
                   // juegos instalados» aunque sí los hubiera.
                   queryActive={query.trim() !== ''}
                   detectedTotal={library.length + externalGames.length}

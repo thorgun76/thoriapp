@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
 import { Gamepad2 } from 'lucide-react';
 import type { JuegoConDatos } from '../lib/api';
 import { useLocalCover } from '../hooks/useLocalCover';
+import { useCaratulaVisible } from '../hooks/useCaratulaVisible';
 import { coverUrl } from './GameCard';
 
 /**
@@ -37,22 +37,8 @@ export function GameCardHistorica({
     ? { launcher: 'steam', appid: juego.appid, name: juego.etiqueta }
     : null;
   const localCover = useLocalCover(coverRef);
-  // Mientras se consulta el disco no se pinta el CDN para no cambiar de imagen de
-  // golpe cuando llega la local (mismo criterio que `GameCard`).
-  const waitingLocal = localCover === undefined;
-
-  // Orden: carátula local de Steam -> `coverUrl(appid)` -> marcador. `coverUrl` solo
-  // devuelve URL con AppID > 0: un juego externo, o uno agrupado por nombre, se queda
-  // con el marcador en vez de pedir una carátula de Steam que no es suya.
-  const cdn = coverUrl(juego.appid ?? undefined);
-  const [failedSources, setFailedSources] = useState<string[]>([]);
-  useEffect(() => {
-    setFailedSources([]);
-  }, [localCover, cdn]);
-  const src = waitingLocal ? null : [localCover, cdn].find(
-    (candidate): candidate is string => !!candidate && !failedSources.includes(candidate)
-  ) ?? null;
-  const showCover = src !== null;
+  // Solo se prueba el CDN si Rust acreditó un AppID positivo.
+  const { src, visible: showCover, ref, onLoad, onError } = useCaratulaVisible(localCover, coverUrl(juego.appid ?? undefined));
 
   const etiquetaPruebas =
     juego.pruebas === 1 ? '1 prueba guardada' : `${juego.pruebas} pruebas guardadas`;
@@ -72,20 +58,25 @@ export function GameCardHistorica({
       aria-label={`${juego.etiqueta}: ${resumen}. Ver pruebas`}
       className="group relative aspect-[3/4] rounded-xl bg-[var(--card)] border border-[var(--border)] hover:border-action/50 hover:scale-[1.02] transition-all motion-reduce:transform-none motion-reduce:transition-none overflow-hidden text-left"
     >
-      {showCover ? (
+      {!showCover && (
+        <div aria-hidden="true" data-caratula="alternativa" className="absolute inset-0 flex items-center justify-center bg-gradient-to-br from-[var(--card)] to-[var(--bg)]">
+          <Gamepad2 className="w-10 h-10 text-[var(--text-dim)] group-hover:text-[var(--action)] transition-colors" />
+        </div>
+      )}
+      {src && (
         <img
+          key={src}
+          ref={ref}
           src={src}
           alt=""
           loading="lazy"
-          onError={() => { if (src) setFailedSources(old => [...old, src]); }}
+          onLoad={onLoad}
+          onError={onError}
+          style={{ visibility: showCover ? 'visible' : 'hidden' }}
           /* La escala de grises va **solo** en la imagen: la tarjeta entera conserva su
              color, su borde y su interacción, así que no se lee como deshabilitada. */
           className="absolute inset-0 w-full h-full object-cover grayscale"
         />
-      ) : (
-        <div className="absolute inset-0 flex items-center justify-center bg-gradient-to-br from-[var(--card)] to-[var(--bg)]">
-          <Gamepad2 className="w-10 h-10 text-[var(--text-dim)] group-hover:text-[var(--action)] transition-colors" />
-        </div>
       )}
 
       {showCover && (

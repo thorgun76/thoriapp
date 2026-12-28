@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Check, Copy, Gamepad2, Zap } from 'lucide-react';
 import type { Game } from '../lib/types';
 import { useLocalCover } from '../hooks/useLocalCover';
+import { useCaratulaVisible } from '../hooks/useCaratulaVisible';
 
 /**
  * Carátula vertical del CDN de Steam (600×900, relación 2:3).
@@ -67,18 +68,7 @@ export function GameCard({
   // Orden: carátula del launcher (la que el usuario ve, puede ser la suya)
   // -> CDN de Steam -> icono de mando.
   const localCover = useLocalCover(game);
-  // Mientras se consulta el disco no se pinta la del CDN para evitar que la
-  // tarjeta cambie de imagen de golpe cuando llega la local.
-  const waitingLocal = localCover === undefined;
-  const cdn = coverUrl(game.appid);
-  const [failedSources, setFailedSources] = useState<string[]>([]);
-  useEffect(() => {
-    setFailedSources([]);
-  }, [localCover, cdn]);
-  const src = waitingLocal ? null : [localCover, cdn].find(
-    (candidate): candidate is string => !!candidate && !failedSources.includes(candidate)
-  ) ?? null;
-  const showCover = src !== null;
+  const { src, visible: showCover, ref, onLoad, onError } = useCaratulaVisible(localCover, coverUrl(game.appid));
 
   return (
     <button
@@ -86,21 +76,25 @@ export function GameCard({
       title={game.name}
       className="group relative aspect-[3/4] rounded-xl bg-[var(--card)] border border-[var(--border)] hover:border-action/50 hover:scale-[1.02] transition-all motion-reduce:transform-none motion-reduce:transition-none overflow-hidden text-left"
     >
-      {/* Carátula: hueco neutro mientras llega la del launcher */}
-      {waitingLocal ? (
-        <div className="absolute inset-0 bg-[var(--card)]" />
-      ) : showCover ? (
+      {/* El marcador cubre tanto la espera como un fallo; la imagen candidata no se
+          pinta hasta que el navegador confirme su carga. */}
+      {!showCover && (
+        <div aria-hidden="true" data-caratula="alternativa" className="absolute inset-0 flex items-center justify-center bg-gradient-to-br from-[var(--card)] to-[var(--bg)]">
+          <Gamepad2 className="w-10 h-10 text-[var(--text-dim)] group-hover:text-[var(--action)] transition-colors" />
+        </div>
+      )}
+      {src && (
         <img
+          key={src}
+          ref={ref}
           src={src}
           alt=""
           loading="lazy"
-          onError={() => { if (src) setFailedSources(old => [...old, src]); }}
+          onLoad={onLoad}
+          onError={onError}
+          style={{ visibility: showCover ? 'visible' : 'hidden' }}
           className="absolute inset-0 w-full h-full object-cover"
         />
-      ) : (
-        <div className="absolute inset-0 flex items-center justify-center bg-gradient-to-br from-[var(--card)] to-[var(--bg)]">
-          <Gamepad2 className="w-10 h-10 text-[var(--text-dim)] group-hover:text-[var(--action)] transition-colors" />
-        </div>
       )}
 
       {/* Con carátula hace falta oscurecer la parte de abajo para leer el

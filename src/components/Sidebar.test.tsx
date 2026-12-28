@@ -272,3 +272,24 @@ describe('Sidebar · interruptor del observador (5.3)', () => {
     });
 
 });
+
+
+describe('Sidebar · VIS-02/03', () => {
+  const base = { sidebarView: 'library' as const, hasCurrentGame: false, onNavigate: vi.fn() };
+  it('muestra los tres recuentos con nombres accesibles estables', () => {
+    const { rerender } = render(<Sidebar {...base} libraryCount={9} profilesCount={19} benchmarksCount={51} />);
+    for (const [nombre, total] of [['Mi biblioteca', '9'], ['Perfiles', '19'], ['Benchmarks', '51']]) {
+      expect(screen.getByRole('button', { name: nombre }).textContent).toContain(total);
+    }
+    rerender(<Sidebar {...base} hasCurrentGame benchmarksCount={52} libraryCount={9} profilesCount={19} />);
+    expect(screen.getByRole('button', { name: 'Benchmarks' }).textContent).toContain('52');
+  });
+  it('distingue un total desconocido de un cero confirmado', () => {
+    const { rerender } = render(<Sidebar {...base} />);
+    const boton = () => screen.getByRole('button', { name: 'Benchmarks' });
+    expect(boton().getAttribute('aria-describedby')).toBeNull();
+    rerender(<Sidebar {...base} benchmarksCount={0} />);
+    expect(boton().textContent).toContain('0');
+    expect(boton().getAttribute('aria-describedby')).toBe('sidebar-recuento-benchmarks');
+  });
+});

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, renderHook, waitFor } from '@testing-library/react';
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import type { Benchmark, GrabacionExpulsada, ResultadoDeGuardado } from '../lib/types';
 import { esElMismoJuegoQueLaFicha } from './useBenchmarks';
 
@@ -27,6 +27,7 @@ vi.mock('../lib/api', () => ({
 }));
 
 import { useBenchmarks } from './useBenchmarks';
+import { useRecuentoDeBenchmarks } from './recuentoDeBenchmarks';
 import { COMPARISONS_CHANGED_EVENT } from './useSavedComparisons';
 
 const PALWORLD = 'mesa_glthread=true game-performance mangohud %command%';
@@ -1178,5 +1179,40 @@ describe('useBenchmarks: origen histórico (R03)', () => {
     const llamadas = saveBenchmark.mock.calls;
     const payload = llamadas[llamadas.length - 1][0] as { launchCommand?: string };
     expect(payload.launchCommand).toBe('');
+  });
+});
+
+
+describe('VIS-02: escrituras contextuales actualizan el total global', () => {
+  it('relee el global tras guardar y tras cada modalidad de borrado, sin contar la lista del juego', async () => {
+    let global = Array.from({ length: 5 }, (_, i) => ({ ...bench(), id: `g${i}` }));
+    const contextual = [bench()];
+    // El mock histórico de este archivo comparte la función para ambas lecturas;
+    // el argumento distingue inequívocamente la contextual de la global.
+    loadBenchmarksForGame.mockImplementation(async (juego?: unknown) => juego ? contextual : global);
+    const contador = renderHook(useRecuentoDeBenchmarks);
+    const ficha = renderHook(() => useBenchmarks({ currentAppid: 1623730, currentGameName: 'Palworld' }));
+    await waitFor(() => {
+      expect(contador.result.current).toBe(5);
+      expect(ficha.result.current.benchmarks).toEqual(contextual);
+    });
+    saveBenchmark.mockImplementationOnce(async () => {
+      global = [...global, { ...bench(), id: 'nueva' }];
+      return guardadaCon(bench(), { total_tras_guardar: 2 });
+    });
+    await act(async () => { await ficha.result.current.analyze('/tmp/vis-02.csv', '', 0); });
+    await waitFor(() => expect(contador.result.current).toBe(6));
+    deleteBenchmark.mockReset().mockImplementationOnce(async () => { global = global.slice(1); });
+    await act(async () => { await ficha.result.current.remove('g0'); });
+    await waitFor(() => expect(contador.result.current).toBe(5));
+    deleteBenchmarksForGame.mockReset().mockImplementationOnce(async () => {
+      global = global.slice(2);
+      return 2;
+    });
+    await act(async () => { await ficha.result.current.removeAllForGame(); });
+    await waitFor(() => expect(contador.result.current).toBe(3));
+    deleteAllBenchmarks.mockReset().mockImplementationOnce(async () => { global = []; });
+    await act(async () => { await ficha.result.current.removeAll(); });
+    await waitFor(() => expect(contador.result.current).toBe(0));
   });
 });

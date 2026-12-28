@@ -6323,3 +6323,26 @@ describe('6.5.F.C.3 ter · retorno lateral a Benchmarks', () => {
     expect(screen.queryByTestId('detalle-grabacion')).toBeNull();
   });
 });
+
+
+describe('6.5.G.F · recuentos globales del sidebar', () => {
+  it('publica los totales al arrancar y conserva el global al abrir una ficha', TIMEOUT, async () => {
+    loadBenchmarks.mockResolvedValue(Array.from({ length: 5 }, (_, i) => bench(`global-${i}`, i + 1)));
+    loadBenchmarksForGame.mockResolvedValue([bench('contextual', 1)]);
+    render(montar());
+    const lateral = within(screen.getByRole('complementary'));
+    const total = (nombre: string) => {
+      const id = lateral.getByRole('button', { name: nombre }).getAttribute('aria-describedby');
+      return id ? document.getElementById(id)?.textContent : undefined;
+    };
+    await waitFor(() => {
+      expect(total('Mi biblioteca')).toBe('2');
+      expect(total('Perfiles')).toBe('2');
+      expect(total('Benchmarks')).toBe('5');
+    });
+    await abrirJuego('Juego A');
+    await waitFor(() => expect(loadBenchmarksForGame).toHaveBeenCalled());
+    expect(total('Benchmarks')).toBe('5');
+    expect(total('Mi biblioteca')).toBe('2');
+  });
+});

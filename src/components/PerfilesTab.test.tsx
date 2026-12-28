@@ -606,6 +606,8 @@ describe('PerfilesTab · lanzador y carátula alternativa (F33/O01)', () => {
     vi.mocked(api.getLocalCover).mockResolvedValue(local);
     const { container } = render(<PerfilesTab {...props()} />);
     await waitFor(() => expect(container.querySelector('img')?.getAttribute('src')).toBe(local));
+    expect(container.querySelector('[data-caratula="alternativa"]')).toBeTruthy();
+    fireEvent.load(container.querySelector('img')!);
     expect(container.querySelector('[data-caratula="alternativa"]')).toBeNull();
   });
 });

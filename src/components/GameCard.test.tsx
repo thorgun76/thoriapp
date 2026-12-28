@@ -34,7 +34,8 @@ describe('coverUrl', () => {
   });
 });
 
-const img = () => screen.queryByRole('img', { hidden: true });
+// La carátula es decorativa y puede estar oculta mientras carga.
+const img = () => document.querySelector('img');
 
 describe('GameCard', () => {
   it('intenta CDN si la imagen local no se decodifica', async () => {
@@ -86,7 +87,7 @@ describe('GameCard', () => {
       <GameCard game={{ appid: 0, name: 'Juego de Heroic', launcher: 'heroic' }} onOpen={() => {}} />
     );
 
-    await waitFor(() => expect(screen.queryByRole('img', { hidden: true })).toBeNull());
+    await waitFor(() => expect(img()).toBeNull());
     expect(screen.getByText('Juego de Heroic')).toBeTruthy();
     expect(screen.getByText('Heroic')).toBeTruthy();
   });
@@ -99,7 +100,7 @@ describe('GameCard', () => {
     );
 
     await waitFor(() => expect(screen.getByText('Sin carátula')).toBeTruthy());
-    expect(screen.queryByRole('img', { hidden: true })).toBeNull();
+    expect(img()).toBeNull();
   });
 
   it('si la carátula de Steam falla, cae al icono de mando', async () => {
@@ -108,7 +109,7 @@ describe('GameCard', () => {
     await waitFor(() => expect(img()).toBeTruthy());
     fireEvent.error(img()!);
 
-    expect(screen.queryByRole('img', { hidden: true })).toBeNull();
+    expect(img()).toBeNull();
     expect(screen.getByText('Juego retirado')).toBeTruthy();
   });
 
@@ -203,4 +204,25 @@ describe('GameCard: invitación a optimizar', () => {
     await waitFor(() => expect(screen.getByText('TF2')).toBeTruthy());
     expect(screen.getAllByRole('button')).toHaveLength(1);
   });
+});
+
+
+it('VIS-01: conserva el marcador hasta load, incluso si falla la primera fuente', async () => {
+  vi.spyOn(api, 'getLocalCover').mockResolvedValue('data:image/jpeg;base64,ROTA');
+  const { container } = render(<GameCard game={{ appid: 480, name: 'Spacewar' }} onOpen={() => {}} />);
+  const alternativa = () => container.querySelector('[data-caratula="alternativa"]');
+  const imagen = () => container.querySelector('img')!;
+  expect(alternativa()).toBeTruthy();
+  await waitFor(() => expect(imagen()?.getAttribute('src')).toContain('ROTA'));
+  expect(imagen().style.visibility).toBe('hidden');
+  fireEvent.error(imagen());
+  expect(imagen().getAttribute('src')).toContain('/apps/480/');
+  expect(imagen().style.visibility).toBe('hidden');
+  expect(alternativa()).toBeTruthy();
+  fireEvent.load(imagen());
+  expect(imagen().style.visibility).toBe('visible');
+  expect(alternativa()).toBeNull();
+  fireEvent.error(imagen());
+  expect(container.querySelector('img')).toBeNull();
+  expect(alternativa()).toBeTruthy();
 });

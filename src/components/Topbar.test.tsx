@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, render } from '@testing-library/react';
+import { cleanup, fireEvent, render } from '@testing-library/react';
 import { Topbar, gpuModel, shortGpu } from './Topbar';
 
 afterEach(cleanup);
@@ -42,7 +42,7 @@ describe('shortGpu', () => {
   });
 });
 
-describe('Topbar: contador de juegos', () => {
+describe('Topbar: contador trasladado al sidebar', () => {
   const props = {
     query: '',
     suggestions: [],
@@ -55,17 +55,29 @@ describe('Topbar: contador de juegos', () => {
     onPickSuggestion: () => {},
   };
 
-  it('sin búsqueda muestra el total', () => {
-    const { getByText } = render(<Topbar {...props} gameCount={120} matchedCount={120} />);
-    expect(getByText('120 juegos')).toBeTruthy();
+  it('no muestra un contador redundante sin búsqueda', () => {
+    const { container } = render(<Topbar {...props} />);
+    expect(container.querySelector('input')).toBeTruthy();
+    expect(container.textContent).not.toMatch(/\d+ juegos/);
   });
 
-  it('con búsqueda muestra cuántos coinciden sobre el total', () => {
-    // Antes el badge mostraba solo el número filtrado y parecía que la
-    // biblioteca encogía al teclear.
-    const { getByText } = render(
-      <Topbar {...props} query="zelda" gameCount={120} matchedCount={3} />
-    );
-    expect(getByText('3 de 120 juegos')).toBeTruthy();
+  it('conserva la búsqueda sin contador filtrado en la cabecera', () => {
+    const { container } = render(<Topbar {...props} query="zelda" />);
+    expect(container.querySelector('input')?.value).toBe('zelda');
+    expect(container.textContent).not.toMatch(/\d+ (?:de \d+ )?juegos/);
+  });
+
+  it('mantiene la miniatura alternativa hasta que la portada se carga', () => {
+    const { container } = render(<Topbar {...props} showSuggestions suggestions={[{ appid: 480, name: 'Spacewar' }]} />);
+    const alternativa = () => container.querySelector('[data-caratula="alternativa"]');
+    const imagen = () => container.querySelector('img')!;
+    expect(alternativa()?.textContent).toBe('S');
+    expect(imagen().style.visibility).toBe('hidden');
+    fireEvent.load(imagen());
+    expect(imagen().style.visibility).toBe('visible');
+    expect(alternativa()).toBeNull();
+    fireEvent.error(imagen());
+    expect(imagen()).toBeNull();
+    expect(alternativa()?.textContent).toBe('S');
   });
 });

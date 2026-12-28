@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type { Profile } from '../lib/types';
 import { useLocalCover } from '../hooks/useLocalCover';
+import { useCaratulaVisible } from '../hooks/useCaratulaVisible';
 import { coverUrl } from './GameCard';
 import {
   agruparPerfilesPorJuego,
@@ -82,23 +83,10 @@ export interface PerfilesTabProps {
 /** Arte de Steam solo con AppID acreditado por Rust; nunca a partir del perfil bruto. */
 function CaratulaDePerfiles({ appid, nombre }: { appid: number | undefined; nombre: string }) {
   const local = useLocalCover(appid && appid > 0 ? { launcher: 'steam', appid, name: nombre } : null);
-  const cdn = coverUrl(appid);
-  const [fallidas, setFallidas] = useState<string[]>([]);
-  useEffect(() => setFallidas([]), [local, cdn]);
-  const src = local === undefined ? null : [local, cdn].find(
-    (url): url is string => !!url && !fallidas.includes(url)
-  ) ?? null;
+  const { src, visible, ref, onLoad, onError } = useCaratulaVisible(local, coverUrl(appid));
   return (
     <span className="relative block aspect-[3/4] rounded-xl overflow-hidden bg-[var(--card)] border border-[var(--border)] group-hover:border-action/50">
-      {src ? (
-        <img
-          src={src}
-          alt=""
-          loading="lazy"
-          onError={() => setFallidas(old => [...old, src])}
-          className="absolute inset-0 w-full h-full object-cover"
-        />
-      ) : (
+      {!visible && (
         <span
           aria-hidden="true"
           data-caratula="alternativa"
@@ -106,6 +94,19 @@ function CaratulaDePerfiles({ appid, nombre }: { appid: number | undefined; nomb
         >
           <Gamepad2 className="w-10 h-10 text-[var(--text-dim)]" />
         </span>
+      )}
+      {src && (
+        <img
+          key={src}
+          ref={ref}
+          src={src}
+          alt=""
+          loading="lazy"
+          onLoad={onLoad}
+          onError={onError}
+          style={{ visibility: visible ? 'visible' : 'hidden' }}
+          className="absolute inset-0 w-full h-full object-cover"
+        />
       )}
     </span>
   );

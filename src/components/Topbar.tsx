@@ -1,15 +1,12 @@
-import { useState } from 'react';
 import { Search } from 'lucide-react';
 import type { Game, Hardware } from '../lib/types';
 import { coverUrl } from './GameCard';
+import { useCaratulaVisible } from '../hooks/useCaratulaVisible';
 
 interface TopbarProps {
   query: string;
   suggestions: Game[];
   showSuggestions: boolean;
-  gameCount: number;
-  /** Juegos que quedan tras filtrar por la búsqueda actual. */
-  matchedCount?: number;
   /**
    * [INC-06.B.2.2] Hay un reescaneo integral de la biblioteca instalada en vuelo (arranque
    * o «Re-escanear»). La bandera es de `App`, que es la única autoridad de la actividad.
@@ -64,25 +61,28 @@ const LAUNCHER_LABEL: Record<string, string> = {
  * de dejar una imagen rota.
  */
 function SuggestionCover({ game }: { game: Game }) {
-  const [failed, setFailed] = useState(false);
-  const src = coverUrl(game.appid);
-
-  if (!src || failed) {
-    return (
-      <span className="w-8 h-11 shrink-0 rounded bg-[var(--border)] flex items-center justify-center text-[10px] font-bold text-[var(--text-muted)]">
-        {game.name.trim().charAt(0).toUpperCase() || '?'}
-      </span>
-    );
-  }
-
+  const { src, visible, ref, onLoad, onError } = useCaratulaVisible(null, coverUrl(game.appid));
   return (
-    <img
-      src={src}
-      alt=""
-      loading="lazy"
-      onError={() => setFailed(true)}
-      className="w-8 h-11 shrink-0 rounded object-cover bg-[var(--border)]"
-    />
+    <span className="relative w-8 h-11 shrink-0 rounded overflow-hidden bg-[var(--border)]">
+      {!visible && (
+        <span aria-hidden="true" data-caratula="alternativa" className="absolute inset-0 flex items-center justify-center text-[10px] font-bold text-[var(--text-muted)]">
+          {game.name.trim().charAt(0).toUpperCase() || '?'}
+        </span>
+      )}
+      {src && (
+        <img
+          key={src}
+          ref={ref}
+          src={src}
+          alt=""
+          loading="lazy"
+          onLoad={onLoad}
+          onError={onError}
+          style={{ visibility: visible ? 'visible' : 'hidden' }}
+          className="absolute inset-0 w-full h-full object-cover"
+        />
+      )}
+    </span>
   );
 }
 
@@ -91,8 +91,6 @@ export function Topbar({
   query,
   suggestions,
   showSuggestions,
-  gameCount,
-  matchedCount,
   scanningLaunchers,
   hardware,
   onQueryChange,
@@ -100,10 +98,6 @@ export function Topbar({
   onBlur,
   onPickSuggestion,
 }: TopbarProps) {
-  // Con una búsqueda activa se ve "3 de 120 juegos": el total solo no dice si el
-  // filtro ha servido de algo, y el número filtrado solo (lo que hacía antes)
-  // parece que la biblioteca encoge al teclear.
-  const searching = query.trim().length > 0 && matchedCount !== undefined;
   return (
     <header className="h-14 border-b border-[var(--border)] flex items-center px-6 gap-4 bg-[var(--surface)]">
       <div className="flex-1 relative max-w-md">
@@ -150,9 +144,6 @@ export function Topbar({
       </div>
 
       <div className="flex items-center gap-3">
-        <span className="text-xs px-2 py-1 rounded bg-action/10 text-[var(--action)] border border-action/30">
-          {searching ? `${matchedCount} de ${gameCount}` : `${gameCount}`} juegos
-        </span>
         {scanningLaunchers && (
           <span className="text-xs px-2 py-1 rounded bg-[var(--caution-bg)] text-[var(--caution)] border border-caution/30 flex items-center gap-1">
             <div className="w-3 h-3 border-2 border-caution/30 border-t-[var(--caution)] rounded-full animate-spin"></div>

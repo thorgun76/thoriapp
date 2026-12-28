@@ -198,3 +198,15 @@ describe('GameCardHistorica', () => {
     expect(screen.queryByText('deskrawl')).toBeNull();
   });
 });
+
+
+it('VIS-01: no desplaza el marcador con una portada todavía no cargada', async () => {
+  const { container } = render(<GameCardHistorica juego={juego()} onVerPruebas={() => {}} />);
+  const alternativa = () => container.querySelector('[data-caratula="alternativa"]');
+  await waitFor(() => expect(img()).toBeTruthy());
+  expect(img()?.style.visibility).toBe('hidden');
+  expect(alternativa()).toBeTruthy();
+  fireEvent.load(img()!);
+  expect(img()?.style.visibility).toBe('visible');
+  expect(alternativa()).toBeNull();
+});
