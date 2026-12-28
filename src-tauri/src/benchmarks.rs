@@ -3536,7 +3536,7 @@ pub(crate) fn evidencia_de_identidad_guardada(b: &Benchmark) -> Identidad {
 
     // Procedencia **real** del AppID del fichero. No se puede afirmar que lo declaró el
     // usuario solo porque `appid != 0`: `save_benchmark` lo promueve desde una observación
-    // del proceso, y `analyze_log` lo deja a 0. Si el snapshot ya dijo de dónde salió, se
+    // del proceso, y `analyze_mangohud_log` lo deja a 0. Si el snapshot ya dijo de dónde salió, se
     // respeta; si no lo dijo, se reconoce que no consta en vez de atribuírselo a nadie.
     let procedencia_del_fichero = if procedencia_observada != Procedencia::Desconocido {
         procedencia_observada
@@ -3738,7 +3738,7 @@ fn game_key(b: &Benchmark) -> String {
 
 /// ¿La grabación `b` pertenece al juego `(appid, game_name)`?
 ///
-/// Hay que aceptar **las dos** identidades, no solo el appid: `analyze_log` deja siempre
+/// Hay que aceptar **las dos** identidades, no solo el appid: `analyze_mangohud_log` deja siempre
 /// `appid` a 0 porque MangoHud no escribe el AppID en su CSV, así que las grabaciones
 /// antiguas solo se identifican por nombre. Filtrar únicamente por `appid` hacía que la
 /// ventana «Pruebas de este juego» dijera «todavía no hay pruebas» aunque el usuario ya
@@ -5845,7 +5845,7 @@ pub fn load_benchmarks_for_game(
 /// lo que dijo la última vez que capturó ese dato. Se devuelve `None` si ninguna prueba de
 /// ese juego tiene comando: no se inventa nada.
 ///
-/// **Por qué acepta un nombre.** `analyze_log` deja siempre `appid` a 0 (MangoHud no
+/// **Por qué acepta un nombre.** `analyze_mangohud_log` deja siempre `appid` a 0 (MangoHud no
 /// escribe el AppID en el CSV), así que la única identidad fiable de la grabación es el
 /// nombre del juego, que sale del propio fichero. Buscar solo por `appid` hacía que esta
 /// recuperación no encontrara nunca nada: la prueba se guardaba sin comando y la vista
@@ -11061,7 +11061,7 @@ mod tests {
 
     #[test]
     fn encuentra_el_comando_solo_por_el_nombre_cuando_no_hay_appid() {
-        // Caso real: `analyze_log` deja `appid` a 0 (MangoHud no escribe el AppID en el
+        // Caso real: `analyze_mangohud_log` deja `appid` a 0 (MangoHud no escribe el AppID en el
         // CSV), así que la grabación nueva llega sin appid. La anterior sí tiene el 1623730
         // porque se guardó con la ficha abierta. Buscar solo por appid no encontraba nada y
         // la prueba salía como «Comando no registrado».
@@ -12991,7 +12991,7 @@ mod tests {
     // ── Identidad del juego ──────────────────────────────────────────────────
     //
     // Regresión: la ventana «Pruebas de este juego» decía «todavía no hay pruebas» aunque
-    // el usuario tuviera una guardada. `analyze_log` deja `appid` a 0 (MangoHud no escribe
+    // el usuario tuviera una guardada. `analyze_mangohud_log` deja `appid` a 0 (MangoHud no escribe
     // el AppID en su CSV), así que filtrar solo por appid no encontraba nada.
 
     #[test]
@@ -23419,7 +23419,7 @@ pub(crate) fn test_preparar_muestras(
 mod pruebas_identidad_efectiva {
     use super::*;
 
-    /// Benchmark nuevo como el que produce `analyze_log`: `appid` 0, sin snapshot, sin
+    /// Benchmark nuevo como el que produce `analyze_mangohud_log`: `appid` 0, sin snapshot, sin
     /// número. Es el punto de partida **real** del flujo, no un fixture con el resultado
     /// dentro.
     fn nuevo(nombre: &str, duracion: f64) -> Benchmark {
@@ -25518,7 +25518,7 @@ mod pruebas_persistencia {
             "2026-11-30 15:30:00",
         )]);
 
-        // Benchmark nuevo tal como lo produce `analyze_log`: appid 0 y sin snapshot. El CSV
+        // Benchmark nuevo tal como lo produce `analyze_mangohud_log`: appid 0 y sin snapshot. El CSV
         // lleva la fecha en el nombre, que es de donde sale la ventana.
         let mut nueva = base("7DaysToDie", 0);
         nueva.log_path = "/tmp/7DaysToDie_2026-11-30_15-05-00.csv".to_string();

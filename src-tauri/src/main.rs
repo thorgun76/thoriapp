@@ -17,7 +17,6 @@ mod gpu_rank;
 mod hw;
 mod launch_command;
 mod launchers;
-mod log;
 mod log_watcher;
 mod log_watcher_state;
 mod mangohud;
@@ -449,13 +448,6 @@ async fn game_info(appid: u32) -> Result<steam::GameInfo, String> {
     spawn_blocking(move || steam::game_info(appid))
         .await
         .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-async fn analyze_log(path: String) -> Result<log::Stats, String> {
-    spawn_blocking(move || log::analyze(&path))
-        .await
-        .map_err(|e| e.to_string())?
 }
 
 /// Valida el destino y devuelve exactamente la URL que se abrirá.
@@ -959,7 +951,6 @@ fn main() {
             steam_launch_options,
             steam_launch_options_para_juego,
             benchmarks::ultimo_comando_registrado,
-            analyze_log,
             open_url,
             detect_engine,
             get_engine_recommendations,

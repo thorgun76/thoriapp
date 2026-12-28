@@ -302,3 +302,25 @@ describe('get_local_cover', () => {
     vi.resetModules();
   });
 });
+
+describe('SEG-08: contrato del analizador vigente', () => {
+  it('invoca exclusivamente el comando MangoHud con ruta y calentamiento intactos', async () => {
+    const respuesta = { id: 'bench_seg08', appid: 0 };
+    const invoke = vi.fn().mockResolvedValue(respuesta);
+    vi.doMock('@tauri-apps/api/core', () => ({ invoke }));
+    vi.resetModules();
+    try {
+      const { api: freshApi } = await import('./api');
+      const ruta = '/tmp/Grabación de prueba.csv';
+      expect(await freshApi.analyzeMangohudLog(ruta, 10)).toBe(respuesta);
+      expect(invoke).toHaveBeenCalledTimes(1);
+      expect(invoke).toHaveBeenCalledWith('analyze_mangohud_log_command', {
+        logPath: ruta,
+        warmupSeconds: 10,
+      });
+    } finally {
+      vi.doUnmock('@tauri-apps/api/core');
+      vi.resetModules();
+    }
+  });
+});

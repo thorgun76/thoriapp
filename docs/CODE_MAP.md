@@ -48,7 +48,7 @@ ni decisiones**: eso vive en `STATUS.md`. Los comandos IPC tienen su propio índ
 | Catálogo de ajustes y qué hace cada uno | `catalogo_lanzadores.rs`, `engine.rs`, `rules.rs` |
 | Bibliotecas, lanzadores externos, carátulas | `launchers.rs`, `steam.rs`, `covers.rs` |
 | Perfiles guardados | `profiles.rs` |
-| Métricas de una grabación MangoHud | `benchmarks.rs`, `mangohud.rs`, `log.rs` |
+| Métricas de una grabación MangoHud | `benchmarks.rs`, `mangohud.rs` |
 | Comparación individual evaluada | `evaluacion.rs`, `presentacionEvaluacion.ts` |
 | Comparación de grupos | `stats.rs`, `GroupComparisonCard.tsx` |
 | Snapshot de configuración por prueba | `benchmarks.rs` (`SnapshotConfig`) |
@@ -407,7 +407,7 @@ Ingesta de CSV de MangoHud y cálculo de métricas propias. Historial por juego.
   **Persistencia del guardado (C.1.D.1.B)**: `ResultadoDeGuardado` (`Guardada` /
   `Duplicada` / `FueraDeRetencion`), `benchmark_de_esa_ruta`, `ruta_de_origen`,
   `MAX_BENCHMARKS_PER_GAME`.
-  `src-tauri/src/mangohud.rs` (`MetadatosDeGrabacion`), `src-tauri/src/log.rs`,
+  `src-tauri/src/mangohud.rs` (`MetadatosDeGrabacion`),
   `src-tauri/src/log_watcher.rs`, `src-tauri/src/log_watcher_state.rs`.
   **Recogida automática (C.1.D.1.C)**: `log_watcher_state.rs` (`WatchState` con `seen` /
   `activo: Option<bool>` / `carpeta`, `ErrorDeEstado`, `save` atómica), `log_watcher.rs`
@@ -1110,8 +1110,8 @@ Afecta a todas las vistas; no pertenece a una funcionalidad.
 
 ## 3. Comandos IPC
 
-**84 comandos declarados, 84 registrados y 81 invocados desde `api.ts`; 3 registrados sin
-invocación TypeScript; 10 wrappers sin consumidor de aplicación** (tras INC-06.B.2 / C.5). Índice completo con la
+**84 comandos declarados, 84 registrados y 82 invocados desde `api.ts`; 2 registrados sin
+invocación TypeScript** (SEG-08); **10 wrappers sin consumidor de aplicación** (inventario anterior de INC-06.C.5). Índice completo con la
 correspondencia comando → método, el módulo dueño, las excepciones verificadas y el significado
 de cada cifra: **`docs/IPC_MAP.md`**.
 

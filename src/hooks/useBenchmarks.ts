@@ -263,7 +263,7 @@ export function useBenchmarks({
   const load = useCallback(async (): Promise<boolean> => {
     try {
       // `0` **no** es «no hay juego»: es un juego sin AppID de Steam, que es el caso de
-      // todas las grabaciones de MangoHud (`analyze_log` deja `appid` a 0 porque el CSV no
+      // todas las grabaciones de MangoHud (`analyze_mangohud_log_command` deja `appid` a 0 porque el CSV no
       // lo trae). Con `!currentAppid` la ventana de un juego sin AppID pedía el historial
       // **completo** y luego lo enseñaba sin filtrar; lo correcto es filtrar por nombre.
       // Solo `undefined` significa «no hay ningún juego abierto».

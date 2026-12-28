@@ -287,7 +287,7 @@ describe('useBenchmarks: comando registrado', () => {
   });
 
   it('sin juego abierto y con appid 0, pregunta por el nombre del juego', async () => {
-    // Tu caso: el CSV no trae AppID (`appid: 0` viene siempre de `analyze_log`), así que
+    // Tu caso: el CSV no trae AppID (`appid: 0` viene siempre de `analyze_mangohud_log_command`), así que
     // la identidad es el nombre. Antes se comparaba `0 !== currentAppid` y, sin ficha
     // abierta, la recuperación no se ejecutaba nunca → «Comando no registrado».
     analyzeMangohudLog.mockResolvedValue({ ...bench(), appid: 0, game_name: 'Palworld' });

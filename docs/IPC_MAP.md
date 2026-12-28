@@ -4,30 +4,25 @@ Frontera Rust ↔ interfaz de Thoriapp. **Completo pero sin firmas**: dice qué 
 dónde se registra y qué método lo invoca, no cómo se usa. Consulta este fichero solo cuando
 toques la frontera IPC; para navegar por funcionalidad usa `docs/CODE_MAP.md`.
 
-**Recuentos verificados sobre el árbol de trabajo de INC-06.C.5** (cambios de 6.5.E.1 e INC-06
-sin commitear sobre `bb7883b`; recuento rehecho en C.5). El código es la fuente de verdad: si
+**Recuentos actualizados en 6.5.G.D.3 (SEG-08)**, sobre la base `d341a7e` tras retirar el IPC heredado. El código es la fuente de verdad: si
 algo no coincide, gana el código y se corrige aquí en el mismo cambio.
 
 | Concepto | Cifra | Definición exacta |
 |---|---|---|
 | Comandos **declarados** | **84** | Funciones con `#[tauri::command]` en `src-tauri/src/` |
 | Comandos **registrados** | **84** | Entradas de `main.rs::generate_handler!` |
-| Comandos **invocados desde TypeScript** | **81** | Nombres distintos pasados a `invoke(...)` en `src/lib/api.ts` |
-| Registrados **sin invocación** TypeScript | **3** | Excepciones verificadas más abajo |
+| Comandos **invocados desde TypeScript** | **82** | Nombres distintos pasados a `invoke(...)` en `src/lib/api.ts` |
+| Registrados **sin invocación** TypeScript | **2** | Excepciones verificadas más abajo |
 | Wrappers de `api.ts` **sin consumidor de aplicación** | **10** | Métodos de nivel superior de `api.ts` que ninguna otra parte de `src/` usa fuera de un comentario |
 
-**Recuento sobre el código (INC-06.B.1-r1 · B27), verificado con dos métodos.** Declarados:
-`#[tauri::command]` por fichero → `main.rs` 36, `benchmarks.rs` 26, `profiles.rs` 11,
-`log_watcher.rs` 7, `anticheat.rs` 1, `preflight.rs` 1, `proton_pulse.rs` 1, `shaders.rs` 1 =
-**84**. Registrados: entradas de `generate_handler!` → 36 de `main.rs` + 26 `benchmarks::` + 11
+**Recuento de SEG-08.** Registro: 35 entradas de `main.rs` + 26 `benchmarks::` + 12
 `profiles::` + 7 `log_watcher::` + 1 cada uno de `anticheat::`, `preflight::`,
-`proton_pulse::`, `shaders::` = **84**; el mismo conjunto de nombres que los declarados.
-Invocados: `src/lib/api.ts` tiene 81 llamadas `invoke(...)` con 81 nombres distintos → **81**.
-Las cifras cuadran: **84 = 81 + 3** (las tres excepciones listadas abajo) y **81 llamadas =
-81 comandos invocados**, ninguno invocado sin estar registrado. El incremento de 79/75 a 84/81
-desde `5071755` son cinco comandos: `reescaneo_de_biblioteca` (INC-06.B.1, **con método desde
-INC-06.B.2**: `api.reescaneoDeBiblioteca`) y los cuatro de 6.5.E.1 (`juegos_historicos`,
-`load_benchmarks_historicos`, y los dos comandos históricos que ya tenían método).
+`proton_pulse::`, `shaders::` = **84**. `api.ts` conserva 82 invocaciones distintas:
+**84 = 82 + 2**. La base tenía 85 registrados y 82 invocados; el recuento anterior de
+INC-06.C.5 (84/81) precedía a `borrar_perfiles_sin_asociacion` (UX-03).
+SEG-08 retira `analyze_log`, sin wrapper ni consumidor, y conserva `analyze_mangohud_log_command`.
+La cifra de wrappers sin consumidor se conserva del inventario anterior, sin nueva auditoría de esos usos.
+
 **Corrección de INC-06.C.5 (C4-A02):** el recuento de B.1-r1 («80 invocados, 4 excepciones»,
 con `reescaneo_de_biblioteca` como excepción sin método) describía solo el backend; con la
 integración B.2 el comando tiene wrapper y deja de ser excepción.
@@ -39,8 +34,8 @@ registrado en `main.rs`. El error vino de una regex que se detenía en el primer
 `invoke<Record<string, IdentidadParaFicha>>(...)`, con genéricos anidados. El conjunto correcto
 es **75 / 4**, verificado con dos métodos distintos.
 
-**No se confunden dos cosas distintas**: que un comando **no tenga wrapper** en `api.ts` (**3**
-casos: las tres excepciones listadas) no es lo mismo que un wrapper **sin consumidor** en la
+**No se confunden dos cosas distintas**: que un comando **no tenga wrapper** en `api.ts` (**2**
+casos: las dos excepciones listadas) no es lo mismo que un wrapper **sin consumidor** en la
 aplicación (**10** casos, listados en la sección final). Los primeros nunca se invocan desde
 TypeScript; los segundos existen y pueden invocarse, pero hoy ninguna pantalla los usa.
 
@@ -55,7 +50,7 @@ una pareja nunca se manda al motor de grupos. El guardado solo existe para la pa
 (`save_comparison_evaluada`), y recibe la **confirmación exacta** ya presentada, no una
 reevaluación. Contratos cubiertos por `benchmarks.rs::pruebas_contrato_selector_unificado`.
 
-### main.rs (36)
+### main.rs (35)
 
 | Comando | Método en `api.ts` |
 |---|---|
@@ -71,10 +66,9 @@ reevaluación. Contratos cubiertos por `benchmarks.rs::pruebas_contrato_selector
 | `steam_launch_options` | `steamLaunchOptions` |
 | `steam_launch_options_para_juego` | `steamLaunchOptionsParaJuego` |
 | `game_info` | `gameInfo` |
-| `analyze_log` | **—** (excepción 1) |
 | `open_url` | `openUrl` |
 | `detect_engine` | `detectEngine` |
-| `get_engine_recommendations` | **—** (excepción 2) |
+| `get_engine_recommendations` | **—** (excepción 1) |
 | `get_engine_recommendations_for_gpu` | `getEngineRecommendations` |
 | `get_community_recommendations` | `getCommunityRecommendations` |
 | `catalogo_de_ajustes` | `catalogoDeAjustes` |
@@ -84,7 +78,7 @@ reevaluación. Contratos cubiertos por `benchmarks.rs::pruebas_contrato_selector
 | `launch_command_states` | `launchCommandStates` |
 | `launch_command_changes` | `launchCommandChanges` |
 | `launch_command_remove_segment` | `launchCommandRemoveSegment` |
-| `escape_launch_value` | **—** (excepción 3) |
+| `escape_launch_value` | **—** (excepción 2) |
 | `known_wrappers` | `knownWrappers` |
 | `compare_benchmark_groups` | `compareBenchmarkGroups` |
 | `estado_observador` | `estadoObservador` |
@@ -126,7 +120,7 @@ reevaluación. Contratos cubiertos por `benchmarks.rs::pruebas_contrato_selector
 | `delete_comparison` | `deleteComparison` |
 | `delete_all_comparisons` | `deleteAllComparisons` |
 
-### profiles.rs (11)
+### profiles.rs (12)
 
 `save_profile` → `saveProfile` · `load_profiles` → `loadProfiles` ·
 `validar_carga_de_perfil` → `validarCargaDePerfil` · `update_profile` → `updateProfile` ·
@@ -261,11 +255,10 @@ ausencia ni borrar el histórico. El frontend **no** duplica la política; esta 
 
 | Comando | Estado | Comprobación |
 |---|---|---|
-| `analyze_log` | Registrado, **sin método**. Su lógica la cubre `analyze_mangohud_log_command`; se menciona en un comentario de `hooks/useBenchmarks.ts`. Vía heredada. | `rg 'analyze_log'` en `src/` solo da comentarios |
 | `get_engine_recommendations` | Registrado, **sin método**. El frontend usa la variante `_for_gpu`. | `api.ts` solo invoca `get_engine_recommendations_for_gpu` |
 | `escape_launch_value` | Registrado, **sin método ni consumidor**. Wrapper de `launch_command`. | `rg 'escape_launch_value'` en `src/` → 0 |
 
-**Sólo hay tres excepciones.** `reescaneo_de_biblioteca` **ya no es excepción** desde
+**Sólo hay dos excepciones.** `reescaneo_de_biblioteca` **ya no es excepción** desde
 INC-06.B.2: `api.ts` lo invoca en `reescaneoDeBiblioteca` y `useLibrary` (`reescanearInstalado`)
 lo pide, coordinado por `App`. `identidades_del_historial` **no** es una de ellas: tiene
 wrapper (`identidadesDelHistorial`, `api.ts:565-566`), invoca el comando con ese mismo nombre y

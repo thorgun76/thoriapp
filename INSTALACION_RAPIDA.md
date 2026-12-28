@@ -42,7 +42,6 @@ npm run tauri dev
 - ✅ src-tauri/src/engine.rs
 - ✅ src-tauri/src/profiles.rs
 - ✅ src-tauri/src/benchmarks.rs
-- ✅ src-tauri/src/log.rs
 - ✅ src-tauri/games.json
 - ✅ src-tauri/Cargo.toml
 - ✅ src-tauri/tauri.conf.json
