@@ -1,5 +1,14 @@
 # Validación real en el equipo (CachyOS)
 
+### 8.D — Configuración y preferencia del observador (2026-12-29)
+
+- Base `44e1b5f`; implementación acumulada 8.D + R1 + R2 consolidada en `36fcd1b`, CI verde confirmada por el propietario. Cierre documental condicionado a su integración, auditoría y CI. Véanse STATUS.md y THORIAPP_HANDOFF.md para el registro técnico y las evidencias.
+- Validación real en CachyOS, comunicada por el propietario: 28/28 comprobaciones funcionales en desarrollo (9 presentación/navegación y guardas, 5 idioma, 9 observador y persistencia, 5 integridad y continuidad); después de esa ronda se comunicaron VIS-8D.01 y VIS-8D.02, corregidas en R2.
+- VR-R2: 6/6 controles visuales (encabezado interior, alineación y estilo, ausencia del destello de «Applying preference…», altura estable, sincronización Toggle/indicador y presentación bilingüe). Sin observaciones.
+- VR-8D-P: 8/8 en producción (compilación, arranque corporativo, diseño R2, idioma y persistencia, observador, conservación de biblioteca/perfiles/historial, Configuración e idioma sin Internet y cierre/reapertura). Sin observaciones. Se registra la confirmación del propietario, sin nuevo log completo de compilación ni captura posterior a R2.
+- Total acumulado 42/42 controles en tres rondas, no una sola ejecución. Activación sin preferencia explícita y fallos de lectura/guardado cubiertos por pruebas automatizadas, no reproducidos en el equipo real. El funcionamiento sin Internet no certifica ausencia universal de comunicaciones o telemetría. MF-002 parcialmente implementada; evaluación y comunicación de privacidad aplazadas. No se certifica preparación pública.
+- Política vigente: observador experimental y opcional, activo por defecto solo sin preferencia explícita; se respetan los valores guardados y un fallo de lectura inicial lo deja apagado. El control está en Configuración y el indicador lateral es informativo. El observador apagado no sondea `/proc`. Soporte público exclusivamente Steam. Los registros y protocolos de fases anteriores se conservan como antecedentes históricos, no como instrucciones para habilitar otros lanzadores o restaurar el valor anterior. 6.5.G cerrada mediante `1d88c16`, CI verde confirmada por el propietario; véase el estado vigente en STATUS.md.
+
 ### 6.5.G.B.R.3 — Validación real de la corrección residual de PulseAudio (2026-12-29)
 
 CachyOS, modo desarrollo, árbol integrado sobre `73d8e2c` antes del commit de producción `bdfb981` (CI verde confirmada después por el propietario). Cinco comprobaciones generales comunicadas por el propietario y una comprobación específica de interfaz acreditada mediante captura aportada por él y revisada por ChatGPT.
@@ -132,9 +141,9 @@ un paso de este protocolo en rojo no se tapa con las pruebas automáticas.
 
 ## Estado de la fase 5.3
 
-La fase está **cerrada** con una limitación declarada. El observador es **experimental y
-opcional, apagado por defecto**: no se lee `/proc` si el usuario no lo pide. Apagado por
-defecto es lo correcto, no una carencia.
+La fase se cerró con una limitación declarada. En 5.3 el observador era **experimental y
+opcional, apagado por defecto**. Esta política histórica fue sustituida en 8.D; véase la
+cabecera vigente. Mientras el observador está apagado, no sondea `/proc`.
 
 La limitación conocida (Heroic + Heronite simultáneos) se describe en
 `sesiones-de-ejecucion.md` y en `STATUS.md`. Este protocolo **no la reabre**: su investigación
@@ -142,14 +151,18 @@ está aplazada y exige una captura nueva con el observador activo.
 
 ## Antes de empezar
 
-Comprobar que el observador está **encendido** (interruptor de la interfaz). Si está apagado,
+Comprobar en Configuración que el observador está **encendido**. Si está apagado,
 el protocolo no mide nada: los pasos siguientes asumen que se está leyendo `/proc`.
+
+Los pasos siguientes conservan el protocolo histórico de 5.3. En el alcance vigente se
+utilizan únicamente casos Steam: los pasos 3 y 4 y los casos con otros lanzadores del paso 5
+son antecedentes, no pruebas exigibles ni autorización para reactivar dichos lanzadores.
 
 Ejecutar los pasos **en este orden**; no dar por bueno un paso porque el anterior pasó.
 
 ### Paso 1 — Referencia sin juegos
 
-Con todo cerrado, encender el observador y esperar una pasada. Se espera «no corre nada».
+Con todos los juegos cerrados, comprobar que el observador está encendido y esperar una pasada. Se espera «no corre nada».
 
 Si dice que hay un juego, es un **falso positivo**: anotar qué enseñó y no seguir. Los pasos
 siguientes no aportan nada mientras la referencia esté contaminada.

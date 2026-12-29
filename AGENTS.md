@@ -23,7 +23,7 @@ Aquí se fija **cómo se trabaja**; qué hace cada módulo está en la documenta
 - Separar textos de presentación y dominio; usar códigos semánticos estables y parámetros tipados, nunca prosa traducida como clave o condición de negocio. Rust decide; React presenta. Conservar detalles diagnósticos originales.
 - Preservar comandos, argumentos, variables, rutas, identificadores, AppID, nombres de juegos, salidas externas, valores y posiciones del catálogo y datos históricos. No recalcular ni reescribir historial por idioma. Cambios de contratos persistidos requieren diseño y autorización específicos.
 - Localizar formatos solo en presentación, considerar arranque previo a React, accesibilidad, plurales y textos largos. Verificar paridad de claves y parámetros e invariancia funcional entre idiomas. No ampliar permisos ni CSP.
-- Configuración integrada en navegación y guardas existentes; selector exclusivo de idioma y Toggle del observador con estado confirmado por Rust, indicador lateral informativo y observador apagado por defecto. No ampliar el alcance a otras preferencias sin autorización.
+- Configuración integrada en navegación y guardas existentes; selector exclusivo de idioma y Toggle del observador con estado confirmado por Rust, indicador lateral informativo y observador opcional activo por defecto solo sin preferencia explícita. Respeta valores guardados; ante error de lectura inicial mantén el observador apagado y comunica el error. No publiques estados optimistas ni afirmes persistencia ante fallo. No ampliar el alcance a otras preferencias sin autorización.
 - Aplicar progresivamente según planificación 8.C–8.J; estas reglas no certifican implementación ni autorizan migraciones.
 
 ## Reglas funcionales
@@ -38,8 +38,7 @@ Decisiones aprobadas; no se relajan sin autorización.
 - **Datos**: distingue **declarado**, **inferido** y **observado**; una inferencia no es un
   hecho verificado. No inventes métricas ni conviertas un dato ausente en cero. Más FPS no es
   siempre mejor.
-- **Observador de sesiones**: experimental, opcional y **apagado por defecto**; apagado, no
-  lee `/proc`. Los benchmarks no dependen de él. Se preservan las correcciones de topología,
+- **Observador de sesiones**: experimental, opcional y **activo por defecto desde 8.D solo si falta preferencia explícita**. Respeta valores guardados; ante error de lectura inicial permanece apagado y comunica el error. Apagado, el observador no sondea `/proc`. Los benchmarks manuales no dependen de él. Rust confirma el estado y comunica fallos de guardado sin revertir el estado efectivo en memoria; no se afirma persistencia ante fallo. La evaluación de privacidad de MF-002 permanece aplazada. Se preservan las correcciones de topología,
   identidad y continuidad: se agrupa por instancia, no por nombre, y la pista del frontend no
   es evidencia de identidad.
 

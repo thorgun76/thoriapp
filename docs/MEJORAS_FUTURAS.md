@@ -1,7 +1,7 @@
 # Mejoras futuras — propuestas no comprometidas
 
 Este documento es la **fuente única** de propuestas de evolución de Thoriapp. **No es un
-catálogo de incidencias, no es un plan de fases y no forma parte del alcance vigente.**
+catálogo de incidencias ni un plan de fases.** El registro no amplía por sí mismo el alcance vigente; conserva también la trazabilidad de las propuestas parcialmente implementadas tras autorización expresa.
 
 ## Qué es y qué no es este registro
 
@@ -69,7 +69,7 @@ inaccesibles y no verificables; no sustituir métricas inaccesibles por ceros fi
 | Ref. | Título | Área | Estado | Horizonte |
 |---|---|---|---|---|
 | **MF-001** | Diagnóstico avanzado de las causas de stuttering | Benchmarks | Integrada en MF-004 (referencia histórica) | Horizonte de MF-004 |
-| **MF-002** | Simplificación del observador y comunicación de privacidad | UX/UI | Reubicación del control autorizada en fase 8; resto pendiente de estudio | No bloqueante para PUB-STEAM.3 |
+| **MF-002** | Simplificación del observador y comunicación de privacidad | UX/UI | Parcialmente implementada en 8.D (`36fcd1b`); evaluación y comunicación de privacidad aplazadas | No bloqueante para PUB-STEAM.3 |
 | **MF-003** | Diagnóstico y optimización inteligente del sistema | Sistema / hardware | Propuesta pendiente de estudio | Posterior a la primera versión pública estable (orientativo) |
 | **MF-004** | Diagnóstico avanzado de rendimiento | Diagnóstico / Benchmarks | Propuesta pendiente de estudio | Posterior a la primera versión pública estable (orientativo) |
 
@@ -88,9 +88,10 @@ inaccesibles y no verificables; no sustituir métricas inaccesibles por ceros fi
 - Comunicar el compromiso de procesamiento y almacenamiento local, sin envío de
   datos de usuario a servidores ni telemetría. Antes de publicar garantías absolutas,
   verificar comunicaciones de red y dependencias; no se certifica todavía su cumplimiento.
-- El observador vigente sigue siendo opcional y apagado por defecto según AGENTS.md.
-- **Excepción limitada autorizada el 2026-12-29:** trasladar el control de activación del observador a la nueva vista Configuración de fase 8, reutilizar Toggle corporativo y conservar el indicador informativo lateral. Estado confirmado por Rust, sin cambiar motor, persistencia ni política; observador opcional y apagado por defecto. No implementado todavía.
-- El resto de MF-002 (incluida activación por defecto y comunicación ampliada de privacidad) continúa sin autorización de investigación, diseño o implementación. No se considera completada la propuesta ni se modifican las reglas vigentes.
+- Autorización inicial del 2026-12-29: traslado del control a Configuración, Toggle corporativo e indicador lateral, con autoridad de Rust. El propietario amplió expresamente el alcance en 8.D a la activación predeterminada sin preferencia explícita, preservación de preferencias guardadas, apagado preventivo ante error de lectura, explicación funcional y comunicación de fallos de guardado.
+- **Estado vigente: parcialmente implementada y acreditada** en producción `36fcd1b` (CI verde confirmada por el propietario el 2026-12-29), con cierre documental de 8.D aún condicionado. Control en Configuración e indicador lateral informativo; estado confirmado por Rust, solicitudes coordinadas, explicaciones bilingües y avisos visibles. El observador sigue siendo opcional; activo por defecto únicamente sin preferencia explícita. Las preferencias explícitas se respetan, un fallo de lectura inicial lo deja apagado y un fallo de guardado conserva el estado efectivo de esta ejecución sin afirmar persistencia. El reintento usa la preferencia efectiva. No se modifica la lógica de detección ni la frontera Steam.
+- Validación acumulada de 8.D: 4884 pruebas distintas más un control estático, 42/42 controles reales comunicados por el propietario. Activación sin preferencia y fallos de almacenamiento acreditados por pruebas automatizadas; las comprobaciones reales no reproducen esos fallos. Véase STATUS.md y THORIAPP_HANDOFF.md.
+- **Pendiente y sin autorización de implementación:** evaluación específica de comunicaciones de red y dependencias y comunicación ampliada de garantías de privacidad. El funcionamiento de Configuración e idioma sin Internet no acredita ausencia universal de comunicaciones de red, envío de datos o telemetría. No se considera completada MF-002 ni se amplían automáticamente sus requisitos.
 
 ### MF-003 — Diagnóstico y optimización inteligente del sistema
 

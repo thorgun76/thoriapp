@@ -4,7 +4,7 @@ Aplicación de escritorio (Tauri 2 + React/TypeScript + Rust) para preparar, reg
 comparar configuraciones de ejecución de juegos en Linux.
 
 > **Versión**: 1.2.0
-> **Estado**: fase 8 en curso; 8.C cerrada (`44e1b5f`); implementación de Configuración (8.D) pendiente de acreditación y cierre; traducción general todavía pendiente (véase [STATUS.md](STATUS.md)); primera distribución pública aún no certificada.
+> **Estado**: fase 8 en curso; 8.C cerrada (`44e1b5f`); Configuración (8.D) acreditada y consolidada en `36fcd1b` con CI verde confirmada; cierre documental condicionado a su CI; traducción general todavía pendiente (véase [STATUS.md](STATUS.md)); primera distribución pública aún no certificada.
 > El observador de ejecución es **experimental, opcional y activado por defecto si no existe una preferencia explícita. Puede desactivarse en Configuración; se conserva la elección guardada. Si falla la lectura inicial, permanece apagado**.
 > **Soporte público actual: exclusivamente Steam.** Heroic, Lutris y Heronite quedan
 > temporalmente deshabilitados (véase [Compatibilidad de lanzadores](#-compatibilidad-de-lanzadores)).
@@ -73,13 +73,14 @@ inventado.
 ### Observador de ejecución — experimental y opcional
 
 Detecta qué juego está corriendo leyendo `/proc` y correlacionándolo con el catálogo de
-lanzadores. **Está apagado por defecto**: mientras no se active, no se lee `/proc`.
+lanzadores soportados. Desde 8.D, **se activa por defecto solo si no existe una preferencia explícita**. Puede desactivarse en Configuración y se conserva la elección guardada. Si falla la lectura inicial, permanece apagado y se comunica el error. Mientras está desactivado, el observador no sondea `/proc`. Si falla el guardado de un cambio, se conserva su estado efectivo durante la ejecución, se informa del fallo y no se garantiza que se recupere tras reiniciar.
 
 - Identidad **observada** y **comercial** por separado. Sin evidencia suficiente el resultado
   es «identidad desconocida», no una suposición.
 - Asociación de grabaciones a sesiones con niveles de confianza, y **asignación manual** con
   prioridad sobre cualquier inferencia.
-- No es necesario para registrar, importar, guardar o comparar benchmarks.
+- No es necesario para registrar, importar, guardar o comparar benchmarks manuales; al desactivarlo puede limitarse su asociación automática a sesiones.
+- Configuración permite también elegir Automático (sistema), Español o English. El cambio es inmediato para los textos localizados; la traducción general por módulos permanece pendiente.
 
 ## 🎮 Compatibilidad de lanzadores
 

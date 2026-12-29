@@ -84,6 +84,33 @@ cerrojo de proceso de 5.1:
 El `sesion_id` del benchmark es **solo un enlace**. Todo lo interpretable está en la
 instantánea (subfase 5.2), así que borrar sesiones no deja pruebas ilegibles.
 
+## Preferencia del observador desde 8.D
+
+El observador sigue siendo experimental y opcional, con control en Configuración e indicador
+informativo lateral. Desde la implementación `36fcd1b`, Rust interpreta la ausencia de
+preferencia explícita (`observador_activo: Option<bool>` sin valor) como activado y conserva
+las elecciones `true` y `false` guardadas. Si falla la lectura inicial, permanece apagado y
+comunica el error, sin confundir el fallo con ausencia de preferencia. No se cambia el esquema
+ni se migran sesiones.
+
+El cambio de preferencia se aplica en memoria y se intenta persistir mediante la operación
+existente. Si falla el guardado, Rust conserva el estado efectivo durante esta ejecución y
+comunica un error estructurado `guardado`, conservado en `error_preferencia` hasta un guardado
+confirmado. No se garantiza recuperar el cambio tras reiniciar si no se guardó. El IPC
+`estado_observador` incluye el error de preferencia; `configurar_observador` devuelve un
+booleano en éxito o rechaza con el error de guardado. Las operaciones de preferencia se
+serializan en Rust; una única instancia de `useObservador` en `App` coordina consultas,
+cambios y reconciliación del estado, también ante fallo de IPC. No hay actualización
+optimista del Toggle. Los errores son visibles y se puede reintentar la preferencia efectiva.
+
+Al desactivarlo, el observador deja de sondear `/proc`; se conservan los benchmarks manuales,
+aunque su asociación automática con sesiones puede verse limitada. No se modifica la lógica
+de detección, los intervalos adaptativos ni el soporte público exclusivo de Steam. La
+validación real de 8.D acredita activación/desactivación, detección Steam y recuperación de
+preferencias guardadas; ausencia de preferencia y errores de almacenamiento se cubren por
+regresiones automatizadas. Véase STATUS.md. La evaluación ampliada de privacidad de MF-002
+permanece aplazada; no se certifica ausencia universal de comunicaciones o telemetría.
+
 ## Cómo se decide que un proceso es un juego
 
 La primera versión buscaba **un proceso que se llamara como el juego**. Funciona en nativo y
@@ -340,8 +367,10 @@ mal.
 
 ## Cierre de 5.3: qué queda garantizado
 
-La subfase **se cierra** con una limitación declarada. El observador es **experimental y
-opcional, apagado por defecto**: mientras no se active no se lee `/proc`.
+La subfase **se cerró** con una limitación declarada. En 5.3 el observador era **experimental y
+opcional, apagado por defecto**. Desde 8.D cambia únicamente la política de preferencia y su
+control, según la sección «Preferencia del observador desde 8.D». Se conserva la ausencia de
+sondeo del observador mientras está apagado.
 
 ### Validado en el equipo
 
