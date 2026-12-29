@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactElement } from 'react';
+import { ProveedorIdioma } from './i18n/ContextoIdioma';
+import { createLanguageStore, LANGUAGE_STORAGE_KEY } from './i18n/idioma';
+import type { EstadoObservador } from './lib/types';
+import type { AnalisisComando, CambioAjuste, EstadoAjuste } from './lib/motorComando';
 
 /**
  * Integración real de los consumidores de persistencia (6.5.A.1.a-r2, C06).
@@ -153,12 +157,20 @@ function buscarBoton(texto: string | RegExp): HTMLButtonElement {
 
 // ---------------- IPC simulado ----------------
 
+const estadoObservadorMock = vi.fn();
+const configurarObservadorMock = vi.fn();
+const estadoObservadorDePrueba = (activo: boolean): EstadoObservador => ({
+  activo, estado: activo ? 'buscando' : 'apagado', juegos: [],
+  puede_afirmar_que_no_corre: false, pasadas: 0, coste_ms: null, error: null,
+  error_preferencia: null,
+});
 const updateProfile = vi.fn();
 const saveProfile = vi.fn();
 const borrarPerfil = vi.fn();
 const analizarComando = vi.fn();
 const estadosDelComando = vi.fn();
 const serializarComando = vi.fn();
+const cambiosDelComando = vi.fn();
 /** [6.5.E.1] Peticiones de la biblioteca histórica. */
 const juegosHistoricos = vi.fn();
 /**
@@ -174,6 +186,8 @@ const loadBenchmarksHistoricos = vi.fn();
 
 let perfiles: ReturnType<typeof perfil>[] = [];
 let juegos: (typeof JUEGO_A)[] = [];
+// Solo C06.5 necesita que el catálogo anuncie parámetros específicos visibles.
+let reglasEspecificasDelJuego = false;
 /**
  * [INC-01.E.2] `gameInfo` que devuelve el IPC simulado. Se resuelve en el momento de la
  * llamada (dentro de `estaticas()`), así que una prueba puede pedir un juego nativo —lo que
@@ -244,7 +258,7 @@ vi.mock('./lib/api', () => {
     // Ambos IPC de agrupación devuelven colecciones, no undefined.
     benchmarksDelMismoJuego: [],
     juegosDelHistorial: [],
-    getRules: { params: [PARAM] },
+    getRules: { params: [PARAM], has_rules: reglasEspecificasDelJuego },
     getHardware: {
       // Con `tags` vacío, `App` no reconstruye los perfiles (dependen del hardware), y la
       // ficha aparecería sin ninguno aunque la colección estuviera cargada.
@@ -287,7 +301,6 @@ vi.mock('./lib/api', () => {
       referencia_vigente: false,
     },
     scanNewMangohudLogs: [],
-    estadoObservador: null,
     // Rust devuelve el perfil confirmado (no un booleano): `cargarPerfilEnJuego` usa
     // `validado.perfil`, y sin él la carga no llega a completarse.
     validarCargaDePerfil: undefined,
@@ -301,11 +314,14 @@ vi.mock('./lib/api', () => {
       {},
       {
         get: (_t, prop: string) => {
+          if (prop === 'estadoObservador') return estadoObservadorMock;
+          if (prop === 'configurarObservador') return configurarObservadorMock;
           if (prop === 'updateProfile') return updateProfile;
           if (prop === 'saveProfile') return saveProfile;
           if (prop === 'deleteProfile') return borrarPerfil;
           if (prop === 'analyzeLaunchCommand') return analizarComando;
           if (prop === 'launchCommandStates') return estadosDelComando;
+          if (prop === 'launchCommandChanges') return cambiosDelComando;
           if (prop === 'serializeLaunchCommand') return serializarComando;
           if (prop === 'compareBenchmarksEvaluada') return compareBenchmarksEvaluada;
           if (prop === 'identidadesDelHistorial') {
@@ -584,14 +600,20 @@ beforeEach(() => {
   // [F18-r5] Cada prueba parte sin llamadas del modal anterior.
   llamadasAPresentacion.length = 0;
   vi.clearAllMocks();
+  localStorage.setItem(LANGUAGE_STORAGE_KEY, 'es');
+  estadoObservadorMock.mockReset().mockResolvedValue(estadoObservadorDePrueba(false));
+  configurarObservadorMock.mockReset().mockResolvedValue(false);
   COMPARACIONES_GUARDADAS.length = 0;
   eliminarComparacionHistorica.mockReset();
   eliminarTodasMock.mockReset().mockResolvedValue(undefined);
   juegos = [JUEGO_A, JUEGO_B];
   perfiles = [perfil('p1', 'Perfil uno'), perfil('p2', 'Perfil dos')];
   infoDelJuego = { name: 'Juego A', errors: [] };
-  // Respuestas por defecto del motor: análisis válido y sin ajustes.
-  analizarComando.mockResolvedValue({
+  reglasEspecificasDelJuego = false;
+  // [8.D.R1] clearAllMocks solo limpia llamadas, no las respuestas Once pendientes.
+  // Un caso que falle antes de consumir su IPC no debe contaminar el siguiente.
+  // Se conservan las respuestas por defecto históricas, con colas nuevas por prueba.
+  analizarComando.mockReset().mockResolvedValue({
     original: '%command%',
     tokens: [],
     args: [],
@@ -599,11 +621,12 @@ beforeEach(() => {
     appid: 730,
     procedencia: 'desconocida',
   });
-  estadosDelComando.mockResolvedValue([]);
-  serializarComando.mockResolvedValue('DXVK_HUD=1 %command%');
-  updateProfile.mockResolvedValue(perfil('p1', 'Perfil uno'));
-  saveProfile.mockResolvedValue(perfil('p3', 'Perfil nuevo'));
-  borrarPerfil.mockResolvedValue(true);
+  estadosDelComando.mockReset().mockResolvedValue([]);
+  cambiosDelComando.mockReset().mockResolvedValue([]);
+  serializarComando.mockReset().mockResolvedValue('DXVK_HUD=1 %command%');
+  updateProfile.mockReset().mockResolvedValue(perfil('p1', 'Perfil uno'));
+  saveProfile.mockReset().mockResolvedValue(perfil('p3', 'Perfil nuevo'));
+  borrarPerfil.mockReset().mockResolvedValue(true);
 
   // [D3-A4] Comparación evaluada: las pruebas de bloqueo la dejan pendiente a propósito.
   compareBenchmarksEvaluada.mockReset();
@@ -652,7 +675,7 @@ afterEach(() => {
 const TIMEOUT = { timeout: 20000 };
 
 function montar(): ReactElement {
-  return <App />;
+  return <ProveedorIdioma store={createLanguageStore()}><App /></ProveedorIdioma>;
 }
 
 
@@ -809,19 +832,12 @@ describe('C06.4 · edición del editor durante la persistencia', () => {
     await pulsarModalActualizar();
     await waitFor(() => expect(updateProfile).toHaveBeenCalledTimes(1));
 
-    // Se edita la **configuración del editor**, no el nombre del modal: un ajuste del motor.
-    const interruptor = document.querySelector('[role="switch"]') as HTMLButtonElement;
-    const antes = interruptor.getAttribute('aria-checked');
-    await liquidar(() => fireEvent.click(interruptor));
-    const despues = interruptor.getAttribute('aria-checked');
-    expect(despues).not.toBe(antes);
-
-    // La respuesta llega y se procesa por completo.
+    // La edición debe pertenecer al juego, no al observador global. La misma ruta
+    // real de editor que C06.8 acredita una modificación de la instantánea.
+    await editar();
+    expect(document.body.textContent).toContain('DXVK_HUD=1 %command%');
     await liquidar(() => enVuelo.resolver(perfil('p1', 'Perfil uno')));
-
-    // La edición permanece y nadie la da por guardada.
-    const tras = document.querySelector('[role="switch"]') as HTMLButtonElement;
-    expect(tras.getAttribute('aria-checked')).toBe(despues);
+    expect(document.body.textContent).toContain('DXVK_HUD=1 %command%');
     expect(document.body.textContent).not.toContain('«Perfil uno» actualizado');
   });
 });
@@ -829,39 +845,96 @@ describe('C06.4 · edición del editor durante la persistencia', () => {
 describe('C06.5 · modificación pendiente del motor', () => {
   it('un ajuste sin confirmar impide una continuación destructiva', TIMEOUT, async () => {
     const enVuelo = diferida<unknown>();
-    const analisis = diferida<unknown>();
-    updateProfile.mockReturnValueOnce(enVuelo.promesa);
+    const cambios = diferida<CambioAjuste[]>();
+    const comandoBase = '%command%';
+    const comandoConAjuste = `${PARAM.value} ${comandoBase}`;
+    const estadoInicial: EstadoAjuste = {
+      indice: 0, valor: PARAM.value, kind: PARAM.kind, estado: 'inactivo',
+    };
+    const analisisInicial: AnalisisComando = {
+      original: comandoBase,
+      segmentos: [{
+        span: { inicio: 0, fin: comandoBase.length }, texto: comandoBase,
+        valor: comandoBase, rol: 'marcador', gestion: { tipo: 'marcador' }, cerrado: true,
+      }],
+      avisos: [], editable: true, reconocidos: 0, conservados: 0,
+      sintaxis_valida: true, motivo_sintaxis: null,
+    };
+    // [8.D.R1] OptimizeTab exige has_rules para mostrar el parámetro del juego.
+    // El resto de los casos conserva su catálogo simulado habitual.
+    reglasEspecificasDelJuego = true;
+    analizarComando.mockResolvedValue(analisisInicial);
+    estadosDelComando.mockResolvedValue([estadoInicial]);
 
     render(montar());
     await abrirJuego('Juego A');
     await cargarPerfil('Perfil uno');
+    fireEvent.click(await screen.findByRole('tab', { name: /^Optimización/ }));
+    const interruptor = await screen.findByRole('switch', { name: /^DXVK_HUD=1/ }) as HTMLButtonElement;
+    expect(interruptor.disabled).toBe(false);
+    expect(interruptor.getAttribute('aria-checked')).toBe('false');
     await abrirModal();
+    // Preparar la respuesta al final del montaje, y acreditar que se consume.
+    updateProfile.mockImplementationOnce(() => {
+      enVuelo.marcarConsumida();
+      return enVuelo.promesa;
+    });
     await pulsarModalActualizar();
     await waitFor(() => expect(updateProfile).toHaveBeenCalledTimes(1));
+    expect(enVuelo.consumida).toBe(true);
 
-    // El motor queda con trabajo pendiente: el análisis del comando no ha vuelto.
-    analizarComando.mockReturnValue(analisis.promesa);
-    const interruptor = document.querySelector('[role="switch"]') as HTMLButtonElement;
+    // Se ejercita el ajuste real de la ficha (no el observador global). Se simula una
+    // acción externa al modal para probar la defensa del consumidor, no el foco real.
+    const serializacionesAntes = serializarComando.mock.calls.length;
+    cambiosDelComando.mockImplementationOnce(() => {
+      cambios.marcarConsumida();
+      return cambios.promesa;
+    });
+    expect(interruptor.isConnected).toBe(true);
+    expect(interruptor.disabled).toBe(false);
     await liquidar(() => fireEvent.click(interruptor));
+    await waitFor(() => expect(cambios.consumida).toBe(true));
+    expect(cambiosDelComando).toHaveBeenLastCalledWith(analisisInicial, JUEGO_A.appid, [0], []);
+    expect(serializarComando).toHaveBeenCalledTimes(serializacionesAntes);
+    await waitFor(() => expect(interruptor.closest('[data-estado]')?.getAttribute('aria-busy')).toBe('true'));
 
-    // La persistencia termina mientras el motor sigue sin confirmar.
+    // Rust confirma la escritura, pero no la edición pendiente. El guardado debe haber
+    // terminado (botón rehabilitado), y el diálogo debe seguir realmente abierto.
     await liquidar(() => enVuelo.resolver(perfil('p1', 'Perfil uno')));
-
-    // No se autoriza la continuación destructiva: la ficha sigue abierta y el ajuste en curso
-    // no se ha dado por guardado.
+    await waitFor(() => expect(buscarBoton('Actualizar «Perfil uno»').disabled).toBe(false));
+    expect(await modalSigueAbierto()).toBe(true);
+    expect(interruptor.closest('[data-estado]')?.getAttribute('aria-busy')).toBe('true');
+    expect(serializarComando).toHaveBeenCalledTimes(serializacionesAntes);
     expect(document.body.textContent).toContain('Comando de lanzamiento');
     expect(document.body.textContent).not.toContain('«Perfil uno» actualizado');
 
-    await liquidar(() =>
-      analisis.resolver({
-        original: '%command%',
-        tokens: [],
-        args: [],
-        extras: [],
-        appid: 730,
-        procedencia: 'desconocida',
-      })
-    );
+    // Liquidar también el IPC del motor con el contrato real, incluido el cambio pedido,
+    // su serialización y su reanálisis. No dejar una promesa Once sin consumir.
+    const cambio: CambioAjuste = { indice: 0, valor: PARAM.value, activo: true };
+    const spanAjuste = { inicio: 0, fin: PARAM.value.length };
+    const estadoFinal: EstadoAjuste = { ...estadoInicial, estado: 'activo', span: spanAjuste };
+    const analisisFinal: AnalisisComando = {
+      ...analisisInicial, original: comandoConAjuste, reconocidos: 1,
+      segmentos: [
+        { span: spanAjuste, texto: PARAM.value, valor: PARAM.value, rol: 'env',
+          gestion: { tipo: 'thoriapp', clave: PARAM.value, indice: 0 }, cerrado: true },
+        { ...analisisInicial.segmentos[0],
+          span: { inicio: PARAM.value.length + 1, fin: comandoConAjuste.length } },
+      ],
+    };
+    serializarComando.mockResolvedValueOnce({ comando: comandoConAjuste, aplicado: true, error: null });
+    analizarComando.mockResolvedValue(analisisFinal);
+    estadosDelComando.mockResolvedValue([estadoFinal]);
+    await liquidar(() => cambios.resolver([cambio]));
+    await waitFor(() => expect(serializarComando).toHaveBeenLastCalledWith(analisisInicial, JUEGO_A.appid, [cambio], []));
+    await waitFor(() => {
+      expect(interruptor.isConnected).toBe(true);
+      expect(interruptor.closest('[data-estado]')?.hasAttribute('aria-busy')).toBe(false);
+      expect(interruptor.getAttribute('aria-checked')).toBe('true');
+      expect(document.body.textContent).toContain(comandoConAjuste);
+    });
+    expect(errorDelModal()).toBeNull();
+    expect(updateProfile).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -1003,7 +1076,10 @@ describe('C06.8b · creación con edición posterior en el editor (D02)', () => 
 describe('C06.9 · respuesta obsoleta no toca el modal nuevo', () => {
   it('la respuesta vieja se procesa por completo y el modal nuevo queda intacto', TIMEOUT, async () => {
     const lenta = diferida<unknown>();
-    updateProfile.mockReturnValueOnce(lenta.promesa);
+    updateProfile.mockImplementationOnce(() => {
+      lenta.marcarConsumida();
+      return lenta.promesa;
+    });
 
     render(montar());
     await abrirJuego('Juego A');
@@ -1014,7 +1090,9 @@ describe('C06.9 · respuesta obsoleta no toca el modal nuevo', () => {
     await waitFor(() => expect(updateProfile).toHaveBeenCalledTimes(1));
 
     // Cambiar de perfil invalida la operación: la respuesta que llegue será `obsoleto`.
+    expect(lenta.consumida).toBe(true);
     await cargarPerfil('Perfil dos');
+    await waitFor(() => expect(document.body.textContent).toContain('Actualizar «Perfil dos»'));
 
     // El modal sigue abierto (el botón de cancelar está deshabilitado con la operación en
     // vuelo), así que se comprueba su contenido antes y después.
@@ -1079,9 +1157,8 @@ describe('C06.10 · errores se comunican y permiten reintentar', () => {
 /**
  * Deja la ficha con modificaciones sin guardar, activando un ajuste del motor.
  *
- * Los ajustes viven en la pestaña «Ajustes»: en la vista inicial no hay ningún
- * interruptor de ajuste, y el único `[role="switch"]` del documento es el del observador
- * del sidebar. Editar ese no toca la configuración del juego.
+ * El editor del comando modifica la configuración del juego; el observador global
+ * vive en Configuración y no forma parte de la instantánea del juego.
  */
 async function editar() {
   // El arranque de la ficha analiza el comando de partida: si se edita mientras está en
@@ -1876,6 +1953,9 @@ describe('6.5.D.3.4 · D3-A4 protección externa durante el guardado', () => {
 
       // Sin render posterior: se pulsa inmediatamente después del clic que inició la escritura.
       fireEvent.click(botonDeSeccion('Perfiles')!);
+      expect(botonDeSeccion('Configuración')).toBeTruthy();
+      fireEvent.click(botonDeSeccion('Configuración')!);
+      expect(screen.queryByRole('heading', { name: 'Configuración' })).toBeNull();
 
       // La vista sigue montada y se avisa de por qué no se navega.
       expect(vistaPruebas()).not.toBeNull();
@@ -4046,7 +4126,7 @@ describe('[INC-06.B.2.2] Reescaneo integral de la biblioteca', () => {
     });
     render(
       <StrictMode>
-        <App />
+        {montar()}
       </StrictMode>
     );
     await waitFor(() => expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(1));
@@ -4072,7 +4152,7 @@ describe('[INC-06.B.2.2] Reescaneo integral de la biblioteca', () => {
     });
     render(
       <StrictMode>
-        <App />
+        {montar()}
       </StrictMode>
     );
     await waitFor(() => expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(1));
@@ -6344,5 +6424,81 @@ describe('6.5.G.F · recuentos globales del sidebar', () => {
     await waitFor(() => expect(loadBenchmarksForGame).toHaveBeenCalled());
     expect(total('Benchmarks')).toBe('5');
     expect(total('Mi biblioteca')).toBe('2');
+  });
+});
+
+
+describe('8.D · Configuración integrada en App', () => {
+  const acceso = () => within(screen.getByRole('complementary')).getByRole('button', { name: 'Configuración' });
+  const titulo = () => screen.findByRole('heading', { name: 'Configuración' }, { timeout: 10000 });
+
+  it('abre Configuración, localiza sin remontar y sincroniza el indicador de Rust', TIMEOUT, async () => {
+    estadoObservadorMock.mockResolvedValue(estadoObservadorDePrueba(true));
+    render(montar());
+    await screen.findByText('Esperando a que inicies un juego');
+    expect(within(screen.getByRole('complementary')).queryByRole('switch')).toBeNull();
+    fireEvent.click(acceso());
+    const encabezado = await titulo();
+    await waitFor(() => expect(document.activeElement).toBe(encabezado));
+    const control = await screen.findByRole('switch', { name: 'Detectar juegos automáticamente' });
+    expect(control.getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(screen.getByRole('radio', { name: 'English' }));
+    expect(await screen.findByRole('heading', { name: 'Settings' })).toBe(encabezado);
+    expect(document.documentElement.lang).toBe('en');
+    expect(localStorage.getItem(LANGUAGE_STORAGE_KEY)).toBe('en');
+    expect(screen.getByRole('switch', { name: 'Detect games automatically' })).toBe(control);
+    expect(configurarObservadorMock).not.toHaveBeenCalled();
+    const peticion = diferida<boolean>();
+    configurarObservadorMock.mockReturnValueOnce(peticion.promesa);
+    fireEvent.click(control);
+    await waitFor(() => expect(configurarObservadorMock).toHaveBeenCalledWith(false));
+    expect(control.getAttribute('aria-checked')).toBe('true');
+    expect((control as HTMLButtonElement).disabled).toBe(true);
+    estadoObservadorMock.mockResolvedValue(estadoObservadorDePrueba(false));
+    await liquidar(() => peticion.resolver(false));
+    await waitFor(() => expect(control.getAttribute('aria-checked')).toBe('false'));
+    expect(within(screen.getByRole('complementary')).getByText('Detection disabled')).toBeTruthy();
+    fireEvent.click(screen.getByRole('radio', { name: 'Español' }));
+    fireEvent.click(within(screen.getByRole('complementary')).getByRole('button', { name: 'Mi biblioteca' }));
+    await screen.findByRole('heading', { name: 'Juegos instalados' });
+    fireEvent.click(acceso());
+    await titulo();
+    expect(screen.getByRole('switch', { name: 'Detectar juegos automáticamente' }).getAttribute('aria-checked')).toBe('false');
+    expect(configurarObservadorMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('la salida hacia Configuración pregunta, cancelar conserva la ficha y descartar navega', TIMEOUT, async () => {
+    render(montar());
+    await abrirJuego('Juego A');
+    await editar();
+    fireEvent.click(acceso());
+    const dialogo = await screen.findByRole('dialog');
+    expect(dialogo.textContent).toContain('Cambios sin guardar');
+    expect(screen.queryByRole('heading', { name: 'Configuración' })).toBeNull();
+    expect(document.activeElement?.textContent?.trim()).toBe('Seguir editando');
+    fireEvent.click(within(dialogo).getByRole('button', { name: 'Seguir editando' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(document.body.textContent).toContain('Comando de lanzamiento');
+    expect(document.body.textContent).toContain('DXVK_HUD=1');
+    fireEvent.click(acceso());
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Descartar' }));
+    await titulo();
+    await waitFor(() => expect(document.body.textContent).not.toContain('Comando de lanzamiento'));
+  });
+
+  it('Guardar y continuar hacia Configuración solo navega tras escritura confirmada', TIMEOUT, async () => {
+    const pendiente = diferida<unknown>();
+    updateProfile.mockReturnValueOnce(pendiente.promesa);
+    render(montar());
+    await abrirJuego('Juego A');
+    await cargarPerfil('Perfil uno');
+    await editar();
+    fireEvent.click(acceso());
+    await pulsar('Guardar y continuar');
+    await waitFor(() => expect(updateProfile).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole('heading', { name: 'Configuración' })).toBeNull();
+    await liquidar(() => pendiente.resolver(perfil('p1', 'Perfil uno')));
+    await titulo();
+    expect(configurarObservadorMock).not.toHaveBeenCalled();
   });
 });

@@ -734,6 +734,7 @@ struct EstadoObservador {
     pasadas: u64,
     coste_ms: Option<f64>,
     error: Option<String>,
+    error_preferencia: Option<sessions_service::ErrorPreferenciaObservador>,
 }
 
 #[tauri::command]
@@ -768,14 +769,17 @@ async fn estado_observador() -> EstadoObservador {
             .ok()
             .and_then(|m| m.as_ref().map(|m| m.coste_ms)),
         error: s.estado().error.lock().ok().and_then(|e| e.clone()),
+        error_preferencia: s.error_preferencia(),
     }
 }
 
 /// Activa o desactiva el observador. Desactivado no se hace ni una lectura de `/proc`.
 #[tauri::command]
-async fn configurar_observador(activo: bool) -> bool {
-    sessions_service::servicio().fijar_activo(activo);
-    activo
+async fn configurar_observador(
+    activo: bool,
+) -> Result<bool, sessions_service::ErrorPreferenciaObservador> {
+    sessions_service::servicio().fijar_activo(activo)?;
+    Ok(activo)
 }
 
 /// Lista de sesiones guardadas, de la más reciente a la más antigua.
@@ -931,8 +935,8 @@ fn main() {
     // pantalla abierta, porque el juego se lanza desde Steam con Thoriapp minimizado.
     //
     // La preferencia se lee **antes**: el hilo se crea siempre, pero empieza dormido si el
-    // usuario lo dejó apagado, y en una instalación nueva no hay preferencia (apagado).
-    // As?? el estado inicial es el del archivo, no el que le apetezca al proceso.
+    // usuario lo dejó apagado o si falla la lectura. Sin preferencia, arranca activo (8.D).
+    // La decisión inicial pertenece a Rust, no a la interfaz.
     sessions_service::servicio().hidratar_preferencia();
     sessions_service::servicio().arrancar();
 

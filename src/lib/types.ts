@@ -278,7 +278,7 @@ export interface ImportPreview {
   duplicates: number;
   stripped_commands: number;
 }
-export type SidebarView = 'library' | 'profiles' | 'benchmarks';
+export type SidebarView = 'library' | 'profiles' | 'benchmarks' | 'settings';
 /**
  * Subvista del área principal dentro de «Mi biblioteca».
  *
@@ -1207,6 +1207,11 @@ export interface JuegoObservado {
   nombre: string | null;
 }
 
+export type ErrorPreferenciaObservador = {
+  tipo: 'lectura' | 'guardado';
+  detalle: string;
+};
+
 export interface EstadoObservador {
   activo: boolean;
   estado: 'apagado' | 'sin_visibilidad' | 'observando' | 'buscando';
@@ -1217,4 +1222,5 @@ export interface EstadoObservador {
   pasadas: number;
   coste_ms: number | null;
   error: string | null;
+  error_preferencia: ErrorPreferenciaObservador | null;
 }

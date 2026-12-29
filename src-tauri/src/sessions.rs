@@ -1769,10 +1769,9 @@ pub struct SesionesData {
     pub sesiones: Vec<SesionDeEjecucion>,
     /// Preferencia del usuario sobre el observador de procesos.
     ///
-    /// `None` = nunca lo ha decidido (instalación nueva), y entonces manda el valor por
-    /// defecto, que es **desactivado**. Se guarda la ausencia en vez de un `false` para poder
-    /// distinguir «nunca eligió» de «eligió apagarlo»: es justo lo que no se podía saber
-    /// cuando el observador se activaba solo al arrancar.
+    /// `None` = nunca lo ha decidido; desde 8.D el valor por defecto es **activado**.
+    /// `Some(false)` conserva una desactivación explícita, también al actualizar Thoriapp.
+    /// No se modifica el esquema ni se reescribe el archivo por elegir el valor por defecto.
     #[serde(default)]
     pub observador_activo: Option<bool>,
 }
@@ -1780,10 +1779,10 @@ pub struct SesionesData {
 impl SesionesData {
     /// ¿Debe arrancar activo el observador?
     ///
-    /// Solo si el usuario lo dejó explícitamente activado. En una instalación nueva no hay
-    /// preferencia guardada, y mirar `/proc` sin que nadie lo haya pedido no es aceptable.
+    /// Activo si no hay una preferencia explícita. Los errores de lectura no llegan aquí:
+    /// el servicio los trata de forma conservadora y permanece apagado.
     pub fn observador_deberia_estar_activo(&self) -> bool {
-        self.observador_activo.unwrap_or(false)
+        self.observador_activo.unwrap_or(true)
     }
 }
 

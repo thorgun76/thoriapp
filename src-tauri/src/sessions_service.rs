@@ -71,6 +71,9 @@ static CERROJO_SESIONES: Mutex<()> = Mutex::new(());
 ///   E/S de SQLite/JSON, pero se llama fuera de `CERROJO_SESIONES`; `fijar_activo` suelta
 ///   `CACHE` (`invalidar`) antes de entrar en `actualizar`.
 ///
+/// La preferencia (8.D) tiene un cerrojo por instancia: `error_preferencia` → CACHE
+/// (se libera) → CERROJO_SESIONES. Las pasadas no adquieren `error_preferencia`.
+///
 /// **Prohibido el camino inverso.** Nadie que sostenga `CACHE` o `configuracion` puede pedir
 /// `CERROJO_SESIONES`: un camino así —leer el catálogo y luego el almacén— interbloquearía
 /// contra `sesion_de_grupo`. Si alguna vez hace falta, se prepara el dato antes de tomarlos.
@@ -234,6 +237,15 @@ pub struct AsociacionConSesion {
     pub sesion: Option<SesionDeEjecucion>,
 }
 
+/// Fallo de la preferencia, independiente del error de una pasada del observador.
+/// Solo vive en memoria; no forma parte del esquema de sessions.json.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(tag = "tipo", rename_all = "snake_case")]
+pub enum ErrorPreferenciaObservador {
+    Lectura { detalle: String },
+    Guardado { detalle: String },
+}
+
 /// Estado compartido del observador, para la UI y para las mediciones.
 #[derive(Debug, Default)]
 pub struct EstadoCompartido {
@@ -246,6 +258,9 @@ pub struct EstadoCompartido {
     /// Nombre del juego que se está buscando (lo pone el frontend al analizar un CSV).
     pub pista: Mutex<Option<String>>,
     pub error: Mutex<Option<String>>,
+    // Serializa cambios de preferencia de esta instancia y conserva su último fallo.
+    // Ningún otro camino toma este cerrojo bajo CERROJO_SESIONES o CACHE.
+    pub error_preferencia: Mutex<Option<ErrorPreferenciaObservador>>,
 }
 
 // ==================== SERVICIO ====================
@@ -803,9 +818,8 @@ impl ServicioDeSesiones {
         if hilo.is_some() {
             return;
         }
-        // El valor inicial **no** se fuerza: lo pone `hidratar_preferencia` a partir de lo
-        // que eligió el usuario. Arrancar siempre activo era el fallo: miraba `/proc` sin
-        // que nadie lo hubiera pedido, también en instalaciones nuevas.
+        // El valor inicial **no** se fuerza: lo decide `hidratar_preferencia`, respetando
+        // la elección explícita, el valor por defecto vigente y los fallos de lectura.
         *hilo = Some(std::thread::spawn(move || self.bucle()));
     }
 
@@ -1653,12 +1667,6 @@ impl ServicioDeSesiones {
             .clone()
     }
 
-    /// Activa o desactiva el observador **y lo recuerda**.
-    ///
-    /// La preferencia se guarda en el mismo archivo de sesiones, junto a los datos, para que
-    /// no haya un segundo almacén de configuracion que se pueda desincronizar. Si no se
-    /// puede escribir, el estado en memoria sigue cambiando: la app funciona, y el error se
-    /// deja visible en vez de fingir que se guardó.
     /// Política de soporte que aplica el observador a los grupos que ve.
     ///
     /// En producción es la lista central de `launchers` ([`crate::launchers::soportado`]):
@@ -1671,7 +1679,14 @@ impl ServicioDeSesiones {
         crate::launchers::soportado
     }
 
-    pub fn fijar_activo(&self, activo: bool) {
+    /// Aplica el cambio en memoria y lo intenta guardar. Un fallo no revierte la elección
+    /// durante esta ejecución, pero se devuelve y se conserva hasta un guardado confirmado.
+    pub fn fijar_activo(&self, activo: bool) -> Result<(), ErrorPreferenciaObservador> {
+        let mut error = self
+            .estado
+            .error_preferencia
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         // Al encender el observador se descarta el catálogo cacheado: entre apagarlo y
         // encenderlo pueden haber pasado horas y el usuario puede haber instalado algo.
         // Esta es la revalidación al activar; con el observador apagado no se lee nada.
@@ -1686,23 +1701,48 @@ impl ServicioDeSesiones {
             d.observador_activo = Some(activo);
             true
         });
-        if let Err(e) = r {
-            eprintln!("[sesiones] no se pudo guardar la preferencia del observador: {e}");
+        match r {
+            Ok(_) => {
+                *error = None;
+                Ok(())
+            }
+            Err(detalle) => {
+                eprintln!("[sesiones] no se pudo guardar la preferencia del observador: {detalle}");
+                let fallo = ErrorPreferenciaObservador::Guardado { detalle };
+                *error = Some(fallo.clone());
+                Err(fallo)
+            }
         }
     }
 
-    /// Lee la preferencia guardada y deja el observador como el usuario lo dejó.
-    ///
-    /// Se llama al arrancar, **antes** de que el hilo haga su primera pasada. Instalación
-    /// nueva (sin archivo o sin la clave) = desactivado. Esto es lo único que decide el
-    /// estado inicial: ni la interfaz ni la navegación lo activan.
+    /// Decide el estado inicial antes de la primera pasada. Sin preferencia = activo;
+    /// ante un error de lectura = apagado, sin confundirlo con una instalación nueva.
     pub fn hidratar_preferencia(&self) {
-        let activo = self
-            .cargar()
-            .map(|d| d.observador_deberia_estar_activo())
-            // Si no se puede leer, se queda apagado: ante la duda, no se mira `/proc`.
-            .unwrap_or(false);
+        let mut error = self
+            .estado
+            .error_preferencia
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let activo = match self.cargar() {
+            Ok(d) => {
+                *error = None;
+                d.observador_deberia_estar_activo()
+            }
+            Err(detalle) => {
+                eprintln!("[sesiones] no se pudo leer la preferencia del observador: {detalle}");
+                *error = Some(ErrorPreferenciaObservador::Lectura { detalle });
+                false
+            }
+        };
         self.estado.activo.store(activo, Ordering::SeqCst);
+    }
+
+    pub fn error_preferencia(&self) -> Option<ErrorPreferenciaObservador> {
+        self.estado
+            .error_preferencia
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     pub fn esta_activo(&self) -> bool {
@@ -3149,7 +3189,7 @@ mod tests {
             .collect();
         let escaneo = crate::proceso_linux::escanear_desde(&rasgos);
         s.observador_inyectado = Some(ObservadorSimulado::con_grupos(escaneo.grupos));
-        s.fijar_activo(true);
+        s.fijar_activo(true).unwrap();
 
         // Antes de ninguna pasada no se puede afirmar nada.
         assert_eq!(s.estado_legible(), EstadoDelObservador::Buscando);
@@ -3178,19 +3218,107 @@ mod tests {
 
     // ==================== PREFERENCIA DEL OBSERVADOR ====================
 
-    /// Requisito del usuario: en una instalación nueva el observador está **apagado**.
-    ///
-    /// Antes de esta corrección, `arrancar()` forzaba `activo = true`, así que la app
-    /// empezaba a mirar `/proc` sin que nadie lo hubiera pedido.
     #[test]
-    fn instalacion_nueva_arranca_con_el_observador_apagado() {
+    fn instalacion_nueva_arranca_con_el_observador_activo() {
         let d = dir_temporal("pref_nueva");
-        let s = servicio_en(d.join("sessions.json"));
-        // No hay archivo: nada guardado. La hidratación debe dejarlo apagado.
+        let ruta = d.join("sessions.json");
+        let s = servicio_en(ruta.clone());
+        // Antes de hidratar no se inventa una elección; hidratar no escribe nada.
+        assert!(!s.esta_activo());
         s.hidratar_preferencia();
-        assert!(!s.esta_activo(), "sin preferencia guardada, apagado");
-        assert_eq!(s.estado_legible(), EstadoDelObservador::Apagado);
+        assert!(s.esta_activo());
+        assert_eq!(s.estado_legible(), EstadoDelObservador::Buscando);
+        assert!(s.error_preferencia().is_none());
+        assert!(!ruta.exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn preferencia_ausente_en_archivo_existente_activa_sin_reescribir() {
+        let d = dir_temporal("pref_ausente_8d");
+        let ruta = d.join("sessions.json");
+        let bytes = br#"{"sesiones":[]}"#;
+        std::fs::write(&ruta, bytes).unwrap();
+        let s = servicio_en(ruta.clone());
+        s.hidratar_preferencia();
+        assert!(s.esta_activo());
+        assert!(s.error_preferencia().is_none());
+        assert_eq!(std::fs::read(&ruta).unwrap().as_slice(), bytes);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn error_de_lectura_no_es_ausencia_de_preferencia() {
+        let d = dir_temporal("pref_lectura_8d");
+        let ruta = d.join("sessions.json");
+        std::fs::write(&ruta, b"JSON roto").unwrap();
+        let s = servicio_en(ruta.clone());
+        s.hidratar_preferencia();
+        assert!(!s.esta_activo());
+        assert!(matches!(
+            s.error_preferencia(),
+            Some(ErrorPreferenciaObservador::Lectura { .. })
+        ));
         assert_eq!(s.paso().unwrap(), EstadoDelObservador::Apagado);
+        assert_eq!(s.estado.pasadas.load(Ordering::SeqCst), 0);
+        assert_eq!(std::fs::read(&ruta).unwrap().as_slice(), b"JSON roto");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn fallo_de_guardado_mantiene_desactivacion_en_memoria_y_permite_reintentar() {
+        let d = dir_temporal("pref_guardado_8d");
+        let ruta = d.join("sessions.json");
+        let s = servicio_en(ruta.clone());
+        s.fijar_activo(true).unwrap();
+        let antes = std::fs::read(&ruta).unwrap();
+        // Falla la escritura real, no la lectura, incluso con permisos amplios.
+        let estorbo = d.join("sessions.json.tmp");
+        std::fs::create_dir(&estorbo).unwrap();
+        let error = s.fijar_activo(false).expect_err("debe fallar la escritura");
+        assert!(matches!(error, ErrorPreferenciaObservador::Guardado { .. }));
+        assert!(!s.esta_activo());
+        assert_eq!(s.paso().unwrap(), EstadoDelObservador::Apagado);
+        assert!(matches!(
+            s.error_preferencia(),
+            Some(ErrorPreferenciaObservador::Guardado { .. })
+        ));
+        assert_eq!(std::fs::read(&ruta).unwrap(), antes);
+        let reinicio = servicio_en(ruta.clone());
+        reinicio.hidratar_preferencia();
+        assert!(reinicio.esta_activo(), "el fallo no debe fingir persistencia");
+        std::fs::remove_dir(&estorbo).unwrap();
+        s.fijar_activo(false).unwrap();
+        assert!(s.error_preferencia().is_none());
+        let reinicio = servicio_en(ruta);
+        reinicio.hidratar_preferencia();
+        assert!(!reinicio.esta_activo());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn error_preferencia_tiene_discriminante_ipc_estable() {
+        let error = ErrorPreferenciaObservador::Guardado {
+            detalle: "E/S".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(error).unwrap(),
+            serde_json::json!({"tipo": "guardado", "detalle": "E/S"})
+        );
+    }
+
+    #[test]
+    fn cambios_concurrentes_de_preferencia_no_desincronizan_memoria_y_disco() {
+        let d = dir_temporal("pref_concurrente_8d");
+        let s = servicio_en(d.join("sessions.json"));
+        std::thread::scope(|hilos| {
+            let a = hilos.spawn(|| s.fijar_activo(true));
+            let b = hilos.spawn(|| s.fijar_activo(false));
+            a.join().unwrap().unwrap();
+            b.join().unwrap().unwrap();
+        });
+        assert_eq!(s.cargar().unwrap().observador_activo, Some(s.esta_activo()));
+        assert!(s.error_preferencia().is_none());
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -3204,7 +3332,7 @@ mod tests {
         let ruta = d.join("sessions.json");
 
         let primero = servicio_en(ruta.clone());
-        primero.fijar_activo(false);
+        primero.fijar_activo(false).unwrap();
 
         // "Reinicio": instancia nueva sobre el mismo archivo.
         let segundo = servicio_en(ruta);
@@ -3221,7 +3349,7 @@ mod tests {
         let ruta = d.join("sessions.json");
 
         let primero = servicio_en(ruta.clone());
-        primero.fijar_activo(true);
+        primero.fijar_activo(true).unwrap();
 
         let segundo = servicio_en(ruta);
         segundo.hidratar_preferencia();
@@ -3243,7 +3371,7 @@ mod tests {
         let escaneo = crate::proceso_linux::escanear_desde(&rasgos);
         s.observador_inyectado = Some(ObservadorSimulado::con_grupos(escaneo.grupos));
 
-        s.fijar_activo(false);
+        s.fijar_activo(false).unwrap();
         assert_eq!(s.paso().unwrap(), EstadoDelObservador::Apagado);
         assert_eq!(
             s.estado.pasadas.load(Ordering::SeqCst),
@@ -3283,7 +3411,7 @@ mod tests {
     #[test]
     fn el_estado_lleva_el_nombre_comercial_y_no_el_del_ejecutable() {
         let s = servicio_con_fixture("nombre_palworld", crate::fixtures_procesos::PALWORLD_PROTON);
-        s.fijar_activo(true);
+        s.fijar_activo(true).unwrap();
         let estado = s.paso().unwrap();
         let EstadoDelObservador::Observando { juegos } = &estado else {
             panic!("debía observar un juego, dijo {estado:?}");
@@ -3319,7 +3447,7 @@ mod tests {
         s.observador_inyectado = Some(crate::proceso_linux::ObservadorSimulado::con_grupos(
             crate::proceso_linux::escanear_desde(&r1).grupos,
         ));
-        s.fijar_activo(true);
+        s.fijar_activo(true).unwrap();
         let e1 = s.paso().unwrap();
         let EstadoDelObservador::Observando { juegos } = &e1 else {
             panic!("debía ver Palworld: {e1:?}");
@@ -3368,7 +3496,7 @@ mod tests {
         s.observador_inyectado = Some(crate::proceso_linux::ObservadorSimulado::con_grupos(
             escaneo.grupos,
         ));
-        s.fijar_activo(true);
+        s.fijar_activo(true).unwrap();
         let estado = s.paso().unwrap();
         let EstadoDelObservador::Observando { juegos } = &estado else {
             panic!("debía observar juegos: {estado:?}");
@@ -3393,7 +3521,7 @@ mod tests {
         // ser cierta (ni deseable) al añadir la persistencia.
         let d = dir_temporal("apagado");
         let s = servicio_en(d.join("sessions.json"));
-        s.fijar_activo(false);
+        s.fijar_activo(false).unwrap();
         assert_eq!(s.paso().unwrap(), EstadoDelObservador::Apagado);
         assert_eq!(s.estado.pasadas.load(Ordering::SeqCst), 0);
         let guardado = s.cargar().expect("la preferencia debe poder leerse");
@@ -3591,7 +3719,7 @@ mod tests {
         // Si el proceso ya no existe, la sesión se cierra y el observador vuelve a buscar.
         let d = dir_temporal("terminada");
         let s = servicio_en(d.join("sessions.json"));
-        s.fijar_activo(true);
+        s.fijar_activo(true).unwrap();
         let mut data = SesionesData::default();
         let mut ses = SesionDeEjecucion::observada(
             "ses_x".into(),
@@ -3631,7 +3759,7 @@ mod tests {
             "sin verlo varias pasadas seguidas: terminada"
         );
         assert!(tras.sesiones[0].cerrada_en.is_some());
-        s.fijar_activo(false);
+        s.fijar_activo(false).unwrap();
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -3730,7 +3858,7 @@ mod tests {
         // puede contener nada de un entorno real.
         let d = dir_temporal("privacidad");
         let s = servicio_en(d.join("sessions.json"));
-        s.fijar_activo(true);
+        s.fijar_activo(true).unwrap();
         // Se simula una sesión con los rasgos que el dominio guardaría.
         let mut data = SesionesData::default();
         let rasgos = RasgosDeProceso {
@@ -3767,7 +3895,7 @@ mod tests {
         // Y lo que sí debe estar, está.
         assert!(txt.contains("1623730"));
         assert!(txt.contains("Palworld"));
-        s.fijar_activo(false);
+        s.fijar_activo(false).unwrap();
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -3779,7 +3907,7 @@ mod tests {
         // solo por mirar el estado y que `paso` responde sin tocar disco.
         let d = dir_temporal("apagado2");
         let s = servicio_en(d.join("sesiones.json"));
-        s.fijar_activo(false);
+        s.fijar_activo(false).unwrap();
         for _ in 0..3 {
             assert_eq!(s.paso().unwrap(), EstadoDelObservador::Apagado);
         }
@@ -3972,7 +4100,7 @@ pub(crate) mod aceptacion_53 {
         s.observador_inyectado = Some(sim);
         // Un servicio de pruebas nace apagado, como el de verdad: el hilo no mira nada
         // hasta que la interfaz lo enciende.
-        s.fijar_activo(true);
+        s.fijar_activo(true).unwrap();
         s
     }
 
@@ -4256,7 +4384,7 @@ pub(crate) mod aceptacion_53 {
             crate::fixtures_procesos::STARSECTOR_NATIVO,
             &catalogo_lutris_real(),
         );
-        s.fijar_activo(true);
+        s.fijar_activo(true).unwrap();
 
         let _ = s.paso().expect("la pasada no falla");
         let abiertas = sesiones_abiertas(&s);
@@ -4295,7 +4423,7 @@ pub(crate) mod aceptacion_53 {
             crate::fixtures_procesos::STARSECTOR_NATIVO,
             &catalogo_lutris_real(),
         );
-        s.fijar_activo(true);
+        s.fijar_activo(true).unwrap();
 
         let mut ids: Vec<String> = Vec::new();
         // Siete pasadas con un recuento total de sesiones, no solo abiertas: una sesión creada
@@ -4346,7 +4474,7 @@ pub(crate) mod aceptacion_53 {
             crate::fixtures_procesos::STARSECTOR_NATIVO,
             &catalogo_lutris_real(),
         );
-        s.fijar_activo(true);
+        s.fijar_activo(true).unwrap();
         let _ = s.paso().expect("la pasada no falla");
         let abiertas = sesiones_abiertas(&s);
         assert_eq!(abiertas.len(), 1, "un solo juego: una sola sesión");
@@ -4521,7 +4649,7 @@ pub(crate) mod aceptacion_53 {
         let mut s = servicio_en(d.join("sessions.json"));
         s.catalogo_inyectado = Some(catalogo.clone());
         mutar_observador_con_catalogo(&mut s, fx, &catalogo);
-        s.fijar_activo(true);
+        s.fijar_activo(true).unwrap();
         let _ = s.paso().expect("la pasada no falla");
         let publicados = match s.estado().ultimo_estado.lock().ok().and_then(|g| g.clone()) {
             Some(EstadoDelObservador::Observando { juegos }) => juegos
@@ -4722,7 +4850,7 @@ pub(crate) mod aceptacion_53 {
             crate::fixtures_procesos::STARSECTOR_NATIVO,
             &catalogo,
         );
-        s.fijar_activo(true);
+        s.fijar_activo(true).unwrap();
         let _ = s.paso().expect("la pasada no falla");
 
         let abiertas = sesiones_abiertas(&s);
@@ -4764,7 +4892,7 @@ pub(crate) mod aceptacion_53 {
     fn deskrawl_real_no_confirma_sesion_hasta_que_aparece_el_juego() {
         let d = dir_temporal("deskrawl_real_pasadas");
         let mut s = servicio_en(d.join("sessions.json"));
-        s.fijar_activo(true);
+        s.fijar_activo(true).unwrap();
 
         // ---- Pasada 1: solo el envoltorio. ----
         mutar_observador(&mut s, &deskrawl_visibles(true, false, false));
@@ -5105,7 +5233,7 @@ pub(crate) mod aceptacion_53 {
         s.observador_inyectado = Some(ObservadorSimulado::sin_visibilidad(
             "Thoriapp no ve los procesos del sistema (contenedor)",
         ));
-        s.fijar_activo(true);
+        s.fijar_activo(true).unwrap();
         let estado = s.paso().unwrap();
         assert_eq!(estado, EstadoDelObservador::SinVisibilidad);
         let ses = &s.cargar().unwrap().sesiones[0];
@@ -5165,7 +5293,7 @@ pub(crate) mod aceptacion_53 {
         let d = dir("vacio");
         let mut s = ServicioDeSesiones::con_ruta(d.join("sessions.json"));
         s.observador_inyectado = Some(ObservadorSimulado::con_grupos(Vec::new()));
-        s.fijar_activo(true);
+        s.fijar_activo(true).unwrap();
         let estado = s.paso().unwrap();
         assert_eq!(estado, EstadoDelObservador::Buscando);
         assert!(s.cargar().unwrap().sesiones.is_empty());
@@ -5379,7 +5507,7 @@ mod pruebas_continuidad_de_sesion {
         svc.observador_inyectado = Some(ObservadorSimulado::con_grupos(
             crate::proceso_linux::escanear_desde(&arbol).grupos,
         ));
-        svc.fijar_activo(true);
+        svc.fijar_activo(true).unwrap();
         let _ = svc.paso().expect("la pasada no falla");
 
         let sesiones = svc.cargar().unwrap().sesiones;
@@ -5411,7 +5539,7 @@ mod pruebas_continuidad_de_sesion {
         svc.observador_inyectado = Some(ObservadorSimulado::con_grupos(
             crate::proceso_linux::escanear_desde(&arbol_viejo).grupos,
         ));
-        svc.fijar_activo(true);
+        svc.fijar_activo(true).unwrap();
         svc.paso().unwrap();
         let primera = svc.cargar().unwrap().sesiones;
         assert_eq!(primera.len(), 1, "la primera pasada abre una sesión");
@@ -5581,7 +5709,7 @@ mod pruebas_continuidad_de_sesion {
         // Steam; con la política de producción solo los de Steam se admiten. La prueba del
         // árbol de Tattoo Tycoon (Heroic) fija la política que lo acepta, sin tocar la real.
         s.politica_inyectada = Some(crate::launchers::todos_los_lanzadores);
-        s.fijar_activo(true);
+        s.fijar_activo(true).unwrap();
         s
     }
 
@@ -6207,7 +6335,7 @@ mod pruebas_continuidad_de_sesion {
         })
         .expect("preparar el almacén no debe fallar");
 
-        s.fijar_activo(true);
+        s.fijar_activo(true).unwrap();
         (d, s, id)
     }
 
@@ -6468,7 +6596,7 @@ pub(crate) mod pruebas_reparacion_transaccional {
             observador_activo: Some(true),
         })
         .expect("preparar el almacén no debe fallar");
-        s.fijar_activo(true);
+        s.fijar_activo(true).unwrap();
         (d, s, id)
     }
 
@@ -6548,7 +6676,7 @@ pub(crate) mod pruebas_reparacion_transaccional {
         }
 
         let otro = servicio_en(d.join("sessions.json"));
-        otro.fijar_activo(false);
+        otro.fijar_activo(false).unwrap();
 
         let durante = otro.cargar().expect("cargar durante");
         assert_eq!(
@@ -6660,7 +6788,7 @@ pub(crate) mod pruebas_reparacion_transaccional {
             observador_activo: Some(true),
         })
         .expect("sembrar");
-        s.fijar_activo(true);
+        s.fijar_activo(true).unwrap();
         let antes = std::fs::read(&ruta).expect("bytes previos");
         let estado_previo = s.estado_legible();
 
@@ -7103,7 +7231,7 @@ pub(crate) mod pruebas_reparacion_transaccional {
         // única causa del cambio de decisión sea la pertenencia al conjunto inicial de IDs:
         // si la protección dependiera de la supervivencia, esta pasada la sostendría.
         let mut s2 = servicio_en(d.join("sessions.json"));
-        s2.fijar_activo(true);
+        s2.fijar_activo(true).unwrap();
         let mut sim_2 = ObservadorSimulado::con_grupos(
             escaneo_de_la_pasada.grupos.clone(),
         );
@@ -7854,7 +7982,7 @@ pub(crate) mod pruebas_reparacion_transaccional {
             observador_activo: Some(true),
         })
         .expect("preparar el almacén no debe fallar");
-        s.fijar_activo(true);
+        s.fijar_activo(true).unwrap();
 
         let ventana = ventana_de_csv(ruta_csv.to_str().unwrap(), Some(duracion_seg));
         (d, s, id, ventana, ruta_csv.to_str().unwrap().to_string())
@@ -8031,7 +8159,7 @@ pub(crate) mod pruebas_reparacion_transaccional {
     fn c16_con_el_observador_apagado_no_se_refresca() {
         let (d, s, id, ventana, _csv) = hueco_temporal("c16", 100, 60.0, 90);
         let previa = s.cargar().expect("cargar").sesiones[0].clone();
-        s.fijar_activo(false);
+        s.fijar_activo(false).unwrap();
 
         let r = s
             .refrescar_cobertura_de(1623730, "Palworld", &ventana)
@@ -8045,7 +8173,7 @@ pub(crate) mod pruebas_reparacion_transaccional {
             "apagado no puede fabricar cobertura"
         );
         let _ = std::fs::remove_dir_all(&d);
-        s.fijar_activo(true);
+        s.fijar_activo(true).unwrap();
     }
 
     /// C17 — Escaneo sin visibilidad: no se escribe cobertura inventada.
@@ -8278,13 +8406,13 @@ pub(crate) mod pruebas_reparacion_transaccional {
     fn c26_observador_apagado_no_escanea() {
         let (d, mut s, _id, ventana, _csv) = hueco_temporal("c26", 100, 60.0, 90);
         let escaneos = escaneos_de(&s);
-        s.fijar_activo(false);
+        s.fijar_activo(false).unwrap();
 
         let r = s.refrescar_cobertura_de(1623730, "Palworld", &ventana);
         assert!(matches!(r, Ok(None)), "apagado: {r:?}");
         assert_eq!(escaneos_hechos(&escaneos), 0, "apagado no escanea nada");
         let _ = std::fs::remove_dir_all(&d);
-        s.fijar_activo(true);
+        s.fijar_activo(true).unwrap();
     }
 
     /// C27 — Ya `Verificada`: no se escanea.
@@ -8482,7 +8610,7 @@ pub(crate) mod pruebas_reparacion_transaccional {
     /// módulos de pruebas existentes).
     fn servicio_r01(dir: &std::path::Path) -> ServicioDeSesiones {
         let s = servicio_en(dir.join("sessions.json"));
-        s.fijar_activo(true);
+        s.fijar_activo(true).unwrap();
         s
     }
 
@@ -9020,7 +9148,7 @@ pub(crate) mod pruebas_reparacion_transaccional {
     fn c2_una_sesion_historica_contaminada_pierde_visibilidad_y_cierra() {
         let d = dir_temporal("contaminada_cierra");
         let mut s = servicio_en(d.join("sessions.json"));
-        s.fijar_activo(true);
+        s.fijar_activo(true).unwrap();
 
         // Topología real de Palworld: incluye envoltorios y auxiliares.
         let grupo = { grupo_topologico_desplazado(0) };
@@ -9271,7 +9399,7 @@ pub(crate) mod pruebas_reparacion_transaccional {
             let etiqueta = if invertido { "R20-inv" } else { "R20" };
             let d = dir_temporal(etiqueta);
             let mut s = servicio_en(d.join("sessions.json"));
-            s.fijar_activo(true);
+            s.fijar_activo(true).unwrap();
 
             // Estado de partida: solo la sesión histórica.
             let mut data = crate::sessions::SesionesData::default();
@@ -9464,7 +9592,7 @@ pub(crate) mod pruebas_reparacion_transaccional {
             let etiqueta = if orden_invertido { "R21-inv" } else { "R21" };
             let d = dir_temporal(etiqueta);
             let mut s = servicio_en(d.join("sessions.json"));
-            s.fijar_activo(true);
+            s.fijar_activo(true).unwrap();
 
             let mut data = crate::sessions::SesionesData::default();
             if orden_invertido {
@@ -9623,7 +9751,7 @@ pub(crate) mod pruebas_reparacion_transaccional {
             let etiqueta = if orden_invertido { "R22-inv" } else { "R22" };
             let d = dir_temporal(etiqueta);
             let mut s = servicio_en(d.join("sessions.json"));
-            s.fijar_activo(true);
+            s.fijar_activo(true).unwrap();
 
             let mut data = crate::sessions::SesionesData::default();
             if orden_invertido {
@@ -9755,7 +9883,7 @@ pub(crate) mod pruebas_reparacion_transaccional {
             let etiqueta = if invertido { "R23-inv" } else { "R23" };
             let d = dir_temporal(etiqueta);
             let mut s = servicio_en(d.join("sessions.json"));
-            s.fijar_activo(true);
+            s.fijar_activo(true).unwrap();
 
             let mut data = crate::sessions::SesionesData::default();
             data.sesiones.push(sesion_ambigua.clone());
@@ -9885,7 +10013,7 @@ mod pruebas_frontera_de_soporte {
         let mut sim = ObservadorSimulado::con_grupos(escaneo.grupos);
         sim.vivos = Vec::new();
         s.observador_inyectado = Some(sim);
-        s.fijar_activo(true);
+        s.fijar_activo(true).unwrap();
         (d, s)
     }
 
@@ -10184,7 +10312,7 @@ mod pruebas_frontera_de_soporte {
 
         let d = dir_temporal("inc02_ambiguo");
         let mut s = servicio_en(d.join("sessions.json"));
-        s.fijar_activo(true);
+        s.fijar_activo(true).unwrap();
         let mut data = crate::sessions::SesionesData::default();
         data.sesiones.push(sesion);
         s.guardar(&data).expect("sembrar");
@@ -10424,7 +10552,7 @@ mod pruebas_frontera_de_soporte {
             escaneo.clone(),
             None,
         );
-        s.fijar_activo(false);
+        s.fijar_activo(false).unwrap();
         let estado = s.paso().expect("pasada");
         assert_eq!(estado, EstadoDelObservador::Apagado);
         assert!(
@@ -10444,7 +10572,7 @@ mod pruebas_frontera_de_soporte {
         let mut sim = ObservadorSimulado::con_grupos(e.grupos);
         sim.vivos = Vec::new();
         s2.observador_inyectado = Some(sim);
-        s2.fijar_activo(true);
+        s2.fijar_activo(true).unwrap();
         let _ = s2.paso().expect("pasada");
         let ab = abiertas(&s2);
         assert_eq!(ab.len(), 1);
@@ -10481,7 +10609,7 @@ mod pruebas_frontera_de_soporte {
         let mut sim = ObservadorSimulado::con_grupos(escaneo_ext.grupos);
         sim.vivos = Vec::new();
         s2.observador_inyectado = Some(sim);
-        s2.fijar_activo(true);
+        s2.fijar_activo(true).unwrap();
         let _ = s2.paso().expect("pasada");
         let tras2 = s2.cargar().expect("cargar").sesiones;
         assert_eq!(

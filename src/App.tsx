@@ -24,6 +24,8 @@ const PruebasJuego = lazy(() =>
   import('./components/PruebasJuego').then((m) => ({ default: m.PruebasJuego }))
 );
 import { Sidebar } from './components/Sidebar';
+import { SettingsView } from './components/SettingsView';
+import { useObservador } from './hooks/useObservador';
 import { BibliotecaHistoricaView, LibraryView } from './components/LibraryView';
 import type { EstadoBibliotecaHistorica } from './components/LibraryView';
 import { PruebasHistoricas, proyectarPruebas } from './components/PruebasHistoricas';
@@ -50,7 +52,6 @@ import type { JuegoConDatos, ReescaneoDeBibliotecaIpc } from './lib/api';
 const CARPETA_VIGILADA_KEY = 'mangohud_carpeta_vigilada';
 import type {
   Benchmark,
-  EstadoObservador,
   Game,
   IdentidadDeJuego,
   LauncherFilter,
@@ -177,38 +178,8 @@ function App() {
   const [sidebarView, setSidebarView] = useState<SidebarView>('library');
   const [solicitudRaizDeBenchmarks, setSolicitudRaizDeBenchmarks] = useState(0);
   const [solicitudRaizDePerfiles, setSolicitudRaizDePerfiles] = useState(0);
-  /**
-   * Estado del observador de procesos (subfase 5.3). Se consulta cada pocos segundos: es
-   * barato (un comando síncrono sobre un estado en memoria) y no depende de la pantalla.
-   */
-  const [estadoObservador, setEstadoObservador] = useState<EstadoObservador | null>(null);
-  useEffect(() => {
-    let vivo = true;
-    const leer = () => {
-      api
-        .estadoObservador()
-        .then((e) => {
-          if (vivo) setEstadoObservador(e);
-        })
-        .catch(() => {
-          // Sin backend (tests, web) el interruptor se queda sin datos en vez de mentir.
-        });
-    };
-    leer();
-    const t = setInterval(leer, 5000);
-    return () => {
-      vivo = false;
-      clearInterval(t);
-    };
-  }, []);
-  const cambiarObservador = async (activo: boolean) => {
-    try {
-      await api.configurarObservador(activo);
-      setEstadoObservador(await api.estadoObservador());
-    } catch {
-      // Si falla, se deja el estado anterior: el interruptor no debe mentir.
-    }
-  };
+  // Una única coordinación, viva durante todas las vistas y cambios de idioma.
+  const observador = useObservador();
   /**
    * Ventana «Pruebas de este juego», abierta desde las acciones rápidas de la ficha.
    *
@@ -3130,8 +3101,8 @@ function App() {
         profilesCount={estadoDeLectura.tipo === 'disponible' ? profiles.length : undefined}
         benchmarksCount={benchmarksCount}
         onNavigate={navegarSeccion}
-        observador={estadoObservador}
-        onCambiarObservador={cambiarObservador}
+        observador={observador.estado}
+        avisoObservador={observador.errorPreferencia !== null || observador.errorCambio !== null}
       />
 
       {/* MAIN CONTENT */}
@@ -3670,6 +3641,12 @@ function App() {
                 </motion.div>
               )}
               </BarreraDeErrores>
+            )}
+
+            {sidebarView === 'settings' && (
+              <motion.div key="settings" initial={false} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="p-4 lg:p-6 xl:p-8">
+                <SettingsView observador={observador} />
+              </motion.div>
             )}
 
             {/* PROFILES VIEW */}

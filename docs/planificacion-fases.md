@@ -1,5 +1,7 @@
 # Planificación de fases — requisitos registrados
 
+> **Ampliación autorizada de 8.D (2026-12-29; pendiente de acreditación):** MF-002 incluye ahora la activación del observador por defecto exclusivamente cuando no existe una preferencia explícita, el respeto de las preferencias guardadas, la desactivación preventiva ante errores de lectura, la explicación funcional y la comunicación de fallos de guardado sin revertir el estado en memoria. Este requisito sustituye las restricciones históricas de 8.C/8.B sobre el valor por defecto y el alcance de MF-002. La certificación de privacidad continúa aplazada; no se modifica el soporte público exclusivo de Steam ni la lógica de detección.
+
 ### 8.C — Infraestructura i18n y arranque (2026-12-29)
 
 **Estado vigente:** 8.0 cerrada mediante `fc50386`; 8.A y 8.B oficialmente cerradas mediante `fe627b4`, CI verde confirmada por el propietario. 8.C acreditada técnica y funcionalmente mediante producción `ebd63d3` (CI verde confirmada por el propietario el 2026-12-29). La presente consolidación 8.C.7 es exclusivamente documental; su integración, publicación y CI están pendientes. Cierre oficial de 8.C condicionado a ellas. Siguiente intervención tras el cierre: 8.D — Configuración, todavía no iniciada.

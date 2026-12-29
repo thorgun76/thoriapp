@@ -954,7 +954,8 @@ Dos fuentes que **no se mezclan**: lo que registró MangoHud y lo detectado al a
 
 ## Observador de sesiones
 
-Experimental, **apagado por defecto**. Único componente que lee `/proc` de forma continua.
+Experimental, **activado por defecto si no hay preferencia explícita (8.D)**; apagado ante
+error de lectura inicial. Único componente que lee `/proc` de forma continua.
 Arquitectura y garantías: `docs/sesiones-de-ejecucion.md`.
 
 - **Rust**: `src-tauri/src/sessions_service.rs` (`ServicioDeSesiones`, `servicio`,
@@ -991,7 +992,10 @@ Arquitectura y garantías: `docs/sesiones-de-ejecucion.md`.
 - **Cliente**: `api.estadoObservador`, `configurarObservador`, `listarSesiones`,
   `sesionDeBenchmark`, `asignarJuegoASesion`, `fijarPistaDeJuego`,
   `fijarConfiguracionDeSesion`.
-- **Hook/UI**: sin hook propio. Consumidores directos: `src/App.tsx`
+- **Hook/UI** (8.D): `src/hooks/useObservador.ts` coordina consulta, cambio y reconciliación
+  en `App.tsx`; `SettingsView.tsx` controla la preferencia y `Sidebar.tsx` conserva el indicador.
+  `estado_observador` incluye `error_preferencia`; `configurar_observador` rechaza el IPC
+  si no se guarda, aunque se aplique en memoria. Otros consumidores directos: `src/App.tsx`
   (`fijarConfiguracionDeSesion`), `src/components/InstantaneaCard.tsx`
   (`sesionDeBenchmark`), `src/components/BenchmarksView.tsx` (`fijarPistaDeJuego`).
 
@@ -1116,7 +1120,10 @@ Afecta a todas las vistas; no pertenece a una funcionalidad.
   al proveedor; `BarreraDeArranque` localiza el aviso visible. Tests:
   `src/i18n/idioma.test.ts`, `src/i18n/ContextoIdioma.test.tsx`, `src/main.test.tsx`
   y regresiones de arranque.
-  No localiza todavía el resto de la interfaz ni modifica el dominio Rust.
+  8.D amplía los recursos para Configuración, su acceso lateral y el indicador del observador.
+  `SettingsView.tsx` usa radios nativos y el Toggle corporativo; las pruebas se encuentran en
+  `SettingsView.test.tsx`, `useObservador.test.tsx`, `Sidebar.test.tsx` y `App.test.tsx`.
+  El resto de la interfaz no se localiza todavía.
 - **Tests transversales**: `components/matrizCoherencia.test.tsx`,
   `consistencia.test.tsx`, `verdict.test.tsx`, `responsive.test.tsx`,
   `regresionPantallaNegra.test.tsx`, `regresionesResiduales.test.tsx`,

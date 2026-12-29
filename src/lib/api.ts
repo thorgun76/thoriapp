@@ -1028,7 +1028,8 @@ export const api = {
   // ---- Sesiones de ejecución (subfase 5.3) ----
   /** Qué está haciendo el observador de procesos, y su coste medido. */
   estadoObservador: () => invoke<EstadoObservador>('estado_observador'),
-  /** Activa o desactiva el observador. Apagado no se lee ni una vez `/proc`. */
+  /** Aplica el cambio en memoria; rechaza con ErrorPreferenciaObservador si no se guardó.
+   * Consultar estadoObservador después, incluso si falla el IPC. */
   configurarObservador: (activo: boolean) =>
     invoke<boolean>('configurar_observador', { activo }),
   listarSesiones: () => invoke<SesionDeEjecucion[]>('listar_sesiones'),

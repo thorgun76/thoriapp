@@ -615,10 +615,15 @@ presentarse como la misma.
 
 ## 7. Observador de sesiones
 
-Experimental, **apagado por defecto**, opcional. Apagado, no lee `/proc`. Los benchmarks no
+Experimental, **activado por defecto desde 8.D si no hay una preferencia explícita**, opcional.
+Un error de lectura inicial lo mantiene apagado; se respeta la preferencia guardada. Apagado, no lee `/proc`. Los benchmarks no
 dependen de él. Arquitectura, decisiones y garantías en `docs/sesiones-de-ejecucion.md`;
 aquí solo su posición:
 
+- Configuración controla la preferencia mediante los IPC existentes; el lateral solo muestra
+  el estado confirmado. El coordinador de App serializa consultas y cambios. Un fallo de
+  guardado se comunica sin revertir el estado en memoria; el aviso de Rust persiste hasta
+  confirmar un guardado. No cambia el esquema de sesiones ni el sondeo.
 - Es el **único** componente que lee `/proc` de forma continua.
 - Corre como servicio con estado compartido (`sessions_service.rs`), sondeando a intervalos
   fijos según su estado.

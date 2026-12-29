@@ -215,7 +215,7 @@ fn una_pasada(
 fn sesion_de_prueba(nombre: &str) -> crate::sessions_service::ServicioDeSesiones {
     let d = dir_temporal(nombre);
     let s = crate::sessions_service::servicio_en(d.join("sessions.json"));
-    s.fijar_activo(true);
+    s.fijar_activo(true).unwrap();
     s
 }
 

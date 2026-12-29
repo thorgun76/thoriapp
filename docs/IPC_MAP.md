@@ -81,8 +81,8 @@ reevaluación. Contratos cubiertos por `benchmarks.rs::pruebas_contrato_selector
 | `escape_launch_value` | **—** (excepción 2) |
 | `known_wrappers` | `knownWrappers` |
 | `compare_benchmark_groups` | `compareBenchmarkGroups` |
-| `estado_observador` | `estadoObservador` |
-| `configurar_observador` | `configurarObservador` |
+| `estado_observador` | `estadoObservador` (incluye `error_preferencia`: `null` o `{ tipo, detalle }`) |
+| `configurar_observador` | `configurarObservador` (8.D: booleano en éxito; rechazo estructurado `guardado` si falla la persistencia, sin revertir el cambio en memoria) |
 | `listar_sesiones` | `listarSesiones` |
 | `sesion_de_benchmark` | `sesionDeBenchmark` |
 | `asignar_juego_a_sesion` | `asignarJuegoASesion` |
