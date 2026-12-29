@@ -82,6 +82,7 @@ npx tsc --noEmit
 npx vitest run
 npm run build               # genera dist/, que Rust necesita para compilar
 npm audit --omit=dev
+npm audit --include=dev    # informativa en CI; revisar salida y RC
 git diff --check
 ```
 
@@ -98,7 +99,12 @@ cargo audit --file Cargo.lock
 - El CI usa `--bins`. El código de pruebas tiene deuda de Clippy registrada en `STATUS.md`: no
   la amplíes.
 - Node: la versión de `.node-version`. No la repitas a mano.
+- `npm audit --include=dev` incluye desarrollo de forma explícita; `npm audit` sin flags
+  puede omitirlo con `NODE_ENV=production`. Captura el RC original de ambas auditorías,
+  distingue hallazgos de fallos del servicio y no conviertas una auditoría fallida en cero
+  vulnerabilidades. En CI, producción bloquea; el paso incluyendo desarrollo es informativo.
 - **No cambies una dependencia para callar un aviso** sin analizarlo y justificarlo.
+- Consulta `src-tauri/SEGURIDAD-DEPENDENCIAS.md` para los avisos, alcance y deudas vigentes.
 
 Tres planos que no se sustituyen: **pruebas con fixtures** (rápidas, no demuestran nada del
 equipo), **diagnósticos estáticos** (informan, no demuestran) y **validación real** (la única

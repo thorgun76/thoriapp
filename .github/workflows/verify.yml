@@ -1,7 +1,7 @@
 name: Verificación
 
 # Cuatro cosas, en orden de lo más barato a lo más caro:
-#   1. Dependencias de JS (solo producción: es lo que se publica)
+#   1. Dependencias de JS (producción bloqueante; desarrollo informativo)
 #   2. Tipos y tests del frontend
 #   3. Vulnerabilidades de Rust (cargo audit)
 #   4. Rust: tests y clippy
@@ -42,16 +42,17 @@ jobs:
 
       - run: npm ci
 
-      # Bloqueante: son las que se empaquetan en la app que recibe el usuario.
-      # Con `--omit=dev` se ignoran esbuild/vite/vitest, que solo se usan para
-      # construir y nunca llegan al binario.
+      # Bloqueante: auditoría del árbol npm de producción.
+      # El alcance de npm no equivale a una inspección del artefacto distribuido.
       - name: Auditoría de dependencias de producción
         run: npm audit --omit=dev
 
-      # Informativo: las de desarrollo no se publican, pero verlas ayuda a
-      # decidir cuándo actualizar. No rompe la build.
-      - name: Auditoría de dependencias de desarrollo (informativa)
-        run: npm audit || true
+      # Informativo: incluir desarrollo explícitamente, también con
+      # NODE_ENV=production. Conservar visible el fallo del paso sin bloquear
+      # el trabajo; revisar el log para distinguir hallazgos de errores.
+      - name: Auditoría npm incluyendo desarrollo (informativa)
+        continue-on-error: true
+        run: npm audit --include=dev
 
   frontend:
     name: Frontend
@@ -94,7 +95,7 @@ jobs:
       # (no hay Cargo.lock en la raíz).
       - name: Instalar cargo-audit
         # Versión exacta: `--locked` fija las dependencias del crate, no la
-        # versión de cargo-audit. Fijarla aquí hace la auditoría reproducible.
+        # versión de cargo-audit. La base de avisos puede cambiar entre ejecuciones.
         run: cargo install cargo-audit --version 0.23.0 --locked
 
       # Bloqueante ante vulnerabilidades, sin exclusiones.
@@ -104,16 +105,15 @@ jobs:
       # vulnerabilidad sin actualización disponible también hace fallar el
       # comando, lo cual es lo correcto, porque el fallo sigue presente. Lo que
       # no bloquea son los avisos de categoría `informational` (crate sin
-      # mantener o con API no sólida): esos se imprimen y el comando termina
-      # en 0.
+      # mantener, API no sólida o notices) y las versiones retiradas (yanked):
+      # se notifican y no bloquean por sí solas esta invocación.
       #
       # Por eso no hay ningún `--ignore` aquí: las advertencias quedan visibles
       # en el registro del trabajo, sin ocultarse y sin romper la build.
       #
-      # Si se quiere que esos avisos informativos también bloqueen, se añade
-      # `--deny unsound --deny unmaintained` de forma explícita. No se hace
-      # porque hoy dejaría el trabajo en rojo permanente sin arreglo posible
-      # desde este proyecto.
+      # La política actual no usa --deny warnings. No equivale a aceptar
+      # el riesgo residual ni a resolver las deudas de dependencias; véase
+      # src-tauri/SEGURIDAD-DEPENDENCIAS.md.
       - name: Auditar Cargo.lock
         working-directory: src-tauri
         run: cargo audit --file Cargo.lock

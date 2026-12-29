@@ -21,6 +21,7 @@
     "lint:rust": "cd src-tauri && cargo clippy --bins -- -D warnings",
     "audit:rust": "cd src-tauri && cargo audit",
     "audit:js": "npm audit --omit=dev",
+    "audit:js:dev": "npm audit --include=dev",
     "audit": "npm run audit:js && npm run audit:rust"
   },
   "dependencies": {

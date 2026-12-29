@@ -147,6 +147,7 @@ npx tsc --noEmit
 npx vitest run
 npm run build
 npm audit --omit=dev
+npm audit --include=dev    # informativa en CI; revisar salida y RC
 
 # Rust
 cd src-tauri
@@ -156,7 +157,12 @@ cargo clippy --locked --bins -- -D warnings
 cargo audit --file Cargo.lock
 ```
 
-Las pruebas ignoradas históricas y las limitaciones de validación se registran en `STATUS.md`.
+Ejecuta y revisa ambas auditorías npm por separado: la de producción es bloqueante en CI y la
+que incluye desarrollo es informativa. Un resultado sin hallazgos en producción no acredita
+la seguridad de las herramientas de compilación o pruebas. Consulta
+[dependencias y avisos de seguridad](src-tauri/SEGURIDAD-DEPENDENCIAS.md) para interpretar
+los resultados y conocer las deudas pendientes. Las pruebas ignoradas históricas y las
+limitaciones de validación se registran en `STATUS.md`.
 
 ## 📚 Documentación
 
