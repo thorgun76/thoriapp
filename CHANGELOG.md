@@ -5,11 +5,18 @@ y el proyecto usa [versionado semántico](https://semver.org/lang/es/).
 
 ## [Unreleased]
 
+### 8.C — Infraestructura i18n y arranque (2026-12-29)
+
+**Estado vigente:** 8.0 cerrada mediante `fc50386`; 8.A y 8.B oficialmente cerradas mediante `fe627b4`, CI verde confirmada por el propietario. 8.C acreditada técnica y funcionalmente mediante producción `ebd63d3` (CI verde confirmada por el propietario el 2026-12-29). La presente consolidación 8.C.7 es exclusivamente documental; su integración, publicación y CI están pendientes. Cierre oficial de 8.C condicionado a ellas. Siguiente intervención tras el cierre: 8.D — Configuración, todavía no iniciada.
+
+- Implementación: 14 rutas (8 modificadas, 6 nuevas), +579/−20; `src/i18n/recursos.ts` define tres claves de arranque ES/EN y parámetros tipados; `idioma.ts` resuelve `auto`/`es`/`en`, prioriza las preferencias válidas de WebKit y usa inglés como respaldo. Clave exclusiva `thoriapp.language.preference`; estados de persistencia `saved`, `default`, `invalid`, `unavailable`. Fallos de almacenamiento no bloquean i18n ni se presentan como guardado confirmado. Una instancia por arranque, `ProveedorIdioma`/`useIdioma` con `useSyncExternalStore`, actualización reactiva y evento `languagechange`; atributo `lang` antes de React, mensajes de carga/error localizados, diagnóstico de consola conservado y noscript bilingüe. UX-06 intacta. No hay selector de idioma todavía; la interfaz existente conserva textos en español hasta su localización por módulos. Sin cambios de Rust, IPC, catálogo, datos históricos, observador, consultas Steam, versiones, dependencias, CSP ni permisos.
+- Validaciones: 2546 frontend, 2291 Rust, 23 Bash dinámicas y un control estático; 19/19 criterios reales acumulados en CachyOS. Auditoría independiente favorable; sin R1. DEP-01–04 abiertas; reservas y detalle en STATUS.md. Siguiente intervención: 8.D tras CI documental.
+
 ### 8.A–8.B — Diagnóstico y diseño i18n (2026-12-29)
 
 - 8.0 cerrada mediante `fc50386`, CI verde confirmada por el propietario. Recopilación y diagnóstico favorables en alcance con reservas; inventario de candidatos no exhaustivo. Diseño general aprobado: i18n local tipada sin nuevas dependencias, preferencia auto/es/en en localStorage, respaldo inglés, cambio inmediato y arranque localizado.
 - Configuración con engranaje, radios de idioma y traslado del Toggle del observador, indicador lateral conservado y estado confirmado por Rust; observador apagado por defecto. Catálogo técnico único, contratos semánticos y datos históricos preservados; sin migraciones autorizadas. Plan 8.C–8.J en planificación y STATUS.
-- Consolidación exclusivamente documental; sin nuevas pruebas ni cambios de código, versiones, dependencias o CI. Integración, publicación y CI pendientes.
+- Consolidación exclusivamente documental; sin nuevas pruebas ni cambios de código, versiones, dependencias o CI. Publicada mediante `fe627b4`, CI verde confirmada por el propietario.
 
 ### 8.0 — Apertura documental de internacionalización (2026-12-29)
 

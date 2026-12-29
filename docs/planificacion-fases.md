@@ -1,8 +1,15 @@
 # Planificación de fases — requisitos registrados
 
+### 8.C — Infraestructura i18n y arranque (2026-12-29)
+
+**Estado vigente:** 8.0 cerrada mediante `fc50386`; 8.A y 8.B oficialmente cerradas mediante `fe627b4`, CI verde confirmada por el propietario. 8.C acreditada técnica y funcionalmente mediante producción `ebd63d3` (CI verde confirmada por el propietario el 2026-12-29). La presente consolidación 8.C.7 es exclusivamente documental; su integración, publicación y CI están pendientes. Cierre oficial de 8.C condicionado a ellas. Siguiente intervención tras el cierre: 8.D — Configuración, todavía no iniciada.
+
+- Implementación: 14 rutas (8 modificadas, 6 nuevas), +579/−20; `src/i18n/recursos.ts` define tres claves de arranque ES/EN y parámetros tipados; `idioma.ts` resuelve `auto`/`es`/`en`, prioriza las preferencias válidas de WebKit y usa inglés como respaldo. Clave exclusiva `thoriapp.language.preference`; estados de persistencia `saved`, `default`, `invalid`, `unavailable`. Fallos de almacenamiento no bloquean i18n ni se presentan como guardado confirmado. Una instancia por arranque, `ProveedorIdioma`/`useIdioma` con `useSyncExternalStore`, actualización reactiva y evento `languagechange`; atributo `lang` antes de React, mensajes de carga/error localizados, diagnóstico de consola conservado y noscript bilingüe. UX-06 intacta. No hay selector de idioma todavía; la interfaz existente conserva textos en español hasta su localización por módulos. Sin cambios de Rust, IPC, catálogo, datos históricos, observador, consultas Steam, versiones, dependencias, CSP ni permisos.
+- 8.D: auditar navegación, guardas de cambios pendientes, foco y control actual del observador; integrar Configuración con engranaje al pie de la barra lateral, radios exclusivos Automático (sistema)/Español/English y reutilizar el Toggle corporativo trasladando solo el control; conservar indicador lateral y autoridad Rust, solicitudes no solapadas, errores visibles, observador opcional apagado por defecto. No trasladar Gestión de datos ni MangoHud. No anticipar 8.E ni otras fases. Mantener Steam exclusivo, mínimo privilegio, DEP-01–04, validación empírica C–F, INC-03 residual, F19.1/F19.6 y mejoras futuras en sus estados aprobados. MF-002 solo autorizada en la reubicación del control. Esta cabecera prevalece sobre referencias históricas anteriores.
+
 ### 8.A–8.B — Diagnóstico y diseño de internacionalización (2026-12-29)
 
-**Estado vigente:** 8.0 oficialmente cerrada mediante `fc50386`, CI verde confirmada por el propietario. 8.A: diagnóstico favorable en el alcance examinado, con reservas; 8.B: diseño general aprobado expresamente por el propietario el 2026-12-29. 8.B.1 es la presente consolidación exclusivamente documental; integración, publicación y CI pendientes. Siguiente actuación tras su cierre: 8.C. No se ha implementado i18n.
+**Estado vigente:** 8.0 oficialmente cerrada mediante `fc50386`, CI verde confirmada por el propietario. 8.A: diagnóstico favorable en el alcance examinado, con reservas; 8.B: diseño general aprobado expresamente por el propietario el 2026-12-29. 8.B.1 fue la consolidación exclusivamente documental, publicada mediante `fe627b4` con CI verde confirmada por el propietario. En aquel momento no se había implementado i18n; véase la cabecera de 8.C para el estado vigente.
 
 - Base de auditoría `fc50386cc08e603639f445125437709d40eead21`, padre `1d88c16331f0e8c4715db9b252185ba1766dc6f1`. Paquete `8.A.1-recopilacion-i18n.zip`, SHA-256 `c2d3daedfbc5e80faa713cca6bd184fddad6a102444a9c56684a7fac5eef7dd2`: 318 rutas, 297 fuentes, 21 exclusiones (11 binarios, 10 documentos), 333 hashes internos. Auditoría de recopilación favorable con reservas: escritura temporal accidental comunicada y subsanada, comando original no conservado; búsqueda con retroreferencia sustituida por índices auxiliares; privacidad de fixtures no revisada exhaustivamente. Inventario auxiliar de 23.340 ubicaciones candidatas en 259 rutas, no número de traducciones ni clasificación exhaustiva; completar por módulos. No se repiten suites ni se atribuyen recuentos anteriores a esta base.
 - Diseño aprobado: infraestructura local propia, pequeña y tipada en TypeScript, React Context e Intl, sin nuevas dependencias i18n. Preferencia `auto`/`es`/`en` en localStorage, idioma efectivo `es`/`en`, inglés como respaldo; detección inicial mediante preferencias del navegador, pendiente de acreditar correspondencia con Linux/WebKit en desarrollo y producción. Cambio inmediato sin reinicio, incluso presentación memorizada; tratamiento de almacenamiento inaccesible sin afirmar persistencia. Resolver idioma antes del montaje React, actualizar atributo lang y accesibilidad; fallback estático bilingüe noscript. Preservar arranque corporativo y CSP.
@@ -990,11 +997,11 @@ Estas ya están implementadas y son anteriores a cualquier rediseño:
 
 ---
 
-## Fases 7–10 — planificación registrada (NO implementadas)
+## Fases 7–10 — planificación registrada (fase 8 en curso)
 
 La fase 7 queda reservada sin ejecución prevista antes de publicar; la fase 8 está autorizada desde el 2026-12-29. Las fases 9 y 10 conservan sus requisitos originales y no están autorizadas.
 
-Plan preliminar de fase 8 (ajustable tras auditoría): 8.0 apertura documental; 8.A auditoría e inventario; 8.B diseño; 8.C infraestructura y preferencias; 8.D frontend; 8.E backend; 8.F catálogo y recomendaciones; 8.G documentación bilingüe; 8.H validación integral; 8.I cierre. No se autoriza implementación hasta aprobar diagnóstico, diseño y criterios de aceptación.
+Plan aprobado de fase 8: 8.0 apertura, 8.A auditoría e inventario, 8.B diseño (cerradas); 8.C infraestructura y arranque (producción acreditada, cierre documental pendiente); 8.D Configuración; 8.E frontend por módulos; 8.F Rust/IPC; 8.G catálogo y recomendaciones; 8.H benchmarks e historial; 8.I documentación bilingüe; 8.J validación integral y cierre. 8.D–8.J todavía no iniciadas.
 
 ### Fase 8 — Internacionalización (i18n)
 

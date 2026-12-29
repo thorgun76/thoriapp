@@ -4,7 +4,7 @@ Aplicación de escritorio (Tauri 2 + React/TypeScript + Rust) para preparar, reg
 comparar configuraciones de ejecución de juegos en Linux.
 
 > **Versión**: 1.2.0
-> **Estado**: 6.5.G cerrada oficialmente (`1d88c16`); fase 8 de internacionalización autorizada, todavía sin implementar (véase [STATUS.md](STATUS.md)); primera distribución pública aún no certificada.
+> **Estado**: fase 8 en curso; infraestructura i18n y arranque (8.C, `ebd63d3`) acreditados, cierre documental pendiente; selector de idioma y traducción general todavía pendientes (véase [STATUS.md](STATUS.md)); primera distribución pública aún no certificada.
 > El observador de ejecución es **experimental, opcional y apagado por defecto**.
 > **Soporte público actual: exclusivamente Steam.** Heroic, Lutris y Heronite quedan
 > temporalmente deshabilitados (véase [Compatibilidad de lanzadores](#-compatibilidad-de-lanzadores)).
