@@ -1,9 +1,17 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
+import { useIdioma } from "../i18n/ContextoIdioma";
+
+type Props = { children: ReactNode; onError?: () => void };
+
+export function BarreraDeArranque(props: Props) {
+  const { t } = useIdioma();
+  return <Barrera {...props} mensaje={t("startup.renderError", { app: "Thoriapp" })} />;
+}
 
 // A diferencia de la barrera de una ficha, aquí no se puede afirmar que el
 // resto de la interfaz sigue disponible. No se reintenta automáticamente.
-export class BarreraDeArranque extends Component<
-  { children: ReactNode; onError?: () => void },
+class Barrera extends Component<
+  Props & { mensaje: string },
   { error: boolean }
 > {
   state = { error: false };
@@ -21,7 +29,7 @@ export class BarreraDeArranque extends Component<
     if (this.state.error) {
       return (
         <p className="arranque-error" role="alert">
-          No se pudo mostrar Thoriapp. Cierra y vuelve a abrir la aplicación.
+          {this.props.mensaje}
         </p>
       );
     }

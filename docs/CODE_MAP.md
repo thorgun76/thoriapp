@@ -1108,6 +1108,15 @@ Afecta a todas las vistas; no pertenece a una funcionalidad.
   `src/assets/thoriapp-startup.webp`; fondo nativo en `src-tauri/tauri.conf.json`.
   Tests: `src/startup.test.ts`, `src/startup.estatico.test.ts`,
   `src/presentacionArranque.test.ts`, `src/components/BarreraDeArranque.test.tsx`.
+- **Infraestructura i18n (8.C)**: `src/i18n/recursos.ts` (claves y parámetros tipados,
+  recursos ES/EN e interpolación de texto), `src/i18n/idioma.ts` (preferencia local
+  `auto`/`es`/`en`, resolución, estado de persistencia y atributo lang),
+  `src/i18n/ContextoIdioma.tsx` (`ProveedorIdioma`, `useIdioma`, actualización reactiva).
+  `startup.ts` crea una única instancia antes de importar `main.tsx`, que la entrega
+  al proveedor; `BarreraDeArranque` localiza el aviso visible. Tests:
+  `src/i18n/idioma.test.ts`, `src/i18n/ContextoIdioma.test.tsx`, `src/main.test.tsx`
+  y regresiones de arranque.
+  No localiza todavía el resto de la interfaz ni modifica el dominio Rust.
 - **Tests transversales**: `components/matrizCoherencia.test.tsx`,
   `consistencia.test.tsx`, `verdict.test.tsx`, `responsive.test.tsx`,
   `regresionPantallaNegra.test.tsx`, `regresionesResiduales.test.tsx`,

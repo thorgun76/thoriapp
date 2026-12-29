@@ -33,4 +33,11 @@ describe("UX-06: continuidad cromática", () => {
     expect(html).toContain("background-color: #0B0E15");
     expect(css).toMatch(/--bg:\s*#0B0E15/i);
   });
+
+  it("conserva un respaldo estático inglés y un noscript bilingüe con idiomas explícitos", () => {
+    expect(html).toContain('<html lang="en">');
+    expect(html).toContain('<span lang="es">Thoriapp necesita JavaScript para iniciarse.</span>');
+    expect(html).toContain('<span lang="en">Thoriapp needs JavaScript to start.</span>');
+    expect(html).toContain('aria-label="Starting Thoriapp"');
+  });
 });

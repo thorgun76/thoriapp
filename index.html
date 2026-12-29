@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="es">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/png" href="/src/assets/thoriapp-logo.png" />
@@ -16,14 +16,15 @@
       @media (prefers-reduced-motion: reduce) {
         .arranque-corporativo img.arranque-visible { animation: none; opacity: 1; }
       }
+      .arranque-corporativo noscript .arranque-error { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
       .arranque-error { color: #E8EAF2; font: 16px system-ui, sans-serif; text-align: center; padding: 24px; overflow-wrap: anywhere; }
     </style>
   </head>
   <body>
     <div id="root" inert></div>
-    <div id="arranque-corporativo" class="arranque-corporativo" role="status" aria-label="Iniciando Thoriapp">
+    <div id="arranque-corporativo" class="arranque-corporativo" role="status" aria-label="Starting Thoriapp">
       <img src="/src/assets/thoriapp-startup.webp" alt="" width="640" height="640" loading="eager" />
-      <noscript><p class="arranque-error">Thoriapp necesita JavaScript para iniciarse.</p></noscript>
+      <noscript><p class="arranque-error"><span lang="es">Thoriapp necesita JavaScript para iniciarse.</span><span lang="en">Thoriapp needs JavaScript to start.</span></p></noscript>
     </div>
     <script type="module" src="/src/startup.ts"></script>
   </body>
