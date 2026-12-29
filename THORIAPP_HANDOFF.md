@@ -1,8 +1,18 @@
 # Traspaso operativo de Thoriapp
 
+### 8.0 — Apertura de la fase 8: internacionalización (2026-12-29)
+
+**Estado vigente:** 6.5.G y su corrección residual oficialmente cerradas en el alcance acreditado mediante `1d88c16` (CI verde confirmada por el propietario el 2026-12-29). La fase 8 está autorizada por el propietario; 8.0 es exclusivamente documental y su integración, publicación y CI quedan pendientes. Siguiente actuación tras consolidar 8.0: 8.A, auditoría de fuentes e inventario de textos traducibles; 8.B, diseño y criterios de aceptación antes de autorizar implementación. No se ha implementado i18n.
+
+La fase 7 permanece reservada, sin alcance original recuperado en la consulta documental y del historial Git realizada (incluido `6c9195b`); por decisión del propietario no se ejecutará antes de la primera publicación. No se declara completada ni se renumeran las fases. Fases 9 y 10 pendientes, sin autorización de inicio.
+
+Alcance de fase 8: español e inglés, arquitectura extensible, detección del idioma del sistema, preferencia persistente y selección de idioma, traducción de interfaz, errores, advertencias, tooltips, evaluaciones, catálogo y documentación bilingüe. Traducción local sin servicios externos. Preservar comandos, argumentos, identificadores, AppID, rutas, nombres de juegos, salidas de herramientas y datos históricos originales. Auditar el uso de identificadores semánticos estables y parámetros tipados antes de diseñar cambios; Rust conserva la autoridad de dominio. No se aprueban dependencias, migraciones ni cambios de contratos por esta apertura.
+
+Se conservan Steam como único lanzador público, mínimo privilegio, observador opcional apagado por defecto, DEP-01–04 abiertas y validación empírica estadística C–F pendientes antes de distribuir, INC-03 residual aplazada, F19.1/F19.6 aplazadas hasta después de la primera publicación, MF-001 integrada en MF-004 y MF-002–04 sin autorización de investigación o implementación. Se mantienen las demás deudas y reservas de §§9–10 del HANDOFF. No se certifica preparación pública. Las referencias históricas a cierre condicionado de 6.5.G o a fases no iniciadas se interpretan según la fecha de su registro; esta cabecera prevalece.
+
 ### 6.5.G — Consolidación y dictamen final residual (2026-12-29)
 
-**Estado vigente: conformidad en alcance; cierre oficial condicionado a las verificaciones, publicación y CI de esta consolidación.** Las referencias de intervenciones anteriores reflejan su evolución histórica; la cabecera y la matriz GR de `STATUS.md` prevalecen para la continuidad.
+**Estado de cierre: 6.5.G oficialmente cerrada mediante `1d88c16`, CI verde confirmada por el propietario.** Las referencias de intervenciones anteriores reflejan su evolución histórica; la cabecera y la matriz GR de `STATUS.md` prevalecen para la continuidad.
 
 - Última implementación: `bdfb981`, CI verde confirmada por el propietario el 2026-12-29. Base precedente `73d8e2c01ef7a7ed5b20d852b97d65d6b9f55867`, último cierre documental de seguridad con CI verde confirmada por el propietario. El hash completo, el padre, las dos rutas de producción y el inventario íntegro de 318 archivos esperados de `bdfb981` se comprueban antes de integrar este parche documental; la auditoría de ChatGPT no sustituye la lectura del repositorio real.
 - 6.5.G.A: diagnóstico/planificación completados; B: auditoría transversal en el alcance documentado y evaluación residual completadas; C: validación integral residual favorable por continuidad de evidencias; D: seguridad oficialmente cerrada (`73d8e2c`); F: VIS-01–04 oficialmente cerradas (`ffba186`); E: dictamen final favorable en alcance, con reservas. No se han recuperado los criterios originales completos de A, B, C y E: GR-01–GR-18 es una matriz residual reconstruida por ChatGPT, no una recuperación literal ni una auditoría exhaustiva de toda la aplicación. La matriz y las evidencias están en `STATUS.md`, cabecera de 6.5.G.
@@ -11,7 +21,7 @@
 - C: se conservan 2510 pruebas frontend (105 archivos), 2290 Rust superadas/0 fallidas/36 ignoradas en cada uno de 2/4/default y 23 Bash dinámicas (4823 distintas) más un control estático, sobre la base F.4 `dbb844e`; 25 controles SEG-04 adicionales sin sumarlos. F.4: los 318 hashes inicial/post-instalación/final son idénticos; las tres matrices Rust tienen las mismas 2326 identidades y estados. Entre F.4 y `73d8e2c`, las listas de 318 hashes solo difieren en seis documentos. B.R.3 introduce las dos modificaciones arriba indicadas; no se repiten suites locales completas ni se recalculan recuentos sobre `bdfb981`. Se aprovecha la CI de producción confirmada por el propietario según su configuración vigente y la validación focalizada posterior.
 - DEP-01–04 abiertas y tratamiento antes de distribución pública (fase 10); validación empírica de la metodología estadística C–F aplazada expresamente hasta antes de distribuir (fase 10); INC-03 abierta con alcance residual aplazado; F19.1/F19.6 aplazadas por el propietario hasta después de la primera publicación, defectos no corregidos. MF-001 integrada en MF-004; MF-002–04 siguen como propuestas no autorizadas para investigación/implementación. Se conservan las demás limitaciones y deudas de HANDOFF §§9–10 (clasificación heurística y ambigüedad de identidad, agrupación externa pendiente, cobertura parcial, F27, deuda de formato, Clippy --all-targets y VDF, entre otras). Mantener Steam como único lanzador público, mínimo privilegio y observador opcional apagado por defecto. No ampliar el catálogo de optimizaciones ni iniciar otra actuación automáticamente.
 
-El cierre oficial de 6.5.G y de su corrección residual requiere integración exacta, auditoría documental favorable, publicación de esta consolidación y CI verde confirmada por el propietario, que conserva la decisión de cierre. No se inventa el hash del commit documental ni se certifica preparación pública. Tras acreditar el cierre, evaluar la siguiente actuación con el propietario; la fase 7 figura reservada y pendiente, sin autorización de inicio. No iniciar automáticamente fases 8–10 ni deudas.
+Cierre oficial de 6.5.G y de su corrección residual acreditado mediante `1d88c16`, publicado y con CI verde confirmada por el propietario. La fase 8 está autorizada; véase cabecera vigente. No se certifica preparación pública.
 
 ### 6.5.G.D.4.F — Validación conjunta y consolidación de seguridad (2026-12-29)
 
@@ -190,7 +200,7 @@ Documento de **traspaso operativo** para una sesión nueva de PI (`/new`). Dice 
 qué está abierto y qué no se rompe**. **No es un historial**: el historial vive en `STATUS.md`
 y no se duplica aquí. Si algo discrepa, **manda el código**; para lo histórico, `STATUS.md`.
 
-- **Última intervención cerrada oficialmente: INC-09**, el 2026-12-23, por ausencia de defecto acreditado en Thoriapp (commit de consolidación documental y acreditación del cierre `478ab5c`, publicado y con CI verde confirmada por el propietario). **Subfase histórica cerrada oficialmente: 6.5.E.1**, el 2026-12-23 (mismo commit `478ab5c`, CI verde confirmada por el propietario). Antes: **INC-05**, el 2026-12-23 (commit de producción `c1f11a7` y cierre documental `36e3807`, ambos publicados y con CI verde confirmada por el propietario). Antes: **INC-04**, el 2026-12-23, por no reproducción del defecto original en la implementación vigente (commit de evaluación `5b8565e`, CI verde confirmada por el propietario). **Último subbloque PUB-STEAM cerrado oficialmente: PUB-STEAM.3**, el 2026-12-23, con CI verde de `6bf19d8` confirmada por el propietario. MF-002 registrada, sin implementación.
+- **Referencia histórica de cierre: INC-09**, el 2026-12-23, por ausencia de defecto acreditado en Thoriapp (commit de consolidación documental y acreditación del cierre `478ab5c`, publicado y con CI verde confirmada por el propietario). **Subfase histórica cerrada oficialmente: 6.5.E.1**, el 2026-12-23 (mismo commit `478ab5c`, CI verde confirmada por el propietario). Antes: **INC-05**, el 2026-12-23 (commit de producción `c1f11a7` y cierre documental `36e3807`, ambos publicados y con CI verde confirmada por el propietario). Antes: **INC-04**, el 2026-12-23, por no reproducción del defecto original en la implementación vigente (commit de evaluación `5b8565e`, CI verde confirmada por el propietario). **Último subbloque PUB-STEAM cerrado oficialmente: PUB-STEAM.3**, el 2026-12-23, con CI verde de `6bf19d8` confirmada por el propietario. MF-002 registrada, sin implementación.
 - **Repositorio:** `/workspace/tauri-app` (Rust + React + TypeScript + Tauri 2).
 - **Intervención cerrada oficialmente antes de PUB-STEAM.3:** **INC-07** (atribución de grabaciones sin
   identidad acreditada), **CERRADA OFICIALMENTE el 2026-12-23** por certificación de ChatGPT.
@@ -587,7 +597,7 @@ documental R1 aprobada).
    queda ninguna formalización documental pendiente). **6.5.E.1 está CERRADA OFICIALMENTE el
    2026-12-23** (commit de consolidación documental y acreditación del cierre `478ab5c`,
    publicado y con CI verde confirmada por el propietario; auditoría documental R1 aprobada).
-4. Tras la auditoría, publicación y CI verde de esta consolidación, el propietario decide el cierre oficial de 6.5.G y autoriza expresamente la siguiente actuación. Fase 7 reservada; no abrir automáticamente fases, deudas ni propuestas.
+4. 6.5.G cerrada oficialmente (`1d88c16`, CI verde confirmada por el propietario). Fase 7 reservada; fase 8 autorizada. Consolidar 8.0 y continuar con 8.A, auditoría de fuentes, sin implementar antes del diseño y autorización correspondientes.
 5. **Cierre documental de INC-08** — **completado y publicado**: `5dafdd1`. No reabrir.
 6. **Cierre documental de INC-06** — **completado y publicado**: `e9bb5ac`, con CI remoto verde
    confirmado por el propietario. No reabrir.
@@ -833,7 +843,7 @@ estado vacío se validó con pruebas automatizadas, no con una comprobación rea
 se exigió matriz de 2/4 hilos porque la intervención no modifica persistencia, concurrencia ni
 código Rust.
 
-**Siguiente actuación identificada:** **Evaluación de prioridades pendientes y autorización del propietario antes de iniciar otra intervención.** Véase 1.4.3.
+**Siguiente actuación vigente:** 8.A — auditoría de fuentes e inventario i18n tras consolidar 8.0; véase cabecera.
 **INC-07 está CERRADA OFICIALMENTE el 2026-12-23** (commit de consolidación **`95f9ff9`**,
 publicado en `main`, sincronizado con `origin/main`, **CI verde confirmada por el propietario**);
 es la **intervención cerrada oficialmente antes de PUB-STEAM.3** (véase 1.5). **PUB-STEAM.3 CERRADA OFICIALMENTE (VR-01–VR-04, 32/32; CI verde de `6bf19d8` confirmada por el propietario).** **No se certifica la preparación pública.**
@@ -1440,7 +1450,7 @@ cargo audit --file Cargo.lock
 1. Confirma `HEAD` y el árbol con `git log` / `git status`. **No asumas ningún hash
    histórico**: los hashes de consolidación citados en este documento pueden haber quedado
    atrás por commits documentales posteriores. Comprueba siempre el `HEAD` real.
-2. Lee primero la cabecera vigente y la matriz GR de `STATUS.md`, `docs/planificacion-fases.md`, `docs/validacion-real.md` y `docs/MEJORAS_FUTURAS.md`; consulta las secciones históricas pertinentes según el alcance. Verifica si se acreditaron la publicación y CI verde de esta consolidación antes de dar por cerrado 6.5.G. No inicies otra actuación sin autorización del propietario.
+2. Lee primero la cabecera vigente y la matriz GR de `STATUS.md`, `docs/planificacion-fases.md`, `docs/validacion-real.md` y `docs/MEJORAS_FUTURAS.md`; consulta las secciones históricas pertinentes según el alcance. 6.5.G cerrada mediante `1d88c16`, CI verde confirmada por el propietario. Verifica la consolidación de 8.0 antes de iniciar 8.A. No implementes sin diseño y autorización.
 3. Usa `docs/CODE_MAP.md` antes de cualquier búsqueda amplia.
 4. **6.5.E.0 está CERRADA** (2026-12-13, commit de consolidación `6a83ea7`, push del
    propietario y **CI remoto verde**; cierre documental definitivo `bb7883b`, ya publicado). **F19.2, F19.3, F19.4, F19.5 y F19.7 quedaron cerradas**

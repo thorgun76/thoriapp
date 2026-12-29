@@ -1,8 +1,18 @@
 # Planificación de fases — requisitos registrados
 
+### 8.0 — Apertura de la fase 8: internacionalización (2026-12-29)
+
+**Estado vigente:** 6.5.G y su corrección residual oficialmente cerradas en el alcance acreditado mediante `1d88c16` (CI verde confirmada por el propietario el 2026-12-29). La fase 8 está autorizada por el propietario; 8.0 es exclusivamente documental y su integración, publicación y CI quedan pendientes. Siguiente actuación tras consolidar 8.0: 8.A, auditoría de fuentes e inventario de textos traducibles; 8.B, diseño y criterios de aceptación antes de autorizar implementación. No se ha implementado i18n.
+
+La fase 7 permanece reservada, sin alcance original recuperado en la consulta documental y del historial Git realizada (incluido `6c9195b`); por decisión del propietario no se ejecutará antes de la primera publicación. No se declara completada ni se renumeran las fases. Fases 9 y 10 pendientes, sin autorización de inicio.
+
+Alcance de fase 8: español e inglés, arquitectura extensible, detección del idioma del sistema, preferencia persistente y selección de idioma, traducción de interfaz, errores, advertencias, tooltips, evaluaciones, catálogo y documentación bilingüe. Traducción local sin servicios externos. Preservar comandos, argumentos, identificadores, AppID, rutas, nombres de juegos, salidas de herramientas y datos históricos originales. Auditar el uso de identificadores semánticos estables y parámetros tipados antes de diseñar cambios; Rust conserva la autoridad de dominio. No se aprueban dependencias, migraciones ni cambios de contratos por esta apertura.
+
+Se conservan Steam como único lanzador público, mínimo privilegio, observador opcional apagado por defecto, DEP-01–04 abiertas y validación empírica estadística C–F pendientes antes de distribuir, INC-03 residual aplazada, F19.1/F19.6 aplazadas hasta después de la primera publicación, MF-001 integrada en MF-004 y MF-002–04 sin autorización de investigación o implementación. Se mantienen las demás deudas y reservas de §§9–10 del HANDOFF. No se certifica preparación pública. Las referencias históricas a cierre condicionado de 6.5.G o a fases no iniciadas se interpretan según la fecha de su registro; esta cabecera prevalece.
+
 ### 6.5.G — Consolidación y dictamen final residual (2026-12-29)
 
-**Estado vigente: conformidad en alcance; cierre oficial condicionado a las verificaciones, publicación y CI de esta consolidación.** Las referencias de intervenciones anteriores reflejan su evolución histórica; la cabecera y la matriz GR de `STATUS.md` prevalecen para la continuidad.
+**Estado de cierre: 6.5.G oficialmente cerrada mediante `1d88c16`, CI verde confirmada por el propietario.** Las referencias de intervenciones anteriores reflejan su evolución histórica; la cabecera y la matriz GR de `STATUS.md` prevalecen para la continuidad.
 
 | Bloque | Dictamen de evaluación | Evidencia principal |
 |---|---|---|
@@ -11,13 +21,13 @@
 | 6.5.G.C | Validación integral residual favorable por continuidad de evidencias | SJ-01–16, F.4/F.5, VIS y GR-01–16 en STATUS.md |
 | 6.5.G.D | Cerrada oficialmente | `73d8e2c`, CI verde del propietario |
 | 6.5.G.F | Cerrada oficialmente | `ffba186`, CI verde del propietario |
-| 6.5.G.E | Dictamen favorable en alcance; consolidación y cierre oficial condicionados | GR-17/18 pendientes de integración y publicación |
+| 6.5.G.E | Cerrada oficialmente en alcance | GR-17/18 acreditados; `1d88c16`, CI verde |
 
 - La matriz GR-01–GR-18 es una reconstrucción residual explícita, no el plan original. Se conserva el alcance de seguridad y soporte exclusivo de Steam; no se extiende a auditoría avanzada ni a preparación pública.
 - No se repiten suites locales completas: última base integral F.4 `dbb844e`, 4823 pruebas distintas más un control estático; B.R.3 (`bdfb981`, CI verde del propietario) tiene 8/8 frontend, URL 10/10, reglas 12/12, TypeScript/Clippy correctos y VR 6/6. No se extrapolan recuentos ni se acredita beneficio del ajuste de audio.
 - DEP-01–04 abiertas y tratamiento antes de distribución pública (fase 10); validación empírica de la metodología estadística C–F aplazada expresamente hasta antes de distribuir (fase 10); INC-03 abierta con alcance residual aplazado; F19.1/F19.6 aplazadas por el propietario hasta después de la primera publicación, defectos no corregidos. MF-001 integrada en MF-004; MF-002–04 siguen como propuestas no autorizadas para investigación/implementación. Se conservan las demás limitaciones y deudas de HANDOFF §§9–10 (clasificación heurística y ambigüedad de identidad, agrupación externa pendiente, cobertura parcial, F27, deuda de formato, Clippy --all-targets y VDF, entre otras). Mantener Steam como único lanzador público, mínimo privilegio y observador opcional apagado por defecto. No ampliar el catálogo de optimizaciones ni iniciar otra actuación automáticamente.
 
-El cierre oficial de 6.5.G y de su corrección residual requiere integración exacta, auditoría documental favorable, publicación de esta consolidación y CI verde confirmada por el propietario, que conserva la decisión de cierre. No se inventa el hash del commit documental ni se certifica preparación pública. Después del cierre, evaluar prioridades y obtener autorización expresa del propietario. Fase 7 reservada, sin alcance nuevo aprobado.
+Cierre oficial de 6.5.G y de su corrección residual acreditado mediante `1d88c16`, publicado y con CI verde confirmada por el propietario. La fase 8 está autorizada; véase cabecera vigente. No se certifica preparación pública.
 
 ### 6.5.G.D.4.F — Validación conjunta y consolidación de seguridad (2026-12-29)
 
@@ -224,7 +234,7 @@ ejecución deberán resolverse **antes de la distribución pública de Thoriapp 
 antes si afecta a contratos funcionales o interpretativos necesarios para otras fases. **La
 definición desglosada de cada letra no consta en el repositorio** y aquí no se inventa.
 
-**Las fases 6 a 10 no están empezadas.**
+**Estado histórico superado:** en aquel momento las fases 6 a 10 no estaban empezadas. Véase cabecera vigente.
 
 > **5.3 se cierra con una limitación conocida.** El observador es experimental y opcional,
 > apagado por defecto. Validado individualmente en Steam, Heroic, Heronite y Lutris, y en
@@ -968,11 +978,11 @@ Estas ya están implementadas y son anteriores a cualquier rediseño:
 
 ---
 
-## Fases futuras registradas (NO implementadas)
+## Fases 7–10 — planificación registrada (NO implementadas)
 
-Las fases 8, 9 y 10 se registran aquí para que una sesión nueva sepa que existen y qué
-alcance tienen. **Registrarlas no autoriza a empezarlas**: siguen por detrás de 5.4, la fase
-6 y la fase 7 en el orden de trabajo.
+La fase 7 queda reservada sin ejecución prevista antes de publicar; la fase 8 está autorizada desde el 2026-12-29. Las fases 9 y 10 conservan sus requisitos originales y no están autorizadas.
+
+Plan preliminar de fase 8 (ajustable tras auditoría): 8.0 apertura documental; 8.A auditoría e inventario; 8.B diseño; 8.C infraestructura y preferencias; 8.D frontend; 8.E backend; 8.F catálogo y recomendaciones; 8.G documentación bilingüe; 8.H validación integral; 8.I cierre. No se autoriza implementación hasta aprobar diagnóstico, diseño y criterios de aceptación.
 
 ### Fase 8 — Internacionalización (i18n)
 

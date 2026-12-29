@@ -1,8 +1,18 @@
 # Estado del proyecto
 
+### 8.0 — Apertura de la fase 8: internacionalización (2026-12-29)
+
+**Estado vigente:** 6.5.G y su corrección residual oficialmente cerradas en el alcance acreditado mediante `1d88c16` (CI verde confirmada por el propietario el 2026-12-29). La fase 8 está autorizada por el propietario; 8.0 es exclusivamente documental y su integración, publicación y CI quedan pendientes. Siguiente actuación tras consolidar 8.0: 8.A, auditoría de fuentes e inventario de textos traducibles; 8.B, diseño y criterios de aceptación antes de autorizar implementación. No se ha implementado i18n.
+
+La fase 7 permanece reservada, sin alcance original recuperado en la consulta documental y del historial Git realizada (incluido `6c9195b`); por decisión del propietario no se ejecutará antes de la primera publicación. No se declara completada ni se renumeran las fases. Fases 9 y 10 pendientes, sin autorización de inicio.
+
+Alcance de fase 8: español e inglés, arquitectura extensible, detección del idioma del sistema, preferencia persistente y selección de idioma, traducción de interfaz, errores, advertencias, tooltips, evaluaciones, catálogo y documentación bilingüe. Traducción local sin servicios externos. Preservar comandos, argumentos, identificadores, AppID, rutas, nombres de juegos, salidas de herramientas y datos históricos originales. Auditar el uso de identificadores semánticos estables y parámetros tipados antes de diseñar cambios; Rust conserva la autoridad de dominio. No se aprueban dependencias, migraciones ni cambios de contratos por esta apertura.
+
+Se conservan Steam como único lanzador público, mínimo privilegio, observador opcional apagado por defecto, DEP-01–04 abiertas y validación empírica estadística C–F pendientes antes de distribuir, INC-03 residual aplazada, F19.1/F19.6 aplazadas hasta después de la primera publicación, MF-001 integrada en MF-004 y MF-002–04 sin autorización de investigación o implementación. Se mantienen las demás deudas y reservas de §§9–10 del HANDOFF. No se certifica preparación pública. Las referencias históricas a cierre condicionado de 6.5.G o a fases no iniciadas se interpretan según la fecha de su registro; esta cabecera prevalece.
+
 ### 6.5.G — Evaluación final residual (B.R.1–3, C y E) y consolidación (2026-12-29)
 
-**Estado vigente: conformidad técnica y funcional en el alcance evaluado; cierre oficial condicionado.** La evaluación no certifica preparación pública ni sustituye las fases reservadas de distribución y seguridad avanzada.
+**Estado de cierre: 6.5.G oficialmente cerrada mediante `1d88c16`, CI verde confirmada por el propietario.** La evaluación no certifica preparación pública ni sustituye las fases reservadas de distribución y seguridad avanzada.
 
 - Última implementación: `bdfb981`, CI verde confirmada por el propietario el 2026-12-29. Base precedente `73d8e2c01ef7a7ed5b20d852b97d65d6b9f55867`, último cierre documental de seguridad con CI verde confirmada por el propietario. El hash completo, el padre, las dos rutas de producción y el inventario íntegro de 318 archivos esperados de `bdfb981` se comprueban antes de integrar este parche documental; la auditoría de ChatGPT no sustituye la lectura del repositorio real.
 - 6.5.G.A: diagnóstico/planificación completados; B: auditoría transversal en el alcance documentado y evaluación residual completadas; C: validación integral residual favorable por continuidad de evidencias; D: seguridad oficialmente cerrada (`73d8e2c`); F: VIS-01–04 oficialmente cerradas (`ffba186`); E: dictamen final favorable en alcance, con reservas. No se han recuperado los criterios originales completos de A, B, C y E: GR-01–GR-18 es una matriz residual reconstruida por ChatGPT, no una recuperación literal ni una auditoría exhaustiva de toda la aplicación. La matriz y las evidencias están en `STATUS.md`, cabecera de 6.5.G.
@@ -12,6 +22,8 @@
 - Evidencias reexaminadas: diez ZIP íntegros, 732 comprobaciones SHA-256 de entradas declaradas (no 732 pruebas ni archivos de repositorio distintos). A.1 manifiesta solo las 12 fuentes; las restantes huellas corresponden a sus respectivos manifiestos. Los 26 archivos vigentes de B.R.1 coinciden con el inventario de `73d8e2c`; los seis documentos de F.7.B coinciden byte a byte; los dos archivos post B.R.3 coinciden con el parche autorizado. 17 paquetes históricos priorizados no estaban en `/tmp` según B.R.1; no se inventan evidencias ni se presupone que su ausencia invalide los cierres acreditados anteriormente. Se conserva la trazabilidad documental de los cierres históricos.
 - Auditorías de dependencias: F.4 npm producción RC=0, desarrollo RC=1 con ocho paquetes, mismos 16 GHSA de SEG-04; causa exacta de variación seis/ocho no acreditada. Cargo audit local RC=0 con ocho avisos, estricto RC=1; base RustSec local con no rastreados, sin actualización. No se afirman resultados nuevos de auditorías sobre `bdfb981` ni ausencia universal de exposición.
 - Validaciones reales reutilizadas por alcance: 6.5.E.1 8/8 integrada, INC-07 6/6 grabaciones, PUB-STEAM.3 32/32, 6.5.F.C 47/47, 6.5.G.F 12/12, SEG-05 10/10, SEG-06 8/8 y F.5/F.5.B 13/13 (8 desarrollo + 5 complementarias producción), B.R.3 6/6. Son comprobaciones en diferentes bases y rondas, no un total agregado de casos independientes. La validación empírica estadística sigue pendiente conforme al aplazamiento expreso.
+
+8.0.A: paquete `8.0.A-recopilacion-documental.zip`, 438631 bytes, SHA-256 `3aef721659ea47111d25395bc18450b6c8aa20a834e2d6ad3bbc0e300de17937`. 8.0.B: auditoría independiente favorable (21/21 huellas internas, 12/12 base, HANDOFF y MEJORAS_FUTURAS idénticos a fuentes del proyecto). Evidencia Git coherente, sin acceso directo al repositorio; imprecisiones menores del manifiesto sobre fecha relativa de autorización y tamaños, sin efecto en integridad. No se ejecutan nuevas suites ni validaciones reales.
 
 #### Matriz residual GR-01–GR-18 (reconstruida, no criterios originales)
 
@@ -33,8 +45,8 @@
 | GR-14 | Coherencia de enlaces externos | SEG-02, B.R.3, URL 10/10, nueva regresión de fuentes del catálogo y VR-03/06; allowlist intacta, se conserva ajuste opcional, sin garantía de beneficio. Reserva RC=101. | Conforme con reserva |
 | GR-15 | Cobertura funcional integral | F.4 4823 pruebas distintas y F.5/F.5.B 13/13 acumuladas; 6.5.F.C/PUB-STEAM.3/VIS vigentes por alcance y trazabilidad; B.R.3 focalizada y CI bdfb981 comunicada. No se certifica cobertura universal ni preparación pública. | Conforme en alcance, continuidad condicionada a base |
 | GR-16 | Deudas y aplazamientos | HANDOFF §§9–10, MEJORAS_FUTURAS, documento central de dependencias. Se conservan DEP, INC-03, F19, validación empírica, reservas y mejoras sin autorización. | Conforme documentalmente |
-| GR-17 | Consolidación documental | Parche de siete documentos, exclusivamente documental, comprobaciones pre/post y auditoría independiente posterior a integración. | Preparada; integración/auditoría pendientes |
-| GR-18 | Cierre oficial y CI final | Publicación de esta consolidación, CI verde confirmada por propietario y aprobación de cierre. | Pendiente de acreditación |
+| GR-17 | Consolidación documental | Parche de siete documentos, exclusivamente documental, comprobaciones pre/post y auditoría independiente posterior a integración. | Conforme; integración y auditoría previas al cierre `1d88c16` |
+| GR-18 | Cierre oficial y CI final | Publicación de esta consolidación, CI verde confirmada por propietario y aprobación de cierre. | Conforme; `1d88c16`, CI y cierre confirmados por el propietario |
 
 #### Evidencias examinadas (verificación de integridad, no nueva ejecución de pruebas)
 
@@ -55,7 +67,7 @@
 
 DEP-01–04 abiertas y tratamiento antes de distribución pública (fase 10); validación empírica de la metodología estadística C–F aplazada expresamente hasta antes de distribuir (fase 10); INC-03 abierta con alcance residual aplazado; F19.1/F19.6 aplazadas por el propietario hasta después de la primera publicación, defectos no corregidos. MF-001 integrada en MF-004; MF-002–04 siguen como propuestas no autorizadas para investigación/implementación. Se conservan las demás limitaciones y deudas de HANDOFF §§9–10 (clasificación heurística y ambigüedad de identidad, agrupación externa pendiente, cobertura parcial, F27, deuda de formato, Clippy --all-targets y VDF, entre otras). Mantener Steam como único lanzador público, mínimo privilegio y observador opcional apagado por defecto. No ampliar el catálogo de optimizaciones ni iniciar otra actuación automáticamente.
 
-**Dictamen E:** favorable al cierre de 6.5.G en su alcance documentado; no se identifica necesidad de repetir suites o validaciones reales sin cambios pertinentes, ni de reabrir fases. El cierre oficial de 6.5.G y de su corrección residual requiere integración exacta, auditoría documental favorable, publicación de esta consolidación y CI verde confirmada por el propietario, que conserva la decisión de cierre. No se inventa el hash del commit documental ni se certifica preparación pública.
+**Dictamen E:** favorable al cierre de 6.5.G en su alcance documentado; no se identifica necesidad de repetir suites o validaciones reales sin cambios pertinentes, ni de reabrir fases. Cierre oficial de 6.5.G y de su corrección residual acreditado mediante `1d88c16`, publicado y con CI verde confirmada por el propietario. No se certifica preparación pública.
 
 ### 6.5.G.D.4.F — Validación conjunta y consolidación de seguridad (2026-12-29)
 

@@ -5,6 +5,11 @@ y el proyecto usa [versionado semántico](https://semver.org/lang/es/).
 
 ## [Unreleased]
 
+### 8.0 — Apertura documental de internacionalización (2026-12-29)
+
+- 6.5.G oficialmente cerrada mediante `1d88c16`, CI verde confirmada por el propietario. Fase 7 reservada sin ejecución prevista antes de publicar; fase 8 autorizada, sin implementación de i18n. Fases 9 y 10 pendientes.
+- Se consolida el traspaso a 8.A (auditoría) y 8.B (diseño previo a implementación). Se preservan contratos, datos, deudas y alcance exclusivo Steam. Sin cambios de código, pruebas, versiones, dependencias ni CI; publicación y CI de 8.0 pendientes.
+
 ### 6.5.G — Evaluación residual y consolidación final (2026-12-29)
 
 - Producción `bdfb981` con CI verde confirmada por el propietario: se retira la fuente incompatible de PulseAudio de CS2, se reclasifica el ajuste como heurístico y opcional, se conserva su posición y valor, y se añade una regresión para todas las fuentes del catálogo. Allowlist y lógica de producción Rust intactas. Dos archivos, diff +21/−4. Se conserva la compatibilidad posicional con perfiles antiguos. No se acredita beneficio del ajuste en una partida.
