@@ -281,7 +281,7 @@ Los resultados de búsqueda de dependencias son evidencia aportada por el ejecut
 no una auditoría de todas sus implementaciones. No se ha determinado la causa de
 las retiradas de crates. Mantener DEP-01–04 abiertas, evaluar su tratamiento antes
 de publicar y conservar sus limitaciones en STATUS.md. El cierre documental de
-SEG-04 no las cierra. D.4.F está acreditada en su alcance y pendiente de cierre oficial mediante CI documental de F.7; no sustituye la evaluación de preparación pública.
+SEG-04 no las cierra. D.4.F y D.4 oficialmente cerradas en su alcance mediante `73d8e2c`, CI verde confirmada por el propietario; no sustituye la evaluación de preparación pública.
 
 ## Historial
 

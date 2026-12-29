@@ -1,5 +1,22 @@
 # Validación real en el equipo (CachyOS)
 
+### 6.5.G.B.R.3 — Validación real de la corrección residual de PulseAudio (2026-12-29)
+
+CachyOS, modo desarrollo, árbol integrado sobre `73d8e2c` antes del commit de producción `bdfb981` (CI verde confirmada después por el propietario). Cinco comprobaciones generales comunicadas por el propietario y una comprobación específica de interfaz acreditada mediante captura aportada por él y revisada por ChatGPT.
+
+| ID | Comprobación | Resultado y procedencia |
+|---|---|---|
+| VR-01 | Arranque | OK — propietario |
+| VR-02 | Sección Optimización | OK — propietario |
+| VR-03 | Otras fuentes documentales abren sus enlaces | OK — propietario |
+| VR-04 | Perfiles existentes accesibles | OK — propietario |
+| VR-05 | Sin errores ni regresiones observados | OK — propietario |
+| VR-06 | CS2, ajuste PulseAudio disponible, desactivado, sin Fuente y con descripción prudente | OK — captura revisada; `%command%` inicial intacto |
+
+**6/6 en alcance.** VR-06 se comunicó inicialmente como NA, después se acreditó visualmente desde el buscador Steam sin necesidad de instalación del juego. La captura muestra «Ajuste opcional de audio; comprueba si mejora sin cortes» y `PULSE_LATENCY_MSEC=60`. No demuestra una ejecución del juego, efecto real del ajuste ni el contenido de todos los perfiles históricos. Las posiciones y el valor del catálogo se conservan por diseño; no se retiró la recomendación completa. No se exige instalar CS2 ni repetir la validación general.
+
+6.5.G.C reutiliza las validaciones anteriores en sus ámbitos: VR-E1 8/8; PUB-STEAM.3 32/32; 6.5.F.C 47/47 acumuladas; VIS 12/12; SEG-05/06 10/10 y 8/8; F.5/F.5.B 13/13 acumuladas; VR-B.R.3 6/6. No se presenta la suma como casos independientes ni se atribuyen a una única base. No se realiza nueva validación real por una consolidación exclusivamente documental. La validación empírica estadística C–F sigue aplazada hasta antes de distribución pública; no se certifica preparación pública. Véase matriz GR de STATUS.md.
+
 ### 6.5.G.D.4.F — Validación conjunta y consolidación de seguridad (2026-12-29)
 
 - F.5/F.5.B, CachyOS: propietario confirma 8/8 en desarrollo y 5/5 complementarias en producción, compilación de producción correcta y ninguna observación. Total 13/13 comprobaciones acumuladas, no 13 escenarios independientes. Base comunicada en F.5: `dbb844e`; F.5.B confirma el modo producción y su resultado, sin hash Git separado ni log final completo de compilación. La captura intermedia acredita build frontend y compilación Rust en curso, no el resultado final ni procedencia binaria. No se afirma una nueva grabación en producción: se comprueba la conservación de la grabación anterior.
@@ -24,11 +41,11 @@
 | VR-P04 | ProtonDB desde Compatibilidad | OK |
 | VR-P05 | Cierre y reapertura conservando la grabación anterior | OK |
 
-- No se ejecutó una validación de explotación ni se solicitó ejecutar como root o provocar corrupción. No se acredita RAM desconocida en equipo real: cubierta por regresiones. No se certifican paquetes de distribución ni preparación pública. F.6 conforme en alcance; cierre oficial condicionado a CI documental verde de F.7.
+- No se ejecutó una validación de explotación ni se solicitó ejecutar como root o provocar corrupción. No se acredita RAM desconocida en equipo real: cubierta por regresiones. No se certifican paquetes de distribución ni preparación pública. F.6 conforme en alcance; cierre oficial mediante `73d8e2c`, CI verde confirmada por el propietario.
 
 ### 6.5.G.D.4.E — SEG-04: validación del procedimiento de auditoría (2026-12-29)
 
-- Implementación `f9ba39e`, CI verde confirmada por el propietario. E.3 en Docker: 25/25 controles focalizados, 18 dinámicos con dobles y siete estáticos; E.4.A reproducción independiente favorable. Auditorías npm reales bajo NODE_ENV=production: producción cero/RC=0, incluyendo desarrollo seis/RC=1. No se modifica código de aplicación; no se exige nueva validación funcional en CachyOS para esta intervención documental y procedimental. No se afirma que se haya realizado. Se conservan las validaciones reales anteriores, incluidas 8/8 de SEG-06. DEP-01–04 abiertas. SEG-04 oficialmente cerrada mediante `dbb844e`, CI verde confirmada por el propietario; D.4.F acreditada, pendiente de cierre oficial mediante F.7.
+- Implementación `f9ba39e`, CI verde confirmada por el propietario. E.3 en Docker: 25/25 controles focalizados, 18 dinámicos con dobles y siete estáticos; E.4.A reproducción independiente favorable. Auditorías npm reales bajo NODE_ENV=production: producción cero/RC=0, incluyendo desarrollo seis/RC=1. No se modifica código de aplicación; no se exige nueva validación funcional en CachyOS para esta intervención documental y procedimental. No se afirma que se haya realizado. Se conservan las validaciones reales anteriores, incluidas 8/8 de SEG-06. DEP-01–04 abiertas. SEG-04 oficialmente cerrada mediante `dbb844e`, CI verde confirmada por el propietario; D.4.F oficialmente cerrada mediante `73d8e2c`, CI verde confirmada por el propietario.
 
 ### 6.5.G.D.4.D — SEG-06: integridad de los requisitos de hardware (2026-12-28)
 
@@ -60,7 +77,7 @@
 - Integración exacta de 17 archivos frontend (+400/−122; 14 modificados y tres nuevos), sin cambios de Rust, IPC, persistencia ni dependencias. Evidencia `6.5.G.F.B-integracion.zip`, SHA-256 `5bd75933a1054d2610a0164b1d71837f936d5ebcf5ce82109a73babd676375dc`. Auditoría independiente favorable registrada en la conversación: 87/87 hashes del paquete y 67/67 fuentes posteriores coincidentes; sin R1.
 - Frontend 2507/2507 (105 archivos), incluidas 568 focalizadas y diez nuevas regresiones; Rust 2270 superadas, 0 fallidas, 36 ignoradas (paralelismo predeterminado); total 4777 sin duplicar suites. TypeScript, build y Clippy estricto RC=0; npm audit de producción 0 vulnerabilidades; cargo audit RC=0 con ocho avisos preexistentes. No se repitió matriz Rust 2/4 ni cargo fmt en esta intervención de frontend.
 - Validación real D en CachyOS comunicada por el propietario: VR-01 arranques de desarrollo, VR-02 carátulas normales, VR-03 reescaneo, VR-04 navegación, VR-05 perfiles y biblioteca histórica, VR-06 contadores iniciales, VR-07 búsqueda, VR-08 cabecera, VR-09 historial contextual, VR-10 nueva grabación, VR-11 producción y VR-12 estética: 12/12 OK, sin observaciones. No se acredita la causa original exacta de Spacewar ni ausencia universal de fallos intermitentes. No se repiten pruebas funcionales en la consolidación documental.
-- VIS-01–04 y 6.5.G.F oficialmente cerradas mediante `ffba186`, con CI verde confirmada por el propietario. La evaluación de seguridad posterior se recoge en 6.5.G.D.4; 6.5.G sigue abierta. No se certifica preparación pública.
+- VIS-01–04 y 6.5.G.F oficialmente cerradas mediante `ffba186`, con CI verde confirmada por el propietario. La evaluación de seguridad posterior se recoge en 6.5.G.D.4; 6.5.G acreditada en alcance (cierre oficial condicionado; véase cabecera). No se certifica preparación pública.
 
 ### 6.5.G.D.3 — SEG-08 (2026-12-28)
 
@@ -77,7 +94,7 @@
 - Un archivo Rust (`src-tauri/src/main.rs`, +95/−66); Cargo.toml y Cargo.lock intactos. Evidencia `6.5.G.D.2.A-integracion.zip`, SHA-256 `758b8a8e1184ca7cdeabb0c419937917d05504e3ac6867fdd3068575667e9aa0`. Auditoría independiente favorable registrada en la conversación.
 - Rust 2270 superadas, 0 fallidas, 36 ignoradas en cada ejecución (2, 4 y paralelismo predeterminado), incluidas 8/8 regresiones de URL; frontend 2496/2496 (104 archivos); total 4766 sin duplicar suites. Clippy estricto, TypeScript y build RC=0; npm audit de producción 0 vulnerabilidades; cargo audit RC=0 con siete avisos preexistentes. Formato global RC=1 por deuda histórica, sin discrepancias nuevas.
 - Validación real D.2.B comunicada por el propietario: arranque, ProtonDB desde Compatibilidad e indicador, fuente de Optimización, documentación MangoHud, Arch Wiki y estabilidad posterior: 7/7. No se realizaron pruebas reales de URLs maliciosas; rechazo cubierto por pruebas automatizadas.
-- SEG-02 oficialmente cerrada mediante `d341a7e`, con CI verde confirmada por el propietario. No se repiten pruebas funcionales. El enlace de PulseAudio (`www.freedesktop.org`) permanece fuera de la allowlist; defecto funcional diferenciado pendiente de evaluación, sin ampliación autorizada.
+- SEG-02 oficialmente cerrada mediante `d341a7e`, con CI verde confirmada por el propietario. No se repiten pruebas funcionales. El enlace de PulseAudio (`www.freedesktop.org`) quedó fuera de la allowlist en SEG-02; defecto funcional diferenciado corregido en B.R.3 (`bdfb981`, CI verde confirmada por el propietario), sin ampliar la allowlist.
 
 ### 6.5.G.D.1 — SEG-01 y SEG-07 (2026-12-27)
 
@@ -88,7 +105,7 @@
 - Validación real D.1.B comunicada por el propietario: VR-01 arranque normal, VR-02 pantalla inicial, VR-03 rechazo de segunda instancia, VR-04 primera instancia operativa, VR-05 cierre, VR-06 reapertura, VR-07 error de adquisición con salida 1: 7/7. No se aportaron transcripciones de terminal; se registra confirmación del propietario. No se ejecutó como root; identidad privilegiada cubierta por pruebas sintéticas. No se reprodujeron `EINTR`, `ENOLCK` ni ausencia de directorio de configuración en ejecución real.
 - Producción `7410f3b`, CI verde confirmada por el propietario. SEG-01 y SEG-07 oficialmente cerradas mediante `5d7575d`, con CI verde confirmada por el propietario. No se repiten pruebas funcionales en el cierre.
 
-> **6.5.F — acreditación final (2026-12-27).** Producción `803e6fb`, CI verde confirmada por el propietario. Cierre oficial `55998f5`, CI verde confirmada por el propietario. 6.5.G — Validación integral, en curso. No se certifica preparación pública.
+> **6.5.F — acreditación final (2026-12-27).** Producción `803e6fb`, CI verde confirmada por el propietario. Cierre oficial `55998f5`, CI verde confirmada por el propietario. 6.5.G — Validación integral, acreditada en alcance (cierre oficial condicionado; véase cabecera). No se certifica preparación pública.
 
 ### 6.5.F.C — Validación final y cierre
 
@@ -98,7 +115,7 @@
 - Integración de 11 archivos (+187/−22); R1 resuelve E0505 trasladando el predicado al closure transaccional. Evidencia `6.5.F.C.3-bis-ter.C.R1-evidencias.zip`, SHA-256 `b943a32d4dab5c35aca69f1a682afd3f9a559b84a5eb2c49e9ccb6d44f69fc14`.
 - Validación final: TypeScript, build y Clippy estricto RC=0; frontend 2496/2496 (104 archivos); Rust 2267 superadas, 0 fallidas, 36 ignoradas en cada ejecución (2, 4 y paralelismo predeterminado). Total 4763 sin duplicar suites; npm audit 0 vulnerabilidades, cargo audit RC=0 con siete avisos conocidos permitidos.
 - Validación real específica del propietario en CachyOS: VR-TER 6/6, VR-BIS 11/11, sin observaciones. Total final 47/47 entre ambas rondas, no una única ejecución sobre la misma base. Producción `803e6fb` con CI verde confirmada por el propietario.
-- Cierre oficial de F acreditado mediante `55998f5` con CI verde. 6.5.G en curso; MF-001 integrada en MF-004, MF-002–004 pendientes de estudio, DEP-01–04, F19.1/F19.6 e INC-03 residual sin cambios. No se certifica preparación pública.
+- Cierre oficial de F acreditado mediante `55998f5` con CI verde. 6.5.G acreditada en alcance (cierre oficial condicionado; véase cabecera); MF-001 integrada en MF-004, MF-002–004 pendientes de estudio, DEP-01–04, F19.1/F19.6 e INC-03 residual sin cambios. No se certifica preparación pública.
 
 Procedimiento para comprobar el observador de sesiones con datos reales. Separado de
 `sesiones-de-ejecucion.md`, que describe **cómo funciona** el observador; aquí se describe
@@ -245,7 +262,7 @@ B3 validada en F.2 (VR-F2.4 8/8); véase el registro siguiente.
 - Integración final C.6.1: 15 archivos frontend y pruebas, +540/−252; 697/697 pruebas focalizadas (incluidas en 2430/2430 frontend, 100 archivos), TypeScript y build correctos según evidencia de integración auditada previamente. Paquete `6.5.F.2.C.6.1-integracion.zip`, SHA-256 `54e2ce28f55e6d75cdf90022ce85f77747eee6f82327ddc8b1e6fef231352e7b`. CI de producción confirmada por el propietario. No se repiten pruebas en el cierre documental.
 - Validación real: VR-F2.1 inicial 7/7 y aprobación visual general R1; VR-F2.2 inicial 8/8, aprobación visual general R1 y R2 7/7; VR-F2.3 6/6, VR-F2.4 8/8, VR-F2.5 8/8. Los refinamientos R1 tienen aprobación visual general, no confirmación individual de los 5 y 6 casos respectivamente. No se presenta el agregado nominal 55/55 como recuento de comprobaciones individuales.
 - Antecedente C.3: fallo intermitente en `GameCardHistorica.test.tsx`, prueba de CDN tras fallo de decodificación local; aislado 17/17 y repetición completa 2426/2426. C.6.1 sin reproducción comunicada. No se reabre INC-05. Avisos pi-lens registrados, sin corrección fuera de alcance.
-- F.3 (UX-07) cerrada oficialmente (`543a854`): bloque visual retirado y textos simplificados, detección interna y observador conservados. F.3 bis (UX-08 de 6.5.F) cerrada oficialmente (`e6b169c`). F.4 (UX-05) cerrada oficialmente (`5ad8129`). F.5 cerrada oficialmente (`6541810`); F.C cerrada oficialmente (`55998f5`); 6.5.G en curso. MF-001–004, DEP-01–04, F19.1/F19.6 y residual de INC-03 sin cambios.
+- F.3 (UX-07) cerrada oficialmente (`543a854`): bloque visual retirado y textos simplificados, detección interna y observador conservados. F.3 bis (UX-08 de 6.5.F) cerrada oficialmente (`e6b169c`). F.4 (UX-05) cerrada oficialmente (`5ad8129`). F.5 cerrada oficialmente (`6541810`); F.C cerrada oficialmente (`55998f5`); 6.5.G acreditada en alcance (cierre oficial condicionado; véase cabecera). MF-001–004, DEP-01–04, F19.1/F19.6 y residual de INC-03 sin cambios.
 
 
 ## 6.5.F.3 — Validación real VR-F3 (2026-12-24)
