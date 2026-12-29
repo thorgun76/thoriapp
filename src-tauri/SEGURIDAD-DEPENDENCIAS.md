@@ -82,6 +82,49 @@ Referencias: [npm audit (v10)](https://docs.npmjs.com/cli/v10/commands/npm-audit
 
 ## DEP-01 — npm: discrepancia y avisos de desarrollo
 
+### Instantánea posterior F.4/F.4.A — 2026-12-29
+
+Base `dbb844eb124108cb3ac2e42ae93623dc19838e94`, Node 22.23.4, npm 10.9.9,
+`NODE_ENV=production`. Lockfiles idénticos a SEG-04. Resultados originales de F.4:
+
+| Consulta | RC | Resultado |
+|---|---:|---|
+| `npm audit --omit=dev --json` | 0 | 0 hallazgos |
+| `npm audit --include=dev --json` | 1 | 8 paquetes afectados: 5 críticos, 3 moderados |
+
+La comparación independiente del JSON con la tabla de avisos de E.1 de este
+documento acredita coincidencia exacta de los 16 identificadores GHSA (sin
+nuevos ni desaparecidos). Los ocho paquetes tienen `dev: true` en el lockfile.
+Además de los seis registros de E.1 aparecen dos registros indirectos, sin aviso
+GHSA propio:
+
+| Paquete adicional | Versión | Severidad npm | Relación `via` |
+|---|---|---|---|
+| execa | 8.0.1 | Crítica | cross-spawn |
+| @vitejs/plugin-react | 4.7.0 | Moderada | vite |
+
+Los seis registros anteriores conservan sus severidades máximas de paquete.
+`npm ci --include=dev` informa seis paquetes en F.4; no se ha acreditado la
+causa exacta de la variación de seis a ocho en el cálculo posterior de npm.
+No equivale a dos avisos GHSA nuevos, ni demuestra ausencia de riesgo de
+desarrollo o cadena de suministro. La clasificación `dev` no certifica por sí
+sola ausencia de exposición en el artefacto final. No se cambian dependencias,
+lockfiles, exclusiones ni política de bloqueo. DEP-01 permanece abierta.
+
+Cargo audit 0.23.0 en F.4, con `--no-fetch` en ambas ejecuciones: 1695 avisos,
+481 dependencias, RC=0 y cero vulnerabilidades notificadas con las ocho
+advertencias conocidas de DEP-02–04; contraste `--deny warnings` RC=1. HEAD
+local de RustSec `9cf119a0fb78a6366f6b65fe71e6a8bdee3d52e8` idéntico antes y
+después; se observaron archivos no rastreados en la base. No se certifica
+una copia limpia exacta del commit ni actualización remota en F.4.
+
+Evidencia: `6.5.G.D.4.F.4-validacion-conjunta-seguridad.zip`, SHA-256
+`6cc5364b719c55d360bf2a19f0201951c4e2a46a5b45ff1210fd2f7c1746ed39`
+(59/59 huellas internas verificadas), en particular `auditorias/` y
+`versiones-entorno.txt`. La conformidad conjunta de F.6 no resuelve DEP-01–04.
+
+### Instantánea histórica E.1/E.3 (SEG-04)
+
 | Consulta registrada | RC | Resultado |
 |---|---:|---|
 | `npm audit --omit=dev --json` | 0 | 0 hallazgos |
@@ -238,7 +281,7 @@ Los resultados de búsqueda de dependencias son evidencia aportada por el ejecut
 no una auditoría de todas sus implementaciones. No se ha determinado la causa de
 las retiradas de crates. Mantener DEP-01–04 abiertas, evaluar su tratamiento antes
 de publicar y conservar sus limitaciones en STATUS.md. El cierre documental de
-SEG-04 no las cierra ni sustituye D.4.F o la evaluación de preparación pública.
+SEG-04 no las cierra. D.4.F está acreditada en su alcance y pendiente de cierre oficial mediante CI documental de F.7; no sustituye la evaluación de preparación pública.
 
 ## Historial
 

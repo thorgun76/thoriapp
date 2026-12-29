@@ -1,8 +1,34 @@
 # Validación real en el equipo (CachyOS)
 
+### 6.5.G.D.4.F — Validación conjunta y consolidación de seguridad (2026-12-29)
+
+- F.5/F.5.B, CachyOS: propietario confirma 8/8 en desarrollo y 5/5 complementarias en producción, compilación de producción correcta y ninguna observación. Total 13/13 comprobaciones acumuladas, no 13 escenarios independientes. Base comunicada en F.5: `dbb844e`; F.5.B confirma el modo producción y su resultado, sin hash Git separado ni log final completo de compilación. La captura intermedia acredita build frontend y compilación Rust en curso, no el resultado final ni procedencia binaria. No se afirma una nueva grabación en producción: se comprueba la conservación de la grabación anterior.
+
+| ID | Desarrollo, base comunicada `dbb844e` | Resultado del propietario |
+|---|---|---|
+| VR-SJ-01 | Arranque normal | OK |
+| VR-SJ-02 | Instancia única y reapertura | OK |
+| VR-SJ-03 | Biblioteca Steam y reescaneo | OK |
+| VR-SJ-04 | Conservación de históricos | OK |
+| VR-SJ-05 | ProtonDB | OK |
+| VR-SJ-06 | Hardware y requisitos | OK |
+| VR-SJ-07 | Nueva grabación Steam/MangoHud | OK |
+| VR-SJ-08 | Persistencia tras reapertura | OK |
+
+| ID | Producción, ronda complementaria | Resultado del propietario |
+|---|---|---|
+| Build | Compilación solicitada con `npm run tauri build -- --no-bundle` | OK |
+| VR-P01 | Arranque sin solicitudes de privilegios | OK |
+| VR-P02 | Segunda instancia rechazada y primera operativa | OK |
+| VR-P03 | Biblioteca, carátulas y datos históricos accesibles | OK |
+| VR-P04 | ProtonDB desde Compatibilidad | OK |
+| VR-P05 | Cierre y reapertura conservando la grabación anterior | OK |
+
+- No se ejecutó una validación de explotación ni se solicitó ejecutar como root o provocar corrupción. No se acredita RAM desconocida en equipo real: cubierta por regresiones. No se certifican paquetes de distribución ni preparación pública. F.6 conforme en alcance; cierre oficial condicionado a CI documental verde de F.7.
+
 ### 6.5.G.D.4.E — SEG-04: validación del procedimiento de auditoría (2026-12-29)
 
-- Implementación `f9ba39e`, CI verde confirmada por el propietario. E.3 en Docker: 25/25 controles focalizados, 18 dinámicos con dobles y siete estáticos; E.4.A reproducción independiente favorable. Auditorías npm reales bajo NODE_ENV=production: producción cero/RC=0, incluyendo desarrollo seis/RC=1. No se modifica código de aplicación; no se exige nueva validación funcional en CachyOS para esta intervención documental y procedimental. No se afirma que se haya realizado. Se conservan las validaciones reales anteriores, incluidas 8/8 de SEG-06. DEP-01–04 abiertas. Cierre oficial condicionado a CI documental verde; D.4.F pendiente.
+- Implementación `f9ba39e`, CI verde confirmada por el propietario. E.3 en Docker: 25/25 controles focalizados, 18 dinámicos con dobles y siete estáticos; E.4.A reproducción independiente favorable. Auditorías npm reales bajo NODE_ENV=production: producción cero/RC=0, incluyendo desarrollo seis/RC=1. No se modifica código de aplicación; no se exige nueva validación funcional en CachyOS para esta intervención documental y procedimental. No se afirma que se haya realizado. Se conservan las validaciones reales anteriores, incluidas 8/8 de SEG-06. DEP-01–04 abiertas. SEG-04 oficialmente cerrada mediante `dbb844e`, CI verde confirmada por el propietario; D.4.F acreditada, pendiente de cierre oficial mediante F.7.
 
 ### 6.5.G.D.4.D — SEG-06: integridad de los requisitos de hardware (2026-12-28)
 
