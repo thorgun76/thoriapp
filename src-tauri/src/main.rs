@@ -1146,6 +1146,24 @@ mod tests {
     }
 
     #[test]
+    fn url_fuentes_del_catalogo_son_admitidas() {
+        let juegos: Vec<super::rules::Game> =
+            serde_json::from_str(include_str!("../games.json")).expect("games.json inválido");
+        for juego in juegos {
+            for parametro in juego.params {
+                if let Some(fuente) = parametro.source {
+                    assert!(
+                        validar_url_externa(&fuente).is_ok(),
+                        "{}: {} tiene una fuente no admitida: {fuente}",
+                        juego.appid,
+                        parametro.value
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn url_normaliza_el_destino_validado() {
         for raw in ["https://GITHUB.COM", "https://github.com:443/"] {
             assert_eq!(

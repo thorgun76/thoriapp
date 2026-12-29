@@ -562,11 +562,10 @@
         "impact": "bajo",
         "default_on": false,
         "title": "Latencia de audio de PulseAudio",
-        "why": "Reducir el búfer de audio baja la latencia del sonido, útil cuando se juega por sonido con auriculares. No sube los FPS.",
-        "evidence": "documentado",
+        "why": "Solicita un ajuste del búfer de audio en clientes compatibles con PulseAudio. El efecto sobre la latencia depende del sistema; puede provocar cortes de sonido. No es una optimización de FPS.",
+        "evidence": "heuristica",
         "essential": false,
-        "simple_why": "Baja la latencia del sonido, útil con auriculares",
-        "source": "https://www.freedesktop.org/wiki/Software/PulseAudio/Documentation/User/EnvironmentVariables/"
+        "simple_why": "Ajuste opcional de audio; comprueba si mejora sin cortes"
       },
       {
         "kind": "config",
