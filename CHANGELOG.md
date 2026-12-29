@@ -5,10 +5,16 @@ y el proyecto usa [versionado semántico](https://semver.org/lang/es/).
 
 ## [Unreleased]
 
+### 8.A–8.B — Diagnóstico y diseño i18n (2026-12-29)
+
+- 8.0 cerrada mediante `fc50386`, CI verde confirmada por el propietario. Recopilación y diagnóstico favorables en alcance con reservas; inventario de candidatos no exhaustivo. Diseño general aprobado: i18n local tipada sin nuevas dependencias, preferencia auto/es/en en localStorage, respaldo inglés, cambio inmediato y arranque localizado.
+- Configuración con engranaje, radios de idioma y traslado del Toggle del observador, indicador lateral conservado y estado confirmado por Rust; observador apagado por defecto. Catálogo técnico único, contratos semánticos y datos históricos preservados; sin migraciones autorizadas. Plan 8.C–8.J en planificación y STATUS.
+- Consolidación exclusivamente documental; sin nuevas pruebas ni cambios de código, versiones, dependencias o CI. Integración, publicación y CI pendientes.
+
 ### 8.0 — Apertura documental de internacionalización (2026-12-29)
 
 - 6.5.G oficialmente cerrada mediante `1d88c16`, CI verde confirmada por el propietario. Fase 7 reservada sin ejecución prevista antes de publicar; fase 8 autorizada, sin implementación de i18n. Fases 9 y 10 pendientes.
-- Se consolida el traspaso a 8.A (auditoría) y 8.B (diseño previo a implementación). Se preservan contratos, datos, deudas y alcance exclusivo Steam. Sin cambios de código, pruebas, versiones, dependencias ni CI; publicación y CI de 8.0 pendientes.
+- Se consolida el traspaso a 8.A (auditoría) y 8.B (diseño previo a implementación). Se preservan contratos, datos, deudas y alcance exclusivo Steam. Sin cambios de código, pruebas, versiones, dependencias ni CI; publicación y CI de 8.0 acreditadas mediante `fc50386`.
 
 ### 6.5.G — Evaluación residual y consolidación final (2026-12-29)
 

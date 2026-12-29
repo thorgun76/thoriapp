@@ -17,6 +17,15 @@ Aquí se fija **cómo se trabaja**; qué hace cada módulo está en la documenta
 - Preserva el comportamiento actual. Cambiarlo es una decisión de producto: se autoriza.
 - No introduzcas abstracciones que no resuelvan un problema presente.
 
+## Internacionalización (i18n)
+
+- Diseño general aprobado el 2026-12-29: español e inglés, recursos locales tipados, sin nuevas dependencias i18n; preferencia auto/es/en, respaldo inglés, cambio inmediato. No introducir una segunda infraestructura de traducción ni servicios remotos.
+- Separar textos de presentación y dominio; usar códigos semánticos estables y parámetros tipados, nunca prosa traducida como clave o condición de negocio. Rust decide; React presenta. Conservar detalles diagnósticos originales.
+- Preservar comandos, argumentos, variables, rutas, identificadores, AppID, nombres de juegos, salidas externas, valores y posiciones del catálogo y datos históricos. No recalcular ni reescribir historial por idioma. Cambios de contratos persistidos requieren diseño y autorización específicos.
+- Localizar formatos solo en presentación, considerar arranque previo a React, accesibilidad, plurales y textos largos. Verificar paridad de claves y parámetros e invariancia funcional entre idiomas. No ampliar permisos ni CSP.
+- Configuración integrada en navegación y guardas existentes; selector exclusivo de idioma y Toggle del observador con estado confirmado por Rust, indicador lateral informativo y observador apagado por defecto. No ampliar el alcance a otras preferencias sin autorización.
+- Aplicar progresivamente según planificación 8.C–8.J; estas reglas no certifican implementación ni autorizan migraciones.
+
 ## Reglas funcionales
 
 Decisiones aprobadas; no se relajan sin autorización.

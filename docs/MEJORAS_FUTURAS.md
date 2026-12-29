@@ -69,7 +69,7 @@ inaccesibles y no verificables; no sustituir métricas inaccesibles por ceros fi
 | Ref. | Título | Área | Estado | Horizonte |
 |---|---|---|---|---|
 | **MF-001** | Diagnóstico avanzado de las causas de stuttering | Benchmarks | Integrada en MF-004 (referencia histórica) | Horizonte de MF-004 |
-| **MF-002** | Simplificación del observador y comunicación de privacidad | UX/UI | Propuesta pendiente de estudio | No bloqueante para PUB-STEAM.3 |
+| **MF-002** | Simplificación del observador y comunicación de privacidad | UX/UI | Reubicación del control autorizada en fase 8; resto pendiente de estudio | No bloqueante para PUB-STEAM.3 |
 | **MF-003** | Diagnóstico y optimización inteligente del sistema | Sistema / hardware | Propuesta pendiente de estudio | Posterior a la primera versión pública estable (orientativo) |
 | **MF-004** | Diagnóstico avanzado de rendimiento | Diagnóstico / Benchmarks | Propuesta pendiente de estudio | Posterior a la primera versión pública estable (orientativo) |
 
@@ -89,7 +89,8 @@ inaccesibles y no verificables; no sustituir métricas inaccesibles por ceros fi
   datos de usuario a servidores ni telemetría. Antes de publicar garantías absolutas,
   verificar comunicaciones de red y dependencias; no se certifica todavía su cumplimiento.
 - El observador vigente sigue siendo opcional y apagado por defecto según AGENTS.md.
-- No se autoriza implementación ni cambio de reglas vigentes; requiere evaluación y autorización.
+- **Excepción limitada autorizada el 2026-12-29:** trasladar el control de activación del observador a la nueva vista Configuración de fase 8, reutilizar Toggle corporativo y conservar el indicador informativo lateral. Estado confirmado por Rust, sin cambiar motor, persistencia ni política; observador opcional y apagado por defecto. No implementado todavía.
+- El resto de MF-002 (incluida activación por defecto y comunicación ampliada de privacidad) continúa sin autorización de investigación, diseño o implementación. No se considera completada la propuesta ni se modifican las reglas vigentes.
 
 ### MF-003 — Diagnóstico y optimización inteligente del sistema
 
