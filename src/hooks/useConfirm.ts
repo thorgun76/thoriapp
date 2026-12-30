@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
-import type { ComponentType } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import type { ComponentType, Dispatch, SetStateAction } from 'react';
+import { mismoMensaje, type TextoPresentacion } from '../i18n/recursos';
 
 export interface ConfirmRequest {
-  title: string;
-  message: string;
-  confirmLabel: string;
+  title: TextoPresentacion;
+  message: TextoPresentacion;
+  confirmLabel: TextoPresentacion;
   /** Opcional si el cuadro solo recoge un valor (ver `input`). */
   onConfirm?: () => void;
   /**
@@ -17,9 +18,9 @@ export interface ConfirmRequest {
   onDismiss?: () => void;
   /** Si se indica, el cuadro muestra un campo de texto (sustituye a prompt()). */
   input?: {
-    label: string;
+    label: TextoPresentacion;
     defaultValue: string;
-    placeholder?: string;
+    placeholder?: TextoPresentacion;
     onSubmit: (value: string) => void;
   };
   /** Color del botón principal: rojo para acciones destructivas (por defecto). */
@@ -58,7 +59,7 @@ export interface ConfirmRequest {
    * Se pintan en orden; «Cancelar» va siempre al final y nunca ejecuta nada.
    */
   accionesExtra?: {
-    label: string;
+    label: TextoPresentacion;
     /** `primary` para la recomendada (guardar), `danger` para la destructiva. */
     tone?: 'danger' | 'primary' | 'neutral';
     /** Icono monocromático a la izquierda del texto (`aria-hidden`). */
@@ -105,12 +106,21 @@ export function useConfirm() {
  * Toast que se borra solo a los `ms` milisegundos. Cualquier componente con
  * avisos breves repite este patrón, así que vive aquí.
  */
-export function useToast(ms = 3000) {
-  const [toast, setToast] = useState<string | null>(null);
+export function useToast<T extends TextoPresentacion = string>(ms = 3000) {
+  const [toast, setToastInterno] = useState<T | null>(null);
+  // Conserva la identidad del setter y la deduplicación de cadenas del hook anterior.
+  // Dos mensajes con la misma clave y los mismos parámetros no reinician el plazo.
+  const setToast = useCallback<Dispatch<SetStateAction<T | null>>>((value) => {
+    setToastInterno((actual) => {
+      const nuevo = typeof value === 'function' ? value(actual) : value;
+      if (actual !== null && nuevo !== null && mismoMensaje(actual, nuevo)) return actual;
+      return nuevo;
+    });
+  }, []);
 
   useEffect(() => {
     if (!toast) return;
-    const timer = setTimeout(() => setToast(null), ms);
+    const timer = setTimeout(() => setToastInterno(null), ms);
     return () => clearTimeout(timer);
   }, [toast, ms]);
 

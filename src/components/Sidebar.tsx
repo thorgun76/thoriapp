@@ -38,25 +38,25 @@ export function Sidebar({
 }: SidebarProps) {
   const { t } = useIdioma();
   const items: NavItem[] = [
-    { view: 'library', label: 'Mi biblioteca', icon: Home, badge: libraryCount },
-    { view: 'profiles', label: 'Perfiles', icon: Star, badge: profilesCount },
-    { view: 'benchmarks', label: 'Benchmarks', icon: Activity, badge: benchmarksCount },
+    { view: 'library', label: t('navigation.library'), icon: Home, badge: libraryCount },
+    { view: 'profiles', label: t('navigation.profiles'), icon: Star, badge: profilesCount },
+    { view: 'benchmarks', label: t('navigation.benchmarks'), icon: Activity, badge: benchmarksCount },
   ];
 
   return (
     <aside className="w-64 bg-[var(--surface)] border-r border-[var(--border)] flex flex-col">
       {/* Brand */}
       <div className="p-5 border-b border-[var(--border)]">
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2.5">
           <img
             src={logo}
             alt="Thoriapp"
-            className="w-10 h-10 rounded-xl object-contain"
+            className="w-9 h-9 rounded-xl object-contain"
             draggable={false}
           />
-          <div>
-            <h1 className="text-base font-bold text-white">Thoriapp</h1>
-            <p className="text-xs text-[var(--text-muted)]">Mide · Compara · Optimiza</p>
+          <div className="min-w-0">
+            <h1 className="text-base font-bold leading-tight text-white">Thoriapp</h1>
+            <p className="text-[11px] leading-4 text-[var(--text-muted)] whitespace-nowrap">{t('navigation.tagline')}</p>
           </div>
         </div>
       </div>
@@ -65,7 +65,7 @@ export function Sidebar({
       <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-6">
         <div>
           <p className="text-xs font-semibold text-[var(--text-dim)] uppercase tracking-wider px-3 mb-2">
-            Espacio de trabajo
+            {t('navigation.workspace')}
           </p>
           <nav className="space-y-1">
             {items.map(({ view, label, icon: Icon, badge }) => {

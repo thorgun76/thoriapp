@@ -1,9 +1,31 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render as renderRTL, screen } from '@testing-library/react';
 import { OptimizeTab } from './OptimizeTab';
 import type { GameInfo, GameRules, Param } from '../lib/types';
 
-afterEach(cleanup);
+import { ProveedorIdioma } from '../i18n/ContextoIdioma';
+import { createLanguageStore, LANGUAGE_STORAGE_KEY } from '../i18n/idioma';
+import type { ReactElement } from 'react';
+
+let originalLang: string;
+let originalPreference: string | null;
+beforeEach(() => {
+  originalLang = document.documentElement.lang;
+  originalPreference = localStorage.getItem(LANGUAGE_STORAGE_KEY);
+  localStorage.setItem(LANGUAGE_STORAGE_KEY, 'es');
+});
+afterEach(() => {
+  cleanup();
+  if (originalPreference === null) localStorage.removeItem(LANGUAGE_STORAGE_KEY);
+  else localStorage.setItem(LANGUAGE_STORAGE_KEY, originalPreference);
+  document.documentElement.lang = originalLang;
+});
+function render(ui: ReactElement) {
+  const store = createLanguageStore();
+  const result = renderRTL(ui, { wrapper: ({ children }) => <ProveedorIdioma store={store}>{children}</ProveedorIdioma> });
+  return { ...result, store };
+}
+
 
 function param(overrides: Partial<Param> = {}): Param {
   return {
@@ -26,7 +48,7 @@ const info: GameInfo = { name: 'Juego', native: false, errors: [] };
 function renderTab(params: Param[], enabled: boolean[], overrides: Partial<Parameters<typeof OptimizeTab>[0]> = {}) {
   const rules = { name: 'Juego', appid: 1, bottleneck: 'cpu', params, has_rules: true } as GameRules;
   const onToggleRule = vi.fn();
-  const { container } = render(
+  const { container, store } = render(
     <OptimizeTab
       rules={rules}
       info={info}
@@ -49,7 +71,7 @@ function renderTab(params: Param[], enabled: boolean[], overrides: Partial<Param
       {...overrides}
     />
   );
-  return { onToggleRule, container };
+  return { onToggleRule, container, store };
 }
 
 describe('OptimizeTab: distinción entre comando y ajustes del juego', () => {
@@ -825,4 +847,15 @@ describe('OptimizeTab: índice sin resaltado permanente', () => {
       expect(container.querySelector(`#${id}`)).toBeTruthy();
     }
   });
+});
+
+it('localiza el índice de optimización sin activar resaltado ni cambiar destinos', () => {
+  const { store, container } = renderTab([], [], { info: { ...info, native: true } });
+  const boton = screen.getByRole('button', { name: 'Probar con Proton' });
+  const destino = container.querySelector('#sec-proton');
+  expect(destino).not.toBeNull();
+  act(() => store.setPreference('en'));
+  expect(screen.getByRole('button', { name: 'Try with Proton' })).toBe(boton);
+  expect(boton.getAttribute('aria-current')).toBeNull();
+  expect(container.querySelector('#sec-proton')).toBe(destino);
 });

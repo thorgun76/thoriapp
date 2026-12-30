@@ -4,6 +4,7 @@ import { tierDescription, tierLabel, tierTextColor } from '../lib/format';
 import { antiCheatsLabel, antiCheatVerdict, type AcSeverity } from '../lib/anticheat';
 import { RequirementsCard } from './RequirementsCard';
 import { SectionNav } from './SectionNav';
+import { useIdioma } from '../i18n/ContextoIdioma';
 import { ProtonPulseCard } from './ProtonPulseCard';
 import type {
   AntiCheatInfo,
@@ -107,13 +108,14 @@ export function CompatTab({
   requirementsLoading = false,
   requirementsError = null,
 }: CompatTabProps) {
+  const { t } = useIdioma();
   // Índice de la pestaña: se arma con los bloques que realmente se pintan, para
   // no ofrecer saltos a secciones que no existen en este juego.
   const sections = [
-    { id: 'sec-requisitos', label: 'Requisitos' },
-    { id: 'sec-anticheat', label: 'Anti-cheat' },
-    ...(protonPulse ? [{ id: 'sec-protonpulse', label: 'Reportes de tu GPU' }] : []),
-    { id: 'sec-info', label: 'Información' },
+    { id: 'sec-requisitos', label: t('sections.requirements') },
+    { id: 'sec-anticheat', label: t('sections.antiCheat') },
+    ...(protonPulse ? [{ id: 'sec-protonpulse', label: t('sections.gpuReports') }] : []),
+    { id: 'sec-info', label: t('sections.information') },
   ];
 
   return (

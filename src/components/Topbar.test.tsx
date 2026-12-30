@@ -1,8 +1,23 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, fireEvent, render } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render as renderRTL, screen } from '@testing-library/react';
+import type { ReactElement } from 'react';
+import { ProveedorIdioma } from '../i18n/ContextoIdioma';
+import { createLanguageStore, LANGUAGE_STORAGE_KEY } from '../i18n/idioma';
 import { Topbar, gpuModel, shortGpu } from './Topbar';
 
-afterEach(cleanup);
+let originalLang: string;
+beforeEach(() => { originalLang = document.documentElement.lang; });
+afterEach(() => {
+  cleanup();
+  localStorage.removeItem(LANGUAGE_STORAGE_KEY);
+  document.documentElement.lang = originalLang;
+});
+
+function render(ui: ReactElement) {
+  localStorage.setItem(LANGUAGE_STORAGE_KEY, 'es');
+  const store = createLanguageStore();
+  return renderRTL(ui, { wrapper: ({ children }) => <ProveedorIdioma store={store}>{children}</ProveedorIdioma> });
+}
 
 describe('gpuModel', () => {
   it('quita la anotación del driver entre paréntesis', () => {
@@ -65,6 +80,50 @@ describe('Topbar: contador trasladado al sidebar', () => {
     const { container } = render(<Topbar {...props} query="zelda" />);
     expect(container.querySelector('input')?.value).toBe('zelda');
     expect(container.textContent).not.toMatch(/\d+ (?:de \d+ )?juegos/);
+  });
+
+  it('localiza la búsqueda y el escaneo activos sin remontar ni alterar la sugerencia (8.E.2.A.1)', () => {
+    localStorage.setItem(LANGUAGE_STORAGE_KEY, 'es');
+    const store = createLanguageStore();
+    const game = { appid: 480, name: 'Spacewar' };
+    const onPickSuggestion = vi.fn();
+    const onQueryChange = vi.fn();
+    const onFocus = vi.fn();
+    const onBlur = vi.fn();
+    renderRTL(<ProveedorIdioma store={store}>
+      <Topbar {...props} query="Space" showSuggestions suggestions={[game]}
+        scanningLaunchers onPickSuggestion={onPickSuggestion} onQueryChange={onQueryChange}
+        onFocus={onFocus} onBlur={onBlur} />
+    </ProveedorIdioma>);
+    const input = screen.getByPlaceholderText('Buscar juegos para optimizar...') as HTMLInputElement;
+    const estado = screen.getByText('Escaneando biblioteca…');
+    const sugerencia = screen.getByRole('option');
+    input.focus();
+    input.setSelectionRange(1, 3);
+    expect(document.activeElement).toBe(input);
+    const focusCalls = onFocus.mock.calls.length;
+    act(() => store.setPreference('en'));
+    expect(screen.getByPlaceholderText('Search games to optimize...')).toBe(input);
+    expect(screen.getByText('Scanning library…')).toBe(estado);
+    expect(screen.getByRole('option')).toBe(sugerencia);
+    expect(sugerencia.textContent).toContain('Spacewar');
+    expect(sugerencia.textContent).toContain('Steam · 480');
+    expect(input.value).toBe('Space');
+    expect(input.selectionStart).toBe(1);
+    expect(input.selectionEnd).toBe(3);
+    expect(document.activeElement).toBe(input);
+    expect(onFocus).toHaveBeenCalledTimes(focusCalls);
+    expect(onBlur).not.toHaveBeenCalled();
+    expect(onQueryChange).not.toHaveBeenCalled();
+    expect(onPickSuggestion).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onPickSuggestion).toHaveBeenCalledTimes(1);
+    expect(onPickSuggestion.mock.calls[0][0]).toBe(game);
+    act(() => store.setPreference('es'));
+    expect(screen.getByPlaceholderText('Buscar juegos para optimizar...')).toBe(input);
+    expect(screen.getByText('Escaneando biblioteca…')).toBe(estado);
+    expect(screen.getByRole('option')).toBe(sugerencia);
+    expect(onPickSuggestion).toHaveBeenCalledTimes(1);
   });
 
   it('mantiene la miniatura alternativa hasta que la portada se carga', () => {

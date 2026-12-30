@@ -1,13 +1,15 @@
 import { ShieldCheck, Zap, type LucideIcon } from 'lucide-react';
 import type { View } from '../lib/types';
+import { useIdioma } from '../i18n/ContextoIdioma';
+import type { TranslationKey } from '../i18n/recursos';
 
 /** Las dos pestañas que existen dentro de un juego. */
 export type GameTab = Extract<View, 'compatibility' | 'recommendations'>;
 
 interface TabDef {
   id: GameTab;
-  label: string;
-  hint: string;
+  label: Extract<TranslationKey, 'gameTabs.compatibility' | 'gameTabs.optimization'>;
+  hint: Extract<TranslationKey, 'gameTabs.compatibilityHint' | 'gameTabs.optimizationHint'>;
   Icon: LucideIcon;
 }
 
@@ -20,14 +22,14 @@ interface TabDef {
 export const GAME_TABS: TabDef[] = [
   {
     id: 'compatibility',
-    label: 'Compatibilidad',
-    hint: 'Requisitos, anti-cheat y ProtonDB',
+    label: 'gameTabs.compatibility',
+    hint: 'gameTabs.compatibilityHint',
     Icon: ShieldCheck,
   },
   {
     id: 'recommendations',
-    label: 'Optimización',
-    hint: 'Rendimiento, FPS y ajustes avanzados',
+    label: 'gameTabs.optimization',
+    hint: 'gameTabs.optimizationHint',
     Icon: Zap,
   },
 ];
@@ -45,11 +47,12 @@ export function GameTabs({
   view: View;
   onSelect: (tab: GameTab) => void;
 }) {
+  const { t } = useIdioma();
   return (
     <div
       className="flex flex-wrap items-center gap-2 min-w-0 max-w-full"
       role="tablist"
-      aria-label="Secciones del juego"
+      aria-label={t('gameTabs.label')}
     >
       {GAME_TABS.map(({ id, label, hint, Icon }) => {
         const active = view === id;
@@ -60,7 +63,7 @@ export function GameTabs({
             type="button"
             aria-selected={active}
             onClick={() => onSelect(id)}
-            title={hint}
+            title={t(hint)}
             className={`group flex min-w-0 max-w-full items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border-2 text-left cursor-pointer transition-colors duration-200 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-action focus-visible:ring-offset-[var(--bg)] ${
               active
                 ? 'bg-action/10 border-action'
@@ -82,9 +85,9 @@ export function GameTabs({
                   active ? 'text-white' : 'text-[var(--text)]'
                 }`}
               >
-                {label}
+                {t(label)}
               </span>
-              <span className="sr-only">{hint}</span>
+              <span className="sr-only">{t(hint)}</span>
             </span>
           </button>
         );

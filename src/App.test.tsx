@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import type { ReactElement } from 'react';
 import { ProveedorIdioma } from './i18n/ContextoIdioma';
 import { createLanguageStore, LANGUAGE_STORAGE_KEY } from './i18n/idioma';
+import type { TextoPresentacion } from './i18n/recursos';
 import type { EstadoObservador } from './lib/types';
 import type { AnalisisComando, CambioAjuste, EstadoAjuste } from './lib/motorComando';
 
@@ -386,10 +387,10 @@ vi.mock('./hooks/useConfirm', async (importOriginal) => {
   return {
     ...actual,
     useToast: (ms?: number) => {
-      const r = actual.useToast(ms);
+      const r = actual.useToast<TextoPresentacion>(ms);
       return {
         ...r,
-        setToast: (v: string | null) => {
+        setToast: (v: TextoPresentacion | null) => {
           // Solo la notificación con texto lanza; la limpieza (`null`) del temporizador no.
           if (v !== null && useToastReal.lanzarAlNotificar) {
             const e = useToastReal.lanzarAlNotificar();
@@ -6442,11 +6443,15 @@ describe('8.D · Configuración integrada en App', () => {
     await waitFor(() => expect(document.activeElement).toBe(encabezado));
     const control = await screen.findByRole('switch', { name: 'Detectar juegos automáticamente' });
     expect(control.getAttribute('aria-checked')).toBe('true');
+    const biblioteca = within(screen.getByRole('complementary')).getByRole('button', { name: 'Mi biblioteca' });
+    const buscador = screen.getByPlaceholderText('Buscar juegos para optimizar...');
     fireEvent.click(screen.getByRole('radio', { name: 'English' }));
     expect(await screen.findByRole('heading', { name: 'Settings' })).toBe(encabezado);
     expect(document.documentElement.lang).toBe('en');
     expect(localStorage.getItem(LANGUAGE_STORAGE_KEY)).toBe('en');
     expect(screen.getByRole('switch', { name: 'Detect games automatically' })).toBe(control);
+    expect(within(screen.getByRole('complementary')).getByRole('button', { name: 'My library' })).toBe(biblioteca);
+    expect(screen.getByPlaceholderText('Search games to optimize...')).toBe(buscador);
     expect(configurarObservadorMock).not.toHaveBeenCalled();
     const peticion = diferida<boolean>();
     configurarObservadorMock.mockReturnValueOnce(peticion.promesa);
@@ -6459,7 +6464,9 @@ describe('8.D · Configuración integrada en App', () => {
     await waitFor(() => expect(control.getAttribute('aria-checked')).toBe('false'));
     expect(within(screen.getByRole('complementary')).getByText('Detection disabled')).toBeTruthy();
     fireEvent.click(screen.getByRole('radio', { name: 'Español' }));
-    fireEvent.click(within(screen.getByRole('complementary')).getByRole('button', { name: 'Mi biblioteca' }));
+    expect(within(screen.getByRole('complementary')).getByRole('button', { name: 'Mi biblioteca' })).toBe(biblioteca);
+    expect(screen.getByPlaceholderText('Buscar juegos para optimizar...')).toBe(buscador);
+    fireEvent.click(biblioteca);
     await screen.findByRole('heading', { name: 'Juegos instalados' });
     fireEvent.click(acceso());
     await titulo();
@@ -6500,5 +6507,93 @@ describe('8.D · Configuración integrada en App', () => {
     await liquidar(() => pendiente.resolver(perfil('p1', 'Perfil uno')));
     await titulo();
     expect(configurarObservadorMock).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('8.E.2.A.2 · navegación de la ficha bilingüe', () => {
+  it('mantiene la ficha, los cambios pendientes y el foco al cambiar de idioma', TIMEOUT, async () => {
+    const store = createLanguageStore();
+    render(<ProveedorIdioma store={store}><App /></ProveedorIdioma>);
+    await abrirJuego('Juego A');
+    await cargarPerfil('Perfil uno');
+    await editar();
+    const nav = screen.getByRole('navigation', { name: 'Navegación de la ficha del juego' });
+    await waitFor(() => expect(within(nav).getByText('Cambios sin guardar')).toBeTruthy());
+    const pruebas = within(nav).getByRole('button', { name: 'Pruebas del juego' });
+    const tabs = within(nav).getAllByRole('tab');
+    const seleccion = tabs.map(tab => tab.getAttribute('aria-selected'));
+    pruebas.focus();
+    act(() => store.setPreference('en'));
+    expect(screen.getByRole('navigation', { name: 'Game details navigation' })).toBe(nav);
+    expect(within(nav).getByRole('button', { name: 'Game benchmarks' })).toBe(pruebas);
+    expect(within(nav).getByText('Unsaved changes')).toBeTruthy();
+    expect(within(nav).getByRole('button', { name: '← Library' })).toBeTruthy();
+    expect(nav.querySelector('strong')?.getAttribute('title')).toBe('Game: Juego A');
+    expect(within(nav).getAllByRole('tab')).toEqual(tabs);
+    expect(tabs.map(tab => tab.getAttribute('aria-selected'))).toEqual(seleccion);
+    expect(document.activeElement).toBe(pruebas);
+    expect(document.body.textContent).toContain('DXVK_HUD=1');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(saveProfile).not.toHaveBeenCalled();
+    expect(updateProfile).not.toHaveBeenCalled();
+    act(() => store.setPreference('es'));
+    expect(screen.getByRole('navigation', { name: 'Navegación de la ficha del juego' })).toBe(nav);
+    expect(within(nav).getByText('Cambios sin guardar')).toBeTruthy();
+  });
+});
+
+
+describe('8.E.2.A.3.1 · guarda bilingüe', () => {
+  it('traduce una guarda abierta sin ejecutar ni perder la continuación', TIMEOUT, async () => {
+    const store = createLanguageStore();
+    render(<ProveedorIdioma store={store}><App /></ProveedorIdioma>);
+    await abrirJuego('Juego A');
+    await cargarPerfil('Perfil uno');
+    await editar();
+    fireEvent.click(screen.getByRole('button', { name: 'Configuración' }));
+    const dialogo = await screen.findByRole('dialog');
+    const seguro = within(dialogo).getByRole('button', { name: 'Seguir editando' });
+    seguro.focus();
+    act(() => store.setPreference('en'));
+    expect(screen.getByRole('dialog')).toBe(dialogo);
+    expect(within(dialogo).getByRole('heading', { name: 'Unsaved changes' })).toBeTruthy();
+    expect(within(dialogo).getByRole('button', { name: 'Keep editing' })).toBe(seguro);
+    expect(document.activeElement).toBe(seguro);
+    expect(saveProfile).not.toHaveBeenCalled();
+    expect(updateProfile).not.toHaveBeenCalled();
+    fireEvent.click(seguro);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Settings' })).toBeNull();
+    expect(document.body.textContent).toContain('DXVK_HUD=1');
+  });
+});
+
+
+describe('8.E.2.A.3.2 · aviso reactivo de App', () => {
+  it('traduce el aviso de carga activo sin repetir la operación ni perder el perfil', TIMEOUT, async () => {
+    const store = createLanguageStore();
+    store.setPreference('es');
+    render(<ProveedorIdioma store={store}><App /></ProveedorIdioma>);
+    await abrirJuego('Juego A');
+    await cargarPerfil('Perfil uno');
+    const aviso = await screen.findByText('Perfil «Perfil uno» cargado. Steam no se ha modificado.');
+    expect(document.body.textContent).toContain('Restaurar perfil cargado');
+    const selector = document.querySelector('#perfil-juego') as HTMLSelectElement;
+    const valor = selector.value;
+    const analisis = analizarComando.mock.calls.length;
+    expect(analisis).toBeGreaterThan(0);
+    act(() => store.setPreference('en'));
+    expect(screen.getByText('Profile «Perfil uno» loaded. Steam has not been changed.')).toBe(aviso);
+    expect(document.body.textContent).toContain('Restaurar perfil cargado');
+    expect(document.querySelector('#perfil-juego')).toBe(selector);
+    expect(selector.value).toBe(valor);
+    expect(analizarComando).toHaveBeenCalledTimes(analisis);
+    expect(saveProfile).not.toHaveBeenCalled();
+    expect(updateProfile).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    act(() => store.setPreference('es'));
+    expect(screen.getByText('Perfil «Perfil uno» cargado. Steam no se ha modificado.')).toBe(aviso);
+    expect(analizarComando).toHaveBeenCalledTimes(analisis);
   });
 });

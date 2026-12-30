@@ -1,10 +1,32 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, fireEvent } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, render as renderRTL, screen, fireEvent } from '@testing-library/react';
 
 import { BarreraDeErrores } from './BarreraDeErrores';
 
+import { ProveedorIdioma } from '../i18n/ContextoIdioma';
+import { createLanguageStore, LANGUAGE_STORAGE_KEY } from '../i18n/idioma';
+import type { ReactElement } from 'react';
+
+let originalLang: string;
+let originalPreference: string | null;
+beforeEach(() => {
+  originalLang = document.documentElement.lang;
+  originalPreference = localStorage.getItem(LANGUAGE_STORAGE_KEY);
+  localStorage.setItem(LANGUAGE_STORAGE_KEY, 'es');
+});
 afterEach(() => {
   cleanup();
+  if (originalPreference === null) localStorage.removeItem(LANGUAGE_STORAGE_KEY);
+  else localStorage.setItem(LANGUAGE_STORAGE_KEY, originalPreference);
+  document.documentElement.lang = originalLang;
+});
+function render(ui: ReactElement) {
+  const store = createLanguageStore();
+  const result = renderRTL(ui, { wrapper: ({ children }) => <ProveedorIdioma store={store}>{children}</ProveedorIdioma> });
+  return { ...result, store };
+}
+
+afterEach(() => {
   vi.restoreAllMocks();
 });
 
@@ -105,4 +127,33 @@ describe('BarreraDeErrores', () => {
     expect(onReintentar).toHaveBeenCalled();
     expect(screen.getByText('ya funciona')).toBeTruthy();
   });
+});
+
+it('localiza un error activo sin reintentar ni alterar el diagnóstico original', () => {
+  const consola = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const onReintentar = vi.fn();
+  let romper = true;
+  function Hijo() {
+    if (romper) throw new Error('original {message}');
+    return <p>recuperado</p>;
+  }
+  const { store } = render(<BarreraDeErrores zona="la ficha de Game {name}" nombreJuego="Game {name}" onReintentar={onReintentar}><Hijo /></BarreraDeErrores>);
+  const alert = screen.getByRole('alert');
+  const boton = screen.getByRole('button', { name: 'Reintentar' });
+  boton.focus();
+  const registros = consola.mock.calls.length;
+  act(() => store.setPreference('en'));
+  expect(screen.getByRole('alert')).toBe(alert);
+  expect(screen.getByRole('heading').textContent).toContain('Could not display the details for Game {name}: original {message}');
+  expect(alert.querySelector('pre')?.textContent).toContain('original {message}');
+  expect(screen.getByRole('button', { name: 'Retry' })).toBe(boton);
+  expect(document.activeElement).toBe(boton);
+  expect(consola.mock.calls.length).toBe(registros);
+  expect(onReintentar).not.toHaveBeenCalled();
+  act(() => store.setPreference('es'));
+  expect(screen.getByRole('button', { name: 'Reintentar' })).toBe(boton);
+  romper = false;
+  fireEvent.click(boton);
+  expect(onReintentar).toHaveBeenCalledTimes(1);
+  expect(screen.getByText('recuperado')).toBeTruthy();
 });

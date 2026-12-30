@@ -5,6 +5,7 @@ import { normalizeForSearch } from '../lib/format';
 import { filterParams, impactsPresent } from '../lib/gameView';
 import { esSoloProton } from '../lib/preflight';
 import { SectionNav } from './SectionNav';
+import { useIdioma } from '../i18n/ContextoIdioma';
 import type { EstadoAjuste } from '../lib/motorComando';
 import type { CommunityRecommendation, GameEngine, GameInfo, GameRules, Param } from '../lib/types';
 import { TarjetaAjuste } from './TarjetaAjuste';
@@ -128,6 +129,7 @@ export function OptimizeTab({
   impactColor,
   evidenceLabel,
 }: OptimizeTabProps) {
+  const { t } = useIdioma();
   // Filtro local de la pestaña: la lista puede llegar a decenas de
   // ajustes y buscar «FSR» a mano es tedioso.
   const [query, setQuery] = useState('');
@@ -361,12 +363,12 @@ export function OptimizeTab({
   // lista de variables) con la misma palabra. Se renombran solo las etiquetas: los
   // `id`, las condiciones y los destinos no cambian.
   const sections = [
-    ...(juegoNativo ? [{ id: 'sec-proton', label: 'Probar con Proton' }] : []),
+    ...(juegoNativo ? [{ id: 'sec-proton', label: t('sections.tryProton') }] : []),
     ...(filasProtonVisibles.length > 0
-      ? [{ id: 'sec-proton-ajustes', label: 'Ajustes de Proton' }]
+      ? [{ id: 'sec-proton-ajustes', label: t('sections.protonSettings') }]
       : []),
-    { id: 'sec-diagnostico', label: 'Diagnóstico' },
-    { id: 'sec-ajustes', label: 'Ajustes' },
+    { id: 'sec-diagnostico', label: t('sections.diagnostics') },
+    { id: 'sec-ajustes', label: t('sections.settings') },
   ];
 
   return (

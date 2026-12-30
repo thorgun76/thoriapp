@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createLanguageStore, LANGUAGE_STORAGE_KEY, resolveLanguage, type LanguagePreference } from './idioma';
-import { en, es, translator, type Translate, type TranslationKey, type Language } from './recursos';
+import { en, es, mensaje, mismoMensaje, resolverMensaje, translator, type Translate, type TranslationKey, type Language } from './recursos';
 
 let originalLang: string;
 let leerIdiomas: () => readonly string[];
@@ -127,6 +127,20 @@ describe('8.C: recursos', () => {
         expect(message.replace(/\{[a-zA-Z][a-zA-Z0-9_]*\}/g, '')).not.toMatch(/[{}]/);
       }
     }
+  });
+
+  it('identifica mensajes diferidos por clave y parámetros originales, no por el idioma', () => {
+    const valores = { zone: 'Zona {message}', message: 'Error original $&' };
+    const original = mensaje('renderError.title', valores);
+    valores.message = 'otro error';
+    const equivalente = mensaje('renderError.title', { message: 'Error original $&', zone: 'Zona {message}' });
+    expect(mismoMensaje(original, equivalente)).toBe(true);
+    expect(mismoMensaje(original, mensaje('renderError.title', valores))).toBe(false);
+    expect(mismoMensaje(original, mensaje('toast.copyFailed'))).toBe(false);
+    expect(resolverMensaje(original, translator('es'))).toBe('No se pudo mostrar Zona {message}: Error original $&');
+    expect(resolverMensaje(original, translator('en'))).toBe('Could not display Zona {message}: Error original $&');
+    expect(mismoMensaje('Error original $&', 'Error original $&')).toBe(true);
+    expect(mismoMensaje(original, 'No se pudo mostrar Zona {message}: Error original $&')).toBe(false);
   });
 
   it('recurre al inglés si falta inesperadamente una entrada española', () => {

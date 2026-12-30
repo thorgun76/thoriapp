@@ -1,12 +1,15 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render as renderRTL, screen } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { ProveedorIdioma } from '../i18n/ContextoIdioma';
 import { createLanguageStore, LANGUAGE_STORAGE_KEY } from '../i18n/idioma';
 
+let originalLang: string;
+beforeEach(() => { originalLang = document.documentElement.lang; });
 afterEach(() => {
   cleanup();
   localStorage.removeItem(LANGUAGE_STORAGE_KEY);
+  document.documentElement.lang = originalLang;
 });
 function render(ui: ReactElement) {
   localStorage.setItem(LANGUAGE_STORAGE_KEY, 'es');
@@ -195,9 +198,55 @@ describe('Sidebar · indicador de solo lectura (8.D)', () => {
     expect(screen.getByRole('button', { name: 'Settings' })).toBe(acceso);
     expect(screen.getByText('Running: Palworld')).toBeTruthy();
     expect(screen.getByText('Observer preference not confirmed')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Mi biblioteca' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'My library' })).toBeTruthy();
   });
 
+});
+
+
+describe('Sidebar · navegación bilingüe (8.E.2.A.1)', () => {
+  it('cambia ES/EN/ES sin remontar, perder foco, cambiar destinos ni falsear recuentos', () => {
+    localStorage.setItem(LANGUAGE_STORAGE_KEY, 'es');
+    const store = createLanguageStore();
+    const onNavigate = vi.fn();
+    renderRTL(<ProveedorIdioma store={store}>
+      <Sidebar sidebarView="library" hasCurrentGame={false} libraryCount={0}
+        benchmarksCount={51} onNavigate={onNavigate} />
+    </ProveedorIdioma>);
+    const biblioteca = screen.getByRole('button', { name: 'Mi biblioteca' });
+    const perfiles = screen.getByRole('button', { name: 'Perfiles' });
+    const benchmarks = screen.getByRole('button', { name: 'Benchmarks' });
+    const slogan = screen.getByText('Mide · Compara · Optimiza');
+    const workspace = screen.getByText('Espacio de trabajo');
+    biblioteca.focus();
+    expect(document.activeElement).toBe(biblioteca);
+    act(() => store.setPreference('en'));
+    expect(screen.getByRole('button', { name: 'My library' })).toBe(biblioteca);
+    expect(screen.getByRole('button', { name: 'Profiles' })).toBe(perfiles);
+    expect(screen.getByRole('button', { name: 'Benchmarks' })).toBe(benchmarks);
+    expect(screen.getByText('Measure · Compare · Optimize')).toBe(slogan);
+    expect(slogan.className).toContain('whitespace-nowrap');
+    expect(slogan.className).toContain('text-[11px]');
+    expect(screen.getByText('Workspace')).toBe(workspace);
+    expect(screen.queryByRole('button', { name: 'Mi biblioteca' })).toBeNull();
+    expect(document.activeElement).toBe(biblioteca);
+    expect(biblioteca.getAttribute('aria-current')).toBe('page');
+    expect(biblioteca.getAttribute('aria-describedby')).toBe('sidebar-recuento-library');
+    expect(document.getElementById('sidebar-recuento-library')?.textContent).toBe('0');
+    expect(perfiles.getAttribute('aria-describedby')).toBeNull();
+    expect(document.getElementById('sidebar-recuento-benchmarks')?.textContent).toBe('51');
+    expect(onNavigate).not.toHaveBeenCalled();
+    fireEvent.click(perfiles);
+    fireEvent.click(benchmarks);
+    fireEvent.click(biblioteca);
+    expect(onNavigate.mock.calls).toEqual([['profiles'], ['benchmarks'], ['library']]);
+    act(() => store.setPreference('es'));
+    expect(screen.getByRole('button', { name: 'Mi biblioteca' })).toBe(biblioteca);
+    expect(screen.getByRole('button', { name: 'Perfiles' })).toBe(perfiles);
+    expect(screen.getByText('Mide · Compara · Optimiza')).toBe(slogan);
+    expect(screen.getByText('Espacio de trabajo')).toBe(workspace);
+    expect(onNavigate).toHaveBeenCalledTimes(3);
+  });
 });
 
 

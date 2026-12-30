@@ -1,11 +1,33 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, render as renderRTL, screen } from '@testing-library/react';
 import { CompatTab } from './CompatTab';
 import type { AntiCheatInfo, Game, GameInfo, GameRules } from '../lib/types';
 
 vi.mock('../lib/api', () => ({ api: { openUrl: vi.fn().mockResolvedValue(undefined) } }));
 
-afterEach(cleanup);
+import { ProveedorIdioma } from '../i18n/ContextoIdioma';
+import { createLanguageStore, LANGUAGE_STORAGE_KEY } from '../i18n/idioma';
+import type { ReactElement } from 'react';
+
+let originalLang: string;
+let originalPreference: string | null;
+beforeEach(() => {
+  originalLang = document.documentElement.lang;
+  originalPreference = localStorage.getItem(LANGUAGE_STORAGE_KEY);
+  localStorage.setItem(LANGUAGE_STORAGE_KEY, 'es');
+});
+afterEach(() => {
+  cleanup();
+  if (originalPreference === null) localStorage.removeItem(LANGUAGE_STORAGE_KEY);
+  else localStorage.setItem(LANGUAGE_STORAGE_KEY, originalPreference);
+  document.documentElement.lang = originalLang;
+});
+function render(ui: ReactElement) {
+  const store = createLanguageStore();
+  const result = renderRTL(ui, { wrapper: ({ children }) => <ProveedorIdioma store={store}>{children}</ProveedorIdioma> });
+  return { ...result, store };
+}
+
 
 const game = { appid: 2807960, name: 'Battlefield 6' } as Game;
 const rules = { name: 'Battlefield 6', appid: 2807960, bottleneck: '', summary: '', params: [], tips: [], has_rules: false } as GameRules;
@@ -69,4 +91,14 @@ describe('CompatTab: anti-cheat', () => {
     // Rojo está reservado a «no funciona»: falta de datos no es un fallo.
     expect(valor.style.color).toBe('var(--text-muted)');
   });
+});
+
+it('localiza el índice de compatibilidad sin cambiar los destinos', () => {
+  const { store, container } = renderTab(null);
+  const destino = container.querySelector('#sec-requisitos');
+  const boton = screen.getByRole('button', { name: 'Requisitos' });
+  act(() => store.setPreference('en'));
+  expect(screen.getByRole('button', { name: 'Requirements' })).toBe(boton);
+  expect(screen.getByRole('button', { name: 'Information' })).toBeTruthy();
+  expect(container.querySelector('#sec-requisitos')).toBe(destino);
 });

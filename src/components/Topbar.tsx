@@ -2,6 +2,7 @@ import { Search } from 'lucide-react';
 import type { Game, Hardware } from '../lib/types';
 import { coverUrl } from './GameCard';
 import { useCaratulaVisible } from '../hooks/useCaratulaVisible';
+import { useIdioma } from '../i18n/ContextoIdioma';
 
 interface TopbarProps {
   query: string;
@@ -98,6 +99,7 @@ export function Topbar({
   onBlur,
   onPickSuggestion,
 }: TopbarProps) {
+  const { t } = useIdioma();
   return (
     <header className="h-14 border-b border-[var(--border)] flex items-center px-6 gap-4 bg-[var(--surface)]">
       <div className="flex-1 relative max-w-md">
@@ -111,7 +113,7 @@ export function Topbar({
           }}
           onFocus={onFocus}
           onBlur={onBlur}
-          placeholder="Buscar juegos para optimizar..."
+          placeholder={t('topbar.searchPlaceholder')}
           className="w-full pl-10 pr-4 py-2 rounded-lg bg-[var(--card)] border border-[var(--border)] focus:border-action/50 focus:outline-none text-sm"
         />
         {showSuggestions && suggestions.length > 0 && (
@@ -147,7 +149,7 @@ export function Topbar({
         {scanningLaunchers && (
           <span className="text-xs px-2 py-1 rounded bg-[var(--caution-bg)] text-[var(--caution)] border border-caution/30 flex items-center gap-1">
             <div className="w-3 h-3 border-2 border-caution/30 border-t-[var(--caution)] rounded-full animate-spin"></div>
-            Escaneando biblioteca…
+            {t('topbar.scanning')}
           </span>
         )}
         {hardware && (

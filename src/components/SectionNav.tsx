@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useIdioma } from '../i18n/ContextoIdioma';
 
 export interface SectionLink {
   /** `id` del elemento al que salta. */
@@ -47,6 +48,7 @@ export function SectionNav({
    */
   resaltarActiva?: boolean;
 }) {
+  const { t } = useIdioma();
   const [active, setActive] = useState(sections[0]?.id ?? '');
 
   // Marca la sección visible. Se escucha el contenedor con scroll de la vista de
@@ -93,7 +95,7 @@ export function SectionNav({
 
   return (
     <nav
-      aria-label="Secciones de esta pestaña"
+      aria-label={t('sectionNav.label')}
       className="flex flex-wrap items-center gap-1.5 -mt-2 mb-4"
     >
       {sections.map((section) => {

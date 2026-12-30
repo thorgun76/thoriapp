@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { resolverMensaje, translator, type Translate } from '../i18n/recursos';
 import type { ConfirmRequest } from '../hooks/useConfirm';
 import { useTrampaDeFoco } from '../hooks/useTrampaDeFoco';
 
@@ -11,9 +12,12 @@ import { useTrampaDeFoco } from '../hooks/useTrampaDeFoco';
 export function ConfirmDialog({
   state,
   onClose,
+  t = translator('es'),
 }: {
   state: ConfirmRequest;
   onClose: () => void;
+  /** Los consumidores aún no localizados conservan su presentación española. */
+  t?: Translate;
 }) {
   // Solo se usa cuando el cuadro pide un valor (sustituye a prompt()).
   const [value, setValue] = useState(state.input?.defaultValue ?? '');
@@ -78,30 +82,30 @@ export function ConfirmDialog({
               <line x1="12" y1="17" x2="12.01" y2="17" />
             </svg>
             <h4 id="confirm-title" className="text-base font-bold text-[var(--text)]">
-              {state.title}
+              {resolverMensaje(state.title, t)}
             </h4>
           </div>
         ) : (
           <h4 id="confirm-title" className="text-base font-bold text-[var(--text)] mb-2">
-            {state.title}
+            {resolverMensaje(state.title, t)}
           </h4>
         )}
         <p
           className={`text-sm text-[var(--text-muted)] ${state.variant === 'cambios' ? 'mb-5 pl-8' : 'mb-5'}`}
         >
-          {state.message}
+          {resolverMensaje(state.message, t)}
         </p>
 
         {state.input && (
           <label className="block mb-5">
             <span className="block text-xs font-semibold text-[var(--text-muted)] mb-1.5">
-              {state.input.label}
+              {resolverMensaje(state.input.label, t)}
             </span>
             <input
               type="text"
               autoFocus
               value={value}
-              placeholder={state.input.placeholder}
+              placeholder={state.input.placeholder === undefined ? undefined : resolverMensaje(state.input.placeholder, t)}
               onChange={(e) => setValue(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') confirm();
@@ -130,7 +134,7 @@ export function ConfirmDialog({
               onClick={onClose}
               className="px-4 py-2 rounded-lg text-sm font-semibold bg-transparent text-[var(--text-muted)] border border-transparent hover:text-[var(--text)] hover:bg-[var(--bg)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--action)]"
             >
-              Cancelar
+              {t('common.cancel')}
             </button>
           )}
           {/* Acciones de tres vías (guardar / descartar / cancelar). Se cierran igual que
@@ -140,7 +144,7 @@ export function ConfirmDialog({
             const Icono = accion.icon;
             return (
               <button
-                key={accion.label}
+                key={typeof accion.label === 'string' ? accion.label : accion.label.key}
                 type="button"
                 autoFocus={accion.autoFocus}
                 onClick={() => {
@@ -162,7 +166,7 @@ export function ConfirmDialog({
                 }
               >
                 {Icono && <Icono className="w-4 h-4 shrink-0" aria-hidden="true" />}
-                {accion.label}
+                {resolverMensaje(accion.label, t)}
               </button>
             );
           })}
@@ -173,7 +177,7 @@ export function ConfirmDialog({
               onClick={onClose}
               className="px-4 py-2 rounded-lg text-sm font-semibold bg-[var(--bg)] text-[var(--text)] border border-[var(--border)] hover:border-action/50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--action)]"
             >
-              Cancelar
+              {t('common.cancel')}
             </button>
           )}
           {!state.sinConfirmar && (
@@ -182,7 +186,7 @@ export function ConfirmDialog({
               onClick={confirm}
               className={`px-4 py-2 rounded-lg text-sm font-semibold text-white transition-colors focus-visible:outline-none ${primaryClass}`}
             >
-              {state.confirmLabel}
+              {resolverMensaje(state.confirmLabel, t)}
             </button>
           )}
         </div>

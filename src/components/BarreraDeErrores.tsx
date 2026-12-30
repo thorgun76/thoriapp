@@ -1,5 +1,7 @@
 import { Component, Fragment, type ErrorInfo, type ReactNode } from 'react';
 import { AlertTriangle, RotateCcw } from 'lucide-react';
+import { useIdioma } from '../i18n/ContextoIdioma';
+import type { Translate } from '../i18n/recursos';
 
 /**
  * Barrera de errores de renderizado.
@@ -30,19 +32,27 @@ interface EstadoBarrera {
   intento: number;
 }
 
-export class BarreraDeErrores extends Component<
-  {
-    children: ReactNode;
-    /**
-     * Nombre de la zona protegida («Ficha del juego»). Sirve para saber *dónde* falló sin
-     * leer la traza.
-     */
-    zona: string;
-    /** Se llama al recuperar. Si no se pasa, se reintenta repintando. */
-    onReintentar?: () => void;
-  },
-  EstadoBarrera
-> {
+interface Props {
+  children: ReactNode;
+  /**
+   * Nombre de la zona protegida («Ficha del juego»). Sirve para saber *dónde* falló sin
+   * leer la traza.
+   */
+  zona: string;
+  /** Nombre comercial original, si la zona es la ficha de un juego. */
+  nombreJuego?: string;
+  /** Se llama al recuperar. Si no se pasa, se reintenta repintando. */
+  onReintentar?: () => void;
+}
+
+export function BarreraDeErrores(props: Props) {
+  const { t } = useIdioma();
+  const zonaVisible = props.nombreJuego === undefined
+    ? props.zona : t('renderError.gameZone', { name: props.nombreJuego });
+  return <Barrera {...props} zonaVisible={zonaVisible} t={t} />;
+}
+
+class Barrera extends Component<Props & { zonaVisible: string; t: Translate }, EstadoBarrera> {
   state: EstadoBarrera = { error: null, componente: null, intento: 0 };
 
   static getDerivedStateFromError(error: Error): Partial<EstadoBarrera> {
@@ -67,7 +77,7 @@ export class BarreraDeErrores extends Component<
 
   render() {
     const { error, componente } = this.state;
-    const { children, zona } = this.props;
+    const { children, zonaVisible, t } = this.props;
     if (!error) return <Fragment key={this.state.intento}>{children}</Fragment>;
 
     return (
@@ -81,19 +91,18 @@ export class BarreraDeErrores extends Component<
           className="flex items-center gap-2 text-sm font-semibold text-[var(--error)] mb-2"
         >
           <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
-          No se pudo mostrar {zona}: {error.message}
+          {t('renderError.title', { zone: zonaVisible, message: error.message })}
         </h2>
 
         <p className="text-xs text-[var(--text-muted)] leading-relaxed mb-3">
-          El resto de la aplicación sigue funcionando: puedes volver a la biblioteca o
-          reintentar. Los comandos guardados no se han tocado.
+          {t('renderError.recovery')}
         </p>
 
         {/* El mensaje y la traza se enseñan tal cual. Son feos, pero son lo único que
             permite arreglar el fallo sin adivinar. */}
         <pre className="mb-3 p-3 rounded-lg bg-[var(--bg)] border border-[var(--border)] text-[11px] font-mono text-[var(--text)] whitespace-pre-wrap break-words max-h-48 overflow-auto">
           {error.message}
-          {componente ? `\n\nen <${componente}>` : ''}
+          {componente ? `\n\n${t('renderError.component', { component: componente })}` : ''}
         </pre>
 
         <button
@@ -102,7 +111,7 @@ export class BarreraDeErrores extends Component<
           className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold bg-[var(--action)] text-[var(--bg)] hover:opacity-90 transition-opacity duration-150"
         >
           <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-          Reintentar
+          {t('common.retry')}
         </button>
       </section>
     );

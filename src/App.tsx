@@ -34,6 +34,8 @@ import { SaveProfileModal } from './components/SaveProfileModal';
 import { ImportPreviewDialog } from './components/ImportPreviewDialog';
 import { CommandBox } from './components/CommandBox';
 import { GameTabs } from './components/GameTabs';
+import { useIdioma } from './i18n/ContextoIdioma';
+import { mensaje, resolverMensaje, type TextoPresentacion } from './i18n/recursos';
 import { OptimizationSummary } from './components/OptimizationSummary';
 import { GameHeaderControls } from './components/GameHeaderControls';
 import { PerfilesTab } from './components/PerfilesTab';
@@ -170,10 +172,11 @@ const fileSafeName = (s: string) => s.replace(/[/\\:*?"<>|]/g, '-').trim();
  * Mismo texto que ya usa `PruebasJuego` para sus propias salidas (`avisarBloqueado`): es
  * la misma situación y no debe sonar distinta según por dónde se intente salir.
  */
-const BLOQUEO_POR_GUARDADO = 'Espera a que termine el guardado.';
+const BLOQUEO_POR_GUARDADO = mensaje('toast.waitForSave');
 
 // ==================== COMPONENTE PRINCIPAL ====================
 function App() {
+  const { t } = useIdioma();
   // Estados principales
   const [sidebarView, setSidebarView] = useState<SidebarView>('library');
   const [solicitudRaizDeBenchmarks, setSolicitudRaizDeBenchmarks] = useState(0);
@@ -347,10 +350,7 @@ function App() {
       return null;
     }
     if (identidadDelJuego(current!).tipo === 'sin_identidad') {
-      setToast(
-        'Este juego no tiene una identidad acreditada, así que no se puede guardar un ' +
-          'perfil suyo: no habría forma de saber a qué juego pertenece.'
-      );
+      setToast(mensaje('toast.noIdentity'));
       return null;
     }
     const intencion: IntencionDeNavegacion = {
@@ -450,7 +450,7 @@ function App() {
   const [copied, setCopied] = useState(false);
   // showUnavailable siempre es false (no hay control en la UI para cambiarlo)
   const showUnavailable = false;
-  const { toast, setToast } = useToast(3500);
+  const { toast, setToast } = useToast<TextoPresentacion>(3500);
   const { confirmState, ask, close } = useConfirm();
   const [launcherFilter, setLauncherFilter] = useState<LauncherFilter>('all');
 
@@ -1180,20 +1180,19 @@ function App() {
     }
     if (current && hayCambiosRespectoA(instantaneaActual, referencia)) {
       ask({
-        title: 'Cambiar de juego',
+        title: mensaje('confirm.switchGame'),
         message:
-          'Tienes cambios sin guardar en el juego actual. Cambia de juego para descartarlos ' +
-          'o vuelve a guardar el perfil antes.',
+          mensaje('confirm.switchGameMessage'),
         // [INC-01.E.2] Los tres cuadros de cambios comparten contrato: tres acciones en el
         // orden Descartar · Seguir editando · Guardar y continuar y ningún botón por
         // defecto que signifique lo mismo que una de ellas.
-        confirmLabel: 'Seguir editando',
+        confirmLabel: mensaje('common.keepEditing'),
         variant: 'cambios',
         sinCancelar: true,
         sinConfirmar: true,
         accionesExtra: [
           {
-            label: 'Descartar',
+            label: mensaje('common.discard'),
             icon: Trash2,
             onSelect: () => {
               // Descartar cierra toda continuación pendiente y abre el juego.
@@ -1202,7 +1201,7 @@ function App() {
             },
           },
           {
-            label: 'Seguir editando',
+            label: mensaje('common.keepEditing'),
             icon: Pencil,
             // La salida segura recibe el foco inicial: un clic o un Intro por inercia no
             // puede descartar trabajo.
@@ -1212,7 +1211,7 @@ function App() {
             onSelect: () => {},
           },
           {
-            label: 'Guardar y continuar',
+            label: mensaje('common.saveContinue'),
             icon: Save,
             onSelect: () => {
               if (perfilCargado) {
@@ -1325,22 +1324,22 @@ function App() {
       setShowSaveProfileModal(true);
     };
     ask({
-      title: 'Cambios sin guardar',
+      title: mensaje('gameNav.unsaved'),
       // Solo cambian los textos según haya o no un perfil donde guardar: el criterio de si
       // hay cambios es el de siempre y los botones son los mismos tres en los tres cuadros.
       message: perfilCargado
-        ? 'Has modificado la configuración del juego. ¿Quieres guardar los cambios antes de salir?'
-        : 'Si sales ahora, perderás las modificaciones realizadas en esta configuración.',
+        ? mensaje('confirm.unsavedWithProfile')
+        : mensaje('confirm.unsavedWithoutProfile'),
       // [INC-01.E.2] Tres acciones explícitas en el orden Descartar · Seguir editando ·
       // Guardar y continuar. Sen`sinCancelar`/`sinConfirmar` no hay ningún botón por
       // defecto que signifique lo mismo que una de ellas.
-      confirmLabel: 'Seguir editando',
+      confirmLabel: mensaje('common.keepEditing'),
       variant: 'cambios',
       sinCancelar: true,
       sinConfirmar: true,
       accionesExtra: [
         {
-          label: 'Descartar',
+          label: mensaje('common.discard'),
           icon: Trash2,
           onSelect: () => {
             // Descartar cierra toda continuación pendiente: se va a salir sin guardar.
@@ -1349,7 +1348,7 @@ function App() {
           },
         },
         {
-          label: 'Seguir editando',
+          label: mensaje('common.keepEditing'),
           icon: Pencil,
           // La salida segura recibe el foco inicial: un clic o un Intro por inercia no
           // puede descartar trabajo.
@@ -1359,7 +1358,7 @@ function App() {
           onSelect: () => {},
         },
         {
-          label: 'Guardar y continuar',
+          label: mensaje('common.saveContinue'),
           icon: Save,
           onSelect: () => {
             if (perfilCargado) {
@@ -1868,11 +1867,11 @@ function App() {
    * usuario ya no está viendo (o una que nunca se confirmó). Es preferible esperar a una
    * fracción de segundo que a guardar un comando equivocado.
    */
-  const motivoNoGuardable = (): string | null => {
-    if (!current) return 'No hay ningún juego abierto.';
-    if (blockedByAnticheat) return 'No se guardan perfiles de juegos bloqueados por el anti-cheat';
+  const motivoNoGuardable = (): TextoPresentacion | null => {
+    if (!current) return mensaje('toast.noGame');
+    if (blockedByAnticheat) return mensaje('toast.blockedProfile');
     if (motor.cargando || motor.ajustesPendientes !== null) {
-      return 'El motor todavía está aplicando un cambio. Espera a que termine.';
+      return mensaje('toast.engineBusy');
     }
     return null;
   };
@@ -1967,14 +1966,14 @@ function App() {
       const yaEsOriginal = motor.comando === motor.originalImportado;
       if (yaEsOriginal) return;
       ask({
-        title: 'Restaurar el comando importado',
+        title: mensaje('confirm.restore'),
         message:
-          'Se perderán los cambios que hayas hecho con los controles desde que trajiste el comando de Steam. Steam no se modifica.',
-        confirmLabel: 'Restaurar original',
+          mensaje('confirm.restoreMessage'),
+        confirmLabel: mensaje('confirm.restoreAction'),
         tone: 'primary',
         onConfirm: () => {
           void motor.restaurarImportado();
-          setToast('Comando original importado restaurado');
+          setToast(mensaje('toast.originalRestored'));
         },
       });
       return;
@@ -1991,14 +1990,14 @@ function App() {
       const hayAjustes = motor.revision.estados.some(ajusteEncendido);
       if (!hayAjustes) return;
       ask({
-        title: 'Limpiar todos los argumentos',
+        title: mensaje('confirm.clear'),
         message:
-          'Se quitarán todos los ajustes de Thoriapp. Los argumentos propios del juego que no gestiona la app se conservan.',
-        confirmLabel: 'Limpiar',
+          mensaje('confirm.clearMessage'),
+        confirmLabel: mensaje('confirm.clearAction'),
         tone: 'danger',
         onConfirm: () => {
           void motor.limpiarAjustes();
-          setToast('Ajustes limpiados');
+          setToast(mensaje('toast.adjustmentsCleared'));
         },
       });
     }
@@ -2007,13 +2006,13 @@ function App() {
 
   const copyCmd = async () => {
     if (blockedByAnticheat) {
-      setToast('Comando no generado: anti-cheat denegado');
+      setToast(mensaje('toast.commandBlocked'));
       return;
     }
     try {
       await navigator.clipboard.writeText(launchLine());
       setCopied(true);
-      setToast('Comando copiado: ' + launchLine());
+      setToast(mensaje('toast.commandCopied', { command: launchLine() }));
       setTimeout(() => setCopied(false), 2000);
     } catch (e) { console.error(e); }
   };
@@ -2026,7 +2025,7 @@ function App() {
   const copyLaunchOptions = async (options: string) => {
     try {
       await navigator.clipboard.writeText(options);
-      setToast('Opciones de otro usuario copiadas: ' + options);
+      setToast(mensaje('toast.userOptionsCopied', { options }));
     } catch (e) { console.error(e); }
   };
 
@@ -2175,12 +2174,12 @@ function App() {
       return 'fallido';
     }
     if (!perfilCargado) {
-      setToast('No hay un perfil cargado: usa «Guardar perfil» para crear uno nuevo');
+      setToast(mensaje('toast.noLoadedProfile'));
       return 'fallido';
     }
     const original = profiles.find((p) => p.id === perfilCargado.id);
     if (!original) {
-      setToast('El perfil cargado ya no existe; guárdalo como uno nuevo');
+      setToast(mensaje('toast.profileMissing'));
       return 'fallido';
     }
 
@@ -2276,7 +2275,7 @@ function App() {
       resultado = await guardarEnPerfilCargado();
     } catch (e) {
       const detalle = e instanceof Error ? e.message : String(e);
-      setToast(`No se pudo guardar el perfil: ${detalle}`);
+      setToast(mensaje('toast.saveFailed', { detail: detalle }));
       return;
     } finally {
       // Se libera aquí: el destino solo se ejecuta con la protección ya suelta y el resto
@@ -2349,10 +2348,7 @@ function App() {
       return 'fallido';
     }
     if (identidadDelJuego(current).tipo === 'sin_identidad') {
-      setToast(
-        'Este juego no tiene una identidad acreditada, así que no se puede guardar un ' +
-          'perfil suyo: no habría forma de saber a qué juego pertenece.'
-      );
+      setToast(mensaje('toast.noIdentity'));
       return 'fallido';
     }
 
@@ -2417,7 +2413,7 @@ function App() {
 
     if (resultadoEscritura === 'rechazado') {
       // Ya había otra escritura en curso: no se ha creado nada y no se toca el diálogo.
-      setToast('Hay otro guardado en curso; inténtalo de nuevo en un momento');
+      setToast(mensaje('toast.saveBusy'));
       // [INC-01.B] La intención pendiente se conserva: este intento no llegó a escribir y
       // el usuario puede reintentar desde el mismo diálogo, que sigue abierto.
       return 'rechazado';
@@ -2441,13 +2437,16 @@ function App() {
       // consumirá con un `guardado` vigente; si el usuario cancela o cierra la ficha, los
       // demás caminos la descartan.
       const detalle = creado?.error ?? 'error desconocido';
+      const aviso = creado?.error == null
+        ? mensaje('toast.saveErrorUnknown')
+        : mensaje('toast.saveError', { detail: detalle });
       // El modal solo se toca si esta operación sigue siendo la de la ficha en pantalla: una
       // respuesta vieja no puede pintar su error ni limpiar un modal de otra operación.
       if (operacionSigueVigente(contextoAlCrear)) {
         setErrorDelGuardado(detalle);
-        setToast(`Error al guardar perfil: ${detalle}`);
+        setToast(aviso);
       } else {
-        setToast(`Error al guardar perfil: ${detalle}`);
+        setToast(aviso);
       }
       return 'fallido';
     }
@@ -2459,10 +2458,7 @@ function App() {
       // vigente). Solo se descarta si sigue siendo la suya: una intención posterior de otra
       // ficha no la puede tirar una respuesta vieja.
       descartarIntencionSiEs(intencion);
-      setToast(
-        `Perfil "${nombreGuardado}" creado, pero la ficha abierta ya no es la misma: ` +
-          'ábrelo desde sus perfiles para cargarlo.'
-      );
+      setToast(mensaje('toast.createdElsewhere', { name: nombreGuardado }));
       return 'obsoleto';
     }
 
@@ -2484,9 +2480,8 @@ function App() {
     // El éxito se anuncia **después** de cerrar. Antes se emitía desde el hook, antes de
     // recargar: la notificación salía por debajo del fondo desenfocado del diálogo.
     const avisoDeExito = creado.recargaFallida
-      ? `Perfil "${nombreGuardado}" guardado, pero la lista no se pudo actualizar. ` +
-          'Vuelve a abrir la pestaña de perfiles para verlo; no hace falta guardarlo otra vez.'
-      : `Perfil "${nombreGuardado}" guardado`;
+      ? mensaje('toast.savedListFailed', { name: nombreGuardado })
+      : mensaje('toast.profileSaved', { name: nombreGuardado });
 
     // [INC-01.B] Solo se cierra el diálogo y se limpian sus campos cuando la escritura
     // ocurrió **y** la configuración es la enviada. Un `desactualizado` dejó ediciones
@@ -2699,10 +2694,10 @@ function App() {
   const copyQuickCommand = async (command: string) => {
     try {
       await navigator.clipboard.writeText(command);
-      setToast('Comando copiado: ' + command);
+      setToast(mensaje('toast.commandCopied', { command }));
     } catch (e) {
       console.error(e);
-      setToast('No se pudo copiar el comando');
+      setToast(mensaje('toast.copyFailed'));
     }
   };
 
@@ -2776,22 +2771,20 @@ function App() {
     const reconstruido = posicion >= 0 ? profileCommands[posicion] : undefined;
     const comando = (perfilValidado.command ?? reconstruido ?? '').trim();
     if (!comando) {
-      setToast('Este perfil no tiene un comando que se pueda aplicar');
+      setToast(mensaje('toast.noApplicableCommand'));
       return false;
     }
 
     // Un perfil sin comando guardado se reconstruye desde sus ajustes: se dice, porque el
     // texto resultante no es necesariamente el que se guardó (el orden puede cambiar).
     if (!perfilValidado.command) {
-      setToast(
-        `Perfil antiguo: el comando de «${perfilValidado.name}» se reconstruye desde sus ajustes`
-      );
+      setToast(mensaje('toast.legacyProfile', { name: perfilValidado.name }));
     }
 
     const confirmado = await motor.cargarPerfil(comando);
     if (confirmado === null) {
       // `motor.fallo` ya está puesto: el aviso de error lo pinta la barrera del motor.
-      setToast('No se pudo cargar el perfil; la configuración anterior sigue igual');
+      setToast(mensaje('toast.profileLoadFailed'));
       return false;
     }
 
@@ -2801,7 +2794,7 @@ function App() {
     // La instantánea de referencia pasa a ser la del perfil: cargarlo no es un cambio sin
     // guardar, es volver a lo guardado.
     setSavedSnapshot(instantaneaDePerfil(perfilValidado, confirmado));
-    setToast(`Perfil «${perfilValidado.name}» cargado. Steam no se ha modificado.`);
+    setToast(mensaje('toast.profileLoaded', { name: perfilValidado.name }));
     return true;
   };
 
@@ -2827,21 +2820,19 @@ function App() {
       return;
     }
     ask({
-      title: `Cargar «${perfil.name}»`,
+      title: mensaje('confirm.loadProfile', { name: perfil.name }),
       message:
-        'Tienes cambios sin guardar en la configuración actual. Puedes guardarlos en su ' +
-        'perfil antes de cargar este, descartarlos, o cancelar y seguir como estabas. ' +
-        'Steam no se modifica en ningún caso.',
+        mensaje('confirm.loadProfileMessage'),
       // [INC-01.E.2] Tres acciones explícitas en el orden Descartar · Seguir editando ·
       // Guardar y continuar. Sen`sinCancelar`/`sinConfirmar` no hay ningún botón por
       // defecto que signifique lo mismo que una de ellas.
-      confirmLabel: 'Seguir editando',
+      confirmLabel: mensaje('common.keepEditing'),
       variant: 'cambios',
       sinCancelar: true,
       sinConfirmar: true,
       accionesExtra: [
         {
-          label: 'Descartar',
+          label: mensaje('common.discard'),
           icon: Trash2,
           onSelect: () => {
             // Descartar cierra toda continuación pendiente: se carga sin guardar.
@@ -2850,7 +2841,7 @@ function App() {
           },
         },
         {
-          label: 'Seguir editando',
+          label: mensaje('common.keepEditing'),
           icon: Pencil,
           // La salida segura recibe el foco inicial: un clic o un Intro por inercia no
           // puede descartar trabajo.
@@ -2860,7 +2851,7 @@ function App() {
           onSelect: () => {},
         },
         {
-          label: 'Guardar y continuar',
+          label: mensaje('common.saveContinue'),
           icon: Save,
           onSelect: () => {
             if (perfilCargado) {
@@ -3012,9 +3003,9 @@ function App() {
 
   // [UX-08] El borrado global solo se ofrece en gestión de datos de la biblioteca.
   const pedirEliminarTodasLasComparaciones = () => ask({
-    title: 'Eliminar todas las comparaciones',
-    message: 'Se eliminarán todas las comparaciones guardadas. No se borrarán las grabaciones ni los perfiles. Esta acción no se puede deshacer.',
-    confirmLabel: 'Eliminar todas',
+    title: mensaje('confirm.deleteComparisons'),
+    message: mensaje('confirm.deleteComparisonsMessage'),
+    confirmLabel: mensaje('confirm.deleteAll'),
     onConfirm: () => { void eliminarTodasLasComparaciones(setToast); },
   });
 
@@ -3333,7 +3324,7 @@ function App() {
             {sidebarView === 'library' && current && !gameLoading && !gameError && rules && info && (
               // Un fallo al pintar la ficha no puede dejar la ventana en negro: la
               // barrera enseña el error y el resto de la app sigue usable.
-              <BarreraDeErrores zona={`la ficha de ${current.name}`} onReintentar={() => current && void abrir(current)}>
+              <BarreraDeErrores zona={`la ficha de ${current.name}`} nombreJuego={current.name} onReintentar={() => current && void abrir(current)}>
               {/*
                 [6.5.D.3 · D3-F2] La ficha **sigue montada** cuando se abre «Pruebas del
                 juego»: solo se oculta con `hidden`. Desmontarla perdería sus estados locales
@@ -3349,7 +3340,7 @@ function App() {
                       Conserva las transiciones originales; al quedar oculta con la ficha
                       tampoco añade controles accesibles durante las pruebas. */}
                   <nav
-                    aria-label="Navegación de la ficha del juego"
+                    aria-label={t('gameNav.label')}
                     className="sticky top-0 z-10 mb-4 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 bg-[var(--bg)] py-2 border-b border-[var(--border)]"
                   >
                     <p className="flex min-w-0 flex-[1_1_12rem] items-center text-xs text-[var(--text-muted)]">
@@ -3357,18 +3348,18 @@ function App() {
                         onClick={() => abandonarFicha(cerrarFichaYVolverALaBiblioteca)}
                         className="shrink-0 hover:text-[var(--action)] hover:underline transition-colors"
                       >
-                        ← Biblioteca
+                        ← {t('gameNav.library')}
                       </button>
                       <span aria-hidden="true" className="mx-2 h-4 shrink-0 border-l border-[var(--border)]" />
-                      <strong className="min-w-0 truncate text-white" title={`Juego: ${current.name}`}>{current.name}</strong>
+                      <strong className="min-w-0 truncate text-white" title={t('gameNav.game', { name: current.name })}>{current.name}</strong>
                     </p>
                     {hasUnsavedChanges && (
                       <span
                         className="flex shrink-0 items-center gap-1.5 text-xs font-semibold text-[var(--caution)]"
-                        title="Has cambiado ajustes desde el último perfil guardado"
+                        title={t('gameNav.unsavedHint')}
                       >
                         <span className="w-2 h-2 rounded-full bg-[var(--caution)]" />
-                        Cambios sin guardar
+                        {t('gameNav.unsaved')}
                       </span>
                     )}
                     <GameTabs view={view} onSelect={selectView} />
@@ -3384,7 +3375,7 @@ function App() {
                       }}
                       className="ml-auto flex max-w-full shrink-0 items-center justify-center gap-2 px-3 py-1.5 rounded-lg text-sm font-semibold bg-[var(--pruebas)] text-[var(--bg)] border border-[var(--pruebas)] hover:bg-[var(--pruebas-hover)] hover:border-[var(--pruebas-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pruebas)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]"
                     >
-                      <ListChecks className="w-4 h-4" aria-hidden="true" /> Pruebas del juego
+                      <ListChecks className="w-4 h-4" aria-hidden="true" /> {t('gameNav.benchmarks')}
                     </button>
                   </nav>
 
@@ -3441,7 +3432,7 @@ function App() {
                       current.appid === 0
                         ? (id) => {
                             void linkAppid(current, id);
-                            setToast('Juego vinculado con su ficha de Steam');
+                            setToast(mensaje('toast.gameLinked'));
                           }
                         : undefined
                     }
@@ -3500,7 +3491,7 @@ function App() {
                       // que rompía la edición visual. Los ajustes reconocidos quedan
                       // activos y lo desconocido se conserva.
                       void motor.importar(steam.opciones.opciones);
-                      setToast('Comando de Steam traído a Thoriapp (Steam no se ha modificado)');
+                      setToast(mensaje('toast.steamImported'));
                     }}
                   />
 
@@ -3623,7 +3614,7 @@ function App() {
                           desplazamientoDeLaFicha.current = null;
                           setSubvistaDeJuego('ficha');
                           setSidebarView('benchmarks');
-                          setToast('Graba con MangoHud y analiza aquí el resultado');
+                          setToast(mensaje('toast.recordMangoHud'));
                         }}
                         /*
                           [D3-F1] App no decide cuándo hay un guardado en vuelo: se lo dice
@@ -3671,12 +3662,12 @@ function App() {
                   onCopy={loadProfile}
                   onExport={(profile) =>
                     ask({
-                      title: 'Exportar perfil',
-                      message: `Se guardará «${profile.name}» en un archivo .json dentro de tu carpeta personal.`,
-                      confirmLabel: 'Exportar',
+                      title: mensaje('confirm.exportProfile'),
+                      message: mensaje('confirm.exportProfileMessage', { name: profile.name }),
+                      confirmLabel: mensaje('common.export'),
                       tone: 'primary',
                       input: {
-                        label: 'Ruta del archivo',
+                        label: mensaje('common.filePath'),
                         defaultValue: `~/Descargas/${fileSafeName(profile.game_name)}_${fileSafeName(profile.name)}.json`,
                         onSubmit: (path) => exportProfile(profile.id, path),
                       },
@@ -3684,9 +3675,9 @@ function App() {
                   }
                   onDelete={(profile) =>
                     ask({
-                      title: 'Eliminar perfil',
-                      message: `Se eliminará «${profile.name}». Esta acción no se puede deshacer.`,
-                      confirmLabel: 'Eliminar',
+                      title: mensaje('confirm.deleteProfile'),
+                      message: mensaje('confirm.deleteProfileMessage', { name: profile.name }),
+                      confirmLabel: mensaje('common.delete'),
                       onConfirm: () => deleteProfile(profile.id),
                     })
                   }
@@ -3698,14 +3689,13 @@ function App() {
                   }
                   onExportarTodos={() =>
                     ask({
-                      title: 'Exportar todos los perfiles',
+                      title: mensaje('confirm.exportAll'),
                       message:
-                        'Escribe la ruta del archivo .json donde se guardarán. ' +
-                        'Se permite cualquier carpeta dentro de tu carpeta personal (menos las de configuración, como ~/.config).',
-                      confirmLabel: 'Exportar',
+                        mensaje('confirm.exportAllMessage'),
+                      confirmLabel: mensaje('common.export'),
                       tone: 'primary',
                       input: {
-                        label: 'Ruta del archivo',
+                        label: mensaje('common.filePath'),
                         defaultValue: '~/Descargas/thoriapp_perfiles_backup.json',
                         onSubmit: exportAllProfiles,
                       },
@@ -3783,13 +3773,13 @@ function App() {
             exit={{ opacity: 0, y: 50 }}
             className="fixed bottom-6 right-6 z-50 px-5 py-3 rounded-xl bg-[var(--surface)] border-2 border-[var(--action)] shadow-xl shadow-action/20 text-sm font-semibold text-white"
           >
-            {toast}
+            {resolverMensaje(toast, t)}
           </motion.div>
         )}
       </AnimatePresence>
 
       {/* Diálogos propios: el nativo del sistema rompería el estilo de la app */}
-      {confirmState && <ConfirmDialog state={confirmState} onClose={close} />}
+      {confirmState && <ConfirmDialog state={confirmState} onClose={close} t={t} />}
 
       {/* Vista previa de importación: el archivo no se escribe hasta que se confirma */}
       {pendingImport && (
@@ -3846,7 +3836,7 @@ function App() {
               if (operacionSigueVigente(contextoAlAbrir)) {
                 setErrorDelGuardado(detalle);
               }
-              setToast(`Error al actualizar perfil: ${detalle}`);
+              setToast(mensaje('toast.updateError', { detail: detalle }));
               return;
             }
             // Los efectos sobre el modal pertenecen **solo** a la operación vigente. Una
@@ -3856,10 +3846,7 @@ function App() {
             // Antes `'obsoleto'` entraba aquí: una respuesta antigua cerraba y limpiaba el
             // modal de la operación en curso (D01).
             if (resultado === 'obsoleto') {
-              setToast(
-                'El perfil se actualizó, pero la ficha o el perfil abiertos ya son otros: ' +
-                  'no se toca el diálogo actual.'
-              );
+              setToast(mensaje('toast.updatedElsewhere'));
               return;
             }
 

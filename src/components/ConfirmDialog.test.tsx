@@ -1,9 +1,12 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { Pencil, Save, Trash2 } from 'lucide-react';
 import { ConfirmDialog } from './ConfirmDialog';
-import { useConfirm } from '../hooks/useConfirm';
+import { useConfirm, useToast } from '../hooks/useConfirm';
 import type { ConfirmRequest } from '../hooks/useConfirm';
+import { ProveedorIdioma, useIdioma } from '../i18n/ContextoIdioma';
+import { createLanguageStore, LANGUAGE_STORAGE_KEY } from '../i18n/idioma';
+import { mensaje, resolverMensaje, type TextoPresentacion } from '../i18n/recursos';
 
 afterEach(cleanup);
 
@@ -407,5 +410,144 @@ describe('ConfirmDialog · INC-01.G.8 aislamiento del foco', () => {
     // El foco se queda en el otro diálogo; no se recupera hacia ConfirmDialog.
     expect(document.activeElement).toBe(botonOtro);
     otro.remove();
+  });
+});
+
+
+describe('8.E.2.A.3.1 · confirmaciones reactivas', () => {
+  let originalLang: string;
+  let originalPreference: string | null;
+  beforeEach(() => { originalLang = document.documentElement.lang; originalPreference = localStorage.getItem(LANGUAGE_STORAGE_KEY); });
+  afterEach(() => {
+    if (originalPreference === null) localStorage.removeItem(LANGUAGE_STORAGE_KEY);
+    else localStorage.setItem(LANGUAGE_STORAGE_KEY, originalPreference);
+    document.documentElement.lang = originalLang;
+  });
+  function Dialogo({ state, onClose }: { state: ConfirmRequest; onClose: () => void }) {
+    const { t } = useIdioma();
+    return <ConfirmDialog state={state} onClose={onClose} t={t} />;
+  }
+  it('conserva foco, nodos y acciones al traducir un cuadro activo', () => {
+    const store = createLanguageStore();
+    store.setPreference('es');
+    const onClose = vi.fn();
+    const onSelect = vi.fn();
+    const state = cuadroDeCambios({ title: mensaje('gameNav.unsaved'),
+      message: mensaje('confirm.unsavedWithProfile'),
+      accionesExtra: [{ label: mensaje('common.keepEditing'), autoFocus: true, onSelect }] });
+    render(<ProveedorIdioma store={store}><Dialogo state={state} onClose={onClose} /></ProveedorIdioma>);
+    const boton = screen.getByRole('button', { name: 'Seguir editando' });
+    const dialogo = screen.getByRole('dialog');
+    expect(document.activeElement).toBe(boton);
+    act(() => store.setPreference('en'));
+    expect(screen.getByRole('dialog')).toBe(dialogo);
+    expect(screen.getByRole('button', { name: 'Keep editing' })).toBe(boton);
+    expect(screen.getByRole('heading', { name: 'Unsaved changes' })).toBeTruthy();
+    expect(document.activeElement).toBe(boton);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(onSelect).not.toHaveBeenCalled();
+    fireEvent.click(boton);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onSelect).toHaveBeenCalledTimes(1);
+  });
+  it('conserva el valor introducido, el nombre original y la acción de exportación', () => {
+    const store = createLanguageStore();
+    store.setPreference('es');
+    const onSubmit = vi.fn();
+    const onClose = vi.fn();
+    const state: ConfirmRequest = { title: mensaje('confirm.exportProfile'),
+      message: mensaje('confirm.exportProfileMessage', { name: 'Perfil {name}' }),
+      confirmLabel: mensaje('common.export'), input: { label: mensaje('common.filePath'),
+        defaultValue: '~/Descargas/original.json', onSubmit } };
+    render(<ProveedorIdioma store={store}><Dialogo state={state} onClose={onClose} /></ProveedorIdioma>);
+    const input = screen.getByRole('textbox', { name: 'Ruta del archivo' }) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '~/Descargas/nuevo.json' } });
+    input.focus();
+    act(() => store.setPreference('en'));
+    expect(screen.getByRole('textbox', { name: 'File path' })).toBe(input);
+    expect(input.value).toBe('~/Descargas/nuevo.json');
+    expect(document.activeElement).toBe(input);
+    expect(screen.getByText('«Perfil {name}» will be saved to a .json file in your home directory.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy();
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onSubmit).toHaveBeenCalledWith('~/Descargas/nuevo.json');
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+
+describe('8.E.2.A.3.2 · avisos temporales del hook compartido', () => {
+  let originalLang: string;
+  let originalPreference: string | null;
+  beforeEach(() => {
+    originalLang = document.documentElement.lang;
+    originalPreference = localStorage.getItem(LANGUAGE_STORAGE_KEY);
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    if (originalPreference === null) localStorage.removeItem(LANGUAGE_STORAGE_KEY);
+    else localStorage.setItem(LANGUAGE_STORAGE_KEY, originalPreference);
+    document.documentElement.lang = originalLang;
+  });
+  function Avisos() {
+    const { t } = useIdioma();
+    const { toast, setToast } = useToast<TextoPresentacion>(3500);
+    return <>
+      <button onClick={() => setToast(mensaje('toast.commandCopied', { command: 'MANGOHUD=1 {command} %command%' }))}>emitir</button>
+      <button onClick={() => setToast(mensaje('toast.commandCopied', { command: 'otro %command%' }))}>otro</button>
+      <button onClick={() => setToast('Diagnóstico original {detail}')}>original</button>
+      <button onClick={() => setToast(null)}>limpiar</button>
+      {toast && <p data-testid="aviso">{resolverMensaje(toast, t)}</p>}
+    </>;
+  }
+  function avanzar(ms: number) { act(() => { vi.advanceTimersByTime(ms); }); }
+  it('cambia ES/EN/ES y deduplica el mismo aviso sin extender sus 3500 ms', () => {
+    const store = createLanguageStore();
+    store.setPreference('es');
+    render(<ProveedorIdioma store={store}><Avisos /></ProveedorIdioma>);
+    fireEvent.click(screen.getByText('emitir'));
+    const aviso = screen.getByText('Comando copiado: MANGOHUD=1 {command} %command%');
+    avanzar(1200);
+    act(() => store.setPreference('en'));
+    expect(screen.getByText('Command copied: MANGOHUD=1 {command} %command%')).toBe(aviso);
+    avanzar(900);
+    fireEvent.click(screen.getByText('emitir'));
+    act(() => store.setPreference('es'));
+    expect(screen.getByTestId('aviso')).toBe(aviso);
+    expect(aviso.textContent).toBe('Comando copiado: MANGOHUD=1 {command} %command%');
+    avanzar(1399);
+    expect(screen.getByTestId('aviso')).toBe(aviso);
+    avanzar(1);
+    expect(screen.queryByTestId('aviso')).toBeNull();
+  });
+  it('un aviso distinto reemplaza el anterior; las cadenas originales no se reinterpretan', () => {
+    const store = createLanguageStore();
+    store.setPreference('en');
+    render(<ProveedorIdioma store={store}><Avisos /></ProveedorIdioma>);
+    fireEvent.click(screen.getByText('emitir'));
+    avanzar(3000);
+    fireEvent.click(screen.getByText('otro'));
+    avanzar(501);
+    expect(screen.getByTestId('aviso').textContent).toBe('Command copied: otro %command%');
+    fireEvent.click(screen.getByText('original'));
+    const original = screen.getByText('Diagnóstico original {detail}');
+    avanzar(2500);
+    act(() => store.setPreference('es'));
+    fireEvent.click(screen.getByText('original'));
+    expect(screen.getByTestId('aviso')).toBe(original);
+    avanzar(999);
+    expect(screen.getByTestId('aviso')).toBe(original);
+    avanzar(1);
+    expect(screen.queryByTestId('aviso')).toBeNull();
+    fireEvent.click(screen.getByText('emitir'));
+    fireEvent.click(screen.getByText('limpiar'));
+    expect(screen.queryByTestId('aviso')).toBeNull();
+    avanzar(3500);
+    expect(screen.queryByTestId('aviso')).toBeNull();
   });
 });

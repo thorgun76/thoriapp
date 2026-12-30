@@ -1,8 +1,30 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render as renderRTL, screen } from '@testing-library/react';
 import { SectionNav } from './SectionNav';
 
-afterEach(cleanup);
+import { ProveedorIdioma } from '../i18n/ContextoIdioma';
+import { createLanguageStore, LANGUAGE_STORAGE_KEY } from '../i18n/idioma';
+import type { ReactElement } from 'react';
+
+let originalLang: string;
+let originalPreference: string | null;
+beforeEach(() => {
+  originalLang = document.documentElement.lang;
+  originalPreference = localStorage.getItem(LANGUAGE_STORAGE_KEY);
+  localStorage.setItem(LANGUAGE_STORAGE_KEY, 'es');
+});
+afterEach(() => {
+  cleanup();
+  if (originalPreference === null) localStorage.removeItem(LANGUAGE_STORAGE_KEY);
+  else localStorage.setItem(LANGUAGE_STORAGE_KEY, originalPreference);
+  document.documentElement.lang = originalLang;
+});
+function render(ui: ReactElement) {
+  const store = createLanguageStore();
+  const result = renderRTL(ui, { wrapper: ({ children }) => <ProveedorIdioma store={store}>{children}</ProveedorIdioma> });
+  return { ...result, store };
+}
+
 
 const sections = [
   { id: 'sec-uno', label: 'Uno' },
@@ -197,4 +219,39 @@ describe('SectionNav · resaltarActiva', () => {
 
     expect(() => fireEvent.click(screen.getByText('Uno'))).not.toThrow();
   });
+});
+
+it('cambia la etiqueta accesible sin recrear el observer ni perder la sección activa', () => {
+  const original = globalThis.IntersectionObserver;
+  const observe = vi.fn(), disconnect = vi.fn(), scroll = vi.fn();
+  const construir = vi.fn();
+  class Espia {
+    constructor() { construir(); }
+    observe = observe;
+    disconnect = disconnect;
+  }
+  globalThis.IntersectionObserver = Espia as unknown as typeof IntersectionObserver;
+  const target = document.createElement('div');
+  target.id = 'sec-dos'; target.scrollIntoView = scroll;
+  document.body.appendChild(target);
+  try {
+    const { store } = render(<SectionNav sections={sections} />);
+    const dos = screen.getByText('Dos');
+    fireEvent.click(dos);
+    dos.focus();
+    act(() => store.setPreference('en'));
+    expect(screen.getByRole('navigation', { name: 'Sections in this tab' })).toBeTruthy();
+    expect(screen.getByText('Dos')).toBe(dos);
+    expect(dos.getAttribute('aria-current')).toBe('true');
+    expect(document.activeElement).toBe(dos);
+    expect(construir).toHaveBeenCalledTimes(1);
+    expect(disconnect).not.toHaveBeenCalled();
+    expect(scroll).toHaveBeenCalledTimes(1);
+    act(() => store.setPreference('es'));
+    expect(screen.getByRole('navigation', { name: 'Secciones de esta pestaña' })).toBeTruthy();
+  } finally {
+    cleanup(); target.remove();
+    if (original === undefined) delete (globalThis as unknown as { IntersectionObserver?: unknown }).IntersectionObserver;
+    else globalThis.IntersectionObserver = original;
+  }
 });

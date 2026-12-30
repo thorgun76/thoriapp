@@ -106,6 +106,10 @@ Motor no destructivo: preserva argumentos desconocidos, su orden, comillas y wra
 - **Hook/UI**: `src/hooks/useCatalogoDeAjustes.ts` → `src/components/OptimizeTab.tsx`,
   `TarjetaAjuste.tsx`, `OptimizationSummary.tsx`, `RequirementsCard.tsx`, `RankingCard.tsx`.
   `SectionNav.tsx` es la navegación por secciones de `OptimizeTab` y `CompatTab`.
+  En 8.E.2.A.2, los consumidores traducen las etiquetas del índice y conservan sus IDs;
+  el observer depende de los IDs, no del idioma. `GameTabs` localiza pestañas y ayudas;
+  `App` localiza la navegación de la ficha. `BarreraDeErrores` usa un envoltorio funcional
+  para localizar la presentación sin reiniciar la barrera de clase ni cambiar sus diagnósticos.
 - **Lógica pura TS**: `src/lib/recommendations.ts`, `src/lib/ranking.ts`,
   `src/lib/umbrales.ts`.
 - **Tests**: `catalogo_lanzadores.rs::pruebas` · `engine.rs::tests`, `rules.rs::tests`,
@@ -1102,6 +1106,12 @@ Afecta a todas las vistas; no pertenece a una funcionalidad.
   `RankingCard.tsx`, `ComparisonResultCard.tsx`.
 - **Envoltorio de errores y UI base**: `src/components/BarreraDeErrores.tsx`,
   `Toggle.tsx`, `ConfirmDialog.tsx`, `Topbar.tsx`, `Sidebar.tsx`; hooks `useConfirm.ts`.
+  8.E.2.A.3.1: las confirmaciones de App guardan mensajes diferidos tipados y se
+  presentan con el traductor vigente; las cadenas de consumidores aún no localizados
+  se conservan. La clave de las acciones traducibles no depende del idioma.
+  8.E.2.A.3.2: App resuelve los avisos propios en el render; `useToast` conserva
+  el plazo del aviso y deduplica por clave y parámetros, sin depender del idioma.
+  Las cadenas de otros productores se conservan hasta localizar sus módulos.
   `Sidebar.tsx` y `Topbar.tsx` los monta `src/App.tsx`; no tienen hook ni comando propio.
 - **Arranque corporativo (UX-06)**: `index.html` (fondo y recurso inicial), `src/startup.ts`
   (carga del frontend y fallo de módulos), `src/main.tsx` (montaje),
@@ -1123,7 +1133,10 @@ Afecta a todas las vistas; no pertenece a una funcionalidad.
   8.D amplía los recursos para Configuración, su acceso lateral y el indicador del observador.
   `SettingsView.tsx` usa radios nativos y el Toggle corporativo; las pruebas se encuentran en
   `SettingsView.test.tsx`, `useObservador.test.tsx`, `Sidebar.test.tsx` y `App.test.tsx`.
-  El resto de la interfaz no se localiza todavía.
+  8.E.2.A.1 localiza las etiquetas propias de navegación de `Sidebar.tsx` y el buscador y
+  escaneo de `Topbar.tsx`, con regresiones ES/EN/ES en sus tests y en `App.test.tsx`.
+  Los destinos, recuentos, datos de hardware, nombres de juegos y actividad de escaneo se conservan.
+  Los demás módulos se localizan en intervenciones posteriores.
 - **Tests transversales**: `components/matrizCoherencia.test.tsx`,
   `consistencia.test.tsx`, `verdict.test.tsx`, `responsive.test.tsx`,
   `regresionPantallaNegra.test.tsx`, `regresionesResiduales.test.tsx`,
