@@ -1,8 +1,11 @@
+import { prepararRenderConIdioma } from '../i18n/renderConIdioma';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, screen } from '@testing-library/react';
 import { PruebasHistoricas, proyectarPruebas } from './PruebasHistoricas';
 import type { Benchmark } from '../lib/types';
 import type { JuegoConDatos } from '../lib/api';
+
+const render = prepararRenderConIdioma();
 
 afterEach(cleanup);
 

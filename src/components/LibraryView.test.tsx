@@ -1,6 +1,9 @@
+import { prepararRenderConIdioma } from '../i18n/renderConIdioma';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, screen, act } from '@testing-library/react';
 import { BibliotecaHistoricaView, LibraryView, filterJuegosHistoricos, sortJuegosHistoricos } from './LibraryView';
+
+const render = prepararRenderConIdioma();
 
 vi.mock('../lib/api', () => ({
   api: { getLocalCover: vi.fn().mockResolvedValue(null) },
@@ -280,7 +283,7 @@ describe('LibraryView: acceso a la biblioteca histórica (6.5.E.1.r1 / A01, A05)
     // quedaba fuera de alcance. En la cabecera se alcanza siempre.
     const onVerNoInstalados = vi.fn();
     renderLibrary({ games: [], detectedTotal: 0, onVerNoInstalados });
-    fireEvent.click(screen.getByRole('button', { name: /Ver no instalados/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Ver juegos no detectados/i }));
     expect(onVerNoInstalados).toHaveBeenCalledTimes(1);
   });
 
@@ -337,7 +340,7 @@ describe('LibraryView: acceso a la biblioteca histórica (6.5.E.1.r1 / A01, A05)
     const { rerender, container } = renderVista({
       estado: { estado: 'listo', juegos: [], cobertura: 'completa' },
     });
-    expect(screen.getByText(/No hay juegos pendientes/i)).toBeTruthy();
+    expect(screen.getByText(/No hay juegos no detectados con grabaciones/i)).toBeTruthy();
     expect(container.textContent).not.toMatch(/No se pudo consultar/i);
 
     rerender(
@@ -346,6 +349,25 @@ describe('LibraryView: acceso a la biblioteca histórica (6.5.E.1.r1 / A01, A05)
       />
     );
     expect(screen.getByRole('alert').textContent).toContain('falló el escaneo');
+  });
+
+  it('8.E.2.B: cobertura histórica incompleta y detalles originales se traducen sin cambiar contexto', () => {
+    const onReintentar = vi.fn();
+    const { store, rerender } = renderVista({ estado: { estado: 'listo', juegos: [], cobertura: 'parcial' }, onReintentar });
+    expect(screen.getByText('No hay juegos no detectados que mostrar con la información disponible.')).toBeTruthy();
+    act(() => store.setPreference('en'));
+    expect(screen.getByRole('heading', { name: 'Games not detected' })).toBeTruthy();
+    expect(screen.getByText('No games to show here with the available information.')).toBeTruthy();
+    expect(screen.getByText('Could not check the entire library. Some games may still be installed.')).toBeTruthy();
+    rerender(<BibliotecaHistoricaView {...props({ estado: { estado: 'error', mensaje: 'IPC: /raw/path' }, onReintentar })} />);
+    expect(screen.getByRole('alert').textContent).toBe('Could not retrieve games not detected: IPC: /raw/path');
+    expect(onReintentar).not.toHaveBeenCalled();
+    const retry = screen.getByRole('button', { name: 'Retry' });
+    act(() => store.setPreference('es'));
+    expect(screen.getByRole('button', { name: 'Reintentar' })).toBe(retry);
+    expect(screen.getByRole('alert').textContent).toContain('IPC: /raw/path');
+    fireEvent.click(retry);
+    expect(onReintentar).toHaveBeenCalledTimes(1);
   });
 
   it('el error se puede reintentar', () => {
@@ -476,28 +498,28 @@ describe('[INC-06.B.2.2] LibraryView: vacío no confirmado, aviso de cobertura y
   });
 
   it('sin vacío confirmado y con cobertura limitada remite a re-escanear sin afirmar ausencia', () => {
-    const aviso = 'No se pudo consultar toda la biblioteca. Algunos juegos podrían faltar.';
+    const aviso = 'library.scanCoverageWarning' as const;
     renderLibrary({ detectedTotal: 0, vacioConfirmado: false, avisoDeCobertura: aviso });
 
     expect(screen.getByText('No hay juegos que mostrar')).toBeTruthy();
     expect(screen.getByText(/no se pudo completar del todo/i)).toBeTruthy();
     expect(screen.queryByText(/no ha detectado ningún juego instalado/i)).toBeNull();
-    expect(screen.getByRole('status').textContent).toBe(aviso);
+    expect(screen.getByRole('status').textContent).toBe('No se pudo consultar toda la biblioteca. Algunos juegos podrían faltar o no estar actualizados.');
   });
 
   it('el aviso persistente de cobertura se muestra también con juegos visibles', () => {
-    const aviso = 'No se pudo actualizar la biblioteca. Se muestran los últimos datos disponibles.';
+    const aviso = 'library.scanIpcWarning' as const;
     renderLibrary({
       games: [{ appid: 1, name: 'Celeste' }],
       detectedTotal: 1,
       avisoDeCobertura: aviso,
     });
     expect(screen.getByText('Celeste')).toBeTruthy();
-    expect(screen.getByRole('status').textContent).toBe(aviso);
+    expect(screen.getByRole('status').textContent).toBe('No se pudo actualizar la biblioteca. Se muestran los últimos datos disponibles.');
   });
 
   it('con cobertura limitada y juegos visibles resuelve el filtro, no la ausencia', () => {
-    const aviso = 'aviso de cobertura';
+    const aviso = 'library.scanCoverageWarning' as const;
     renderLibrary({
       detectedTotal: 4,
       counts: { steam: 3, lutris: 1, heroic: 0, heronite: 0 },
@@ -648,7 +670,7 @@ describe('[PUB-STEAM.2.C] C.01: filtros de plataforma según fuentes soportadas'
     expect(screen.getByText('Ordenar')).toBeTruthy();
     expect(screen.getByTitle('Nombre, de la Z a la A')).toBeTruthy();
     // Acceso a la biblioteca histórica conservado.
-    expect(screen.getByRole('button', { name: /Ver no instalados/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Ver juegos no detectados/ })).toBeTruthy();
   });
 
   it('12. con varias fuentes soportadas se conserva el comportamiento previo: «Todos» y filtros por fuente', () => {
@@ -666,5 +688,38 @@ describe('[PUB-STEAM.2.C] C.01: filtros de plataforma según fuentes soportadas'
     expect(screen.getByRole('button', { name: /Lutris \(1\)/ })).toBeTruthy();
     expect(screen.getByRole('button', { name: /Heroic \(0\)/ })).toBeTruthy();
     expect(screen.getByRole('button', { name: /Heronite \(0\)/ })).toBeTruthy();
+  });
+});
+
+
+describe('8.E.2.B · biblioteca bilingüe', () => {
+  it('localiza cobertura y recuentos sin remontar ni cambiar el filtro', () => {
+    const onFilterChange = vi.fn();
+    const onRescan = vi.fn();
+    const { store } = renderLibrary({
+      games: [{ appid: 1, name: 'Celeste' }], counts: { steam: 12345, lutris: 1, heroic: 0, heronite: 0 },
+      detectedTotal: 12346, fuentesSoportadas: ['steam', 'lutris'], launcherFilter: 'steam',
+      avisoDeCobertura: 'library.scanCoverageWarning', onFilterChange, onRescan,
+    });
+    const aviso = screen.getByRole('status');
+    const filtro = screen.getByRole('button', { name: 'Steam (12.345)' });
+    filtro.focus();
+    act(() => store.setPreference('en'));
+    expect(screen.getByRole('heading', { name: 'Installed games' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Steam (12,345)' })).toBe(filtro);
+    expect(screen.getByRole('button', { name: 'All (12,346)' })).toBeTruthy();
+    expect(screen.getByRole('status')).toBe(aviso);
+    expect(aviso.textContent).toBe('Could not check the entire library. Some games may be missing or out of date.');
+    expect(document.activeElement).toBe(filtro);
+    expect(screen.getByText('Celeste')).toBeTruthy();
+    expect(onRescan).not.toHaveBeenCalled();
+    expect(onFilterChange).not.toHaveBeenCalled();
+  });
+  it('mantiene la incertidumbre de cobertura al cambiar de idioma', () => {
+    const { store } = renderLibrary({ detectedTotal: 0, vacioConfirmado: false, avisoDeCobertura: 'library.scanIpcWarning' });
+    act(() => store.setPreference('en'));
+    expect(screen.getByText('No games to display')).toBeTruthy();
+    expect(screen.queryByText('No games found')).toBeNull();
+    expect(screen.getByRole('status').textContent).toContain('The last available data is shown.');
   });
 });

@@ -92,7 +92,7 @@ export function Sidebar({
                   <span>{label}</span>
                   {badge !== undefined && (
                     <span id={`sidebar-recuento-${view}`} className="ml-auto text-xs bg-action/20 text-[var(--action)] px-2 py-0.5 rounded-full">
-                      {badge}
+                      {view === 'library' ? t('library.count', { count: badge }) : badge}
                     </span>
                   )}
                 </button>

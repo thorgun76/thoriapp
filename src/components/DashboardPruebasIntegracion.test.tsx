@@ -1,6 +1,9 @@
+import { prepararRenderConIdioma } from '../i18n/renderConIdioma';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import type { Benchmark } from '../lib/types';
+
+const render = prepararRenderConIdioma();
 
 /**
  * [6.5.D.2.2-r3 · F25] Integración **entre pantallas**.

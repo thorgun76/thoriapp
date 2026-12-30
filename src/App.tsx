@@ -36,6 +36,7 @@ import { CommandBox } from './components/CommandBox';
 import { GameTabs } from './components/GameTabs';
 import { useIdioma } from './i18n/ContextoIdioma';
 import { mensaje, resolverMensaje, type TextoPresentacion } from './i18n/recursos';
+import { mensajeResultadoBiblioteca } from './i18n/biblioteca';
 import { OptimizationSummary } from './components/OptimizationSummary';
 import { GameHeaderControls } from './components/GameHeaderControls';
 import { PerfilesTab } from './components/PerfilesTab';
@@ -529,7 +530,7 @@ function App() {
   // [B58-D] Notificador único tolerante a fallos: si el toast lanza al notificar (aunque se
   // haya aplicado ya el resultado), la excepción se absorbe aquí, **después** de aplicar,
   // para que no revierta datos, no registre un fallo y no impida liberar el cerrojo.
-  const notificarToast = useCallback((texto: string) => {
+  const notificarToast = useCallback((texto: TextoPresentacion) => {
     try {
       setToastRef.current(texto);
     } catch {
@@ -543,30 +544,6 @@ function App() {
   /** [B51] Invalidación del inventario histórico al empezar un manual admitido (identidad estable por ref). */
   const invalidarInventarioHistoricoRef = useRef<() => void>(() => {});
 
-  /**
-   * Aviso breve a partir del resumen **síncrono** que devuelve `useLibrary` al aplicar (B33,
-   * B36): nunca se cuentan los juegos de la respuesta cruda ni se filtra Steam.
-   */
-  const textoDeResultado = (r: ResumenInstalado): string => {
-    const total = r.totalVisible;
-    const desglose = FUENTES_INSTALADAS.filter((f) => r.porLauncher[f] > 0)
-      .map((f: FuenteInstalada) => `${r.porLauncher[f]} de ${f}`)
-      .join(', ');
-    const cuerpo =
-      total > 0
-        ? `${total} juegos (${desglose || '0 de steam'})`
-        : 'no se encontró ningún juego instalado';
-    if (r.falloIpc) return '❌ No se pudo actualizar la biblioteca';
-    // [INC-06.B.2.2-r1 · B41-B/B58-A] Neutro: no afirma que se actualizara.
-    if (r.falloProcesamiento || r.falloPreparacion) {
-      return 'No se pudo procesar la actualización de la biblioteca. Se muestran los últimos datos disponibles.';
-    }
-    if (r.coberturaLimitada) {
-      return `⚠️ Biblioteca actualizada parcialmente: ${cuerpo}. Algunos juegos podrían faltar o no estar actualizados.`;
-    }
-    return `✓ Biblioteca actualizada: ${cuerpo}`;
-  };
-
   const notificarInstalado = useCallback((r: ResumenInstalado, esInicial: boolean) => {
     // B41-C: un fallo al notificar ocurre después de aplicar; no se revierte nada ni se
     // registra como fallo del IPC o de procesamiento.
@@ -576,17 +553,15 @@ function App() {
         // cobertura limitada se informa una vez sin afirmar cobertura completa; el aviso
         // persistente de la vista sigue puesto mientras dure la limitación. Un fallo en el
         // arranque sí avisa (error IPC neutro o fallo de procesamiento/preparación).
-        if (r.falloIpc) notificarToast('❌ No se pudo actualizar la biblioteca');
+        if (r.falloIpc) notificarToast(mensaje('library.scanIpcToast'));
         else if (r.falloProcesamiento || r.falloPreparacion) {
-          notificarToast(
-            'No se pudo procesar la actualización de la biblioteca. Se muestran los últimos datos disponibles.'
-          );
+          notificarToast(mensaje('library.scanProcessingWarning'));
         } else if (r.coberturaLimitada) {
-          notificarToast('⚠️ No se pudo consultar toda la biblioteca. Algunos juegos podrían faltar.');
+          notificarToast(mensaje('library.scanInitialPartial'));
         }
         return;
       }
-      notificarToast(textoDeResultado(r));
+      notificarToast(mensajeResultadoBiblioteca(r, FUENTES_INSTALADAS));
     } catch {
       // Un notificador que lanza no puede tumbar el `finally` ni la liberación.
     }
@@ -735,7 +710,10 @@ function App() {
         })));
         if (!montadoRef.current) return;
         if (gen !== generacionHistoricoVigente.current) return;
-        if (!Array.isArray(r.ids_sin_ficha)) throw new Error('No se pudo comprobar la cobertura de comparaciones.');
+        if (!Array.isArray(r.ids_sin_ficha)) {
+          setHistoricos({ estado: 'error', mensaje: mensaje('library.historyCoverageError') });
+          return;
+        }
         setHistoricos({ estado: 'listo', juegos: r.juegos, cobertura: r.cobertura, idsSinFicha: r.ids_sin_ficha });
       } catch (e) {
         if (!montadoRef.current) return;
@@ -3207,9 +3185,9 @@ function App() {
                   className="p-4 lg:p-6 xl:p-8"
                 >
                   {comparacionesSinFicha ? (
-                    <Suspense fallback={<ViewLoading label="Cargando comparaciones…" />}>
+                    <Suspense fallback={<ViewLoading label={t('library.loadingComparisons')} />}>
                       <DashboardView contexto={{
-                        titulo: 'Comparaciones sin ficha',
+                        titulo: t('library.comparisonsWithoutCard'),
                         tipo: 'sin_ficha',
                         ids: comparacionesSinFicha.ids,
                         onVolver: volverDeComparacionesSinFicha,
@@ -3292,7 +3270,7 @@ function App() {
               >
                 <div className="text-center">
                   <div className="w-12 h-12 border-4 border-action/30 border-t-[var(--action)] rounded-full animate-spin mx-auto mb-4"></div>
-                  <p className="text-[var(--text-muted)]">Cargando {current.name}…</p>
+                  <p className="text-[var(--text-muted)]">{t('library.loadingGame', { name: current.name })}</p>
                 </div>
               </motion.div>
             )}
@@ -3307,14 +3285,14 @@ function App() {
               >
                 <div className="max-w-lg mx-auto p-6 rounded-xl bg-error/10 border-2 border-error/40">
                   <h3 className="text-base font-bold text-[var(--error)] mb-2">
-                    No se pudo abrir {current.name}
+                    {t('library.openGameError', { name: current.name })}
                   </h3>
                   <p className="text-sm text-[var(--text-muted)] mb-4">{gameError}</p>
                   <button
                     onClick={cerrarFichaYVolverALaBiblioteca}
                     className="px-4 py-2 rounded-lg text-sm font-semibold bg-[var(--surface)] text-[var(--text)] border border-[var(--border)] hover:bg-[var(--card-hover)] transition-colors"
                   >
-                    Volver a la biblioteca
+                    {t('library.backLibrary')}
                   </button>
                 </div>
               </motion.div>

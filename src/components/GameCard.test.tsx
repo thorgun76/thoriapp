@@ -1,8 +1,11 @@
+import { prepararRenderConIdioma } from '../i18n/renderConIdioma';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, cleanup, screen, fireEvent, waitFor } from '@testing-library/react';
 import { GameCard, coverUrl } from './GameCard';
 import { api } from '../lib/api';
 import { clearCoverCache } from '../hooks/useLocalCover';
+
+const render = prepararRenderConIdioma();
 
 // Sin cleanup el DOM se acumula entre tests y los roles se duplican.
 afterEach(cleanup);
@@ -225,4 +228,27 @@ it('VIS-01: conserva el marcador hasta load, incluso si falla la primera fuente'
   fireEvent.error(imagen());
   expect(container.querySelector('img')).toBeNull();
   expect(alternativa()).toBeTruthy();
+});
+
+it('8.E.2.B: el estado de copia y el comando original sobreviven al cambio de idioma', async () => {
+  const onOpen = vi.fn();
+  const onCopyCommand = vi.fn();
+  const command = 'DXVK_HUD=1 %command%';
+  const { store } = render(<GameCard game={{ appid: 440, name: 'TF2' }} onOpen={onOpen} quickCommand={command} onCopyCommand={onCopyCommand} />);
+  await waitFor(() => expect(img()?.getAttribute('src')).toContain('steamstatic'));
+  const image = img();
+  const control = screen.getByLabelText('Copiar el comando de «TF2»');
+  control.focus();
+  fireEvent.click(control);
+  const llamadas = vi.mocked(api.getLocalCover).mock.calls.length;
+  act(() => store.setPreference('en'));
+  expect(screen.getByLabelText('Copy command for «TF2»')).toBe(control);
+  expect(screen.getByText('Copied')).toBeTruthy();
+  expect(control.getAttribute('title')).toBe(command);
+  expect(document.activeElement).toBe(control);
+  expect(img()).toBe(image);
+  expect(api.getLocalCover).toHaveBeenCalledTimes(llamadas);
+  expect(onCopyCommand).toHaveBeenCalledTimes(1);
+  expect(onCopyCommand).toHaveBeenCalledWith(command);
+  expect(onOpen).not.toHaveBeenCalled();
 });

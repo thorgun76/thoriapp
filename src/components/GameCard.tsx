@@ -3,6 +3,7 @@ import { Check, Copy, Gamepad2, Zap } from 'lucide-react';
 import type { Game } from '../lib/types';
 import { useLocalCover } from '../hooks/useLocalCover';
 import { useCaratulaVisible } from '../hooks/useCaratulaVisible';
+import { useIdioma } from '../i18n/ContextoIdioma';
 
 /**
  * Carátula vertical del CDN de Steam (600×900, relación 2:3).
@@ -49,6 +50,7 @@ export function GameCard({
   quickCommand?: string | null;
   onCopyCommand?: (command: string) => void;
 }) {
+  const { t: traducir } = useIdioma();
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;
@@ -115,7 +117,7 @@ export function GameCard({
         <div className="absolute inset-0 bg-[var(--bg)]/45" />
         <span className="relative flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--action)] text-[var(--bg)] text-xs font-bold shadow-lg shadow-black/40">
           <Zap className="w-3.5 h-3.5" aria-hidden="true" />
-          Optimizar
+          {traducir('library.optimize')}
         </span>
       </div>
 
@@ -131,7 +133,7 @@ export function GameCard({
         <span
           role="button"
           tabIndex={0}
-          aria-label={`Copiar el comando de «${game.name}»`}
+          aria-label={traducir('library.copyCommand', { name: game.name })}
           title={quickCommand}
           onClick={copyCommand}
           onKeyDown={(e) => {
@@ -153,7 +155,7 @@ export function GameCard({
           }`}
         >
           {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-          {copied ? 'Copiado' : 'Comando'}
+          {traducir(copied ? 'library.copied' : 'library.command')}
         </span>
       )}
 

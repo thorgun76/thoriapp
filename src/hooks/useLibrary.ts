@@ -348,19 +348,25 @@ export interface DerivadoDeBiblioteca {
    */
   fuentesSoportadas: FuenteInstalada[];
   /** Aviso persistente de cobertura limitada, fallo IPC o fallo de procesamiento; `null` si no hay nada que decir. */
-  avisoDeCobertura: string | null;
+  avisoDeCobertura: AvisoBibliotecaInstalada | null;
 }
 
 export const AVISO_FALLO_IPC =
-  'No se pudo actualizar la biblioteca. Se muestran los últimos datos disponibles.';
+  'library.scanIpcWarning';
 export const AVISO_COBERTURA_LIMITADA =
-  'No se pudo consultar toda la biblioteca. Algunos juegos podrían faltar o no estar actualizados.';
+  'library.scanCoverageWarning';
 /**
  * [B41-B / B53 / B58-A] Aviso persistente de un fallo antes de publicar (procesamiento o
  * preparación). Neutro: no afirma que la biblioteca se actualizara.
  */
 export const AVISO_FALLO_PROCESAMIENTO =
-  'No se pudo procesar la actualización de la biblioteca. Se muestran los últimos datos disponibles.';
+  'library.scanProcessingWarning';
+
+/** Identificador de presentación estable, independiente del idioma y de la transición. */
+export type AvisoBibliotecaInstalada =
+  | typeof AVISO_FALLO_IPC
+  | typeof AVISO_COBERTURA_LIMITADA
+  | typeof AVISO_FALLO_PROCESAMIENTO;
 
 /** Estado inicial: nada aceptado, ninguna consulta hecha, sin fallo. */
 export function estadoInicialDeFuentes(): EstadoDeFuentes {
@@ -472,7 +478,7 @@ function derivadoConFallo(
   p: EstadoDeFuentes,
   d: DerivadoDeBiblioteca
 ): DerivadoDeBiblioteca {
-  let avisoDeCobertura: string | null = null;
+  let avisoDeCobertura: AvisoBibliotecaInstalada | null = null;
   if (p.falloIpc) avisoDeCobertura = AVISO_FALLO_IPC;
   else if (p.falloProcesamiento || p.falloPreparacion) avisoDeCobertura = AVISO_FALLO_PROCESAMIENTO;
   else if (d.coberturaLimitada) avisoDeCobertura = AVISO_COBERTURA_LIMITADA;
@@ -548,7 +554,7 @@ export function derivaDeBiblioteca(p: EstadoDeFuentes): DerivadoDeBiblioteca {
     !p.falloPreparacion &&
     !coberturaLimitada &&
     totalVisible === 0;
-  let avisoDeCobertura: string | null = null;
+  let avisoDeCobertura: AvisoBibliotecaInstalada | null = null;
   if (p.falloIpc) avisoDeCobertura = AVISO_FALLO_IPC;
   else if (p.falloProcesamiento || p.falloPreparacion) avisoDeCobertura = AVISO_FALLO_PROCESAMIENTO;
   else if (coberturaLimitada) avisoDeCobertura = AVISO_COBERTURA_LIMITADA;

@@ -3,7 +3,9 @@ import { ArrowDownAZ, ArrowLeft, ArrowUpAZ, Archive, Filter, Gamepad2, Home, Ref
 import { api } from '../lib/api';
 import type { CoberturaDeBibliotecaIpc, JuegoConDatos } from '../lib/api';
 import type { Game, LauncherFilter } from '../lib/types';
-import type { FuenteInstalada } from '../hooks/useLibrary';
+import type { AvisoBibliotecaInstalada, FuenteInstalada } from '../hooks/useLibrary';
+import { useIdioma } from '../i18n/ContextoIdioma';
+import { mensaje, resolverMensaje, type TextoPresentacion } from '../i18n/recursos';
 import { matchesSearch } from '../lib/format';
 import { GameCard } from './GameCard';
 import { GameCardHistorica } from './GameCardHistorica';
@@ -106,7 +108,7 @@ interface LibraryViewProps {
    * [INC-06.B.2.2] Aviso persistente de cobertura limitada o de fallo IPC, calculado por la
    * derivación común (`derivaDeBiblioteca` en `useLibrary`). `null` si no hay nada que decir.
    */
-  avisoDeCobertura?: string | null;
+  avisoDeCobertura?: AvisoBibliotecaInstalada | null;
   /**
    * [INC-06.B.2.2 / PUB-STEAM.2.C] El último resultado válido acreditó que la biblioteca
    * **soportada** está vacía (al menos una fuente soportada, todas completas o ausentes,
@@ -157,17 +159,17 @@ export type EstadoBibliotecaHistorica =
       /** IDs sin ficha en esta consulta; los aporta Rust. */
       idsSinFicha?: string[];
     }
-  | { estado: 'error'; mensaje: string };
+  | { estado: 'error'; mensaje: TextoPresentacion };
 
-/** Texto de la advertencia de cobertura. `null` cuando no hay nada que advertir. */
-export function avisoDeCobertura(c: CoberturaDeBibliotecaIpc): string | null {
+/** Clave de presentación de la cobertura, sin depender del idioma. */
+export function avisoDeCobertura(c: CoberturaDeBibliotecaIpc) {
   switch (c) {
     case 'completa':
       return null;
     case 'parcial':
-      return 'No se pudo consultar toda la biblioteca. Algunos juegos podrían seguir instalados.';
+      return 'library.historyPartial' as const;
     case 'no_disponible':
-      return 'No se pudo consultar la biblioteca. Estos juegos conservan sus pruebas, pero no se puede confirmar que falten.';
+      return 'library.historyUnavailable' as const;
   }
 }
 
@@ -207,6 +209,7 @@ export function BibliotecaHistoricaView({
   /** null es recuperación explícita cuando no se pudo comprobar la cobertura. */
   onAbrirSinFicha?: (ids: string[] | null) => void;
 }) {
+  const { t } = useIdioma();
   const visibles =
     estado.estado === 'listo'
       ? sortJuegosHistoricos(filterJuegosHistoricos(estado.juegos, query), sortOrder)
@@ -219,10 +222,10 @@ export function BibliotecaHistoricaView({
       <div className="flex flex-wrap items-start justify-between gap-3 mb-5">
         <div className="min-w-0">
           <h2 id="no-instalados" className="text-2xl font-bold">
-            Juegos no detectados
+            {t('library.notDetected')}
           </h2>
           <p className="text-xs text-[var(--text-dim)] mt-1">
-            Juegos que conservan grabaciones o comparaciones y no aparecen en tu biblioteca.
+            {t('library.historyDescription')}
           </p>
         </div>
         <button
@@ -231,12 +234,12 @@ export function BibliotecaHistoricaView({
           className="px-4 py-2 rounded-lg text-sm font-semibold bg-[var(--surface)] text-[var(--text-muted)] border border-[var(--border)] hover:bg-[var(--card-hover)] transition-colors flex items-center gap-2"
         >
           <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-          Volver a instalados
+          {t('library.backInstalled')}
         </button>
       </div>
 
       {estado.estado === 'cargando' && (
-        <p className="text-sm text-[var(--text-dim)]">Buscando juegos no detectados…</p>
+        <p className="text-sm text-[var(--text-dim)]">{t('library.historyLoading')}</p>
       )}
 
       {estado.estado === 'error' && (
@@ -245,20 +248,20 @@ export function BibliotecaHistoricaView({
             role="alert"
             className="p-3 rounded-lg bg-[var(--caution-bg)] border border-[var(--caution)] text-sm"
           >
-            No se pudieron consultar los juegos no detectados: {estado.mensaje}
+            {t('library.historyError', { detail: resolverMensaje(estado.mensaje, t) })}
           </p>
           <button
             type="button"
             onClick={onReintentar}
             className="px-4 py-2 rounded-lg text-sm font-semibold bg-[var(--surface)] text-[var(--text-muted)] border border-[var(--border)] hover:bg-[var(--card-hover)]"
           >
-            Reintentar
+            {t('common.retry')}
           </button>
           {onAbrirSinFicha && (
             <button type="button" onClick={() => onAbrirSinFicha(null)}
               data-testid="comparaciones-sin-ficha"
               className="ml-2 px-4 py-2 rounded-lg text-sm font-semibold border border-[var(--border)] hover:border-action/50">
-              Consultar comparaciones sin cobertura verificada
+              {t('library.comparisonsUnverified')}
             </button>
           )}
         </div>
@@ -269,14 +272,14 @@ export function BibliotecaHistoricaView({
           <button type="button" data-testid="comparaciones-sin-ficha"
             onClick={() => onAbrirSinFicha(estado.idsSinFicha!)}
             className="px-4 py-2 rounded-lg text-sm font-semibold border border-[var(--border)] hover:border-action/50">
-            Comparaciones sin ficha ({estado.idsSinFicha.length})
+            {t('library.comparisonsWithoutCardCount', { count: estado.idsSinFicha.length })}
           </button>
-          <p className="text-xs text-[var(--text-dim)] mt-1">Datos conservados sin una ficha disponible acreditada.</p>
+          <p className="text-xs text-[var(--text-dim)] mt-1">{t('library.comparisonsWithoutCardHint')}</p>
         </div>
       )}
       {aviso && (
         <p className="p-3 mb-4 rounded-lg bg-[var(--caution-bg)] border border-[var(--caution)] text-sm">
-          {aviso}
+          {t(aviso)}
         </p>
       )}
 
@@ -287,15 +290,15 @@ export function BibliotecaHistoricaView({
               type="search"
               value={query}
               onChange={(e) => onQueryChange(e.target.value)}
-              placeholder="Buscar entre los no detectados"
-              aria-label="Buscar entre los juegos no detectados"
+              placeholder={t('library.historySearch')}
+              aria-label={t('library.historySearchLabel')}
               className="flex-1 min-w-[12rem] px-3 py-2 rounded-lg text-sm bg-[var(--surface)] border border-[var(--border)]"
             />
             <button
               type="button"
               onClick={() => onSortOrderChange(sortOrder === 'az' ? 'za' : 'az')}
               className="px-3 py-2 rounded-lg text-sm bg-[var(--surface)] text-[var(--text-muted)] border border-[var(--border)] hover:bg-[var(--card-hover)] flex items-center gap-1.5"
-              aria-label={sortOrder === 'az' ? 'Ordenar de la Z a la A' : 'Ordenar de la A a la Z'}
+              aria-label={t(sortOrder === 'az' ? 'library.sortZA' : 'library.sortAZ')}
             >
               {sortOrder === 'az' ? (
                 <ArrowDownAZ className="w-4 h-4" aria-hidden="true" />
@@ -311,8 +314,8 @@ export function BibliotecaHistoricaView({
               <Archive className="w-10 h-10 text-[var(--text-dim)] mx-auto mb-3" />
               <p className="text-[var(--text-muted)]">
                 {estado.juegos.length === 0
-                  ? 'No hay juegos pendientes de la biblioteca que conserven grabaciones o comparaciones.'
-                  : 'Ningún juego coincide con la búsqueda.'}
+                  ? t(estado.cobertura === 'completa' ? 'library.historyEmpty' : 'library.historyEmptyUnconfirmed')
+                  : t('library.historyNoMatch')}
               </p>
             </div>
           ) : (
@@ -351,9 +354,10 @@ export function LibraryView({
   onVerNoInstalados,
   onEliminarTodasLasComparaciones,
 }: LibraryViewProps) {
+  const { t } = useIdioma();
   // Diagnóstico de carátulas: muestra en un modal qué archivos hay realmente en
   // cada launcher, para depurar sin adivinar nombres.
-  const [diagnostic, setDiagnostic] = useState<string | null>(null);
+  const [diagnostic, setDiagnostic] = useState<TextoPresentacion | null>(null);
   const [sortOrder, setSortOrder] = useState<SortOrder>('az');
   const [gestionAbierta, setGestionAbierta] = useState(false);
   const gestionRaizRef = useRef<HTMLDivElement>(null);
@@ -410,44 +414,44 @@ export function LibraryView({
     if (detectedTotal === 0) {
       if (vacioConfirmado) {
         return {
-          titulo: 'No se encontraron juegos',
+          titulo: t('library.noGamesFound'),
           detalle:
-            'No se han detectado juegos instalados en las plataformas compatibles. Re-escanea si has instalado alguno con la app abierta.',
+            t('library.noGamesFoundHint'),
         };
       }
       if (avisoDeCobertura !== null) {
         return {
-          titulo: 'No hay juegos que mostrar',
+          titulo: t('library.noGamesToDisplay'),
           detalle:
-            'La última consulta de la biblioteca no se pudo completar del todo. Re-escanea para volver a intentarlo.',
+            t('library.incompleteHint'),
         };
       }
       return {
-        titulo: 'No hay juegos que mostrar',
-        detalle: 'La biblioteca todavía no está disponible.',
+        titulo: t('library.noGamesToDisplay'),
+        detalle: t('library.unavailableHint'),
       };
     }
     if (queryActive && launcherFilter !== 'all') {
       return {
-        titulo: 'Ningún juego coincide',
+        titulo: t('library.noMatch'),
         detalle:
-          'Quita la búsqueda o cambia el filtro de plataforma para ver los juegos detectados.',
+          t('library.queryFilterHint'),
       };
     }
     if (queryActive) {
-      return { titulo: 'Ningún juego coincide', detalle: 'Prueba con otro texto en el buscador.' };
+      return { titulo: t('library.noMatch'), detalle: t('library.queryHint') };
     }
     if (launcherFilter !== 'all') {
       return {
-        titulo: 'Ningún juego coincide',
+        titulo: t('library.noMatch'),
         detalle:
-          'El filtro de plataforma no deja ningún juego a la vista. Cámbialo para ver los demás.',
+          t('library.filterHint'),
       };
     }
     return {
-      titulo: 'Ningún juego coincide',
+      titulo: t('library.noMatch'),
       detalle:
-        'Los juegos detectados son de launchers externos y ahora están ocultos. Muéstralos para verlos.',
+        t('library.externalHiddenHint'),
     };
   };
 
@@ -455,7 +459,7 @@ export function LibraryView({
     try {
       setDiagnostic(await api.diagnoseCovers());
     } catch (e) {
-      setDiagnostic(`Error: ${String(e)}`);
+      setDiagnostic(mensaje('library.diagnosticError', { detail: String(e) }));
     }
   };
 
@@ -467,19 +471,19 @@ export function LibraryView({
     { label: string; activeClass: string }
   > = {
     steam: {
-      label: `Steam (${counts.steam})`,
+      label: t('library.sourceCount', { source: 'Steam', count: counts.steam }),
       activeClass: 'bg-[#1b2838] text-white shadow-lg shadow-[#1b2838]/20',
     },
     lutris: {
-      label: `Lutris (${counts.lutris})`,
+      label: t('library.sourceCount', { source: 'Lutris', count: counts.lutris }),
       activeClass: 'bg-[#f97316] text-white shadow-lg shadow-[#f97316]/20',
     },
     heroic: {
-      label: `Heroic (${counts.heroic})`,
+      label: t('library.sourceCount', { source: 'Heroic', count: counts.heroic }),
       activeClass: 'bg-[#3b82f6] text-white shadow-lg shadow-[#3b82f6]/20',
     },
     heronite: {
-      label: `Heronite (${counts.heronite})`,
+      label: t('library.sourceCount', { source: 'Heronite', count: counts.heronite }),
       activeClass: 'bg-[#a855f7] text-white shadow-lg shadow-[#a855f7]/20',
     },
   };
@@ -487,7 +491,7 @@ export function LibraryView({
   const filters: { key: LauncherFilter; label: string; activeClass: string }[] = [
     {
       key: 'all',
-      label: `Todos (${counts.steam + counts.lutris + counts.heroic + counts.heronite})`,
+      label: t('library.allCount', { count: counts.steam + counts.lutris + counts.heroic + counts.heronite }),
       activeClass: 'bg-[var(--action)] text-[var(--action-fg)]',
     },
     // Solo las fuentes soportadas, en el orden de `FUENTES_INSTALADAS`. Una fuente
@@ -499,20 +503,18 @@ export function LibraryView({
     <div className="max-w-6xl mx-auto">
       <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
         <div className="min-w-0">
-          <p className="text-xs text-[var(--text-muted)] mb-2">Biblioteca</p>
-          <h2 className="text-2xl font-bold">Juegos instalados</h2>
+          <p className="text-xs text-[var(--text-muted)] mb-2">{t('gameNav.library')}</p>
+          <h2 className="text-2xl font-bold">{t('library.installed')}</h2>
           {hiddenDuplicates > 0 && (
             // Transparencia: el usuario ve sus launchers y podría pensar que la
             // app ha perdido juegos. Se explica que es intencionado.
             <p className="text-xs text-[var(--text-dim)] mt-1">
-              {hiddenDuplicates === 1
-                ? '1 juego ya está en Steam, así que no se repite desde otro launcher'
-                : `${hiddenDuplicates} juegos ya están en Steam, así que no se repiten desde otros launchers`}
+              {t(hiddenDuplicates === 1 ? 'library.duplicateOne' : 'library.duplicateMany', { count: hiddenDuplicates })}
             </p>
           )}
           {avisoDeCobertura !== null && (
             <p role="status" className="text-xs text-[var(--caution)] mt-1">
-              {avisoDeCobertura}
+              {t(avisoDeCobertura)}
             </p>
           )}
         </div>
@@ -527,7 +529,7 @@ export function LibraryView({
               }`}
             >
               <Gamepad2 className="w-4 h-4" />
-              {showExternalGames ? 'Ocultar' : 'Mostrar'} launchers externos ({externalCount})
+              {t(showExternalGames ? 'library.hideExternal' : 'library.showExternal', { count: externalCount })}
             </button>
           )}
           {onEliminarTodasLasComparaciones && (
@@ -535,7 +537,7 @@ export function LibraryView({
               <button ref={gestionBotonRef} type="button" aria-expanded={gestionAbierta}
                 onClick={() => setGestionAbierta((v) => !v)}
                 className="px-3 py-2 rounded-lg text-sm text-[var(--text-muted)] border border-[var(--border)] hover:bg-[var(--card-hover)]">
-                Gestión de datos
+                {t('library.dataManagement')}
               </button>
               {gestionAbierta && (
                 <div className="absolute right-0 top-full mt-1 z-20 w-64 p-2 rounded-lg bg-[var(--surface)] border border-[var(--border)] shadow-lg">
@@ -543,7 +545,7 @@ export function LibraryView({
                     setGestionAbierta(false);
                     onEliminarTodasLasComparaciones();
                   }} className="w-full text-left px-3 py-2 text-sm text-[var(--error)] rounded hover:bg-error/10">
-                    Eliminar todas las comparaciones
+                    {t('confirm.deleteComparisons')}
                   </button>
                 </div>
               )}
@@ -560,7 +562,7 @@ export function LibraryView({
           className="px-4 py-2 rounded-lg text-sm font-semibold bg-[var(--surface)] text-[var(--text-muted)] border border-[var(--border)] hover:bg-[var(--card-hover)] transition-colors flex items-center gap-2"
         >
           <Archive className="w-4 h-4" aria-hidden="true" />
-          Ver no instalados
+          {t('library.openHistory')}
         </button>
       )}
       <button
@@ -571,19 +573,19 @@ export function LibraryView({
             {scanningLaunchers ? (
               <>
                 <div className="w-4 h-4 border-2 border-text-muted/30 border-t-[var(--text-muted)] rounded-full animate-spin"></div>
-                Escaneando...
+                {t('library.scanning')}
               </>
             ) : (
               <>
                 <RefreshCw className="w-4 h-4" />
-                Re-escanear
+                {t('library.rescan')}
               </>
             )}
           </button>
           <button
             onClick={runDiagnostic}
-            title="Ver qué carpetas de carátulas se están leyendo"
-            aria-label="Ver qué carpetas de carátulas se están leyendo"
+            title={t('library.coverDiagnosticHint')}
+            aria-label={t('library.coverDiagnosticHint')}
             className="px-3 py-2 rounded-lg text-sm bg-[var(--surface)] text-[var(--text-muted)] border border-[var(--border)] hover:bg-[var(--card-hover)] transition-colors flex items-center gap-2"
           >
             <Stethoscope className="w-4 h-4" aria-hidden="true" />
@@ -599,7 +601,7 @@ export function LibraryView({
         {mostrarFiltros && (
           <div className="flex flex-wrap items-center gap-1.5 min-w-0">
             <Filter className="w-4 h-4 text-[var(--action)] shrink-0" aria-hidden="true" />
-            <span className="text-xs font-semibold text-[var(--text-muted)] mr-1">Plataforma</span>
+            <span className="text-xs font-semibold text-[var(--text-muted)] mr-1">{t('library.platform')}</span>
             {filters.map((f) => (
               <button
                 key={f.key}
@@ -619,11 +621,11 @@ export function LibraryView({
 
         {games.length > 1 && (
           <div className="flex items-center gap-2 sm:ml-auto">
-            <span className="text-xs text-[var(--text-muted)]">Ordenar</span>
+            <span className="text-xs text-[var(--text-muted)]">{t('library.sort')}</span>
             <div className="flex rounded-lg border border-[var(--border)] overflow-hidden">
               {([
-                { key: 'az' as const, label: 'A-Z', Icon: ArrowDownAZ, title: 'Nombre, de la A a la Z' },
-                { key: 'za' as const, label: 'Z-A', Icon: ArrowUpAZ, title: 'Nombre, de la Z a la A' },
+                { key: 'az' as const, label: 'A-Z', Icon: ArrowDownAZ, title: t('library.nameAZ') },
+                { key: 'za' as const, label: 'Z-A', Icon: ArrowUpAZ, title: t('library.nameZA') },
               ]).map(({ key, label, Icon, title }) => (
                 <button
                   key={key}
@@ -675,16 +677,16 @@ export function LibraryView({
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between p-4 border-b border-[var(--border)]">
-              <h3 className="font-semibold">Diagnóstico de carátulas</h3>
+              <h3 className="font-semibold">{t('library.coverDiagnostic')}</h3>
               <button
                 onClick={() => setDiagnostic(null)}
                 className="px-3 py-1 rounded-lg text-sm bg-[var(--card)] border border-[var(--border)] hover:bg-[var(--card-hover)]"
               >
-                Cerrar
+                {t('common.close')}
               </button>
             </div>
             <pre className="p-4 text-xs overflow-auto whitespace-pre-wrap text-[var(--text-muted)] font-mono">
-              {diagnostic}
+              {resolverMensaje(diagnostic, t)}
             </pre>
           </div>
         </div>

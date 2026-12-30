@@ -9,6 +9,7 @@ import type { SavedComparison } from '../hooks/useSavedComparisons';
 import { useSavedComparisons } from '../hooks/useSavedComparisons';
 import { useConfirm, useToast } from '../hooks/useConfirm';
 import { ConfirmDialog, Toast } from './ConfirmDialog';
+import { useIdioma } from '../i18n/ContextoIdioma';
 
 /**
  * Agrupación **nominal** para el resumen del subtítulo.
@@ -31,6 +32,7 @@ export function DashboardView({ contexto }: {
     onVolver: () => void;
   };
 }) {
+  const { t } = useIdioma();
   const { toast, setToast } = useToast();
   const { confirmState, ask, close } = useConfirm();
   const { items: guardadas, loading, remove, error } = useSavedComparisons(setToast);
@@ -88,7 +90,7 @@ export function DashboardView({ contexto }: {
     <div className="flex items-center gap-3 mb-4">
       <button type="button" onClick={contexto.onVolver}
         className="p-2 rounded-lg border border-[var(--border)] hover:border-action/50"
-        aria-label={excepcional ? 'Volver a los juegos no instalados' : 'Volver a las pruebas del juego histórico'}>
+        aria-label={t(excepcional ? 'library.backHistory' : 'library.backHistoryBenchmarks')}>
         <ArrowLeft className="w-4 h-4" aria-hidden="true" />
       </button>
       <p className="text-sm font-semibold truncate">{contexto.titulo}</p>
@@ -96,17 +98,14 @@ export function DashboardView({ contexto }: {
   );
   const avisoExcepcional = excepcional && (
     <p className="p-3 rounded-lg bg-[var(--caution-bg)] border border-[var(--caution)] text-sm">
-      {ids === null
-        ? 'No se pudo verificar qué comparaciones tienen una ficha disponible. Se muestran las guardadas para que puedas recuperar tus datos.'
-        : 'No se ha podido acreditar una ficha disponible para estas comparaciones. Se conservan sin atribuirlas a otro juego.'}
+      {t(ids === null ? 'library.exceptionalUnverified' : 'library.exceptionalNoCard')}
     </p>
   );
 
   const avisoInventario = faltan > 0 && (
     <p className="p-3 rounded-lg bg-[var(--caution-bg)] border border-[var(--caution)] text-sm">
-      {faltan === 1 ? 'Una comparación del inventario ya no está disponible.' :
-        `${faltan} comparaciones del inventario ya no están disponibles.`}
-      {' '}Si los datos han cambiado, vuelve a consultar los juegos no detectados.
+      {faltan === 1 ? t('library.comparisonMissingOne') : t('library.comparisonMissingMany', { count: faltan })}
+      {' '}{t('library.historyRefreshHint')}
     </p>
   );
 

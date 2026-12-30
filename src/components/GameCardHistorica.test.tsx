@@ -1,9 +1,12 @@
+import { prepararRenderConIdioma } from '../i18n/renderConIdioma';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, act } from '@testing-library/react';
 import { GameCardHistorica } from './GameCardHistorica';
 import type { JuegoConDatos } from '../lib/api';
 import { api } from '../lib/api';
 import { clearCoverCache } from '../hooks/useLocalCover';
+
+const render = prepararRenderConIdioma();
 
 // Sin cleanup el DOM se acumula entre tests y los roles se duplican.
 afterEach(cleanup);
@@ -209,4 +212,19 @@ it('VIS-01: no desplaza el marcador con una portada todavía no cargada', async 
   fireEvent.load(img()!);
   expect(img()?.style.visibility).toBe('visible');
   expect(alternativa()).toBeNull();
+});
+
+
+it('8.E.2.B: la tarjeta histórica conserva identidad y foco al localizar sus recuentos', () => {
+  const j = juego({ appid: null, pruebas: 1, comparaciones: 2, idsDePruebas: ['b1'], idsDeComparaciones: ['c1', 'c2'] });
+  const onVerPruebas = vi.fn();
+  const { store } = render(<GameCardHistorica juego={j} onVerPruebas={onVerPruebas} />);
+  const card = screen.getByRole('button', { name: 'Deskrawl: 1 prueba guardada · 2 comparaciones guardadas. Ver pruebas' });
+  card.focus();
+  act(() => store.setPreference('en'));
+  expect(screen.getByRole('button', { name: 'Deskrawl: 1 saved benchmark · 2 saved comparisons. View benchmarks' })).toBe(card);
+  expect(document.activeElement).toBe(card);
+  expect(api.getLocalCover).not.toHaveBeenCalled();
+  fireEvent.click(card);
+  expect(onVerPruebas).toHaveBeenCalledWith(j);
 });

@@ -1123,7 +1123,7 @@ Afecta a todas las vistas; no pertenece a una funcionalidad.
   Tests: `src/startup.test.ts`, `src/startup.estatico.test.ts`,
   `src/presentacionArranque.test.ts`, `src/components/BarreraDeArranque.test.tsx`.
 - **Infraestructura i18n (8.C)**: `src/i18n/recursos.ts` (claves y parámetros tipados,
-  recursos ES/EN e interpolación de texto), `src/i18n/idioma.ts` (preferencia local
+  recursos ES/EN e interpolación de texto; `count` numérico con formato regional), `src/i18n/idioma.ts` (preferencia local
   `auto`/`es`/`en`, resolución, estado de persistencia y atributo lang),
   `src/i18n/ContextoIdioma.tsx` (`ProveedorIdioma`, `useIdioma`, actualización reactiva).
   `startup.ts` crea una única instancia antes de importar `main.tsx`, que la entrega
@@ -1227,3 +1227,5 @@ módulos Rust.
   `src-tauri/tauri.conf.json` e instalación mediante `npm ci --include=dev`.
 - `tests/install.test.sh`: regresiones aisladas del instalador; ejecutadas también en CI.
 - `README.md`: instrucciones de preparación y compilación desde fuentes.
+
+- **8.E.2.B — Biblioteca bilingüe**: `useLibrary` publica claves de aviso estables; `LibraryView` resuelve el idioma al presentar. `i18n/biblioteca.ts` forma recuentos y avisos diferidos a partir del resumen aceptado (sin recalcular cobertura), manteniendo firma independiente del idioma. Tarjetas, controles y accesos históricos localizados; identidad, filtros, ordenación, carátulas e IPC conservados. `biblioteca.test.ts` y regresiones de App/componentes comprueban paridad, incertidumbre, pluralización y cambio reactivo. El contenido interno de benchmarks/comparaciones y los diagnósticos originales quedan para sus fases correspondientes.

@@ -3,6 +3,8 @@ import type { JuegoConDatos } from '../lib/api';
 import { useLocalCover } from '../hooks/useLocalCover';
 import { useCaratulaVisible } from '../hooks/useCaratulaVisible';
 import { coverUrl } from './GameCard';
+import { useIdioma } from '../i18n/ContextoIdioma';
+import { recuentoPruebas, recuentoComparaciones } from '../i18n/biblioteca';
 
 /**
  * Tarjeta de un juego de la **biblioteca histórica** (6.5.E.1).
@@ -30,6 +32,7 @@ export function GameCardHistorica({
   juego: JuegoConDatos;
   onVerPruebas: (juego: JuegoConDatos) => void;
 }) {
+  const { t } = useIdioma();
   // [INC-05] La carátula del launcher (Steam), primero: si el juego conserva arte
   // local en `appcache/librarycache` es la que el usuario ve. Solo cuando `appid`
   // está acreditado se pide; con `null` no se consulta el disco.
@@ -40,11 +43,8 @@ export function GameCardHistorica({
   // Solo se prueba el CDN si Rust acreditó un AppID positivo.
   const { src, visible: showCover, ref, onLoad, onError } = useCaratulaVisible(localCover, coverUrl(juego.appid ?? undefined));
 
-  const etiquetaPruebas =
-    juego.pruebas === 1 ? '1 prueba guardada' : `${juego.pruebas} pruebas guardadas`;
-  const etiquetaComparaciones = juego.comparaciones === 1
-    ? '1 comparación guardada'
-    : `${juego.comparaciones} comparaciones guardadas`;
+  const etiquetaPruebas = recuentoPruebas(t, juego.pruebas);
+  const etiquetaComparaciones = recuentoComparaciones(t, juego.comparaciones);
   const resumen = [
     juego.pruebas > 0 ? etiquetaPruebas : null,
     juego.comparaciones > 0 ? etiquetaComparaciones : null,
@@ -55,7 +55,7 @@ export function GameCardHistorica({
       type="button"
       onClick={() => onVerPruebas(juego)}
       title={juego.etiqueta}
-      aria-label={`${juego.etiqueta}: ${resumen}. Ver pruebas`}
+      aria-label={t('library.historyCardLabel', { name: juego.etiqueta, summary: resumen })}
       className="group relative aspect-[3/4] rounded-xl bg-[var(--card)] border border-[var(--border)] hover:border-action/50 hover:scale-[1.02] transition-all motion-reduce:transform-none motion-reduce:transition-none overflow-hidden text-left"
     >
       {!showCover && (
@@ -92,7 +92,7 @@ export function GameCardHistorica({
       >
         <div className="absolute inset-0 bg-[var(--bg)]/45" />
         <span className="relative flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--action)] text-[var(--bg)] text-xs font-bold shadow-lg shadow-black/40">
-          Ver pruebas
+          {t('library.viewBenchmarks')}
         </span>
       </div>
 

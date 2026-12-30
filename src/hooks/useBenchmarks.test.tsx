@@ -679,6 +679,9 @@ describe('useBenchmarks: borrado filtrado al juego', () => {
 
   it('s52 si el contexto falla, la prueba se guarda igual sin él', async () => {
     const contextoParaJuego = vi.fn().mockRejectedValue('boom');
+    // Una sola marca temporal para el doble y la expectativa, aunque cambie el segundo.
+    const esperado = guardadaCon(bench());
+    saveBenchmark.mockResolvedValue(structuredClone(esperado));
 
     const { result } = renderHook(() =>
       useBenchmarks({ currentAppid: 1623730, contextoParaJuego })
@@ -688,7 +691,7 @@ describe('useBenchmarks: borrado filtrado al juego', () => {
     const ok = await result.current.analyze('/tmp/log.csv', '', 0);
 
     // El resultado de negocio se devuelve entero, no como booleano (C.1.D.1.B).
-    expect(ok).toEqual(guardadaCon(bench()));
+    expect(ok).toEqual(esperado);
     expect(ok?.estado).toBe('guardada');
     expect(saveBenchmark).toHaveBeenCalledTimes(1);
     // Sin contexto: la instantánea se guardará con la configuración en desconocido, no con

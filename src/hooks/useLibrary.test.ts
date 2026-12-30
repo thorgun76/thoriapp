@@ -1,3 +1,4 @@
+import { translator } from '../i18n/recursos';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import * as dedupe from '../lib/dedupe';
@@ -995,7 +996,7 @@ describe('[INC-06.B.2.2-r1 · B53/B60] fallo de procesamiento: estado, aviso y v
     expect(despues.falloPreparacion).toBe(false);
     const d = derivaDeBiblioteca(despues);
     expect(d.avisoDeCobertura).toBe(AVISO_FALLO_PROCESAMIENTO);
-    expect(d.avisoDeCobertura).toBe(
+    expect(translator('es')(AVISO_FALLO_PROCESAMIENTO)).toBe(
       'No se pudo procesar la actualización de la biblioteca. Se muestran los últimos datos disponibles.'
     );
     expect(d.avisoDeCobertura).not.toBe(AVISO_FALLO_IPC);
@@ -1463,11 +1464,11 @@ describe('[INC-06.B.2.2-r1 · B58-B/C] rechazo de IPC frente a respuesta válida
   });
 
   it('respuesta válida pero incompleta (falta `steam`): el mensaje neutro no afirma éxito ni habla de IPC', () => {
-    expect(AVISO_FALLO_PROCESAMIENTO).toBe(
+    expect(translator('es')(AVISO_FALLO_PROCESAMIENTO)).toBe(
       'No se pudo procesar la actualización de la biblioteca. Se muestran los últimos datos disponibles.'
     );
     expect(AVISO_FALLO_PROCESAMIENTO).not.toBe(AVISO_FALLO_IPC);
-    expect(AVISO_FALLO_PROCESAMIENTO).not.toMatch(/fallo de IPC|No se pudo actualizar/);
+    expect(translator('es')(AVISO_FALLO_PROCESAMIENTO)).not.toMatch(/fallo de IPC|No se pudo actualizar/);
   });
 });
 

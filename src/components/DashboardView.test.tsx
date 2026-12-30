@@ -1,7 +1,10 @@
+import { prepararRenderConIdioma } from '../i18n/renderConIdioma';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import type { Benchmark, BenchmarkComparison } from '../lib/types';
 import type { SavedComparison } from '../hooks/useSavedComparisons';
+
+const render = prepararRenderConIdioma();
 
 /**
  * Pruebas de «Comparaciones» (lista de comparaciones guardadas).
@@ -886,7 +889,7 @@ describe('[6.4.D · acabado] borrado colectivo y ancho', () => {
     const onVolver = vi.fn();
     render(<DashboardView contexto={{ titulo: 'Comparaciones sin ficha', tipo: 'sin_ficha', ids: null, onVolver }} />);
     expect(screen.getByText(/No se pudo verificar qué comparaciones/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Volver a los juegos no instalados' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Volver a los juegos no detectados' }));
     expect(onVolver).toHaveBeenCalledTimes(1);
   });
 

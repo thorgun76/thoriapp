@@ -1,5 +1,6 @@
+import { prepararRenderConIdioma } from '../i18n/renderConIdioma';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, screen } from '@testing-library/react';
 import type { Benchmark, BenchmarkComparison } from '../lib/types';
 import type { EvaluacionDeMetrica, EvaluacionPersistida } from '../lib/api';
 import { ComparisonResultCard } from './BenchmarksView';
@@ -10,6 +11,8 @@ import {
   presentarEvaluacion,
   presentarGuardada,
 } from '../lib/presentacionEvaluacion';
+
+const render = prepararRenderConIdioma();
 
 /**
  * El Dashboard lee sus guardadas de un hook, no de props. Se sustituye por esta lista,

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../lib/api';
 import type { SavedComparison } from '../lib/api';
+import { mensaje, resolverMensaje, translator, type Mensaje } from '../i18n/recursos';
 
 export type { SavedComparison } from '../lib/api';
 
@@ -12,13 +13,13 @@ export const notifyComparisonsChanged = () =>
   window.dispatchEvent(new Event(COMPARISONS_CHANGED_EVENT));
 
 /** Borrado global confirmado por su consumidor; solo afecta a comparaciones guardadas. */
-export async function eliminarTodasLasComparaciones(onNotify?: (message: string) => void) {
+export async function eliminarTodasLasComparaciones(onNotify?: (message: Mensaje) => void) {
   try {
     await api.deleteAllComparisons();
-    onNotify?.('✓ Se eliminaron todas las comparaciones');
+    onNotify?.(mensaje('library.comparisonsDeleted'));
     notifyComparisonsChanged();
   } catch (e) {
-    onNotify?.(`❌ Error al eliminar: ${e}`);
+    onNotify?.(mensaje('library.comparisonsDeleteError', { detail: String(e) }));
   }
 }
 
@@ -77,7 +78,10 @@ export function useSavedComparisons(onNotify?: (message: string) => void) {
     [onNotify]
   );
 
-  const removeAll = useCallback(() => eliminarTodasLasComparaciones(onNotify), [onNotify]);
+  // Los consumidores de comparaciones aún usan cadenas; su migración pertenece a otro módulo.
+  const removeAll = useCallback(() => eliminarTodasLasComparaciones(
+    onNotify ? aviso => onNotify(resolverMensaje(aviso, translator('es'))) : undefined,
+  ), [onNotify]);
 
   return { items, loading, load, remove, removeAll, error };
 }

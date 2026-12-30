@@ -2312,13 +2312,13 @@ describe('6.5.E.1 · biblioteca de juegos no detectados', () => {
     juegosHistoricos.mockResolvedValue({ juegos: [JUEGO_HISTORICO], cobertura: 'completa' });
   });
 
-  /** Pulsa «Ver no instalados», que es el único punto de lanzamiento. */
+  /** Pulsa «Ver juegos no detectados», que es el único punto de lanzamiento. */
   async function pedirNoInstalados() {
     const boton = await waitFor(() => {
       const b = Array.from(document.querySelectorAll('button')).find((n) =>
-        textoBoton(n).includes('Ver no instalados')
+        textoBoton(n).includes('Ver juegos no detectados')
       );
-      if (!b) throw new Error('No hay botón «Ver no instalados»');
+      if (!b) throw new Error('No hay botón «Ver juegos no detectados»');
       return b;
     });
     fireEvent.click(boton);
@@ -2552,7 +2552,7 @@ describe('6.5.E.1 · biblioteca de juegos no detectados', () => {
     await waitFor(() => expect(screen.getByText('Deskrawl')).toBeTruthy(), { timeout: 5000 });
     fireEvent.click(screen.getByRole('button', { name: /Deskrawl: 1 prueba guardada/i }));
     await waitFor(
-      () => expect(screen.getByRole('button', { name: /Volver a los juegos no instalados/i })).toBeTruthy(),
+      () => expect(screen.getByRole('button', { name: /Volver a los juegos no detectados/i })).toBeTruthy(),
       { timeout: 5000 }
     );
     expect(juegosHistoricos).toHaveBeenCalledTimes(1);
@@ -3053,10 +3053,10 @@ describe('6.5.E.1 · biblioteca de juegos no detectados', () => {
     // Ir a las pruebas del juego y volver.
     fireEvent.click(screen.getByRole('button', { name: /Deskrawl: 1 prueba guardada/i }));
     await waitFor(
-      () => expect(screen.getByRole('button', { name: /Volver a los juegos no instalados/i })).toBeTruthy(),
+      () => expect(screen.getByRole('button', { name: /Volver a los juegos no detectados/i })).toBeTruthy(),
       { timeout: 5000 }
     );
-    fireEvent.click(screen.getByRole('button', { name: /Volver a los juegos no instalados/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Volver a los juegos no detectados/i }));
 
     // El texto del buscador sigue ahí: el contexto no se pierde al desmontar la vista.
     await waitFor(
@@ -3131,7 +3131,7 @@ describe('6.5.E.1 · biblioteca de juegos no detectados', () => {
       timeout: 5000,
     });
     // No se afirma que no haya juegos: no se pudo mirar.
-    expect(document.body.textContent).not.toContain('No hay juegos pendientes');
+    expect(document.body.textContent).not.toContain('No hay juegos no detectados con grabaciones');
 
     // El cerrojo se liberó: reintentar sí lanza una petición nueva.
     juegosHistoricos.mockResolvedValueOnce({
@@ -3244,11 +3244,11 @@ describe('6.5.E.1 · biblioteca de juegos no detectados', () => {
     await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
     await pedirNoInstalados();
     fireEvent.click(await screen.findByRole('button', { name: /Deskrawl: 1 prueba guardada/i }));
-    await screen.findByRole('button', { name: 'Volver a los juegos no instalados' });
+    await screen.findByRole('button', { name: 'Volver a los juegos no detectados' });
     await abrirDesdeBuscadorSuperior('Juego A');
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Volver a los juegos no instalados' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Volver a los juegos no detectados' })).toBeNull());
     await pulsar('← Biblioteca');
-    await screen.findByRole('button', { name: 'Volver a los juegos no instalados' });
+    await screen.findByRole('button', { name: 'Volver a los juegos no detectados' });
     await waitFor(() => expect(enLaFicha()).toBe(false));
     expect(juegosHistoricos).toHaveBeenCalledTimes(1);
     expect(loadBenchmarksHistoricos).toHaveBeenCalledTimes(1);
@@ -3260,11 +3260,11 @@ describe('6.5.E.1 · biblioteca de juegos no detectados', () => {
     await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
     await pedirNoInstalados();
     fireEvent.click(await screen.findByTestId('comparaciones-sin-ficha'));
-    await screen.findByRole('button', { name: 'Volver a los juegos no instalados' });
+    await screen.findByRole('button', { name: 'Volver a los juegos no detectados' });
     await abrirDesdeBuscadorSuperior('Juego A');
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Volver a los juegos no instalados' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Volver a los juegos no detectados' })).toBeNull());
     await pulsar('← Biblioteca');
-    fireEvent.click(await screen.findByRole('button', { name: 'Volver a los juegos no instalados' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Volver a los juegos no detectados' }));
     await screen.findByTestId('comparaciones-sin-ficha');
     await waitFor(() => expect(enLaFicha()).toBe(false));
     expect(juegosHistoricos).toHaveBeenCalledTimes(1);
@@ -3280,7 +3280,7 @@ describe('6.5.E.1 · biblioteca de juegos no detectados', () => {
     expect(juegosHistoricos).toHaveBeenCalledTimes(1);
     juegosHistoricos.mockResolvedValueOnce({ juegos: [], cobertura: 'completa' });
     await pulsar('← Biblioteca');
-    await screen.findByText(/No hay juegos pendientes/);
+    await screen.findByText(/No hay juegos no detectados con grabaciones/);
     expect(juegosHistoricos).toHaveBeenCalledTimes(2);
     expect(screen.queryByText('Deskrawl')).toBeNull();
   });
@@ -3320,7 +3320,7 @@ describe('6.5.E.1 · biblioteca de juegos no detectados', () => {
     expect(await screen.findByRole('button', { name: 'Ver comparaciones guardadas' })).toBe(document.activeElement);
     expect(juegosHistoricos).toHaveBeenCalledTimes(1);
     // Se puede volver a la lista sin lanzar otro escaneo si no se cambió nada.
-    fireEvent.click(screen.getByRole('button', { name: 'Volver a los juegos no instalados' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Volver a los juegos no detectados' }));
     await screen.findByRole('button', { name: /Deskrawl: 1 comparación guardada/i });
     expect(juegosHistoricos).toHaveBeenCalledTimes(1);
   });
@@ -3332,12 +3332,12 @@ describe('6.5.E.1 · biblioteca de juegos no detectados', () => {
     await waitFor(() => expect(document.body.textContent).toContain('Juego A'));
     await pedirNoInstalados();
     fireEvent.click(await screen.findByRole('button', { name: /Deskrawl: 1 prueba guardada/i }));
-    const volver = await screen.findByRole('button', { name: 'Volver a los juegos no instalados' });
+    const volver = await screen.findByRole('button', { name: 'Volver a los juegos no detectados' });
     await act(async () => { window.dispatchEvent(new Event('thoriapp:comparisons-changed')); });
     expect(juegosHistoricos).toHaveBeenCalledTimes(1);
     juegosHistoricos.mockResolvedValueOnce({ juegos: [], cobertura: 'completa' });
     fireEvent.click(volver);
-    await screen.findByText(/No hay juegos pendientes/);
+    await screen.findByText(/No hay juegos no detectados con grabaciones/);
     expect(juegosHistoricos).toHaveBeenCalledTimes(2);
     expect(screen.queryByText('Deskrawl')).toBeNull();
   });
@@ -3351,7 +3351,7 @@ describe('6.5.E.1 · biblioteca de juegos no detectados', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Deskrawl: 1 prueba guardada/i }));
     await waitFor(
-      () => expect(screen.getByRole('button', { name: /Volver a los juegos no instalados/i })).toBeTruthy(),
+      () => expect(screen.getByRole('button', { name: /Volver a los juegos no detectados/i })).toBeTruthy(),
       { timeout: 5000 }
     );
     // Se pidieron exactamente los ids que publicó Rust, y **no** el historial recortado.
@@ -3400,7 +3400,7 @@ describe('6.5.E.1 · biblioteca de juegos no detectados', () => {
 
     // Se vuelve y se reabre el **mismo** juego; esta apertura resuelve antes.
     const volver = await waitFor(
-      () => screen.getByRole('button', { name: /Volver a los juegos no instalados/i }),
+      () => screen.getByRole('button', { name: /Volver a los juegos no detectados/i }),
       { timeout: 5000 }
     );
     fireEvent.click(volver);
@@ -3483,7 +3483,7 @@ describe('6.5.E.1 · biblioteca de juegos no detectados', () => {
     // Regresar a la rejilla histórica.
     fireEvent.click(
       await waitFor(
-        () => screen.getByRole('button', { name: /Volver a los juegos no instalados/i }),
+        () => screen.getByRole('button', { name: /Volver a los juegos no detectados/i }),
         { timeout: 5000 }
       )
     );
@@ -3564,13 +3564,13 @@ describe('6.5.E.1 · biblioteca de juegos no detectados', () => {
     // `current` sigue siendo `null` y la rejilla instalada no se ha tocado.
     fireEvent.click(screen.getByRole('button', { name: /Deskrawl: 1 prueba guardada/i }));
     await waitFor(
-      () => expect(screen.getByRole('button', { name: /Volver a los juegos no instalados/i })).toBeTruthy(),
+      () => expect(screen.getByRole('button', { name: /Volver a los juegos no detectados/i })).toBeTruthy(),
       { timeout: 5000 }
     );
     expect(document.body.textContent).not.toContain('Comando de lanzamiento');
 
     // Volver devuelve a la vista histórica, sin peticiones nuevas.
-    fireEvent.click(screen.getByRole('button', { name: /Volver a los juegos no instalados/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Volver a los juegos no detectados/i }));
     await waitFor(() => expect(screen.getByText('Deskrawl')).toBeTruthy(), { timeout: 5000 });
     expect(juegosHistoricos).toHaveBeenCalledTimes(1);
   });
@@ -3752,8 +3752,8 @@ describe('[INC-06.B.2.2] Reescaneo integral de la biblioteca', () => {
   }
   async function pedirNoInstalados() {
     const b = await waitFor(() => {
-      const n = botones().find((x) => textoBoton(x).includes('Ver no instalados'));
-      if (!n) throw new Error('No hay botón «Ver no instalados»');
+      const n = botones().find((x) => textoBoton(x).includes('Ver juegos no detectados'));
+      if (!n) throw new Error('No hay botón «Ver juegos no detectados»');
       return n;
     });
     fireEvent.click(b);
@@ -3882,7 +3882,7 @@ describe('[INC-06.B.2.2] Reescaneo integral de la biblioteca', () => {
     await liquidar(() =>
       d.resolver(respuestaReescaneo({ steam: fuenteReescaneo('completa', [steamIpc(730, 'Juego A')]) }))
     );
-    await waitFor(() => expect(cuerpo()).toContain('Biblioteca actualizada: 1 juegos'));
+    await waitFor(() => expect(cuerpo()).toContain('Biblioteca actualizada: 1 juego'));
     await micro();
     expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(2);
   });
@@ -3922,7 +3922,7 @@ describe('[INC-06.B.2.2] Reescaneo integral de la biblioteca', () => {
       Promise.resolve(respuestaReescaneo({ steam: fuenteReescaneo('completa', [steamIpc(730, 'Juego A')]) }))
     );
     await pulsarRescan();
-    await waitFor(() => expect(cuerpo()).toContain('Biblioteca actualizada: 1 juegos'));
+    await waitFor(() => expect(cuerpo()).toContain('Biblioteca actualizada: 1 juego'));
     expect(limpiar).toHaveBeenCalledTimes(1);
     limpiar.mockRestore();
   });
@@ -4068,7 +4068,7 @@ describe('[INC-06.B.2.2] Reescaneo integral de la biblioteca', () => {
     // Al terminar la histórica invalidada se despacha el manual pendiente.
     await liquidar(() => a.resolver({ juegos: [JUEGO_HISTORICO_B22], cobertura: 'completa' }));
     await waitFor(() => expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(cuerpo()).toContain('Biblioteca actualizada: 1 juegos'));
+    await waitFor(() => expect(cuerpo()).toContain('Biblioteca actualizada: 1 juego'));
     expect(cuerpo()).not.toContain('Deskrawl');
   });
 
@@ -4140,7 +4140,7 @@ describe('[INC-06.B.2.2] Reescaneo integral de la biblioteca', () => {
       Promise.resolve(respuestaReescaneo({ steam: fuenteReescaneo('completa', [steamIpc(730, 'Juego A')]) }))
     );
     await pulsarRescan();
-    await waitFor(() => expect(cuerpo()).toContain('Biblioteca actualizada: 1 juegos'));
+    await waitFor(() => expect(cuerpo()).toContain('Biblioteca actualizada: 1 juego'));
     expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(2);
   });
 
@@ -4183,7 +4183,7 @@ describe('[INC-06.B.2.2] Reescaneo integral de la biblioteca', () => {
       Promise.resolve(respuestaReescaneo({ steam: fuenteReescaneo('completa', [steamIpc(730, 'Juego A')]) }))
     );
     await pulsarRescan();
-    await waitFor(() => expect(cuerpo()).toContain('✓ Biblioteca actualizada: 1 juegos'));
+    await waitFor(() => expect(cuerpo()).toContain('✓ Biblioteca actualizada: 1 juego'));
     await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
   });
 
@@ -4259,7 +4259,7 @@ describe('[INC-06.B.2.2] Reescaneo integral de la biblioteca', () => {
       respuestaReescaneo({ steam: fuenteReescaneo('completa', [steamIpc(730, 'Juego A')]) })
     );
     await pulsarRescan();
-    await waitFor(() => expect(cuerpo()).toContain('Biblioteca actualizada: 1 juegos'));
+    await waitFor(() => expect(cuerpo()).toContain('Biblioteca actualizada: 1 juego'));
     await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
   });
 
@@ -4289,7 +4289,7 @@ describe('[INC-06.B.2.2] Reescaneo integral de la biblioteca', () => {
         Promise.resolve(respuestaReescaneo({ steam: fuenteReescaneo('completa', [steamIpc(730, 'Juego A')]) }))
       );
       await pulsarRescan();
-      await waitFor(() => expect(cuerpo()).toContain('Biblioteca actualizada: 1 juegos'));
+      await waitFor(() => expect(cuerpo()).toContain('Biblioteca actualizada: 1 juego'));
       expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(2);
       await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
     } finally {
@@ -4333,7 +4333,7 @@ describe('[INC-06.B.2.2] Reescaneo integral de la biblioteca', () => {
     await waitFor(() => expect(cuerpo()).not.toContain('Juego B'));
     expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(3);
     // El siguiente resultado sí notifica con normalidad (el fallo no se quedó pegado).
-    await waitFor(() => expect(cuerpo()).toContain('✓ Biblioteca actualizada: 1 juegos'));
+    await waitFor(() => expect(cuerpo()).toContain('✓ Biblioteca actualizada: 1 juego'));
   });
 
   it('biblioteca vacía confirmada y luego fallo de IPC: el mensaje de ausencia se retira y queda el aviso', TIMEOUT, async () => {
@@ -4572,8 +4572,8 @@ describe('[INC-06.B.2.2-r1] Admisión antes de efectos (B51/B52)', () => {
   }
   async function pedirNoInstalados() {
     const b = await waitFor(() => {
-      const n = botones().find((x) => textoBoton(x).includes('Ver no instalados'));
-      if (!n) throw new Error('No hay botón «Ver no instalados»');
+      const n = botones().find((x) => textoBoton(x).includes('Ver juegos no detectados'));
+      if (!n) throw new Error('No hay botón «Ver juegos no detectados»');
       return n;
     });
     fireEvent.click(b);
@@ -4609,7 +4609,7 @@ describe('[INC-06.B.2.2-r1] Admisión antes de efectos (B51/B52)', () => {
     expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(1);
     expect(limpiar).not.toHaveBeenCalled();
     // El inventario histórico sigue vigente: una consulta histórica encolada durante el
-    // reescaneo inicial no la invalida. (Tras el arranque, «Ver no instalados» funciona.)
+    // reescaneo inicial no la invalida. (Tras el arranque, «Ver juegos no detectados» funciona.)
     const dh = diferida<{ juegos: unknown[]; cobertura: string }>();
     juegosHistoricos.mockImplementationOnce(() => {
       dh.marcarConsumida();
@@ -4648,7 +4648,7 @@ describe('[INC-06.B.2.2-r1] Admisión antes de efectos (B51/B52)', () => {
     await liquidar(() =>
       d.resolver(respuestaReescaneo({ steam: fuenteReescaneo('completa', [steamIpc(730, 'Juego A')]) }))
     );
-    await waitFor(() => expect(cuerpo()).toContain('Biblioteca actualizada: 1 juegos'));
+    await waitFor(() => expect(cuerpo()).toContain('Biblioteca actualizada: 1 juego'));
     await micro();
     expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(2);
     expect(limpiar).toHaveBeenCalledTimes(1);
@@ -6595,5 +6595,43 @@ describe('8.E.2.A.3.2 · aviso reactivo de App', () => {
     act(() => store.setPreference('es'));
     expect(screen.getByText('Perfil «Perfil uno» cargado. Steam no se ha modificado.')).toBe(aviso);
     expect(analizarComando).toHaveBeenCalledTimes(analisis);
+  });
+});
+
+
+describe('8.E.2.B · avisos de biblioteca', () => {
+  it('localiza el resultado de reescaneo sin repetir la operación', TIMEOUT, async () => {
+    const store = createLanguageStore();
+    render(<ProveedorIdioma store={store}><App /></ProveedorIdioma>);
+    await screen.findByText('Juego A');
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Re-escanear' }) as HTMLButtonElement).disabled).toBe(false));
+    reescaneoDeBiblioteca.mockResolvedValueOnce(respuestaReescaneo({ steam: fuenteReescaneo('completa', [steamIpc(730, 'Juego A')]) }));
+    fireEvent.click(screen.getByRole('button', { name: 'Re-escanear' }));
+    const aviso = await screen.findByText('✓ Biblioteca actualizada: 1 juego (1 de steam)');
+    const llamadas = reescaneoDeBiblioteca.mock.calls.length;
+    act(() => store.setPreference('en'));
+    expect(screen.getByText('✓ Library updated: 1 game (1 from steam)')).toBe(aviso);
+    expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(llamadas);
+    expect(screen.getByText('Juego A')).toBeTruthy();
+    expect(screen.queryByText('Juego B')).toBeNull();
+    act(() => store.setPreference('es'));
+    expect(screen.getByText('✓ Biblioteca actualizada: 1 juego (1 de steam)')).toBe(aviso);
+    expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(llamadas);
+  });
+
+  it('localiza el aviso persistente de IPC conservando la biblioteca aceptada', TIMEOUT, async () => {
+    const store = createLanguageStore();
+    render(<ProveedorIdioma store={store}><App /></ProveedorIdioma>);
+    await screen.findByText('Juego A');
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Re-escanear' }) as HTMLButtonElement).disabled).toBe(false));
+    reescaneoDeBiblioteca.mockRejectedValueOnce(new Error('IPC'));
+    fireEvent.click(screen.getByRole('button', { name: 'Re-escanear' }));
+    const aviso = await screen.findByText('No se pudo actualizar la biblioteca. Se muestran los últimos datos disponibles.');
+    const llamadas = reescaneoDeBiblioteca.mock.calls.length;
+    act(() => store.setPreference('en'));
+    expect(screen.getByText('Could not update the library. The last available data is shown.')).toBe(aviso);
+    expect(screen.getByText('Juego A')).toBeTruthy();
+    expect(screen.getByText('Juego B')).toBeTruthy();
+    expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(llamadas);
   });
 });

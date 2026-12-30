@@ -4,6 +4,9 @@ import type { Benchmark } from '../lib/types';
 import type { JuegoConDatos } from '../lib/api';
 import { ordenarPorFechaDesc } from '../lib/format';
 import { desplazar, desplazamientoDe } from '../lib/desplazamiento';
+import { useIdioma } from '../i18n/ContextoIdioma';
+import type { Translate } from '../i18n/recursos';
+import { recuentoPruebas, recuentoComparaciones } from '../i18n/biblioteca';
 
 const ComparacionesHistoricas = lazy(() =>
   import('./DashboardView').then((m) => ({ default: m.DashboardView }))
@@ -78,10 +81,10 @@ export function proyectarPruebas(
 }
 
 /** Texto legible de una grabación, con lo que quedó registrado. */
-function resumenDePrueba(b: Benchmark): string {
+function resumenDePrueba(b: Benchmark, t: Translate): string {
   const partes: string[] = [];
   if (b.timestamp) partes.push(b.timestamp);
-  if (typeof b.avg_fps === 'number') partes.push(`${b.avg_fps.toFixed(1)} FPS medios`);
+  if (typeof b.avg_fps === 'number') partes.push(t('library.recordingFps', { fps: b.avg_fps.toFixed(1) }));
   return partes.join(' · ');
 }
 
@@ -106,6 +109,7 @@ export function PruebasHistoricas({
   onAbrirDetalle: (b: Benchmark) => void;
   onVolver: () => void;
 }) {
+  const { t } = useIdioma();
   const total = pruebas.length;
   const [viendoComparaciones, setViendoComparaciones] = useState(false);
   const posicionAnterior = useRef<number | null>(null);
@@ -127,15 +131,15 @@ export function PruebasHistoricas({
   }, [viendoComparaciones]);
 
   const contador = useMemo(() => {
-    const grabaciones = total === 1 ? '1 prueba guardada' : `${total} pruebas guardadas`;
+    const grabaciones = recuentoPruebas(t, total);
     const n = juego.idsDeComparaciones.length;
-    const comparaciones = n === 1 ? '1 comparación guardada' : `${n} comparaciones guardadas`;
+    const comparaciones = recuentoComparaciones(t, n);
     return n === 0 ? grabaciones : total === 0 ? comparaciones : `${grabaciones} · ${comparaciones}`;
-  }, [total, juego.idsDeComparaciones.length]);
+  }, [total, juego.idsDeComparaciones.length, t]);
 
   if (viendoComparaciones) {
     return (
-      <Suspense fallback={<p role="status">Cargando comparaciones…</p>}>
+      <Suspense fallback={<p role="status">{t('library.loadingComparisons')}</p>}>
         <ComparacionesHistoricas contexto={{
           titulo: juego.etiqueta,
           ids: juego.idsDeComparaciones,
@@ -152,7 +156,7 @@ export function PruebasHistoricas({
           type="button"
           onClick={onVolver}
           className="mt-0.5 p-2 rounded-lg border border-[var(--border)] hover:border-action/50 text-[var(--text-dim)] hover:text-[var(--text)]"
-          aria-label="Volver a los juegos no instalados"
+          aria-label={t('library.backHistory')}
         >
           <ArrowLeft className="w-4 h-4" />
         </button>
@@ -167,15 +171,13 @@ export function PruebasHistoricas({
       {/* El juego no está en la biblioteca, pero sus pruebas se conservan: se dice sin
           afirmar que esté desinstalado, porque «no detectado» es todo lo que consta. */}
       <p className="text-xs text-[var(--text-dim)]">
-        {juego.idsDeComparaciones.length > 0
-          ? 'Este juego no aparece en tu biblioteca. Puedes consultar sus grabaciones y comparaciones conservadas aquí.'
-          : 'Este juego no aparece en tu biblioteca. Sus pruebas guardadas se conservan y puedes consultarlas aquí.'}
+        {t(juego.idsDeComparaciones.length > 0 ? 'library.historyComparisonsHint' : 'library.historyBenchmarksHint')}
       </p>
 
       {juego.idsDeComparaciones.length > 0 && (
         <button ref={botonComparaciones} type="button" onClick={abrirComparaciones}
           className="px-4 py-2 rounded-lg text-sm font-semibold bg-[var(--surface)] border border-[var(--border)] hover:border-action/50">
-          Ver comparaciones guardadas
+          {t('library.viewComparisons')}
         </button>
       )}
 
@@ -184,7 +186,7 @@ export function PruebasHistoricas({
           role="alert"
           className="p-3 rounded-lg bg-[var(--caution-bg)] border border-[var(--caution)] text-sm"
         >
-          No se pudieron leer tus pruebas: {error}
+          {t('library.recordingsError', { detail: error })}
         </p>
       )}
 
@@ -192,9 +194,7 @@ export function PruebasHistoricas({
           explicación, se lee como pérdida de datos. */}
       {faltan > 0 && (
         <p className="p-3 rounded-lg bg-[var(--caution-bg)] border border-[var(--caution)] text-sm">
-          {faltan === 1
-            ? 'Falta 1 de las pruebas registradas en el inventario: puede haberse borrado o haber salido del historial.'
-            : `Faltan ${faltan} de las pruebas registradas en el inventario: pueden haberse borrado o haber salido del historial.`}
+          {t(faltan === 1 ? 'library.recordingMissingOne' : 'library.recordingMissingMany', { count: faltan })}
         </p>
       )}
 
@@ -203,17 +203,17 @@ export function PruebasHistoricas({
           role="alert"
           className="p-3 rounded-lg bg-[var(--caution-bg)] border border-[var(--caution)] text-sm"
         >
-          Hay {duplicados.length === 1 ? 'una grabación' : `${duplicados.length} grabaciones`} con
-          identificador repetido en el historial. No se muestra ninguna de ellas para no elegir
-          una arbitrariamente.
+          {duplicados.length === 1
+            ? t('library.recordingDuplicateOne')
+            : t('library.recordingDuplicateMany', { count: duplicados.length })}
         </p>
       )}
 
-      {cargando && <p className="text-sm text-[var(--text-dim)]">Cargando pruebas…</p>}
+      {cargando && <p className="text-sm text-[var(--text-dim)]">{t('library.loadingRecordings')}</p>}
 
       {!cargando && !error && total === 0 && (
         <p className="text-sm text-[var(--text-dim)]">
-          No hay pruebas que mostrar de este juego.
+          {t('library.noRecordings')}
         </p>
       )}
 
@@ -225,9 +225,9 @@ export function PruebasHistoricas({
                 type="button"
                 onClick={() => onAbrirDetalle(b)}
                 className="w-full text-left p-3 rounded-lg bg-[var(--card)] border border-[var(--border)] hover:border-action/50"
-                aria-label={`Ver el detalle de la prueba ${resumenDePrueba(b)}`}
+                aria-label={t('library.recordingDetail', { summary: resumenDePrueba(b, t) })}
               >
-                <span className="block text-sm font-medium">{resumenDePrueba(b)}</span>
+                <span className="block text-sm font-medium">{resumenDePrueba(b, t)}</span>
                 {b.launch_command && (
                   <span className="block mt-1 text-xs text-[var(--text-dim)] font-mono truncate">
                     {b.launch_command}

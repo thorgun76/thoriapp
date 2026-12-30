@@ -1,10 +1,13 @@
+import { prepararRenderConIdioma } from '../i18n/renderConIdioma';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, within } from '@testing-library/react';
+import { cleanup, fireEvent, within } from '@testing-library/react';
 import transporte from '../test/fixtures/comparaciones_transporte.json';
 import type { SavedComparison } from '../lib/api';
 import { DashboardView } from './DashboardView';
 import { BenchmarksView, CompareMeter } from './BenchmarksView';
 import { diferencia } from './SavedComparisonDetail';
+
+const render = prepararRenderConIdioma();
 
 /**
  * Regresiones de los defectos residuales A–J, hallados en la validación real en CachyOS
