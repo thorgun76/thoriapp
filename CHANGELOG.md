@@ -5,9 +5,14 @@ y el proyecto usa [versionado semántico](https://semver.org/lang/es/).
 
 ## [Unreleased]
 
+### 8.E.2.B — Biblioteca instalada e histórica (2026-12-30)
+
+- Localización ES/EN de biblioteca, tarjetas, avisos persistentes, recuentos, estados y accesibilidad; 219 claves por idioma. Terminología de juegos no detectados sin inferir desinstalación. R1 estabiliza una prueba preexistente de useBenchmarks sin cambios productivos.
+- Producción `0fe3b36`, CI verde confirmada; 2593 frontend, 2296 Rust y 23 Bash dinámicas (4912 distintas), un control estático y VR-8E-B 13/13. Cierre documental condicionado a su CI. Detalle y reservas en STATUS.md.
+
 ### 8.E.1 y 8.E.2.A — Auditoría, navegación y mensajes comunes (2026-12-30)
 
-**Estado vigente (2026-12-30):** 8.0–8.D cerradas; cierre documental de 8.D `1dd5cc3`, CI verde confirmada por el propietario. 8.E.1 auditoría y diseño completados técnicamente. 8.E.2.A consolidada en producción mediante `b48d34e`, CI verde confirmada por el propietario. Esta consolidación documental formaliza el cierre de 8.E.1 y 8.E.2.A, condicionado a integración exacta, auditoría, publicación y CI documental verde. Siguiente: 8.E.2.B, biblioteca instalada e histórica. 8.E permanece abierta.
+**Registro histórico (2026-12-30):** cierre de 8.E.1 y 8.E.2.A acreditado mediante `4836862`, CI verde confirmada por el propietario. La cabecera de B prevalece. 8.0–8.D cerradas; cierre documental de 8.D `1dd5cc3`, CI verde confirmada por el propietario. 8.E.1 auditoría y diseño completados técnicamente. 8.E.2.A consolidada en producción mediante `b48d34e`, CI verde confirmada por el propietario. En aquel momento B era la siguiente actuación; véase el registro vigente de B.
 
 - 8.E.1: recopilación de 317 fuentes de 328 rutas rastreadas (11 imágenes binarias excluidas), auditoría e inventario modular de 109 archivos TS/TSX; 7462 registros AST candidatos, no equivalentes a traducciones ni clasificación semántica exhaustiva. Diseño incremental sin dependencias nuevas, recursos tipados locales y separación entre presentación y dominio. Completar revisión semántica por módulo.
 - 8.E.2.A: Sidebar/Topbar, pestañas e índices contextuales, cabecera de ficha, barrera de errores, confirmaciones y avisos propios de App. 33 a 122 claves por idioma; mensajes diferidos con parámetros originales, acciones con identidad estable, temporizador de 3500 ms independiente del idioma y deduplicación. A.3.3 auditada sin cambios adicionales. R1 de A.1 corrige VIS-8E.01 (salto de eslogan inglés); R1 de A.2 corrige exclusivamente dos defectos de pruebas (perfil inicial y retorno de afterEach). No se requiere otro R1/R2 en el alcance acreditado.

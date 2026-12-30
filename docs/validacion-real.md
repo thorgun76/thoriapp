@@ -1,8 +1,30 @@
 # Validación real en el equipo (CachyOS)
 
+### 8.E.2.B — Validación real de biblioteca (2026-12-30)
+
+VR-8E-B en CachyOS, desarrollo sobre B + R1 antes de producción `0fe3b36` (CI verde confirmada por el propietario). Resultados comunicados directamente por el propietario:
+
+| ID | Control | Resultado |
+|---|---|---|
+| VR-B01 | Biblioteca instalada | OK — propietario |
+| VR-B02 | Biblioteca en inglés | OK — propietario |
+| VR-B03 | Tarjetas de juegos | OK — propietario |
+| VR-B04 | Búsqueda y ordenación | OK — propietario |
+| VR-B05 | Reescaneo en español | OK — propietario |
+| VR-B06 | Reescaneo en inglés | OK — propietario |
+| VR-B07 | Biblioteca histórica | OK — propietario |
+| VR-B08 | Tarjetas históricas | OK — propietario |
+| VR-B09 | Navegación histórica | OK — propietario |
+| VR-B10 | Estados vacíos | OK — propietario |
+| VR-B11 | Gestión de datos | OK — propietario |
+| VR-B12 | Calidad visual | OK — propietario |
+| VR-B13 | Integridad funcional | OK — propietario |
+
+**13/13, sin observaciones.** No se acredita reproducción real de fallos IPC/cobertura parcial ni nueva compilación de producción real. No se requieren nuevas pruebas para la consolidación documental. Véase STATUS.md para estado y reservas.
+
 ### 8.E.2.A — Navegación y mensajes comunes (2026-12-30)
 
-**Estado vigente (2026-12-30):** 8.0–8.D cerradas; cierre documental de 8.D `1dd5cc3`, CI verde confirmada por el propietario. 8.E.1 auditoría y diseño completados técnicamente. 8.E.2.A consolidada en producción mediante `b48d34e`, CI verde confirmada por el propietario. Esta consolidación documental formaliza el cierre de 8.E.1 y 8.E.2.A, condicionado a integración exacta, auditoría, publicación y CI documental verde. Siguiente: 8.E.2.B, biblioteca instalada e histórica. 8.E permanece abierta.
+**Registro histórico (2026-12-30):** cierre de 8.E.1 y 8.E.2.A acreditado mediante `4836862`, CI verde confirmada por el propietario. La cabecera de B prevalece. 8.0–8.D cerradas; cierre documental de 8.D `1dd5cc3`, CI verde confirmada por el propietario. 8.E.1 auditoría y diseño completados técnicamente. 8.E.2.A consolidada en producción mediante `b48d34e`, CI verde confirmada por el propietario. En aquel momento B era la siguiente actuación; véase el registro vigente de B.
 
 - VR-8E-A1: 11/12 inicialmente; VIS-8E.01, salto del eslogan inglés, corregido en R1 y confirmado visualmente por el propietario («se ve perfecto»), sin desglose individual de las seis comprobaciones propuestas.
 - VR-8E-A2: 10/10, sin observaciones (pestañas, índices, cabecera, estabilidad, navegación, cambios pendientes, regreso al español y continuidad de R1).
