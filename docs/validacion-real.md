@@ -1,8 +1,18 @@
 # Validación real en el equipo (CachyOS)
 
+### 8.E.2.A — Navegación y mensajes comunes (2026-12-30)
+
+**Estado vigente (2026-12-30):** 8.0–8.D cerradas; cierre documental de 8.D `1dd5cc3`, CI verde confirmada por el propietario. 8.E.1 auditoría y diseño completados técnicamente. 8.E.2.A consolidada en producción mediante `b48d34e`, CI verde confirmada por el propietario. Esta consolidación documental formaliza el cierre de 8.E.1 y 8.E.2.A, condicionado a integración exacta, auditoría, publicación y CI documental verde. Siguiente: 8.E.2.B, biblioteca instalada e histórica. 8.E permanece abierta.
+
+- VR-8E-A1: 11/12 inicialmente; VIS-8E.01, salto del eslogan inglés, corregido en R1 y confirmado visualmente por el propietario («se ve perfecto»), sin desglose individual de las seis comprobaciones propuestas.
+- VR-8E-A2: 10/10, sin observaciones (pestañas, índices, cabecera, estabilidad, navegación, cambios pendientes, regreso al español y continuidad de R1).
+- VR-8E-A3.1: 7/8 inicialmente; punto 04 aclarado mediante captura del diálogo de carga en inglés, nombre original y acciones traducidas. Botón de carga pendiente de D. 8/8 en alcance.
+- VR-8E-A3.2: 5/5, sin observaciones (copia de comando, carga de perfil, desaparición, presentación y regreso al español).
+- Validación en desarrollo comunicada por el propietario. No se suman rondas correctivas como casos independientes ni se afirma validación real de temporizadores exactos o errores React provocados. CI de producción `b48d34e` confirmada por el propietario.
+
 ### 8.D — Configuración y preferencia del observador (2026-12-29)
 
-- Base `44e1b5f`; implementación acumulada 8.D + R1 + R2 consolidada en `36fcd1b`, CI verde confirmada por el propietario. Cierre documental condicionado a su integración, auditoría y CI. Véanse STATUS.md y THORIAPP_HANDOFF.md para el registro técnico y las evidencias.
+- Base `44e1b5f`; implementación acumulada 8.D + R1 + R2 consolidada en `36fcd1b`, CI verde confirmada por el propietario. Cierre documental acreditado mediante `1dd5cc3`, CI verde confirmada por el propietario. Véanse STATUS.md y THORIAPP_HANDOFF.md para el registro técnico y las evidencias.
 - Validación real en CachyOS, comunicada por el propietario: 28/28 comprobaciones funcionales en desarrollo (9 presentación/navegación y guardas, 5 idioma, 9 observador y persistencia, 5 integridad y continuidad); después de esa ronda se comunicaron VIS-8D.01 y VIS-8D.02, corregidas en R2.
 - VR-R2: 6/6 controles visuales (encabezado interior, alineación y estilo, ausencia del destello de «Applying preference…», altura estable, sincronización Toggle/indicador y presentación bilingüe). Sin observaciones.
 - VR-8D-P: 8/8 en producción (compilación, arranque corporativo, diseño R2, idioma y persistencia, observador, conservación de biblioteca/perfiles/historial, Configuración e idioma sin Internet y cierre/reapertura). Sin observaciones. Se registra la confirmación del propietario, sin nuevo log completo de compilación ni captura posterior a R2.
