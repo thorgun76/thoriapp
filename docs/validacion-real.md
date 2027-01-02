@@ -1,5 +1,29 @@
 # Validación real en el equipo (CachyOS)
 
+### 8.E.2.C — Ficha de juego, hardware y compatibilidad (2027-01-02)
+
+VR-8E-C en CachyOS, desarrollo sobre C.2 + R1 antes de producción `32633b1` (CI verde confirmada por el propietario). Resultados comunicados directamente por el propietario:
+
+| ID | Control | Resultado |
+|---|---|---|
+| VR-C01 | Acceso a la ficha | OK — propietario |
+| VR-C02 | Hardware en español | OK — propietario |
+| VR-C03 | Cambio inmediato de idioma | OK — propietario |
+| VR-C04 | Formato regional | OK — propietario |
+| VR-C05 | Pestaña Compatibilidad | OK — propietario |
+| VR-C06 | Requisitos mínimos | OK — propietario |
+| VR-C07 | Veredictos de evaluación | OK — propietario |
+| VR-C08 | Requisitos recomendados | OK — propietario |
+| VR-C09 | Información del juego | OK — propietario |
+| VR-C10 | ProtonDB | OK — propietario |
+| VR-C11 | Anti-cheat | OK — propietario |
+| VR-C12 | Proton Pulse | OK — propietario |
+| VR-C13 | Datos originales | OK — propietario |
+| VR-C14 | Integridad y navegación | OK — propietario |
+| VR-C15 | Presentación general | OK — propietario |
+
+**15/15 comunicadas**, con dudas de comprobación aclaradas mediante tres capturas revisadas: compatibilidad en inglés, hardware desplegado y requisitos recomendados desplegados con advertencia de ausencia de evaluación. No se afirma que las capturas acrediten individualmente los 15 controles, ni que se hayan provocado fallos IPC o hardware desconocido. Se observa resumen positivo de mínimos junto a comparación manual CPU/GPU; no certifica cumplimiento completo ni acredita defecto introducido por C. No se acredita nueva compilación real de producción. Véase STATUS.md.
+
 ### 8.E.2.B — Validación real de biblioteca (2026-12-30)
 
 VR-8E-B en CachyOS, desarrollo sobre B + R1 antes de producción `0fe3b36` (CI verde confirmada por el propietario). Resultados comunicados directamente por el propietario:
@@ -24,7 +48,7 @@ VR-8E-B en CachyOS, desarrollo sobre B + R1 antes de producción `0fe3b36` (CI v
 
 ### 8.E.2.A — Navegación y mensajes comunes (2026-12-30)
 
-**Registro histórico (2026-12-30):** cierre de 8.E.1 y 8.E.2.A acreditado mediante `4836862`, CI verde confirmada por el propietario. La cabecera de B prevalece. 8.0–8.D cerradas; cierre documental de 8.D `1dd5cc3`, CI verde confirmada por el propietario. 8.E.1 auditoría y diseño completados técnicamente. 8.E.2.A consolidada en producción mediante `b48d34e`, CI verde confirmada por el propietario. En aquel momento B era la siguiente actuación; véase el registro vigente de B.
+**Registro histórico (2026-12-30):** cierre de 8.E.1 y 8.E.2.A acreditado mediante `4836862`, CI verde confirmada por el propietario. La cabecera de C prevalece. 8.0–8.D cerradas; cierre documental de 8.D `1dd5cc3`, CI verde confirmada por el propietario. 8.E.1 auditoría y diseño completados técnicamente. 8.E.2.A consolidada en producción mediante `b48d34e`, CI verde confirmada por el propietario. En aquel momento B era la siguiente actuación; véase el registro vigente de B.
 
 - VR-8E-A1: 11/12 inicialmente; VIS-8E.01, salto del eslogan inglés, corregido en R1 y confirmado visualmente por el propietario («se ve perfecto»), sin desglose individual de las seis comprobaciones propuestas.
 - VR-8E-A2: 10/10, sin observaciones (pestañas, índices, cabecera, estabilidad, navegación, cambios pendientes, regreso al español y continuidad de R1).
