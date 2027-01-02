@@ -3,6 +3,7 @@ import { ExternalLink, Medal } from 'lucide-react';
 import { tierDescription, tierLabel } from '../lib/format';
 import { openExternal } from '../lib/links';
 import { TuxIcon } from './icons/TuxIcon';
+import { useIdioma } from '../i18n/ContextoIdioma';
 
 /**
  * Píldora base de las etiquetas informativas.
@@ -105,16 +106,17 @@ export function GameBadges({
    */
   onLink?: () => void;
 }) {
+  const { t } = useIdioma();
   const nativeTipId = useId();
   const protonTipId = useId();
 
   const protonTooltip = (
     <>
-      <strong className="block text-[var(--text)]">Valoración de la comunidad</strong>
-      {tier ? tierDescription(tier) : 'Sin datos suficientes todavía.'}
+      <strong className="block text-[var(--text)]">{t('proton.communityRating')}</strong>
+      {tierDescription(tier, t) ?? t('proton.unknownTier')}
       {appid ? (
         <span className="mt-1 block text-[var(--text-muted)]">
-          Pulsa para abrir el análisis en ProtonDB.
+          {t('proton.openReport')}
         </span>
       ) : null}
     </>
@@ -135,12 +137,11 @@ export function GameBadges({
             className={`${PILL} bg-[var(--compatible-bg)] text-[var(--compatible)] border-compatible/40 cursor-help focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-compatible/60`}
           >
             <TuxIcon className="w-3.5 h-3.5" />
-            Linux nativo
+            {t('compat.native')}
           </span>
           <Tip id={nativeTipId}>
-            <strong className="block text-[var(--text)]">Versión para Linux</strong>
-            El juego tiene una versión oficial para Linux: se lanza sin Proton ni
-            capas de traducción.
+            <strong className="block text-[var(--text)]">{t('proton.nativeTitle')}</strong>
+            {t('proton.nativeDetail')}
           </Tip>
         </span>
       )}
@@ -155,7 +156,7 @@ export function GameBadges({
               className={`${PILL} ${tierColor(tier)} cursor-pointer transition-colors hover:brightness-125 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-action/60`}
             >
               <Medal className="w-3.5 h-3.5" aria-hidden="true" />
-              ProtonDB · {tierLabel(tier)}
+              ProtonDB · {tierLabel(tier, t)}
               <ExternalLink className="w-3 h-3 opacity-70" aria-hidden="true" />
             </button>
           ) : (
@@ -165,7 +166,7 @@ export function GameBadges({
               className={`${PILL} ${tierColor(tier)} cursor-help focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-action/60`}
             >
               <Medal className="w-3.5 h-3.5" aria-hidden="true" />
-              ProtonDB · {tierLabel(tier)}
+              ProtonDB · {tierLabel(tier, t)}
             </span>
           )}
           <Tip id={protonTipId}>{protonTooltip}</Tip>
@@ -182,7 +183,7 @@ export function GameBadges({
               className={`${PILL} bg-[var(--surface)] text-[var(--text-muted)] border-[var(--border)] cursor-pointer transition-colors hover:border-action/50 hover:text-[var(--text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-action`}
             >
               <Medal className="w-3.5 h-3.5" aria-hidden="true" />
-              ProtonDB · sin datos
+              {t('proton.badgeNoData')}
             </button>
           ) : (
             <span
@@ -191,22 +192,21 @@ export function GameBadges({
               className={`${PILL} bg-[var(--surface)] text-[var(--text-muted)] border-[var(--border)] cursor-help focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-action/60`}
             >
               <Medal className="w-3.5 h-3.5" aria-hidden="true" />
-              ProtonDB · sin datos
+              {t('proton.badgeNoData')}
             </span>
           )}
           <Tip id={protonTipId}>
-            <strong className="block text-[var(--text)]">ProtonDB sin datos</strong>
+            <strong className="block text-[var(--text)]">{t('proton.noDataTitle')}</strong>
             {appid
-              ? 'La app no ha podido leer el nivel de este juego en ProtonDB.'
-              : `Steam no reconoce «${name || 'este juego'}», así que no hay AppID que consultar.`}
+              ? t('proton.noTier')
+              : t('proton.unknownAppid', { name: name || t('proton.thisGame') })}
             {onLink && !appid ? (
               <span className="mt-1 block text-[var(--text-muted)]">
-                Pulsa para buscar el juego en Steam y vincularlo.
+                {t('proton.linkGame')}
               </span>
             ) : (
               <>
-                {' '}No significa que no funcione: ProtonDB se llena con reportes de
-                usuarios{appid ? ', y puede que todavía no haya ninguno' : ''}.
+                {' '}{t(appid ? 'proton.noDataExplanationKnown' : 'proton.noDataExplanation')}
               </>
             )}
           </Tip>

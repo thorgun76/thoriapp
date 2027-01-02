@@ -1,7 +1,10 @@
+import { prepararRenderConIdioma } from '../i18n/renderConIdioma';
 import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { RequirementsCard, requirementsHeadline } from './RequirementsCard';
 import type { RequirementCheck, RequirementsReport, RequirementVerdict } from '../lib/types';
+
+const render = prepararRenderConIdioma();
 
 afterEach(cleanup);
 
@@ -256,5 +259,96 @@ describe('RequirementsCard: la CPU se compara como la GPU', () => {
     expect(screen.getAllByText(/Ryzen 5 3600/).length).toBeGreaterThan(0);
     expect(screen.getByText('Justo')).toBeTruthy();
     expect(screen.getByText(/por núcleo/)).toBeTruthy();
+  });
+});
+
+describe('[8E-C] requisitos bilingües', () => {
+  it('mantiene SEG-06 y presenta los recomendados originales sin evaluarlos', () => {
+    const data = report({
+      overall: 'unknown',
+      checks: [
+        check({ actual: '', verdict: 'unknown', detail: 'No se ha podido determinar la RAM del equipo.' }),
+        check({ kind: 'storage', required: '20 GB', actual: '100 GB', verdict: 'ok', detail: 'Detalle original {count}' }),
+      ],
+      raw: [
+        { tier: 'minimum', kind: 'ram', text: '12 GB RAM' },
+        { tier: 'recommended', kind: 'gpu', text: 'NVIDIA RTX 3060 {raw}' },
+        { tier: 'recommended', kind: 'cpu', text: 'AMD Ryzen 5 5600X' },
+      ],
+    });
+    const original = JSON.stringify(data);
+    const { store } = render(<RequirementsCard report={data} />);
+    expect(screen.getByText('Sin dato')).toBeTruthy();
+    expect(screen.getByText('Cumple')).toBeTruthy();
+    expect(screen.getByText(/Steam solo publica 1 dato de sistema/)).toBeTruthy();
+    const summary = screen.getByText('Requisitos recomendados');
+    const details = summary.closest('details')!;
+    expect(details.open).toBe(false);
+    fireEvent.click(summary);
+    act(() => store.setPreference('en'));
+    expect(screen.getByRole('heading', { name: 'System requirements' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Minimum requirements' })).toBeTruthy();
+    expect(screen.getByText('No data')).toBeTruthy();
+    expect(screen.getByText('Meets requirement')).toBeTruthy();
+    expect(screen.queryByText('Your hardware exceeds the Steam minimum requirements')).toBeNull();
+    expect(screen.getByText('No se ha podido determinar la RAM del equipo.')).toBeTruthy();
+    expect(screen.getByText('Detalle original {count}')).toBeTruthy();
+    expect(screen.getByText(data.margin_note)).toBeTruthy();
+    expect(screen.getByText(/Steam only publishes 1 system requirement/)).toBeTruthy();
+    expect(screen.getByText('Recommended requirements')).toBe(summary);
+    expect(details.open).toBe(true);
+    expect(within(details).getByText('Information published by Steam, not evaluated against your hardware.')).toBeTruthy();
+    expect(within(details).getByText('Graphics:')).toBeTruthy();
+    expect(within(details).getByText('Processor:')).toBeTruthy();
+    expect(within(details).getByText('NVIDIA RTX 3060 {raw}')).toBeTruthy();
+    expect(within(details).getByText('AMD Ryzen 5 5600X')).toBeTruthy();
+    expect(within(details).queryByText('Meets requirement')).toBeNull();
+    expect(JSON.stringify(data)).toBe(original);
+    act(() => store.setPreference('es'));
+    expect(screen.getByText('Requisitos recomendados')).toBe(summary);
+    expect(details.open).toBe(true);
+  });
+
+  it.each([
+    ['ok', 'Meets requirement', 'Your hardware exceeds the Steam minimum requirements'],
+    ['tight', 'Just meets requirement', 'You meet the minimum requirements, but only just'],
+    ['fail', 'Does not meet requirement', 'Your hardware does not meet the Steam minimum requirements'],
+  ] as const)('conserva veredicto %s y lo localiza', (verdict, badge, headline) => {
+    const { store } = render(<RequirementsCard report={report({ overall: verdict, checks: [check({ verdict })] })} />);
+    act(() => store.setPreference('en'));
+    expect(screen.getByText(badge)).toBeTruthy();
+    expect(screen.getByText(headline)).toBeTruthy();
+  });
+
+  it('los datos publicados sin evaluación no se confunden con una ausencia de requisitos', () => {
+    const data = report({ checks: [], overall: 'unknown', raw: [
+      { tier: 'minimum', kind: 'cpu', text: 'CPU sin tabla' },
+      { tier: 'recommended', kind: 'ram', text: '16 GB RAM' },
+    ] });
+    const { store } = render(<RequirementsCard report={data} />);
+    act(() => store.setPreference('en'));
+    expect(screen.getByText(/Requirements are available, but a minimum-requirements evaluation could not be made/)).toBeTruthy();
+    expect(screen.getByText('Minimum requirements')).toBeTruthy();
+    expect(screen.getByText('Recommended requirements')).toBeTruthy();
+    expect(screen.getByText('CPU sin tabla')).toBeTruthy();
+    expect(screen.getByText('16 GB RAM')).toBeTruthy();
+    expect(screen.queryByText('Meets requirement')).toBeNull();
+    expect(screen.queryByText(/Your hardware exceeds/)).toBeNull();
+  });
+
+  it('distingue carga, error original y ausencia en ambos idiomas', () => {
+    const { store, rerender } = render(<RequirementsCard report={null} loading />);
+    expect(screen.getByText('Comprobando contra tu hardware…')).toBeTruthy();
+    act(() => store.setPreference('en'));
+    expect(screen.getByText('Checking against your hardware…')).toBeTruthy();
+    const error = 'Rust: fallo de lectura {detail}';
+    rerender(<RequirementsCard report={null} error={error} />);
+    expect(screen.getByText(`Could not read the requirements: ${error}`)).toBeTruthy();
+    act(() => store.setPreference('es'));
+    expect(screen.getByText(`No se pudieron leer los requisitos: ${error}`)).toBeTruthy();
+    rerender(<RequirementsCard report={null} />);
+    expect(screen.getByText(/No se han podido leer requisitos/)).toBeTruthy();
+    act(() => store.setPreference('en'));
+    expect(screen.getByText(/Could not read system requirements for this game/)).toBeTruthy();
   });
 });

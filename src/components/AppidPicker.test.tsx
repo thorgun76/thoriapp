@@ -1,5 +1,8 @@
+import { prepararRenderConIdioma } from '../i18n/renderConIdioma';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+
+const render = prepararRenderConIdioma();
 
 const mocks = vi.hoisted(() => ({ searchStore: vi.fn() }));
 vi.mock('../lib/api', () => ({ api: mocks }));
@@ -64,5 +67,37 @@ describe('AppidPicker', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Cancelar/i }));
     expect(onClose).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('[8E-C] vinculación bilingüe', () => {
+  beforeEach(() => {
+    mocks.searchStore.mockReset().mockResolvedValue([{ appid: 275850, name: "No Man's Sky" }]);
+  });
+  it('cambia el idioma sin repetir la búsqueda ni alterar la selección', async () => {
+    const onPick = vi.fn();
+    const { store } = render(<AppidPicker initialQuery="No Man" onPick={onPick} onClose={() => {}} />);
+    const input = screen.getByRole('textbox', { name: 'Nombre del juego en Steam' }) as HTMLInputElement;
+    const result = await screen.findByText("No Man's Sky");
+    act(() => store.setPreference('en'));
+    expect(screen.getByRole('dialog', { name: 'Find this game on Steam' })).toBeTruthy();
+    expect(screen.getByRole('textbox', { name: 'Game name on Steam' })).toBe(input);
+    expect(input.value).toBe('No Man');
+    expect(screen.getByText("No Man's Sky")).toBe(result);
+    expect(screen.getByText('AppID 275850')).toBeTruthy();
+    expect(mocks.searchStore).toHaveBeenCalledTimes(1);
+    fireEvent.click(result);
+    expect(onPick).toHaveBeenCalledWith(275850, "No Man's Sky");
+  });
+
+  it('traduce el error conservando literalmente el detalle recibido', async () => {
+    const original = 'error remoto {detail}';
+    mocks.searchStore.mockRejectedValue(original);
+    const { store } = render(<AppidPicker initialQuery="No Man" onPick={() => {}} onClose={() => {}} />);
+    await screen.findByText(`No se ha podido buscar en Steam: ${original}`);
+    act(() => store.setPreference('en'));
+    expect(screen.getByText(`Could not search Steam: ${original}`)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy();
+    expect(mocks.searchStore).toHaveBeenCalledTimes(1);
   });
 });

@@ -1,8 +1,11 @@
+import { prepararRenderConIdioma } from '../i18n/renderConIdioma';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, screen } from '@testing-library/react';
 import { claseDeAjuste } from '../lib/gameView';
 import { CommandBox } from './CommandBox';
 import type { RuntimeEnv } from '../lib/types';
+
+const render = prepararRenderConIdioma();
 
 afterEach(cleanup);
 

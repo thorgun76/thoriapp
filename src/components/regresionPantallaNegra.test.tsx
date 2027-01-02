@@ -1,5 +1,8 @@
+import { prepararRenderConIdioma } from '../i18n/renderConIdioma';
 import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, screen } from '@testing-library/react';
+
+const render = prepararRenderConIdioma();
 
 /**
  * Regresión de los tres fallos que reportó el usuario con 7 Days to Die.

@@ -1,5 +1,7 @@
 import { AlertTriangle, Check, Cpu, HardDrive, HelpCircle, MemoryStick, Monitor } from 'lucide-react';
-import type { RequirementCheck, RequirementVerdict, RequirementsReport } from '../lib/types';
+import type { Requirement, RequirementCheck, RequirementVerdict, RequirementsReport } from '../lib/types';
+import { useIdioma } from '../i18n/ContextoIdioma';
+import { translator, type Translate } from '../i18n/recursos';
 
 /** Icono por tipo de requisito (los desconocidos caen en el genérico). */
 function iconFor(kind: string) {
@@ -21,53 +23,52 @@ function iconFor(kind: string) {
 
 const VERDICT_STYLE: Record<
   RequirementVerdict,
-  { text: string; bg: string; border: string; Icon: typeof Check; word: string }
+  { text: string; bg: string; border: string; Icon: typeof Check }
 > = {
   ok: {
     text: 'text-[var(--compatible)]',
     bg: 'bg-[var(--compatible-bg)]',
     border: 'border-compatible/30',
     Icon: Check,
-    word: 'Cumple',
   },
   tight: {
     text: 'text-[var(--caution)]',
     bg: 'bg-[var(--caution-bg)]',
     border: 'border-caution/40',
     Icon: AlertTriangle,
-    word: 'Justo',
   },
   fail: {
     text: 'text-[var(--error)]',
     bg: 'bg-[var(--error-bg)]',
     border: 'border-error/40',
     Icon: AlertTriangle,
-    word: 'No cumple',
   },
   unknown: {
     text: 'text-[var(--text-muted)]',
     bg: 'bg-[var(--surface)]',
     border: 'border-[var(--border)]',
     Icon: HelpCircle,
-    word: 'Sin dato',
   },
 };
 
+const traducirEs = translator('es');
+
 /** Título del banner según el peor veredicto. */
-export function requirementsHeadline(overall: RequirementVerdict): string | null {
+export function requirementsHeadline(overall: RequirementVerdict, t: Translate = traducirEs): string | null {
   switch (overall) {
     case 'fail':
-      return 'Tu equipo no llega al mínimo de Steam';
+      return t('requirements.headline.fail');
     case 'tight':
-      return 'Llegas al mínimo, pero justo';
+      return t('requirements.headline.tight');
     case 'ok':
-      return 'Tu equipo supera el mínimo de Steam';
+      return t('requirements.headline.ok');
     default:
       return null;
   }
 }
 
 function CheckRow({ check }: { check: RequirementCheck }) {
+  const { t } = useIdioma();
   const style = VERDICT_STYLE[check.verdict];
   const ItemIcon = iconFor(check.kind);
   // La fila `hardware` es la informativa (CPU/GPU sin tabla de equivalencias) y
@@ -89,7 +90,7 @@ function CheckRow({ check }: { check: RequirementCheck }) {
             <span className="text-xs text-[var(--text)]">→ {check.actual}</span>
           )}
           {!informativo && (
-            <span className={`text-xs font-semibold ${style.text}`}>{style.word}</span>
+            <span className={`text-xs font-semibold ${style.text}`}>{t(`requirements.verdict.${check.verdict}`)}</span>
           )}
         </div>
         {check.detail && (
@@ -98,6 +99,39 @@ function CheckRow({ check }: { check: RequirementCheck }) {
       </div>
       {!informativo && <style.Icon className={`w-4 h-4 mt-0.5 shrink-0 ${style.text}`} />}
     </li>
+  );
+}
+
+function requirementField(kind: string, t: Translate): string {
+  switch (kind) {
+    case 'os': case 'cpu': case 'gpu': case 'ram': case 'vram':
+    case 'storage': case 'directx': case 'network': case 'sound':
+      return t(`requirements.field.${kind}`);
+    default:
+      return kind;
+  }
+}
+
+/** Requisitos originales, únicamente informativos: no se calcula un veredicto. */
+function PublishedRequirements({ raw, tier }: { raw: Requirement[]; tier: 'minimum' | 'recommended' }) {
+  const { t } = useIdioma();
+  const entries = raw.filter(r => r.tier === tier);
+  if (!entries.length) return null;
+  return (
+    <details className="mt-3 pt-2 border-t border-[var(--border)] text-xs">
+      <summary className="cursor-pointer font-semibold text-[var(--text)]">
+        {t(tier === 'minimum' ? 'requirements.minimum' : 'requirements.recommended')}
+      </summary>
+      <p className="mt-1 text-[var(--text-muted)]">{t('requirements.rawNotice')}</p>
+      <dl className="mt-2 space-y-1">
+        {entries.map((r, i) => (
+          <div key={`${r.kind}-${i}`} className="flex flex-wrap gap-x-2 break-words">
+            <dt className="text-[var(--text-muted)]">{requirementField(r.kind, t)}:</dt>
+            <dd className="min-w-0 text-[var(--text)]">{r.text}</dd>
+          </div>
+        ))}
+      </dl>
+    </details>
   );
 }
 
@@ -120,7 +154,8 @@ export function RequirementsCard({
   loading?: boolean;
   error?: string | null;
 }) {
-  const headline = report ? requirementsHeadline(report.overall) : null;
+  const { t } = useIdioma();
+  const headline = report ? requirementsHeadline(report.overall, t) : null;
   const overall = report ? VERDICT_STYLE[report.overall] : VERDICT_STYLE.unknown;
   // Cuántos campos de sistema publica Steam en el tier mínimo de verdad.
   const publicados = report ? report.raw.filter((r) => r.tier === 'minimum').length : 0;
@@ -128,8 +163,8 @@ export function RequirementsCard({
   if (loading) {
     return (
       <article className="p-5 rounded-xl border bg-[var(--surface)] border-[var(--border)]">
-        <h3 className="text-base font-bold text-[var(--text)]">Requisitos del sistema</h3>
-        <p className="text-sm text-[var(--text-muted)] mt-1">Comprobando contra tu hardware…</p>
+        <h3 className="text-base font-bold text-[var(--text)]">{t('requirements.title')}</h3>
+        <p className="text-sm text-[var(--text-muted)] mt-1">{t('requirements.loading')}</p>
       </article>
     );
   }
@@ -137,9 +172,9 @@ export function RequirementsCard({
   if (error) {
     return (
       <article className="p-5 rounded-xl border bg-[var(--surface)] border-[var(--border)]">
-        <h3 className="text-base font-bold text-[var(--text)]">Requisitos del sistema</h3>
+        <h3 className="text-base font-bold text-[var(--text)]">{t('requirements.title')}</h3>
         <p className="text-sm text-[var(--text-muted)] mt-1">
-          No se pudieron leer los requisitos: {error}
+          {t('requirements.error', { detail: error })}
         </p>
       </article>
     );
@@ -151,11 +186,16 @@ export function RequirementsCard({
         <div className="flex items-start gap-3">
           <HelpCircle className="w-5 h-5 mt-0.5 shrink-0 text-[var(--text-muted)]" />
           <div>
-            <h3 className="text-base font-bold text-[var(--text)]">Requisitos del sistema</h3>
+            <h3 className="text-base font-bold text-[var(--text)]">{t('requirements.title')}</h3>
             <p className="text-sm text-[var(--text-muted)] mt-1">
-              No se han podido leer requisitos de sistema para este juego. Puede que Steam no
-              los publique o que falle la conexión con la tienda.
+              {t(report?.raw.length ? 'requirements.notEvaluated' : 'requirements.unavailable')}
             </p>
+            {report && (
+              <>
+                <PublishedRequirements raw={report.raw} tier="minimum" />
+                <PublishedRequirements raw={report.raw} tier="recommended" />
+              </>
+            )}
           </div>
         </div>
       </article>
@@ -167,10 +207,11 @@ export function RequirementsCard({
       <div className="flex items-start gap-3">
         <overall.Icon className={`w-5 h-5 mt-0.5 shrink-0 ${overall.text}`} />
         <div className="min-w-0 flex-1">
-          <h3 className="text-base font-bold text-[var(--text)]">Requisitos del sistema</h3>
+          <h3 className="text-base font-bold text-[var(--text)]">{t('requirements.title')}</h3>
           {headline && <p className={`text-sm font-semibold ${overall.text}`}>{headline}</p>}
 
-          <ul className="mt-3">
+          <h4 className="mt-3 text-xs font-semibold text-[var(--text)]">{t('requirements.minimum')}</h4>
+          <ul className="mt-1">
             {report.checks.map((c, i) => (
               <CheckRow key={`${c.kind}-${c.tier}-${i}`} check={c} />
             ))}
@@ -189,10 +230,10 @@ export function RequirementsCard({
               el aviso mentiría. */}
           {publicados > 0 && publicados <= 3 && (
             <p className="text-[11px] text-[var(--text-muted)] mt-2 leading-relaxed">
-              Steam solo publica {publicados} {publicados === 1 ? 'dato' : 'datos'} de sistema
-              para este juego; el resto no está disponible en la tienda.
+              {t(publicados === 1 ? 'requirements.fewOne' : 'requirements.fewMany', { count: publicados })}
             </p>
           )}
+          <PublishedRequirements raw={report.raw} tier="recommended" />
         </div>
       </div>
     </article>

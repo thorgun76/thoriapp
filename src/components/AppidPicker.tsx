@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Loader2, Search } from 'lucide-react';
 import { api } from '../lib/api';
+import { useIdioma } from '../i18n/ContextoIdioma';
 
 /**
  * Diálogo para vincular a mano un juego con su ficha de Steam.
@@ -19,6 +20,7 @@ export function AppidPicker({
   onPick: (appid: number, name: string) => void;
   onClose: () => void;
 }) {
+  const { t } = useIdioma();
   const [query, setQuery] = useState(initialQuery);
   const [results, setResults] = useState<{ appid: number; name: string }[]>([]);
   const [loading, setLoading] = useState(false);
@@ -90,15 +92,14 @@ export function AppidPicker({
         className="flex max-h-[80vh] w-full max-w-lg flex-col rounded-xl border-2 border-[var(--border)] bg-[var(--surface)] p-5 shadow-2xl"
       >
         <h4 id={titleId} className="mb-1 text-base font-bold text-[var(--text)]">
-          Buscar este juego en Steam
+          {t('appidPicker.title')}
         </h4>
         <p className="mb-4 text-sm text-[var(--text-muted)]">
-          La app no ha podido identificarlo por su nombre. Elige el juego correcto y se
-          recordará para la próxima vez.
+          {t('appidPicker.description')}
         </p>
 
         <label className="relative mb-3 block">
-          <span className="sr-only">Nombre del juego en Steam</span>
+          <span className="sr-only">{t('appidPicker.inputLabel')}</span>
           <Search
             className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]"
             aria-hidden="true"
@@ -108,7 +109,7 @@ export function AppidPicker({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Nombre del juego"
+            placeholder={t('appidPicker.placeholder')}
             className="w-full rounded-lg border border-[var(--border-hover)] bg-[var(--bg)] py-2 pl-9 pr-3 text-sm text-[var(--text)] placeholder:text-[var(--text-dim)] focus-visible:border-[var(--action)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-action/40"
           />
         </label>
@@ -117,19 +118,19 @@ export function AppidPicker({
           {loading && (
             <p className="flex items-center gap-2 py-6 text-sm text-[var(--text-muted)]">
               <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-              Buscando en Steam…
+              {t('appidPicker.searching')}
             </p>
           )}
 
           {!loading && error && (
             <p className="py-6 text-sm text-[var(--error)]">
-              No se ha podido buscar en Steam: {error}
+              {t('appidPicker.error', { detail: error })}
             </p>
           )}
 
           {!loading && !error && searched && results.length === 0 && (
             <p className="py-6 text-sm text-[var(--text-muted)]">
-              Ningún juego coincide. Prueba con menos palabras o con el título en inglés.
+              {t('appidPicker.noResults')}
             </p>
           )}
 
@@ -174,7 +175,7 @@ export function AppidPicker({
             onClick={onClose}
             className="cursor-pointer rounded-lg border border-[var(--border-hover)] px-4 py-2 text-sm font-semibold text-[var(--text)] transition-colors hover:bg-[var(--card-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-action"
           >
-            Cancelar
+            {t('common.cancel')}
           </button>
         </div>
       </div>

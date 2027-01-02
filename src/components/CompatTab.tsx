@@ -59,7 +59,8 @@ const AC_STYLES: Record<AcSeverity, { box: string; text: string; Icon: typeof Sh
 
 /** Aviso de anti-cheat: lo primero que hay que saber antes de configurar nada. */
 function AntiCheatCard({ info }: { info: AntiCheatInfo | null }) {
-  const verdict = antiCheatVerdict(info);
+  const { t } = useIdioma();
+  const verdict = antiCheatVerdict(info, t);
   const { box, text, Icon } = AC_STYLES[verdict.severity];
   const cheats = antiCheatsLabel(info);
 
@@ -68,16 +69,16 @@ function AntiCheatCard({ info }: { info: AntiCheatInfo | null }) {
       <div className="flex items-start gap-3">
         <Icon className={`w-5 h-5 mt-0.5 shrink-0 ${text}`} />
         <div className="min-w-0">
-          <h3 className="text-base font-bold text-[var(--text)]">Anti-cheat</h3>
+          <h3 className="text-base font-bold text-[var(--text)]">{t('sections.antiCheat')}</h3>
           <p className={`text-sm font-semibold ${text}`}>{verdict.label}</p>
-          {cheats && <p className="text-xs text-[var(--text-muted)] mt-1">Usa: {cheats}</p>}
+          {cheats && <p className="text-xs text-[var(--text-muted)] mt-1">{t('antiCheat.uses', { cheats })}</p>}
           <p className="text-sm text-[var(--text-muted)] mt-2 leading-relaxed">{verdict.detail}</p>
           {verdict.advice && (
             <p className="text-sm text-[var(--text)] mt-2 leading-relaxed">{verdict.advice}</p>
           )}
           {info?.note && (
             <p className="text-xs text-[var(--text-muted)] mt-2 italic leading-relaxed">
-              Último cambio conocido: {info.note}
+              {t('antiCheat.lastChange', { note: info.note })}
             </p>
           )}
           {info?.reference && (
@@ -85,7 +86,7 @@ function AntiCheatCard({ info }: { info: AntiCheatInfo | null }) {
               onClick={() => openExternal(info.reference!)}
               className="mt-3 flex items-center gap-2 text-xs font-semibold text-[var(--action)] hover:underline"
             >
-              <ExternalLink className="w-3.5 h-3.5" /> Ver la fuente
+              <ExternalLink className="w-3.5 h-3.5" /> {t('antiCheat.source')}
             </button>
           )}
         </div>
@@ -108,13 +109,14 @@ export function CompatTab({
   requirementsLoading = false,
   requirementsError = null,
 }: CompatTabProps) {
-  const { t } = useIdioma();
+  const { t, language } = useIdioma();
+  const showPulse = protonPulseLoading || protonPulse != null;
   // Índice de la pestaña: se arma con los bloques que realmente se pintan, para
   // no ofrecer saltos a secciones que no existen en este juego.
   const sections = [
     { id: 'sec-requisitos', label: t('sections.requirements') },
     { id: 'sec-anticheat', label: t('sections.antiCheat') },
-    ...(protonPulse ? [{ id: 'sec-protonpulse', label: t('sections.gpuReports') }] : []),
+    ...(showPulse ? [{ id: 'sec-protonpulse', label: t('sections.gpuReports') }] : []),
     { id: 'sec-info', label: t('sections.information') },
   ];
 
@@ -140,7 +142,7 @@ export function CompatTab({
                         {/* Después del anti-cheat (si bloquea, estos reportes no
                             importan) pero antes del bloque de información: aquí sí
                             hay hardware concreto del que hablar. */}
-                        {protonPulse && (
+                        {showPulse && (
                           <section id="sec-protonpulse" className="scroll-mt-4">
                             <ProtonPulseCard
                               summary={protonPulse}
@@ -151,10 +153,10 @@ export function CompatTab({
                         )}
 
                         <article id="sec-info" className="scroll-mt-4 p-4 rounded-xl bg-[var(--surface)] border border-[var(--border)]">
-                          <h3 className="text-base font-bold mb-3 text-[var(--text)]">Información del juego</h3>
+                          <h3 className="text-base font-bold mb-3 text-[var(--text)]">{t('compat.gameInfo')}</h3>
                           <div className="space-y-3">
                             <div className="flex justify-between text-sm">
-                              <span className="text-[var(--text-muted)]">Nombre</span>
+                              <span className="text-[var(--text-muted)]">{t('compat.name')}</span>
                               <strong className="text-[var(--text)]">{info.name || current.name}</strong>
                             </div>
                             <div className="flex justify-between text-sm">
@@ -162,59 +164,64 @@ export function CompatTab({
                               <strong className="text-[var(--text)]">{current.appid}</strong>
                             </div>
                             <div className="flex justify-between text-sm">
-                              <span className="text-[var(--text-muted)]">Ejecución</span>
-                              <strong className={info.native ? 'text-[var(--compatible)]' : 'text-[var(--caution)]'}>
-                                {info.native ? 'Linux nativo' : 'Requiere Proton'}
+                              <span className="text-[var(--text-muted)]">{t('compat.execution')}</span>
+                              <strong className={info.native === true ? 'text-[var(--compatible)]' : info.native === false ? 'text-[var(--caution)]' : 'text-[var(--text-muted)]'}>
+                                {t(info.native === true ? 'compat.native' : info.native === false ? 'compat.requiresProton' : 'compat.unknownExecution')}
                               </strong>
                             </div>
                             {engine && (
                               <div className="flex justify-between text-sm">
-                                <span className="text-[var(--text-muted)]">API gráfica</span>
+                                <span className="text-[var(--text-muted)]">{t('compat.graphicsApi')}</span>
                                 <strong className="text-[var(--text)]">{engine.api.toUpperCase()}</strong>
                               </div>
                             )}
                           </div>
+                          {!!info.errors?.length && (
+                            <details className="mt-3 text-xs text-[var(--text-muted)]">
+                              <summary className="cursor-pointer">{t('compat.infoErrors')}</summary>
+                              <ul className="mt-1 space-y-1 break-words">
+                                {info.errors.map((error, i) => <li key={i}>{error}</li>)}
+                              </ul>
+                            </details>
+                          )}
                         </article>
 
                         {info.tier && (
                           <article className="p-4 rounded-xl bg-[var(--surface)] border border-[var(--border)]">
-                            <h3 className="text-base font-bold mb-3 text-[var(--text)]">Compatibilidad ProtonDB</h3>
+                            <h3 className="text-base font-bold mb-3 text-[var(--text)]">{t('compat.protondb')}</h3>
                             <div className="space-y-3">
                               <div className="flex justify-between text-sm">
-                                <span className="text-[var(--text-muted)]">Tier</span>
+                                <span className="text-[var(--text-muted)]">{t('compat.tier')}</span>
                                 <strong
                                   className="font-bold"
                                   style={{ color: tierTextColor(info.tier) }}
                                 >
-                                  {tierLabel(info.tier)}
+                                  {tierLabel(info.tier, t)}
                                 </strong>
                               </div>
                               {/* Un tier solo no dice si hay que tocar algo: se explica. */}
-                              {tierDescription(info.tier) && (
-                                <p className="text-xs text-[var(--text-muted)] leading-relaxed">
-                                  {tierDescription(info.tier)}
-                                </p>
-                              )}
+                              <p className="text-xs text-[var(--text-muted)] leading-relaxed">
+                                {tierDescription(info.tier, t) ?? t('proton.unknownTier')}
+                              </p>
                               {info.tier.toLowerCase() === 'borked' && (
                                 <p className="flex items-start gap-2 text-xs text-[var(--caution)] leading-relaxed">
                                   <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-                                  Antes de invertir tiempo: ProtonDB recoge que este juego no arranca.
-                                  Los ajustes de esta app no lo van a arreglar por sí solos.
+                                  {t('compat.borkedWarning')}
                                 </p>
                               )}
-                              {info.total && (
+                              {typeof info.total === 'number' && (
                                 <div className="flex justify-between text-sm">
-                                  <span className="text-[var(--text-muted)]">Reportes</span>
-                                  <strong className="text-[var(--text)]">{info.total}</strong>
+                                  <span className="text-[var(--text-muted)]">{t('compat.reports')}</span>
+                                  <strong className="text-[var(--text)]">{new Intl.NumberFormat(language).format(info.total)}</strong>
                                 </div>
                               )}
                               {info.confidence && (
                                 <div className="flex justify-between text-sm">
-                                  <span className="text-[var(--text-muted)]">Confianza</span>
+                                  <span className="text-[var(--text-muted)]">{t('compat.confidence')}</span>
                                   <strong className="text-[var(--text)]">
-                                    {info.confidence.toLowerCase() === 'strong' ? 'Alta' :
-                                     info.confidence.toLowerCase() === 'moderate' ? 'Moderada' :
-                                     info.confidence.toLowerCase() === 'weak' ? 'Baja' :
+                                    {info.confidence.toLowerCase() === 'strong' ? t('compat.confidenceStrong') :
+                                     info.confidence.toLowerCase() === 'moderate' ? t('compat.confidenceModerate') :
+                                     info.confidence.toLowerCase() === 'weak' ? t('compat.confidenceWeak') :
                                      info.confidence}
                                   </strong>
                                 </div>
@@ -224,13 +231,13 @@ export function CompatTab({
                               onClick={() => openExternal(`https://www.protondb.com/app/${current.appid}`)}
                               className="mt-4 w-full flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold bg-[var(--action)] text-[var(--action-fg)] hover:bg-[var(--action-hover)] transition-colors"
                             >
-                              <ExternalLink className="w-4 h-4" /> Ver en ProtonDB
+                              <ExternalLink className="w-4 h-4" /> {t('compat.viewProtondb')}
                             </button>
                           </article>
                         )}
 
                         <article className="p-4 rounded-xl bg-[var(--surface)] border border-[var(--border)]">
-                          <h3 className="text-base font-bold mb-3 text-[var(--text)]">Cuello de botella</h3>
+                          <h3 className="text-base font-bold mb-3 text-[var(--text)]">{t('compat.bottleneck')}</h3>
                           <p className="text-sm text-[var(--text-muted)] mb-3">{rules.bottleneck}</p>
                           <p className="text-sm text-[var(--text)]">{rules.summary}</p>
                         </article>

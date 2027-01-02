@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { translator } from '../i18n/recursos';
 import {
   fmtDuration,
   formatTimestamp,
@@ -131,5 +132,25 @@ describe('matchesSearch', () => {
   it('no confunde números de la saga', () => {
     // «Fallout 4» no debe traer «Fallout 76».
     expect(matchesSearch('Fallout 76', 'fallout 4')).toBe(false);
+  });
+});
+
+describe('[8E-C] niveles ProtonDB', () => {
+  it.each([
+    ['platinum', 'Platinum'], ['gold', 'Gold'], ['silver', 'Silver'],
+    ['bronze', 'Bronze'], ['borked', 'Does not work'], ['pending', 'Pending'],
+  ] as const)('localiza %s preservando colores y valores originales', (tier, expected) => {
+    const t = translator('en');
+    expect(tierLabel(tier.toUpperCase(), t)).toBe(expected);
+    expect(tierDescription(tier, t)).toBeTruthy();
+    expect(tierDescription(tier, t)).not.toBe(tierDescription(tier));
+    expect(tierTextColor(tier.toUpperCase())).toBe(tierTextColor(tier));
+  });
+  it('no inventa traducción de niveles nuevos ni vacíos', () => {
+    const t = translator('en');
+    expect(tierLabel('NewTier', t)).toBe('NewTier');
+    expect(tierDescription('NewTier', t)).toBeNull();
+    expect(tierLabel(null, t)).toBe('');
+    expect(tierDescription(undefined, t)).toBeNull();
   });
 });

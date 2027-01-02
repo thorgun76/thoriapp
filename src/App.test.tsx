@@ -6635,3 +6635,35 @@ describe('8.E.2.B · avisos de biblioteca', () => {
     expect(reescaneoDeBiblioteca).toHaveBeenCalledTimes(llamadas);
   });
 });
+
+describe('8.E.2.C · integración real de ficha y hardware bilingües', () => {
+  it('conserva la ficha y el hardware desplegado, sin presentar Proton como dato conocido', TIMEOUT, async () => {
+    infoDelJuego = { name: 'Juego A', errors: ['Steam: error original {detail}'] };
+    const store = createLanguageStore();
+    render(<ProveedorIdioma store={store}><App /></ProveedorIdioma>);
+    await abrirJuego('Juego A');
+    const summary = await screen.findByText('Tu hardware');
+    const details = summary.closest('details')!;
+    fireEvent.click(summary);
+    expect(details.open).toBe(true);
+    expect(within(details).getByText('16,0 GB')).toBeTruthy();
+    const tab = screen.getByRole('tab', { name: /^Compatibilidad\s*Requisitos, anti-cheat y ProtonDB$/ });
+    fireEvent.click(tab);
+    expect(await screen.findByRole('heading', { name: 'Información del juego' })).toBeTruthy();
+    expect(screen.getByText('Desconocida')).toBeTruthy();
+    const nav = screen.getByRole('navigation', { name: 'Navegación de la ficha del juego' });
+    act(() => store.setPreference('en'));
+    expect(screen.getByRole('navigation', { name: 'Game details navigation' })).toBe(nav);
+    expect(screen.getByRole('tab', { name: /^Compatibility\s*Requirements, anti-cheat and ProtonDB$/ })).toBe(tab);
+    expect(tab.getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByText('Your hardware')).toBe(summary);
+    expect(details.open).toBe(true);
+    expect(within(details).getByText('16.0 GB')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Game information' })).toBeTruthy();
+    expect(screen.getByText('Unknown')).toBeTruthy();
+    expect(screen.queryByText('Requires Proton')).toBeNull();
+    expect(screen.getByText('Steam: error original {detail}')).toBeTruthy();
+    expect(saveProfile).not.toHaveBeenCalled();
+    expect(updateProfile).not.toHaveBeenCalled();
+  });
+});

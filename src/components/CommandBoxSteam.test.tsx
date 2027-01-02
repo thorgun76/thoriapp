@@ -1,7 +1,10 @@
+import { prepararRenderConIdioma } from '../i18n/renderConIdioma';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, screen } from '@testing-library/react';
 import type { GameInfo, OpcionesSteam } from '../lib/types';
 import { CommandBox } from './CommandBox';
+
+const render = prepararRenderConIdioma();
 
 afterEach(cleanup);
 

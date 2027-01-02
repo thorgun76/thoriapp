@@ -1,5 +1,8 @@
 import { Activity, Copy, Users } from 'lucide-react';
 import type { ProtonPulseSummary } from '../lib/types';
+import { useIdioma } from '../i18n/ContextoIdioma';
+import { translator, type Language, type Translate } from '../i18n/recursos';
+import { tierLabel } from '../lib/format';
 
 /**
  * Reportes reales de Proton Pulse para ESTE juego y filtrados por la GPU del equipo.
@@ -24,42 +27,52 @@ const RATING_STYLE: Record<string, string> = {
   borked: 'text-[var(--error)]',
 };
 
-const RATING_WORD: Record<string, string> = {
-  platinum: 'Platino',
-  gold: 'Oro',
-  silver: 'Plata',
-  bronze: 'Bronce',
-  borked: 'No arranca',
-};
-
-const VENDOR_WORD: Record<string, string> = {
-  amd: 'AMD',
-  nvidia: 'NVIDIA',
-  intel: 'Intel',
-};
-
 /** Cuántos reportes se listan: los demás sobran y alargan la tarjeta. */
 const MAX_SHOWN = 4;
 
-function ratingWord(rating: string): string {
-  return RATING_WORD[rating.toLowerCase()] ?? rating;
+function ratingWord(rating: string, t: Translate): string {
+  switch (rating.toLowerCase()) {
+    case 'platinum': case 'gold': case 'silver': case 'bronze':
+      return tierLabel(rating, t);
+    case 'borked': return t('pulse.borked');
+    default: return rating;
+  }
+}
+
+function ratingStyle(rating: string): string {
+  const key = rating.toLowerCase();
+  return Object.prototype.hasOwnProperty.call(RATING_STYLE, key)
+    ? RATING_STYLE[key] : 'text-[var(--text-muted)]';
+}
+
+function vendorLabel(vendor: string | null): string | null {
+  switch (vendor) {
+    case 'amd': return 'AMD';
+    case 'nvidia': return 'NVIDIA';
+    case 'intel': return 'Intel';
+    default: return vendor || null;
+  }
 }
 
 /** Frase del veredicto. Sin un mínimo de reportes no se afirma nada. */
-export function protonPulseHeadline(summary: ProtonPulseSummary): string {
-  const vendor = summary.vendor ? VENDOR_WORD[summary.vendor] ?? summary.vendor : null;
-  const quien = vendor ? `en ${vendor}` : 'en general';
+export function protonPulseHeadline(summary: ProtonPulseSummary, language: Language = 'es'): string {
+  const t = translator(language);
+  const vendor = vendorLabel(summary.vendor);
+  const context = vendor ? t('pulse.vendorContext', { vendor }) : t('pulse.generalContext');
 
+  if (summary.matching === 0) {
+    return t('pulse.none', { context });
+  }
   if (summary.matching < 2) {
-    return `Solo ${summary.matching} reporte ${quien}: tómalo como anécdota, no como dato.`;
+    return t('pulse.anecdote', { count: summary.matching, context });
   }
   if (summary.borked > summary.matching / 2) {
-    return `Más de la mitad de los reportes ${quien} dicen que no arranca.`;
+    return t('pulse.majorityBorked', { context });
   }
   if (summary.good === summary.matching) {
-    return `${summary.matching} reportes ${quien}, todos entre platino y oro.`;
+    return t('pulse.allGood', { count: summary.matching, context });
   }
-  return `${summary.good} de ${summary.matching} reportes ${quien} están entre platino y oro.`;
+  return t('pulse.mixed', { good: new Intl.NumberFormat(language).format(summary.good), count: summary.matching, context });
 }
 
 export function ProtonPulseCard({
@@ -71,11 +84,12 @@ export function ProtonPulseCard({
   loading?: boolean;
   onCopyOptions: (options: string) => void;
 }) {
+  const { t, language } = useIdioma();
   if (loading) {
     return (
       <article className="p-5 rounded-xl bg-[var(--surface)] border border-[var(--border)]">
-        <h3 className="text-base font-bold text-[var(--text)]">Reportes de Proton Pulse</h3>
-        <p className="text-sm text-[var(--text-muted)] mt-1">Buscando reportes de tu GPU…</p>
+        <h3 className="text-base font-bold text-[var(--text)]">{t('pulse.title')}</h3>
+        <p className="text-sm text-[var(--text-muted)] mt-1">{t('pulse.loading')}</p>
       </article>
     );
   }
@@ -85,24 +99,24 @@ export function ProtonPulseCard({
   if (!summary) return null;
 
   const shown = summary.reports.slice(0, MAX_SHOWN);
-  const vendorWord = summary.vendor ? VENDOR_WORD[summary.vendor] ?? summary.vendor : null;
+  const vendorWord = vendorLabel(summary.vendor);
 
   return (
     <article className="p-5 rounded-xl bg-[var(--surface)] border border-[var(--border)]">
       <div className="flex items-start gap-3">
         <Users className="w-5 h-5 mt-0.5 shrink-0 text-[var(--action)]" />
         <div className="min-w-0 flex-1">
-          <h3 className="text-base font-bold text-[var(--text)]">Reportes de Proton Pulse</h3>
+          <h3 className="text-base font-bold text-[var(--text)]">{t('pulse.title')}</h3>
           <p className="text-sm font-semibold text-[var(--action)] mt-0.5">
-            {protonPulseHeadline(summary)}
+            {protonPulseHeadline(summary, language)}
           </p>
           <p className="text-xs text-[var(--text-muted)] mt-1 leading-relaxed">
-            {summary.total} reportes del juego en total
-            {vendorWord ? `, ${summary.matching} con tarjeta ${vendorWord}` : ''}
+            {t(summary.total === 1 ? 'pulse.totalOne' : 'pulse.totalMany', { count: summary.total })}
+            {vendorWord ? t('pulse.matching', { count: summary.matching, vendor: vendorWord }) : ''}
             {summary.same_family > 0 && vendorWord
-              ? ` · ${summary.same_family} de la misma generación`
+              ? t('pulse.sameFamily', { count: summary.same_family })
               : ''}
-            {summary.borked > 0 ? ` · ${summary.borked} sin arrancar` : ''}
+            {summary.borked > 0 ? t('pulse.notStarting', { count: summary.borked }) : ''}
           </p>
 
           <ul className="mt-3 space-y-3">
@@ -111,17 +125,17 @@ export function ProtonPulseCard({
                 <div className="flex items-start gap-2">
                   <Activity
                     className={`w-3.5 h-3.5 mt-0.5 shrink-0 ${
-                      RATING_STYLE[r.rating.toLowerCase()] ?? 'text-[var(--text-muted)]'
+                      ratingStyle(r.rating)
                     }`}
                   />
                   <div className="min-w-0 flex-1">
                     <p className="text-[var(--text)] leading-relaxed">
                       <span
                         className={`font-semibold ${
-                          RATING_STYLE[r.rating.toLowerCase()] ?? 'text-[var(--text-muted)]'
+                          ratingStyle(r.rating)
                         }`}
                       >
-                        {ratingWord(r.rating)}
+                        {ratingWord(r.rating, t)}
                       </span>{' '}
                       · {r.gpu}
                       {r.proton_version && (
@@ -135,7 +149,8 @@ export function ProtonPulseCard({
                         </code>
                         <button
                           onClick={() => onCopyOptions(r.launch_options!)}
-                          title="Copiar estas opciones de lanzamiento"
+                          title={t('pulse.copyOptions')}
+                          aria-label={t('pulse.copyOptions')}
                           className="shrink-0 p-1 rounded text-[var(--text-muted)] hover:text-[var(--action)] hover:bg-[var(--card-hover)]"
                         >
                           <Copy className="w-3.5 h-3.5" />
@@ -149,8 +164,7 @@ export function ProtonPulseCard({
           </ul>
 
           <p className="text-[11px] text-[var(--text-muted)] mt-3 leading-relaxed">
-            Reportes de otros usuarios en Proton Pulse, no una recomendación de esta app: cada
-            tarjeta rinde distinto y las opciones de lanzamiento son suyas.
+            {t('pulse.disclaimer')}
           </p>
         </div>
       </div>

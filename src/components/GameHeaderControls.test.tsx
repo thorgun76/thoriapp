@@ -1,7 +1,10 @@
+import { prepararRenderConIdioma } from '../i18n/renderConIdioma';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { GameHeaderControls } from './GameHeaderControls';
 import type { Hardware } from '../lib/types';
+
+const render = prepararRenderConIdioma();
 
 afterEach(cleanup);
 
@@ -115,7 +118,7 @@ describe('GameHeaderControls', () => {
       ['Sistema', 'Fedora 40'],
       ['Gráficos', 'AMD RX 6800'],
       ['CPU', 'Ryzen 5 5600'],
-      ['RAM', '16.0 GB'],
+      ['RAM', '16,0 GB'],
       ['Kernel', '6.9.1'],
       ['NTSYNC', '✓ Disponible'],
     ];
@@ -157,5 +160,58 @@ describe('GameHeaderControls', () => {
     expect(screen.getByText('Fedora 40')).toBeTruthy();
     expect(screen.queryByText('NTSYNC')).toBeNull();
     expect(screen.queryByText('✓ Disponible')).toBeNull();
+  });
+});
+
+describe('[8E-C] hardware bilingüe', () => {
+  it('cambia el formato regional sin perder el desplegable ni modificar el hardware', () => {
+    const hw = { ...hardware, ram_gb: 31.3 };
+    const { store } = render(<GameHeaderControls perfiles={perfilesVacios} hardware={hw} />);
+    const summary = screen.getByText('Tu hardware');
+    const details = summary.closest('details')!;
+    fireEvent.click(summary);
+    expect(details.open).toBe(true);
+    expect(within(details).getByText('31,3 GB')).toBeTruthy();
+    act(() => store.setPreference('en'));
+    expect(screen.getByText('Your hardware')).toBe(summary);
+    expect(details.open).toBe(true);
+    expect(within(details).getByText('31.3 GB')).toBeTruthy();
+    expect(within(details).getByText('System')).toBeTruthy();
+    expect(within(details).getByText('Graphics')).toBeTruthy();
+    expect(within(details).getByText('AMD RX 6800')).toBeTruthy();
+    expect(within(details).getByText('✓ Available')).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Game details controls' }).contains(details)).toBe(true);
+    expect(hw).toEqual({ ...hardware, ram_gb: 31.3 });
+    act(() => store.setPreference('es'));
+    expect(screen.getByText('Tu hardware')).toBe(summary);
+    expect(within(details).getByText('31,3 GB')).toBeTruthy();
+  });
+
+  it('SEG-06 conserva RAM desconocida, ausencia de datos y texto original de Rust', () => {
+    const hw = { ...hardware, ram_gb: null, gpu: 'No detectada', kernel: '', ntsync: false };
+    const { store } = render(<GameHeaderControls perfiles={perfilesVacios} hardware={hw} />);
+    fireEvent.click(screen.getByText('Tu hardware'));
+    act(() => store.setPreference('en'));
+    expect(screen.getByText('RAM').nextElementSibling?.textContent).toBe('No data');
+    expect(screen.getByText('Kernel').nextElementSibling?.textContent).toBe('No data');
+    expect(screen.getByText('Graphics').nextElementSibling?.textContent).toBe('No detectada');
+    expect(screen.queryByText('0.0 GB')).toBeNull();
+    expect(screen.queryByText('✓ Available')).toBeNull();
+  });
+
+  it('localiza carga, error y ausencia sin inventar un equipo', () => {
+    const { store, rerender } = render(<GameHeaderControls perfiles={perfilesVacios} hardware={null} hardwareLoading />);
+    expect(screen.getByText('Detectando hardware…')).toBeTruthy();
+    act(() => store.setPreference('en'));
+    expect(screen.getByText('Detecting hardware…')).toBeTruthy();
+    const error = 'lectura denegada: /proc/meminfo {count}';
+    rerender(<GameHeaderControls perfiles={perfilesVacios} hardware={null} hardwareLoading={false} hardwareError={error} />);
+    expect(screen.getByText(`Could not detect the hardware: ${error}`)).toBeTruthy();
+    expect(screen.queryByText('Your hardware')).toBeNull();
+    act(() => store.setPreference('es'));
+    expect(screen.getByText(`No se pudo detectar el hardware: ${error}`)).toBeTruthy();
+    rerender(<GameHeaderControls perfiles={perfilesVacios} hardware={null} hardwareLoading={false} />);
+    expect(screen.getByText('No hay datos del hardware.')).toBeTruthy();
+    expect(screen.queryByText('Tu hardware')).toBeNull();
   });
 });

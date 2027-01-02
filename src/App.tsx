@@ -417,7 +417,7 @@ function App() {
   const seccionesDeJuegoRef = useRef<HTMLDivElement | null>(null);
   const [view, setView] = useState<View>('recommendations');
   // Hardware: detectado una sola vez por su propio hook (ver src/hooks/useHardware.ts)
-  const { hw } = useHardware();
+  const { hw, loading: hardwareLoading, error: hardwareError } = useHardware();
   // Estado real de la maquina (wrappers instalados, capa Vulkan, Flatpak...) para
   // avisar antes de que el comando falle al lanzar el juego.
   const runtimeEnv = useRuntimeEnv();
@@ -3287,7 +3287,7 @@ function App() {
                   <h3 className="text-base font-bold text-[var(--error)] mb-2">
                     {t('library.openGameError', { name: current.name })}
                   </h3>
-                  <p className="text-sm text-[var(--text-muted)] mb-4">{gameError}</p>
+                  <p className="text-sm text-[var(--text-muted)] mb-4">{resolverMensaje(gameError, t)}</p>
                   <button
                     onClick={cerrarFichaYVolverALaBiblioteca}
                     className="px-4 py-2 rounded-lg text-sm font-semibold bg-[var(--surface)] text-[var(--text)] border border-[var(--border)] hover:bg-[var(--card-hover)] transition-colors"
@@ -3363,6 +3363,8 @@ function App() {
                       al entrar en Pruebas del juego. */}
                   <GameHeaderControls
                     hardware={hw}
+                    hardwareLoading={hardwareLoading}
+                    hardwareError={hardwareError}
                     perfiles={{
                       // Derivados de la colección única por clave acreditada: no hay una
                       // segunda lista que pueda desincronizarse de la biblioteca global.
@@ -3507,7 +3509,7 @@ function App() {
                         engine={engine}
                         requirements={requirements}
                         requirementsLoading={requirementsLoading}
-                        requirementsError={requirementsError}
+                        requirementsError={requirementsError === null ? null : resolverMensaje(requirementsError, t)}
                       />
                     )}
 

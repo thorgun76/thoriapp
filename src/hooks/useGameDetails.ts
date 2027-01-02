@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api';
+import { mensaje, type TextoPresentacion } from '../i18n/recursos';
 import type {
   AntiCheatInfo,
   CommunityRecommendation,
@@ -93,13 +94,13 @@ export function useGameDetails({ getHwTags, getGpuName }: UseGameDetailsOptions)
   const [protonPulse, setProtonPulse] = useState<ProtonPulseSummary | null>(null);
   const [protonPulseLoading, setProtonPulseLoading] = useState(false);
   const [requirementsLoading, setRequirementsLoading] = useState(false);
-  const [requirementsError, setRequirementsError] = useState<string | null>(null);
+  const [requirementsError, setRequirementsError] = useState<TextoPresentacion | null>(null);
   const [engine, setEngine] = useState<GameEngine | null>(null);
   const [engineRecommendations, setEngineRecommendations] = useState<string[]>([]);
   const [communityRecommendations, setCommunityRecommendations] = useState<CommunityRecommendation[]>([]);
   const [loading, setLoading] = useState(false);
   /** Mensaje si no se pudieron cargar las reglas (sin ellas no hay nada que mostrar). */
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<TextoPresentacion | null>(null);
 
   const openTokenRef = useRef(0);
   const mountedRef = useRef(true);
@@ -211,7 +212,7 @@ export function useGameDetails({ getHwTags, getGpuName }: UseGameDetailsOptions)
               console.warn('No se pudieron leer los requisitos:', e);
               if (mountedRef.current && token === openTokenRef.current) {
                 setRequirementsError(
-                  typeof e === 'string' ? e : 'sin conexión con Steam'
+                  typeof e === 'string' ? e : mensaje('gameDetails.errorDetail', { detail: String(e) })
                 );
               }
             })
@@ -224,7 +225,7 @@ export function useGameDetails({ getHwTags, getGpuName }: UseGameDetailsOptions)
       } catch (e) {
         console.error(e);
         if (mountedRef.current && token === openTokenRef.current) {
-          setError(typeof e === 'string' ? e : 'No se pudieron cargar los datos del juego');
+          setError(typeof e === 'string' ? e : mensaje('gameDetails.errorDetail', { detail: String(e) }));
         }
       } finally {
         if (mountedRef.current && token === openTokenRef.current) setLoading(false);

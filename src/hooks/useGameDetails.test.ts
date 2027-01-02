@@ -11,12 +11,16 @@ const mocks = vi.hoisted(() => ({
   getCommunityRecommendations: vi.fn(),
   getAnticheatInfo: vi.fn(),
   getProtonPulseReports: vi.fn(),
+  getRequirements: vi.fn(),
 }));
 
 vi.mock('../lib/api', () => ({ api: mocks }));
 
 import { getOverride, setOverride } from '../lib/appidOverride';
 import { useGameDetails } from './useGameDetails';
+import { resolverMensaje, translator } from '../i18n/recursos';
+
+beforeEach(() => { mocks.getRequirements.mockResolvedValue(null); });
 
 /** Juego de la Steam Store: no instalado y con appid real. */
 const storeGame = { appid: 346110, name: 'ARK: Survival Evolved' };
@@ -361,5 +365,51 @@ describe('useGameDetails: vínculo manual de AppID', () => {
     // El AppID sigue ahí: la etiqueta puede ofrecer abrir ProtonDB igualmente.
     expect(result.current.info?.appid).toBe(275850);
     expect(result.current.loading).toBe(false);
+  });
+});
+
+
+describe('[8E-C] errores de ficha diferidos y diagnósticos originales', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.getRules.mockResolvedValue(rules);
+    mocks.gameInfo.mockResolvedValue({ name: 'ARK', native: false, errors: [] });
+    mocks.detectEngine.mockResolvedValue(null);
+    mocks.getEngineRecommendations.mockResolvedValue([]);
+    mocks.getCommunityRecommendations.mockResolvedValue([]);
+    mocks.getAnticheatInfo.mockResolvedValue({ info: null, catalog_size: 0, source: 'cache' });
+    mocks.getProtonPulseReports.mockResolvedValue(null);
+  });
+
+  it('localiza el error no textual de carga sin volver a consultar el juego', async () => {
+    mocks.getRules.mockRejectedValue(new Error('IPC-TEST'));
+    const { result } = renderHook(() => useGameDetails({ getHwTags: () => [] }));
+    await act(async () => { await result.current.openGame(storeGame); });
+    expect(result.current.error).not.toBeNull();
+    expect(resolverMensaje(result.current.error!, translator('es'))).toBe('Error inesperado: Error: IPC-TEST');
+    expect(resolverMensaje(result.current.error!, translator('en'))).toBe('Unexpected error: Error: IPC-TEST');
+    expect(mocks.getRules).toHaveBeenCalledTimes(1);
+  });
+
+  it('conserva literalmente el error textual de Rust de requisitos en ambos idiomas', async () => {
+    const original = 'Rust: no se pudo leer /ruta/{count}';
+    mocks.getRequirements.mockRejectedValue(original);
+    const { result } = renderHook(() => useGameDetails({ getHwTags: () => [] }));
+    await act(async () => { await result.current.openGame(storeGame); });
+    await waitFor(() => expect(result.current.requirementsLoading).toBe(false));
+    expect(result.current.requirementsError).toBe(original);
+    expect(resolverMensaje(result.current.requirementsError!, translator('en'))).toBe(original);
+    expect(result.current.error).toBeNull();
+  });
+
+  it('localiza el fallo no textual de requisitos sin afirmar un fallo de conexión a Steam', async () => {
+    mocks.getRequirements.mockRejectedValue(new Error('disk error'));
+    const { result } = renderHook(() => useGameDetails({ getHwTags: () => [] }));
+    await act(async () => { await result.current.openGame(storeGame); });
+    await waitFor(() => expect(result.current.requirementsLoading).toBe(false));
+    const error = result.current.requirementsError!;
+    expect(resolverMensaje(error, translator('es'))).toBe('Error inesperado: Error: disk error');
+    expect(resolverMensaje(error, translator('en'))).toBe('Unexpected error: Error: disk error');
+    expect(result.current.error).toBeNull();
   });
 });

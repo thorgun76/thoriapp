@@ -102,3 +102,72 @@ it('localiza el índice de compatibilidad sin cambiar los destinos', () => {
   expect(screen.getByRole('button', { name: 'Information' })).toBeTruthy();
   expect(container.querySelector('#sec-requisitos')).toBe(destino);
 });
+
+describe('[8E-C] compatibilidad bilingüe', () => {
+  it('traduce etiquetas, errores de presentación y anti-cheat sin reinterpretar fuentes', () => {
+    const raw = 'Steam: fallo de consulta {detail}';
+    const item: GameInfo = { ...info, native: undefined, tier: 'pending', total: 12345, confidence: 'strong', errors: [raw] };
+    const { store } = render(<CompatTab current={game} rules={{ ...rules, bottleneck: 'CPU original', summary: 'Resumen original' }}
+      info={item} engine={{ name: 'Unreal Engine', version: '5.1', api: 'dx12' }}
+      antiCheat={{ status: 'Denied', anticheats: ['EA anticheat'], note: 'Nota original {count}', reference: 'https://areweanticheatyet.com/' }} />);
+    expect(screen.getByText('Desconocida')).toBeTruthy();
+    expect(screen.queryByText('Requiere Proton')).toBeNull();
+    expect(screen.getByText('12.345')).toBeTruthy();
+    expect(screen.getByText('Bloqueado por el anti-cheat')).toBeTruthy();
+    const details = screen.getByText('No se pudieron obtener algunos datos del juego').closest('details')!;
+    details.open = true;
+    act(() => store.setPreference('en'));
+    expect(screen.getByRole('heading', { name: 'Game information' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'ProtonDB compatibility' })).toBeTruthy();
+    expect(screen.getByText('Unknown')).toBeTruthy();
+    expect(screen.queryByText('Requires Proton')).toBeNull();
+    expect(screen.getByText('Pending')).toBeTruthy();
+    expect(screen.getByText('12,345')).toBeTruthy();
+    expect(screen.getByText('High')).toBeTruthy();
+    expect(screen.getByText('DX12')).toBeTruthy();
+    expect(screen.getByText('Blocked by anti-cheat')).toBeTruthy();
+    expect(screen.getByText('Uses: EA anticheat')).toBeTruthy();
+    expect(screen.getByText('Last known change: Nota original {count}')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'View source' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'View on ProtonDB' })).toBeTruthy();
+    expect(screen.getByText('Some game information could not be retrieved').closest('details')).toBe(details);
+    expect(details.open).toBe(true);
+    expect(screen.getByText(raw)).toBeTruthy();
+    expect(screen.getByText('CPU original')).toBeTruthy();
+    expect(screen.getByText('Resumen original')).toBeTruthy();
+    expect(screen.getByText('2807960')).toBeTruthy();
+  });
+
+  it.each([
+    [true, 'Native Linux'], [false, 'Requires Proton'], [null, 'Unknown'],
+  ] as const)('distingue ejecución %s con el valor original de Steam', (native, expected) => {
+    const item = { ...info, native } as unknown as GameInfo; // serde serializa Option::None como null.
+    const { store } = render(<CompatTab current={game} rules={rules} info={item} engine={null} antiCheat={null} />);
+    act(() => store.setPreference('en'));
+    expect(screen.getByText(expected)).toBeTruthy();
+  });
+
+  it('conserva tier y confianza nuevos, y diferencia cero conocido de ausencia', () => {
+    const item = { ...info, tier: 'NewTier', total: 0, confidence: 'OriginalConfidence' };
+    const { store, rerender } = render(<CompatTab current={game} rules={rules} info={item} engine={null} antiCheat={null} />);
+    act(() => store.setPreference('en'));
+    expect(screen.getByText('NewTier')).toBeTruthy();
+    expect(screen.getByText('Unrecognized tier; the original value is shown.')).toBeTruthy();
+    expect(screen.getByText('OriginalConfidence')).toBeTruthy();
+    expect(screen.getByText('Reports').nextElementSibling?.textContent).toBe('0');
+    rerender(<CompatTab current={game} rules={rules} info={{ ...item, total: undefined }} engine={null} antiCheat={null} />);
+    expect(screen.queryByText('Reports')).toBeNull();
+  });
+
+  it('muestra la carga de Proton Pulse sin inventar una tarjeta de resultados vacía', () => {
+    const props = { current: game, rules, info, engine: null, antiCheat: null };
+    const { store, rerender } = render(<CompatTab {...props} protonPulse={null} protonPulseLoading />);
+    expect(screen.getByText('Buscando reportes de tu GPU…')).toBeTruthy();
+    act(() => store.setPreference('en'));
+    expect(screen.getByText('Looking for reports for your GPU…')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Reports for your GPU' })).toBeTruthy();
+    rerender(<CompatTab {...props} protonPulse={null} protonPulseLoading={false} />);
+    expect(screen.queryByRole('heading', { name: 'Proton Pulse reports' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Reports for your GPU' })).toBeNull();
+  });
+});

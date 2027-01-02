@@ -9,6 +9,7 @@ import {
   isDeniedCommand,
 } from './anticheat';
 import type { AntiCheatInfo } from './types';
+import { translator } from '../i18n/recursos';
 
 const info = (status: string, anticheats: string[] = []): AntiCheatInfo => ({ status, anticheats });
 
@@ -119,5 +120,35 @@ describe('deniedCommand', () => {
     // Un comando de verdad no se toma por un bloqueo.
     expect(isDeniedCommand('%command%')).toBe(false);
     expect(isDeniedCommand('gamemoderun %command%')).toBe(false);
+  });
+});
+
+describe('[8E-C] invariancia de anti-cheat', () => {
+  it.each([
+    ['Supported', 'ok', 'Works', false, false],
+    ['Running', 'caution', 'Works, without official support', false, false],
+    ['Planned', 'caution', 'Support announced', false, false],
+    ['Broken', 'blocked', 'Does not work', true, false],
+    ['Denied', 'blocked', 'Blocked by anti-cheat', true, true],
+    ['constructor', 'unknown', 'constructor', false, false],
+    ['__proto__', 'unknown', '__proto__', false, false],
+    ['NewStatus', 'unknown', 'NewStatus', false, false],
+  ] as const)('conserva la decisión para %s en ambos idiomas', (status, severity, label, blocked, denied) => {
+    const source = info(status);
+    const english = antiCheatVerdict(source, translator('en'));
+    expect(english.severity).toBe(severity);
+    expect(english.label).toBe(label);
+    expect(antiCheatVerdict(source, translator('es')).severity).toBe(severity);
+    expect(isBlocked(source)).toBe(blocked);
+    expect(isDenied(source)).toBe(denied);
+    expect(source.status).toBe(status);
+  });
+  it('mantiene literalmente el marcador técnico de bloqueo y el estado sin datos', () => {
+    const expected = 'Bloqueado por anti-cheat (AppID 2807960): no hay comando de lanzamiento.';
+    expect(deniedCommand(2807960)).toBe(expected);
+    expect(isDeniedCommand(expected)).toBe(true);
+    expect(antiCheatVerdict(null, translator('en'))).toEqual({
+      label: 'No data', severity: 'unknown', detail: 'There is no anti-cheat information for this game.', advice: null,
+    });
   });
 });

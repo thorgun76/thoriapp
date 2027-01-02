@@ -1,8 +1,12 @@
+import { translator, type Translate } from '../i18n/recursos';
+
 /** Utilidades de formato compartidas por las vistas de pruebas. */
 
 /** Tiers de ProtonDB, de mejor a peor. `pending` = aún sin reportes suficientes. */
 export const PROTONDB_TIERS = ['platinum', 'gold', 'silver', 'bronze', 'borked', 'pending'] as const;
 export type ProtonTier = (typeof PROTONDB_TIERS)[number];
+
+const traducirEs = translator('es');
 
 /**
  * `platinum` → "Platino", `borked` → "No funciona", `pending` → "Pendiente".
@@ -11,20 +15,20 @@ export type ProtonTier = (typeof PROTONDB_TIERS)[number];
  * se dejaba el valor crudo en inglés ("ProtonDB: borked"). Con `pending` pasaba lo
  * mismo: se enseñaba "Pending" tal cual, que no está traducido en ninguna parte.
  */
-export function tierLabel(tier: string | null | undefined): string {
+export function tierLabel(tier: string | null | undefined, t: Translate = traducirEs): string {
   switch ((tier ?? '').toLowerCase()) {
     case 'platinum':
-      return 'Platino';
+      return t('proton.platinum.label');
     case 'gold':
-      return 'Oro';
+      return t('proton.gold.label');
     case 'silver':
-      return 'Plata';
+      return t('proton.silver.label');
     case 'bronze':
-      return 'Bronce';
+      return t('proton.bronze.label');
     case 'borked':
-      return 'No funciona';
+      return t('proton.borked.label');
     case 'pending':
-      return 'Pendiente';
+      return t('proton.pending.label');
     default:
       // Un tier desconocido (ProtonDB añade valores nuevos) se enseña tal cual.
       return tier ?? '';
@@ -62,20 +66,20 @@ export function tierTextColor(tier: string | null | undefined): string {
  * Qué significa el tier para quien lo lee: un "Oro" no dice si hay que activar
  * ajustes ni si el multijugador va a funcionar.
  */
-export function tierDescription(tier: string | null | undefined): string | null {
+export function tierDescription(tier: string | null | undefined, t: Translate = traducirEs): string | null {
   switch ((tier ?? '').toLowerCase()) {
     case 'platinum':
-      return 'Funciona sin tocar nada.';
+      return t('proton.platinum.detail');
     case 'gold':
-      return 'Funciona tras ajustes sencillos.';
+      return t('proton.gold.detail');
     case 'silver':
-      return 'Funciona, pero con problemas notables.';
+      return t('proton.silver.detail');
     case 'bronze':
-      return 'Arranca, con fallos graves (cuelgues, gráficos rotos).';
+      return t('proton.bronze.detail');
     case 'borked':
-      return 'No arranca o no se puede jugar con los componentes actuales de Proton.';
+      return t('proton.borked.detail');
     case 'pending':
-      return 'Todavía no hay reportes suficientes para valorarlo.';
+      return t('proton.pending.detail');
     default:
       return null;
   }

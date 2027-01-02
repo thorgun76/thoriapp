@@ -1,4 +1,5 @@
 import type { AntiCheatInfo } from './types';
+import { translator, type Translate, type TranslationKey } from '../i18n/recursos';
 
 /**
  * Traduce el estado de AreWeAntiCheatYet a algo que se pueda leer y accionar.
@@ -12,7 +13,7 @@ import type { AntiCheatInfo } from './types';
 export type AcSeverity = 'ok' | 'caution' | 'blocked' | 'unknown';
 
 export interface AcVerdict {
-  /** Etiqueta corta en español. */
+  /** Etiqueta corta de presentación. */
   label: string;
   severity: AcSeverity;
   /** Qué significa para el jugador. */
@@ -21,72 +22,82 @@ export interface AcVerdict {
   advice: string | null;
 }
 
-const VERDICTS: Record<string, Omit<AcVerdict, 'label'>> = {
+type AcTextKey = Extract<TranslationKey, `antiCheat.${string}.${'label' | 'detail' | 'advice'}`>;
+const traducirEs = translator('es');
+
+// Los criterios y los códigos originales se mantienen separados de la presentación.
+const VERDICTS = {
   supported: {
     severity: 'ok',
-    detail: 'El anti-cheat funciona en Linux: el juego arranca en su modo normal.',
+    label: 'antiCheat.supported.label',
+    detail: 'antiCheat.supported.detail',
     advice: null,
   },
   running: {
     severity: 'caution',
-    detail:
-      'Funciona en Linux, pero el anti-cheat no está habilitado oficialmente. Un parche puede romperlo sin aviso.',
-    advice: 'Si deja de arrancar tras una actualización, no es tu configuración: es el anti-cheat.',
+    label: 'antiCheat.running.label',
+    detail: 'antiCheat.running.detail',
+    advice: 'antiCheat.running.advice',
   },
   planned: {
     severity: 'caution',
-    detail: 'El soporte está anunciado, pero todavía no funciona.',
-    advice: 'Juega en Windows mientras tanto, o comprueba el estado antes de comprar.',
+    label: 'antiCheat.planned.label',
+    detail: 'antiCheat.planned.detail',
+    advice: 'antiCheat.planned.advice',
   },
   broken: {
     severity: 'blocked',
-    detail: 'El anti-cheat impide jugar en Linux con los datos actuales.',
-    advice: 'Ningún ajuste de esta app lo arregla: el bloqueo está en el anti-cheat.',
+    label: 'antiCheat.broken.label',
+    detail: 'antiCheat.broken.detail',
+    advice: 'antiCheat.broken.advice',
   },
   denied: {
     severity: 'blocked',
-    detail: 'El desarrollador ha descartado dar soporte a Linux o Steam Deck.',
-    advice: 'No hay nada que configurar: el juego no va a funcionar bajo Proton.',
+    label: 'antiCheat.denied.label',
+    detail: 'antiCheat.denied.detail',
+    advice: 'antiCheat.denied.advice',
   },
-};
+} as const satisfies Record<string, {
+  severity: AcSeverity; label: AcTextKey; detail: AcTextKey; advice: AcTextKey | null;
+}>;
 
-const LABELS: Record<string, string> = {
-  supported: 'Funciona',
-  running: 'Funciona, sin soporte oficial',
-  planned: 'Soporte anunciado',
-  broken: 'No funciona',
-  denied: 'Bloqueado por el anti-cheat',
-};
+function veredictoConocido(info: AntiCheatInfo | null | undefined) {
+  const key = info?.status?.toLowerCase() ?? '';
+  return Object.prototype.hasOwnProperty.call(VERDICTS, key)
+    ? VERDICTS[key as keyof typeof VERDICTS] : undefined;
+}
 
 /** Veredicto completo a partir del estado. Un estado desconocido no se da por bueno. */
-export function antiCheatVerdict(info: AntiCheatInfo | null | undefined): AcVerdict {
+export function antiCheatVerdict(info: AntiCheatInfo | null | undefined, t: Translate = traducirEs): AcVerdict {
   if (!info || !info.status) {
     return {
-      label: 'Sin datos',
+      label: t('antiCheat.noData.label'),
       severity: 'unknown',
-      detail: 'No hay información de anti-cheat para este juego.',
+      detail: t('antiCheat.noData.detail'),
       advice: null,
     };
   }
 
-  const key = info.status.toLowerCase();
-  const known = VERDICTS[key];
+  const known = veredictoConocido(info);
   if (!known) {
-    // Estado nuevo en la fuente: se muestra tal cual y se deja en "cautela", nunca en "ok".
     return {
       label: info.status,
       severity: 'unknown',
-      detail: 'Estado no reconocido en la lista de anti-cheat.',
+      detail: t('antiCheat.unknown.detail'),
       advice: null,
     };
   }
-
-  return { ...known, label: LABELS[key] ?? info.status };
+  return {
+    severity: known.severity,
+    label: t(known.label),
+    detail: t(known.detail),
+    advice: known.advice ? t(known.advice) : null,
+  };
 }
 
 /** ¿Hay que avisar antes de que el usuario pierda el tiempo configurando? */
 export const isBlocked = (info: AntiCheatInfo | null | undefined): boolean =>
-  antiCheatVerdict(info).severity === 'blocked';
+  veredictoConocido(info)?.severity === 'blocked';
 
 /**
  * ¿La app debe NEGARSE a generar un comando de lanzamiento para este juego?

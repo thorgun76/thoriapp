@@ -1,5 +1,6 @@
 import { Activity, Gamepad2, MessageSquare } from 'lucide-react';
 import type { ImpactSummary } from '../lib/gameView';
+import { useIdioma } from '../i18n/ContextoIdioma';
 
 /** Color del badge de estado según el peor impacto de los ajustes activos. */
 const TONE_CLASS: Record<ImpactSummary['tone'], string> = {
@@ -34,6 +35,7 @@ export function OptimizationSummary({
   /** Número de reportes de ProtonDB disponibles, si los hay. */
   reports?: number | null;
 }) {
+  const { t } = useIdioma();
   return (
     <section
       aria-label="Perfil de optimización"
@@ -72,7 +74,7 @@ export function OptimizationSummary({
             {!!reports && (
               <span className="flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-lg bg-[var(--card)] text-[var(--text-muted)] border border-[var(--border)]">
                 <MessageSquare className="w-3.5 h-3.5" />
-                {reports} reportes
+                {t(reports === 1 ? 'proton.reportOne' : 'proton.reportMany', { count: reports })}
               </span>
             )}
           </div>

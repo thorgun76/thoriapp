@@ -1,6 +1,9 @@
+import { prepararRenderConIdioma } from '../i18n/renderConIdioma';
 import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, screen } from '@testing-library/react';
 import { OptimizationSummary } from './OptimizationSummary';
+
+const render = prepararRenderConIdioma();
 
 afterEach(cleanup);
 
@@ -39,4 +42,17 @@ describe('OptimizationSummary', () => {
 
     expect(screen.queryByText(/reportes/)).toBeNull();
   });
+});
+
+it('[8E-C] localiza únicamente el recuento de ProtonDB en el resumen', () => {
+  const { store, rerender } = render(<OptimizationSummary {...base} engine="Unity" appid={251570} reports={1} />);
+  expect(screen.getByText('1 reporte')).toBeTruthy();
+  act(() => store.setPreference('en'));
+  expect(screen.getByText('1 report')).toBeTruthy();
+  expect(screen.getByText('Steam AppID 251570')).toBeTruthy();
+  expect(screen.getByText(base.summary)).toBeTruthy();
+  rerender(<OptimizationSummary {...base} engine="Unity" appid={251570} reports={12345} />);
+  expect(screen.getByText('12,345 reports')).toBeTruthy();
+  act(() => store.setPreference('es'));
+  expect(screen.getByText('12.345 reportes')).toBeTruthy();
 });
